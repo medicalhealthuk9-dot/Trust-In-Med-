@@ -676,7 +676,25 @@
     { id: "lab_meta", name: "معمل الميتابوليزم – Metabolism Lab", defaultFloor: "First Floor – الدور الأول", defaultSubject: "Metabolism" }
   ];
 
-  const SQL_SCHEMA = `-- TRUST IN MED – Master Scheduling System (Supabase Schema)
+  const SQL_SCHEMA = `-- TRUST IN MED — FIXED Supabase schema (security fix, 2026-11-28)
+-- CHANGES vs the original supabase_schema.sql:
+--   1. REMOVED the critical flaw: policies "Public write workspace" and
+--      "Public write vault" allowed ANYONE on the internet (no login)
+--      to insert/update/delete ALL rows (permissive always-true policies).
+--   2. Writes now require a signed-in user (auth.uid() is not null).
+--   3. Reads are ALSO restricted to signed-in users: the workspace
+--      payload can contain access codes (see schema title), and the
+--      old public-read policy exposed them to anyone, making the
+--      codes useless. Students must sign in to sync.
+--   4. Storage: do NOT make the bucket fully public for writes.
+--      Create bucket "trustinmed-vault" as Public READ only, and add
+--      Storage policies so uploads/deletes require authentication.
+-- NOTE: This schema has no roles table, so "any signed-in user can
+-- write" is the strongest rule it can express. For admin-only writes,
+-- migrate to the trustmed-academy schema (profiles + is_admin_or_above())
+-- and replace auth.uid() checks with that helper.
+-- Run in Supabase Dashboard > SQL Editor. Safe to re-run.
+
 create table if not exists public.tim_workspace_state (
   id text primary key default 'batch_11_official',
   payload jsonb not null,
@@ -684,22 +702,60 @@ create table if not exists public.tim_workspace_state (
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.tim_user_roles (
-  user_id uuid primary key references auth.users(id) on delete cascade,
-  full_name text,
-  role text not null check (role in ('Admin', 'Representative', 'Student')) default 'Student',
-  created_at timestamptz not null default now()
+create table if not exists public.tim_vault_files (
+  id text primary key,
+  title text not null,
+  file_name text not null,
+  subject text not null,
+  category text not null,
+  lec_num text,
+  doctor text,
+  author text,
+  batch text not null,
+  description text,
+  high_yield boolean default false,
+  size_bytes bigint default 0,
+  version int default 1,
+  storage_path text,
+  public_url text,
+  uploaded_at timestamptz default now()
 );
 
 alter table public.tim_workspace_state enable row level security;
+alter table public.tim_vault_files enable row level security;
 
-create policy "Public read schedule"
-  on public.tim_workspace_state for select using (true);
+-- Drop the old (insecure) policies if they exist
+drop policy if exists "Public read workspace" on public.tim_workspace_state;
+drop policy if exists "Public write workspace" on public.tim_workspace_state;
+drop policy if exists "Public read vault" on public.tim_vault_files;
+drop policy if exists "Public write vault" on public.tim_vault_files;
+drop policy if exists "Authenticated write workspace" on public.tim_workspace_state;
+drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
-create policy "Rep and Admin write schedule"
-  on public.tim_workspace_state for all using (true) with check (true);
+-- Read: signed-in users ONLY (was public — exposed access codes)
+create policy "Public read workspace"
+  on public.tim_workspace_state for select using (auth.uid() is not null);
+create policy "Public read vault"
+  on public.tim_vault_files for select using (auth.uid() is not null);
 
-alter publication supabase_realtime add table public.tim_workspace_state;`;
+-- Writes: signed-in users ONLY (was: anyone, no auth check)
+create policy "Authenticated write workspace"
+  on public.tim_workspace_state for all
+  using (auth.uid() is not null)
+  with check (auth.uid() is not null);
+create policy "Authenticated write vault"
+  on public.tim_vault_files for all
+  using (auth.uid() is not null)
+  with check (auth.uid() is not null);
+
+-- =============================================================
+-- ACCESS CODES (file tim_access_codes.sql — run ONCE in the same
+-- SQL editor, after this schema): codes are stored ONLY as
+-- SHA-256 hashes in public.tim_access_codes (RLS enabled, NO
+-- direct policies for anyone). Access is exclusively via the
+-- narrow SECURITY DEFINER functions tim_validate_code,
+-- tim_get_code_hashes and tim_set_codes defined in that file.
+-- =============================================================`;
 
   // =========================================================================
   // 2. TIME UTILITIES
@@ -803,7 +859,10 @@ alter publication supabase_realtime add table public.tim_workspace_state;`;
       const raw = localStorage.getItem(SUPABASE_CFG_KEY);
       if (raw) return JSON.parse(raw);
     } catch (e) {}
-    return { url: "", anonKey: "", autoSync: false };
+    // TIM v4 defaults: the owner's real project (trust-in-med). These are
+    // PUBLIC client credentials by design — all protection is via RLS and
+    // the narrow RPC functions. A config saved on this device still wins.
+    return { url: "https://jezkxfmrwfebevwrfnal.supabase.co", anonKey: "sb_publishable_NMCB9M85WDGMZ_WMv2T5hw_gQrbUkeQ", autoSync: false };
   }
 
   let state = loadState();
@@ -6197,9 +6256,9 @@ create table if not exists public.tim_vault_files (
   uploaded_at timestamptz default now()
 );
 alter table public.tim_vault_files enable row level security;
-create policy "Vault read" on public.tim_vault_files for select using (true);
-create policy "Vault write" on public.tim_vault_files for all using (true) with check (true);
--- Create Public Storage Bucket named: trustinmed-vault`;
+create policy "Vault read" on public.tim_vault_files for select using (auth.uid() is not null);
+create policy "Vault write" on public.tim_vault_files for all using (auth.uid() is not null) with check (auth.uid() is not null);
+-- Create Storage Bucket named: trustinmed-vault (Public READ only; uploads/deletes require authentication)`;
 
   function loadSharedVault() {
     try {
@@ -6692,6 +6751,10 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
 
   // =========================================================================
   // 20. TRUST IN MED v3.3 — SEQUENTIAL 4-STEP CODES SETUP & SUPER ADMIN LOCK
+  // TIM v4 NOTE: this section's separate LOCAL code store is DEPRECATED
+  // for code validation — both gates now validate via timValidateCode
+  // (section 21 cloud module). Only the doctor-by-email list still
+  // lives here, until it is moved into the same cloud payload.
   // =========================================================================
   function ensureSecurityLockState() {
     if (!extState.securityLock) {
@@ -6959,10 +7022,12 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
     });
 
     const saUnlock = document.getElementById("sa-unlock-inline-form");
-    if (saUnlock) saUnlock.addEventListener("submit", e => {
+    if (saUnlock) saUnlock.addEventListener("submit", async e => {
       e.preventDefault();
       const entered = (document.getElementById("sa-unlock-inp").value || "").trim();
-      if (entered === extState.securityLock.superAdminCode) {
+      // TIM v4: unified cloud validation (see 7a).
+      const role = await timValidateCode(entered);
+      if (role === "Super Admin") {
         ui.role = "Super Admin";
         lockSession.authenticated = true;
         renderApp();
@@ -6986,7 +7051,7 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
     }));
 
     const gForm = document.getElementById("tim-gate-form");
-    if (gForm) gForm.addEventListener("submit", e => {
+    if (gForm) gForm.addEventListener("submit", async e => {
       e.preventDefault();
       ensureSecurityLockState();
       const lk = extState.securityLock;
@@ -6996,27 +7061,6 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
       const err = document.getElementById("gate-err");
       err.classList.add("hidden");
 
-      if (mode === "Super Admin") {
-        if (code && code === lk.superAdminCode) {
-          ui.role = "Super Admin"; lockSession.authenticated = true; lockSession.loggedDoctor = null;
-          hideAccessGate(); renderApp(); showToast("👑 مرحباً بك يا سوبر أدمن — التحكم الكامل مفتوح.", "success"); return;
-        }
-        err.textContent = "رمز السوبر أدمن غير صحيح."; err.classList.remove("hidden"); return;
-      }
-      if (mode === "Admin") {
-        if (lk.adminCodeEnabled && code && code === lk.adminCode) {
-          ui.role = "Admin"; lockSession.authenticated = true; lockSession.loggedDoctor = null;
-          hideAccessGate(); ui.activeView = "master-schedule"; renderApp(); showToast("🛡️ تم الدخول بصلاحية الأدمن (رفع المحاضرات وإدارة الجداول فقط).", "success"); return;
-        }
-        err.textContent = lk.adminCodeEnabled ? "رمز الأدمن غير صحيح." : "رمز الأدمن غير مفعّل من السوبر أدمن."; err.classList.remove("hidden"); return;
-      }
-      if (mode === "Student") {
-        if (lk.studentCodeEnabled && code && code === lk.studentCode) {
-          ui.role = "Student"; lockSession.authenticated = true; lockSession.loggedDoctor = null;
-          hideAccessGate(); ui.activeView = "student-portal"; renderApp(); showToast("🎓 تم الدخول كطالب (مشاهدة وتنزيل الملفات فقط).", "info"); return;
-        }
-        err.textContent = lk.studentCodeEnabled ? "رمز الطلاب الموحد غير صحيح." : "رمز الطلاب غير مفعّل من السوبر أدمن."; err.classList.remove("hidden"); return;
-      }
       if (mode === "Doctor") {
         const doc = lk.doctorEmails.find(d => d.active !== false && d.email.toLowerCase() === email);
         if (lk.doctorEmailEnabled && doc) {
@@ -7026,6 +7070,21 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
         }
         err.textContent = "هذا الإيميل غير مسجّل كدكتور مفعّل لدى السوبر أدمن."; err.classList.remove("hidden"); return;
       }
+      // TIM v4: Super Admin / Admin / Student modes of this legacy gate now
+      // validate against the SAME unified cloud codes as the production
+      // gate (timValidateCode). The old separate local code store in
+      // extState.securityLock is deprecated and no longer consulted.
+      const role = await timValidateCode(code);
+      const want = mode === "Super Admin" ? "Super Admin" : mode === "Admin" ? "Admin" : "Student";
+      if (role && role === want) {
+        ui.role = role; lockSession.authenticated = true; lockSession.loggedDoctor = null;
+        hideAccessGate();
+        ui.activeView = role === "Student" ? "student-portal" : "master-schedule";
+        renderApp();
+        showToast(role === "Super Admin" ? "👑 مرحباً بك يا سوبر أدمن — التحكم الكامل مفتوح." : role === "Admin" ? "🛡️ تم الدخول بصلاحية الأدمن (رفع المحاضرات وإدارة الجداول فقط)." : "🎓 تم الدخول كطالب (مشاهدة وتنزيل الملفات فقط).", role === "Student" ? "info" : "success");
+        return;
+      }
+      err.textContent = "الرمز غير صحيح."; err.classList.remove("hidden"); return;
     });
 
     if (extState.securityLock.superAdminLocked && !lockSession.authenticated) {
@@ -7053,6 +7112,119 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
     }
   }
   ensureProdCodes();
+
+// =========================================================================
+// TIM ACCESS CODES — CLOUD SYNC MODULE (authored fix, v4)
+// Insert this block into index.html right AFTER ensureProdCodes() is defined
+// (section 21) and wire the three integration points listed at the bottom.
+//
+// Behaviour:
+//  * Gate validation is ONLINE-FIRST via Supabase RPC tim_validate_code:
+//    a code changed by the admin takes effect on every device at the very
+//    next login attempt, and the old code stops working immediately.
+//  * OFFLINE fallback: the device keeps a cache of code HASHES only
+//    (never plaintext), refreshed from tim_get_code_hashes whenever the
+//    app loads online. A device that was offline converges on reconnect.
+//  * Admin code changes go through tim_set_codes, which requires proving
+//    the CURRENT super admin code server-side. Nothing is written
+//    directly to any table from the browser.
+// Requires: supabaseClient initialised (existing initSupabase) and the SQL
+// in tim_access_codes.sql run once by the project owner.
+// =========================================================================
+
+const TIM_CODES_CACHE_KEY = "trust_in_med_codes_cache_v1";
+
+async function timSha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("tim::" + text));
+  return Array.from(new Uint8Array(buf)).map(x => x.toString(16).padStart(2, "0")).join("");
+}
+
+function timLoadCodesCache() {
+  try { return JSON.parse(localStorage.getItem(TIM_CODES_CACHE_KEY)) || null; } catch (e) { return null; }
+}
+
+function timSaveCodesCache(cache) {
+  try { localStorage.setItem(TIM_CODES_CACHE_KEY, JSON.stringify(cache)); } catch (e) {}
+}
+
+// True when shared codes exist (cloud cache or legacy local setup),
+// so the production gate must be shown on this device too — including
+// fresh devices that never had codes typed into them locally.
+function timCodesAreActive() {
+  const c = timLoadCodesCache();
+  if (c && c.hashes && (c.hashes.student || c.hashes.doctor || c.hashes.admin || c.hashes.super)) return true;
+  return Boolean(extState.prodSecurity && extState.prodSecurity.lockedAndHidden);
+}
+
+async function timRefreshCodesCache() {
+  if (!supabaseClient || !isSupabaseConnected) return timLoadCodesCache();
+  try {
+    const { data, error } = await supabaseClient.rpc("tim_get_code_hashes");
+    if (error || !data) return timLoadCodesCache();
+    const cur = timLoadCodesCache();
+    if (!cur || (data.version || 0) > (cur.version || 0)) {
+      timSaveCodesCache(data);
+      return data;
+    }
+    return cur;
+  } catch (e) { return timLoadCodesCache(); }
+}
+
+// Returns "Super Admin" | "Admin" | "Doctor" | "Student" | null.
+async function timValidateCode(code) {
+  const val = (code || "").trim();
+  if (!val) return null;
+
+  // 1) Online: authoritative server-side validation (immediate effect).
+  if (supabaseClient && isSupabaseConnected) {
+    try {
+      const { data, error } = await supabaseClient.rpc("tim_validate_code", { p_code: val });
+      if (!error) {
+        // Refresh the offline cache in the background while we are online.
+        timRefreshCodesCache();
+        return data || null;
+      }
+    } catch (e) { /* fall through to offline cache */ }
+  }
+
+  // 2) Offline: compare against the cached hashes.
+  const cache = timLoadCodesCache();
+  if (cache && cache.hashes) {
+    const h = await timSha256Hex(val);
+    if (cache.hashes.super   && h === cache.hashes.super)   return "Super Admin";
+    if (cache.hashes.admin   && h === cache.hashes.admin)   return "Admin";
+    if (cache.hashes.doctor  && h === cache.hashes.doctor)  return "Doctor";
+    if (cache.hashes.student && h === cache.hashes.student) return "Student";
+    return null;
+  }
+
+  // 3) Legacy fallback (pre-migration devices): local plaintext prodSecurity.
+  const ps = extState.prodSecurity || {};
+  if (ps.superAdminCode && val === ps.superAdminCode) return "Super Admin";
+  if (ps.adminCode      && val === ps.adminCode)      return "Admin";
+  if (ps.doctorCode     && val === ps.doctorCode)     return "Doctor";
+  if (ps.studentCode    && val === ps.studentCode)    return "Student";
+  return null;
+}
+
+// Admin changes the codes. currentSuper must be the CURRENT super code.
+// Any of student/doctor/admin/newSuper may be "" to keep the current one.
+// Returns the new codes version, or throws with a user-facing message.
+async function timSetCodes(currentSuper, student, doctor, admin, newSuper) {
+  if (!supabaseClient || !isSupabaseConnected) {
+    throw new Error("تغيير الرموز لجميع الأجهزة يتطلب اتصال Supabase. فعّل الربط السحابي أولاً، أو غيّر الرمز على هذا الجهاز فقط من الإعدادات المحلية.");
+  }
+  const { data, error } = await supabaseClient.rpc("tim_set_codes", {
+    p_current_super: (currentSuper || "").trim(),
+    p_student: (student || "").trim(),
+    p_doctor:  (doctor  || "").trim(),
+    p_admin:   (admin   || "").trim(),
+    p_new_super: (newSuper || "").trim()
+  });
+  if (error) throw new Error("تعذر حفظ الرموز في السحابة: " + (error.message || "خطأ غير معروف"));
+  await timRefreshCodesCache();
+  return data; // new codes_version
+}
 
   const prodSession = {
     unlocked: !extState.prodSecurity.lockedAndHidden,
@@ -7138,6 +7310,7 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
         <div>
           <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 تعيين وإخفاء رموز الدخول (تُدار من السوبر أدمن فقط)</h2>
           <p class="text-slate-500">حدد رموزك السرية أدناه ثم اضغط «حفظ وإخفاء جميع الرموز». لن يظهر أي رمز لأي مستخدم، وسيوجّه التطبيق كل شخص تلقائياً إلى صلاحياته حسب الرمز الذي يدخله.</p>
+          <p class="text-[11px] text-indigo-600 font-semibold">الرموز تُحفظ كبصمات مشفرة في السحابة (لا تُحفظ كنص صريح)، وأي تغيير يجريه السوبر أدمن يسري على بوابات الطلاب والدكاترة على جميع الأجهزة فوراً عند توفر الإنترنت، وعند أول اتصال بعده للأجهزة غير المتصلة.</p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -7169,7 +7342,7 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
     applyRoleSidebarScope();
 
     const setupForm = document.getElementById("prod-codes-setup-form");
-    if (setupForm) setupForm.addEventListener("submit", e => {
+    if (setupForm) setupForm.addEventListener("submit", async e => {
       e.preventDefault();
       const s = document.getElementById("pc-student").value.trim();
       const d = document.getElementById("pc-doctor").value.trim();
@@ -7180,6 +7353,19 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
         showToast("يجب أن يكون كل رمز مختلفاً عن الآخر ليتعرف التطبيق على كل صلاحية تلقائياً!", "error");
         return;
       }
+      // TIM v4: push the codes to the cloud FIRST (hashes only, via
+      // tim_set_codes, which requires proving the CURRENT super code), so
+      // the new codes work on every device immediately and the old ones
+      // stop. If the cloud write fails we still save locally (pre-bootstrap
+      // devices) but we say so honestly instead of claiming propagation.
+      const currentSuper = (extState.prodSecurity && extState.prodSecurity.superAdminCode) || sa;
+      let cloudSaved = false;
+      try {
+        await timSetCodes(currentSuper, s, d, a, sa);
+        cloudSaved = true;
+      } catch (cloudErr) {
+        showToast((cloudErr && cloudErr.message) || "تعذر حفظ الرموز في السحابة.", "error");
+      }
       extState.prodSecurity = { studentCode: s, doctorCode: d, adminCode: a, superAdminCode: sa, lockedAndHidden: true };
       if (extState.rolePermissions && extState.rolePermissions["Admin"]) {
         extState.rolePermissions["Admin"].canAccessSettings = false;
@@ -7189,7 +7375,7 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
       prodSession.reEditMode = false;
       saveExtState();
       renderApp();
-      showToast("🔒 تم حفظ وإخفاء جميع الرموز بنجاح تحت السوبر أدمن!", "success");
+      showToast(cloudSaved ? "🔒 تم حفظ الرموز في السحابة: سيعمل الرمز الجديد على جميع الأجهزة فوراً، وسيتوقف الرمز القديم." : "🔒 تم حفظ وإخفاء جميع الرموز على هذا الجهاز فقط — تعذّر الحفظ السحابي، فلم يتغير شيء على الأجهزة الأخرى.", cloudSaved ? "success" : "warning");
     });
 
     const lockBtn = document.getElementById("prod-lock-screen-btn");
@@ -7202,10 +7388,12 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
     if (cReBtn) cReBtn.addEventListener("click", () => { prodSession.reEditMode = false; renderApp(); });
 
     const saInline = document.getElementById("prod-sa-inline-form");
-    if (saInline) saInline.addEventListener("submit", e => {
+    if (saInline) saInline.addEventListener("submit", async e => {
       e.preventDefault();
       const val = (document.getElementById("prod-sa-inline-inp").value || "").trim();
-      if (val && val === extState.prodSecurity.superAdminCode) {
+      // TIM v4: validate against the unified cloud codes, not only local.
+      const role = await timValidateCode(val);
+      if (role === "Super Admin") {
         ui.role = "Super Admin"; prodSession.unlocked = true; renderApp();
         showToast("👑 تم فتح التحكم الكامل للسوبر أدمن.", "success");
       } else {
@@ -7216,35 +7404,32 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
 
   function initProdGate() {
     const form = document.getElementById("prod-gate-form");
-    if (form) form.addEventListener("submit", e => {
+    if (form) form.addEventListener("submit", async e => {
       e.preventDefault();
       ensureProdCodes();
-      const ps = extState.prodSecurity;
       const val = (document.getElementById("prod-gate-inp").value || "").trim();
       const err = document.getElementById("prod-gate-err");
       err.classList.add("hidden");
 
-      if (val && val === ps.superAdminCode) {
-        ui.role = "Super Admin"; prodSession.unlocked = true; closeProdGate(); renderApp();
-        showToast("👑 تم الدخول بصلاحية السوبر أدمن.", "success"); return;
-      }
-      if (val && val === ps.adminCode) {
-        ui.role = "Admin"; prodSession.unlocked = true; closeProdGate(); ui.activeView = "master-schedule"; renderApp();
-        showToast("🛡️ تم الدخول بصلاحية الأدمن.", "success"); return;
-      }
-      if (val && val === ps.doctorCode) {
-        ui.role = "Doctor"; prodSession.unlocked = true; closeProdGate(); ui.activeView = "doctor-portal"; renderApp();
-        showToast("👨‍⚕️ تم الدخول إلى بوابة الدكاترة.", "success"); return;
-      }
-      if (val && val === ps.studentCode) {
-        ui.role = "Student"; prodSession.unlocked = true; closeProdGate(); ui.activeView = "student-portal"; renderApp();
-        showToast("🎓 تم الدخول إلى بوابة الطلاب.", "info"); return;
+      // TIM v4: cloud-first validation (timValidateCode). A code changed by
+      // the Super Admin takes effect on THIS device at THIS attempt, and
+      // the old code stops working. Local plaintext is only a legacy
+      // pre-migration fallback inside timValidateCode.
+      const role = await timValidateCode(val);
+      if (role) {
+        ui.role = role; prodSession.unlocked = true; lockSession.authenticated = true; closeProdGate();
+        if (role === "Doctor") ui.activeView = "doctor-portal";
+        else if (role === "Student") ui.activeView = "student-portal";
+        else if (role === "Admin") ui.activeView = "master-schedule";
+        renderApp();
+        showToast(role === "Super Admin" ? "👑 تم الدخول بصلاحية السوبر أدمن." : role === "Admin" ? "🛡️ تم الدخول بصلاحية الأدمن." : role === "Doctor" ? "👨‍⚕️ تم الدخول إلى بوابة الدكاترة." : "🎓 تم الدخول إلى بوابة الطلاب.", role === "Student" ? "info" : "success");
+        return;
       }
       err.textContent = "رمز الدخول غير صحيح.";
       err.classList.remove("hidden");
     });
 
-    if (extState.prodSecurity.lockedAndHidden && !prodSession.unlocked) {
+    if ((extState.prodSecurity.lockedAndHidden || timCodesAreActive()) && !prodSession.unlocked) {
       openProdGate();
     }
   }
@@ -8373,7 +8558,7 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
     const btnSb = document.getElementById("btn-oneclick-supabase");
     if (btnSb) {
       btnSb.addEventListener("click", () => {
-        const sql = "-- TRUST IN MED Supabase Schema\ncreate table if not exists public.tim_sync_state (\n  id text primary key,\n  payload jsonb not null,\n  updated_at timestamptz default now()\n);\nalter table public.tim_sync_state enable row level security;\ncreate policy \"Allow read for all\" on public.tim_sync_state for select using (true);\ncreate policy \"Allow write for authenticated\" on public.tim_sync_state for all using (true);\n";
+        const sql = "-- TRUST IN MED Supabase Schema\ncreate table if not exists public.tim_sync_state (\n  id text primary key,\n  payload jsonb not null,\n  updated_at timestamptz default now()\n);\nalter table public.tim_sync_state enable row level security;\ncreate policy \"Allow read for authenticated\" on public.tim_sync_state for select using (auth.uid() is not null);\ncreate policy \"Allow write for authenticated\" on public.tim_sync_state for all using (auth.uid() is not null) with check (auth.uid() is not null);\n";
         try { navigator.clipboard.writeText(sql); } catch (e) {}
         showToast("✓ تم نسخ كود SQL الخاص بـ Supabase وفتح لوحة المشاريع — الصقه في SQL Editor", "success");
         window.open("https://supabase.com/dashboard/projects", "_blank", "noopener,noreferrer");
@@ -8525,7 +8710,16 @@ create policy "Vault write" on public.tim_vault_files for all using (true) with 
     if ('serviceWorker' in navigator && location.protocol && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
-    if (supabaseCfg.url && supabaseCfg.anonKey) initSupabase(true);
+    if (supabaseCfg.url && supabaseCfg.anonKey) {
+      initSupabase(true).then(async ok => {
+        if (!ok) return;
+        await timRefreshCodesCache();
+        // TIM v4: if shared cloud codes exist, this device must pass the
+        // production gate even if codes were never typed into it locally.
+        if (timCodesAreActive() && !extState.prodSecurity.lockedAndHidden) prodSession.unlocked = false;
+        if ((extState.prodSecurity.lockedAndHidden || timCodesAreActive()) && !prodSession.unlocked) openProdGate();
+      });
+    }
   });
 })();
 </script>
