@@ -2550,7 +2550,7 @@ create policy "Authenticated write vault"
   // =========================================================================
   function bindViewEvents() {
     document.querySelectorAll("[data-nav-jump]").forEach(btn => {
-      btn.addEventListener("click", () => { ui.activeView = btn.getAttribute("data-nav-jump"); renderApp(); });
+      btn.addEventListener("click", () => { const v = btn.getAttribute("data-nav-jump"); ui.activeView = timViewBlockedForRole(v) ? timRoleHomeView() : v; renderApp(); });
     });
 
     // Mode toggles
@@ -7393,9 +7393,9 @@ async function timBootGate() {
     const allowedByRole = {
       "Super Admin": null,
       "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "about"],
-      "Doctor": ["doctor-portal", "master-schedule", "batch-vault", "library", "print-export", "about"],
+      "Doctor": ["doctor-portal", "batch-vault", "library", "print-export", "about"],
       "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "about"],
-      "Student": ["student-portal", "master-schedule", "progress", "batch-vault", "library", "print-export", "about"]
+      "Student": ["student-portal", "batch-vault", "library", "print-export", "about"]
     };
     if (ui.role === "Super Admin") {
       document.querySelectorAll(".nav-btn").forEach(btn => btn.classList.remove("hidden"));
@@ -7407,6 +7407,13 @@ async function timBootGate() {
       if (v === "settings" && !locked) { btn.classList.remove("hidden"); return; }
       btn.classList.toggle("hidden", !allowed.includes(v));
     });
+    // HIDE_VIEWS: also hide in-page jump / quick-view buttons that
+    // target master-schedule or progress when the role is Student or
+    // Doctor. timViewBlockedForRole blocks such clicks anyway; this
+    // is the visual half of the same rule.
+    if (ui.role === "Student" || ui.role === "Doctor") {
+      document.querySelectorAll('[data-nav-jump="master-schedule"], [data-nav-jump="progress"], [data-quick-view="master-schedule"], [data-quick-view="progress"]').forEach(el => el.classList.add("hidden"));
+    }
   }
 
   function renderProdSecurityCard() {
@@ -7585,6 +7592,7 @@ async function timBootGate() {
         if (role === "Doctor") ui.activeView = "doctor-portal";
         else if (role === "Student") ui.activeView = "student-portal";
         else if (role === "Admin") ui.activeView = "master-schedule";
+        else ui.activeView = "master-schedule"; // Super Admin: landing unchanged (HIDE_VIEWS: explicit, because renderApp's safety net may have moved the pre-login default-role view to the student portal)
         renderApp();
         showToast(role === "Super Admin" ? "👑 تم الدخول بصلاحية السوبر أدمن." : role === "Admin" ? "🛡️ تم الدخول بصلاحية الأدمن." : role === "Doctor" ? "👨‍⚕️ تم الدخول إلى بوابة الدكاترة." : "🎓 تم الدخول إلى بوابة الطلاب.", role === "Student" ? "info" : "success");
         return;
@@ -7923,8 +7931,24 @@ async function timBootGate() {
   if (typeof ui.navDirection === "undefined") ui.navDirection = "forward";
   if (typeof ui.aboutSubPage === "undefined") ui.aboutSubPage = null;
 
+  // HIDE_VIEWS (owner instruction, 2026-12-01): the Master Schedule
+  // (master-schedule) and Group Progress (progress) views are fully
+  // hidden from the Student and Doctor roles — neither role may view
+  // or edit them. The sidebar lists exclude them, every navigation
+  // path is guarded here, and renderApp() re-checks as a final safety
+  // net. Blocked navigation lands the role on its own portal instead.
+  function timViewBlockedForRole(view) {
+    if (ui.role !== "Student" && ui.role !== "Doctor") return false;
+    return view === "master-schedule" || view === "progress";
+  }
+
+  function timRoleHomeView() {
+    return ui.role === "Doctor" ? "doctor-portal" : "student-portal";
+  }
+
   function navigateToView(viewId, subPage) {
-    const nextView = viewId || "master-schedule";
+    let nextView = viewId || "master-schedule";
+    if (timViewBlockedForRole(nextView)) nextView = timRoleHomeView();
     const nextSub = (typeof subPage === "undefined") ? null : subPage;
     if (ui.activeView === nextView && ui.aboutSubPage === nextSub) return;
 
@@ -7949,6 +7973,7 @@ async function timBootGate() {
     const prev = ui.navStack.pop();
     ui.navDirection = "back";
     ui.activeView = prev.view || "master-schedule";
+    if (timViewBlockedForRole(ui.activeView)) ui.activeView = timRoleHomeView();
     ui.aboutSubPage = prev.subPage || null;
     renderApp();
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
@@ -8009,6 +8034,7 @@ async function timBootGate() {
         ui.aboutSubPage = null;
         ui.navDirection = "back";
         ui.activeView = el.getAttribute("data-nav-reset");
+        if (timViewBlockedForRole(ui.activeView)) ui.activeView = timRoleHomeView();
         renderApp();
       });
     });
@@ -8775,6 +8801,10 @@ async function timBootGate() {
   }
 
   function renderApp() {
+    // HIDE_VIEWS final safety net: whatever code path set
+    // ui.activeView, a Student/Doctor session never renders
+    // master-schedule or progress — it lands on its own portal.
+    if (timViewBlockedForRole(ui.activeView)) ui.activeView = timRoleHomeView();
     const demoBanner = document.getElementById("demo-banner");
     if (demoBanner) demoBanner.classList.toggle("hidden", !state.isDemoMode);
     const roBanner = document.getElementById("readonly-banner");
