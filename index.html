@@ -840,7 +840,8 @@ create policy "Authenticated write vault"
       subjects: JSON.parse(JSON.stringify(DEFAULT_SUBJECTS)),
       doctors: JSON.parse(JSON.stringify(DEFAULT_DOCTORS)),
       labs: JSON.parse(JSON.stringify(DEFAULT_LABS)),
-      groups: createDefaultGroups()
+      groups: createDefaultGroups(),
+      progressLedger: createEmptyProgressLedger()
     };
   }
 
@@ -867,6 +868,7 @@ create policy "Authenticated write vault"
   }
 
   let state = loadState();
+  ensureProgressLedger(); // LEDGER: old saved states may lack progressLedger
   let supabaseCfg = loadSupabaseConfig();
   let supabaseClient = null;
   let supabaseChannel = null;
@@ -894,6 +896,7 @@ create policy "Authenticated write vault"
 
   function saveState(skipCloudPush) {
     state.meta.lastUpdated = new Date().toISOString();
+    ensureProgressLedger(); // LEDGER: never persist a state missing the ledger
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
     if (!skipCloudPush && isSupabaseConnected && supabaseCfg.autoSync && canEditSchedule()) {
       pushToSupabase(true);
@@ -943,6 +946,330 @@ create policy "Authenticated write vault"
       }
     }
     return { cellMap, list };
+  }
+
+  // =========================================================================
+  // FEATURE (2026-12-01, owner request): PERSISTENT CUMULATIVE PROGRESS
+  // LEDGER — سجل تقدم تراكمي محفوظ (progressLedger)
+  //
+  // The old progress numbers were DERIVED from the live schedule
+  // (computeGroupStats), so deleting or clearing a schedule cell erased
+  // the lecture from the report forever. This ledger is the opposite:
+  // it lives inside the synced `state` object (state.progressLedger),
+  // it only ever grows via the Completed-hook below or via manual
+  // corrections in the Settings editor, and NOTHING in the schedule
+  // delete/edit/clear paths ever decrements it or removes a counted id.
+  //
+  // Data model:
+  //   state.progressLedger = {
+  //     subjectTotals: { <subjectName>: <int total planned> },
+  //     taken:         { <groupId string>: { <subjectName>: <int taken> } },
+  //     countedIds:    [ <lecture timId already counted> ],
+  //     published:     null | { subjectTotals, taken, publishedAt }
+  //   }
+  // Keys: lectures store their subject as the subject NAME string
+  // (lec.subject === state.subjects[].name) and groups are identified
+  // by their stable numeric id (state.groups[].id, 1..19) as a string.
+  // Lectures have no native unique id, so the hook assigns a persistent
+  // `timId` to a lecture the first time it is counted.
+  // =========================================================================
+  function createEmptyProgressLedger() {
+    return { subjectTotals: {}, taken: {}, countedIds: [], published: null };
+  }
+
+  function ensureProgressLedger() {
+    if (!state || typeof state !== "object") return createEmptyProgressLedger();
+    const L = state.progressLedger;
+    if (!L || typeof L !== "object" || Array.isArray(L)) {
+      state.progressLedger = createEmptyProgressLedger();
+      return state.progressLedger;
+    }
+    if (!L.subjectTotals || typeof L.subjectTotals !== "object" || Array.isArray(L.subjectTotals)) L.subjectTotals = {};
+    if (!L.taken || typeof L.taken !== "object" || Array.isArray(L.taken)) L.taken = {};
+    if (!Array.isArray(L.countedIds)) L.countedIds = [];
+    if (!("published" in L)) L.published = null;
+    return L;
+  }
+
+  function timLedgerTaken(L, groupId, subjectName) {
+    const g = L.taken[String(groupId)];
+    const v = g ? parseInt(g[subjectName], 10) : NaN;
+    return isNaN(v) || v < 0 ? 0 : v;
+  }
+
+  function timLedgerTotal(L, subjectName) {
+    const v = parseInt(L.subjectTotals[subjectName], 10);
+    return isNaN(v) || v < 0 ? 0 : v;
+  }
+
+  function timLedgerRemaining(L, groupId, subjectName) {
+    return Math.max(0, timLedgerTotal(L, subjectName) - timLedgerTaken(L, groupId, subjectName));
+  }
+
+  function timLedgerPct(L, groupId, subjectName) {
+    const total = timLedgerTotal(L, subjectName);
+    if (total <= 0) return 0;
+    return Math.min(100, Math.round((timLedgerTaken(L, groupId, subjectName) / total) * 100));
+  }
+
+  // AUTO-COUNT HOOK — called from updateLectureField() (the single funnel
+  // for every lecture edit: drawer, inline dropdowns, quick entry) right
+  // before saveState(). Counts a lecture exactly once: when it is
+  // Completed, has a subject, and its timId is not yet in countedIds.
+  // Deliberately one-way: un-completing, editing or DELETING the lecture
+  // afterwards never decrements the ledger and never frees the id —
+  // history is preserved; corrections are manual (Settings editor).
+  function timLedgerMaybeCount(group, lec) {
+    if (!group || !lec) return false;
+    if (lec.status !== "Completed" || !lec.subject) return false;
+    const L = ensureProgressLedger();
+    if (!lec.timId) {
+      lec.timId = "lec_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e9).toString(36);
+    }
+    if (L.countedIds.indexOf(lec.timId) !== -1) return false;
+    L.countedIds.push(lec.timId);
+    const gk = String(group.id);
+    if (!L.taken[gk] || typeof L.taken[gk] !== "object") L.taken[gk] = {};
+    L.taken[gk][lec.subject] = timLedgerTaken(L, group.id, lec.subject) + 1;
+    return true;
+  }
+
+  const ledgerUi = { settingsGroup: "1", studentGroup: "1", progressGroup: "ALL" };
+
+  function timLedgerSubjectNames() {
+    return (state.subjects || []).map(s => s.name).filter(Boolean);
+  }
+
+  // ---------------- Settings editor card (Admin + Super Admin ONLY) --------
+  function renderProgressLedgerCard() {
+    if (ui.role !== "Admin" && ui.role !== "Super Admin") return "";
+    const L = ensureProgressLedger();
+    const subjects = timLedgerSubjectNames();
+    const gk = String(ledgerUi.settingsGroup || "1");
+    const pub = L.published;
+    return `
+      <div class="bg-white rounded-2xl border-2 border-[#0EA5A4]/40 p-5 shadow-xs space-y-4">
+        <div>
+          <h2 class="text-base font-extrabold text-[#0B8786]">📊 سجل التقدم التراكمي المحفوظ (Progress Ledger)</h2>
+          <p class="text-xs text-slate-500 leading-relaxed">سجل دائم لكل مجموعة × مادة: المحاضرات المأخوذة تُحفظ هنا ولا تُحذف أبداً عند حذف أو تعديل الجدول. تُعدّ المحاضرة تلقائياً عند تعليمها «مكتملة» في الجدول الرئيسي، ويمكنك تصحيح أي رقم يدوياً هنا. الطلاب لا يرون إلا ما تنشره بزر «نشر للطلاب».</p>
+          <p class="text-[11px] font-bold ${pub ? 'text-emerald-700' : 'text-amber-700'}">${pub ? "آخر نشر للطلاب: " + escapeHtml(new Date(pub.publishedAt).toLocaleString("ar")) : "لم يتم نشر التقدم للطلاب بعد."}</p>
+        </div>
+
+        <div class="space-y-2">
+          <h3 class="text-xs font-extrabold text-slate-700">إجمالي المحاضرات المخططة لكل مادة (للسنة كاملة)</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            ${subjects.map(n => `
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">${escapeHtml(n)}</label>
+                <input data-pl-total="${escapeHtml(n)}" type="number" min="0" step="1" value="${timLedgerTotal(L, n)}" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 font-en" />
+              </div>`).join("")}
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <h3 class="text-xs font-extrabold text-slate-700">المحاضرات المأخوذة — تعديل حسب المجموعة</h3>
+          <div class="max-w-xs">
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة</label>
+            <select id="pl-group-select" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold">
+              ${state.groups.map(g => `<option value="${g.id}" ${String(g.id) === gk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            ${subjects.map(n => `
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">${escapeHtml(n)} — مأخوذة</label>
+                <input data-pl-taken="${escapeHtml(n)}" type="number" min="0" step="1" value="${timLedgerTaken(L, gk, n)}" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 font-en" />
+              </div>`).join("")}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button id="pl-save-btn" type="button" class="px-5 py-2.5 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold shadow-sm transition">💾 حفظ السجل</button>
+          <button id="pl-publish-btn" type="button" class="px-5 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold shadow-sm transition">📣 نشر للطلاب</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function timLedgerReadSettingsInputs() {
+    const L = ensureProgressLedger();
+    document.querySelectorAll("[data-pl-total]").forEach(inp => {
+      const v = parseInt(inp.value, 10);
+      L.subjectTotals[inp.getAttribute("data-pl-total")] = isNaN(v) || v < 0 ? 0 : v;
+    });
+    const gk = String(ledgerUi.settingsGroup || "1");
+    if (!L.taken[gk] || typeof L.taken[gk] !== "object") L.taken[gk] = {};
+    document.querySelectorAll("[data-pl-taken]").forEach(inp => {
+      const v = parseInt(inp.value, 10);
+      L.taken[gk][inp.getAttribute("data-pl-taken")] = isNaN(v) || v < 0 ? 0 : v;
+    });
+    return L;
+  }
+
+  // ---------------- Student read-only section (PUBLISHED snapshot only) ----
+  function renderStudentProgressLedger() {
+    const L = ensureProgressLedger();
+    const pub = L.published;
+    if (!pub || !pub.subjectTotals || !pub.taken) {
+      return `
+        <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 text-center space-y-1">
+          <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 تقدم المجموعات</h3>
+          <p class="text-xs text-slate-500">لم يتم نشر التقدم بعد</p>
+        </div>`;
+    }
+    const snap = { subjectTotals: pub.subjectTotals, taken: pub.taken };
+    const subjects = timLedgerSubjectNames();
+    const gk = String(ledgerUi.studentGroup || "1");
+    return `
+      <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 تقدم المجموعات (منشور ${escapeHtml(new Date(pub.publishedAt).toLocaleDateString("ar"))})</h3>
+          <div class="min-w-[170px]">
+            <select id="pl-student-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
+              ${state.groups.map(g => `<option value="${g.id}" ${String(g.id) === gk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="space-y-2">
+          ${subjects.map(n => {
+            const taken = timLedgerTaken(snap, gk, n);
+            const total = timLedgerTotal(snap, n);
+            const rem = Math.max(0, total - taken);
+            const pct = total > 0 ? Math.min(100, Math.round((taken / total) * 100)) : 0;
+            return `
+              <div class="flex items-center gap-3 text-xs">
+                <span class="w-32 shrink-0 font-bold text-slate-700">${escapeHtml(n)}</span>
+                <div class="flex-1 bg-slate-200 rounded-full h-2 overflow-hidden"><div class="bg-[#0EA5A4] h-2 rounded-full transition-all" style="width:${pct}%"></div></div>
+                <span class="shrink-0 font-bold font-en text-slate-600">أُخذت ${taken} من ${total} — باقي ${rem} (${pct}%)</span>
+              </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+  }
+
+  // ---------------- Admin table inside the Group Progress view -------------
+  function renderProgressLedgerAdminTable() {
+    const L = ensureProgressLedger();
+    const subjects = timLedgerSubjectNames();
+    const sel = String(ledgerUi.progressGroup || "ALL");
+    let body = "";
+    if (sel === "ALL") {
+      body = `
+        <div class="overflow-x-auto">
+          <table class="w-full text-right text-xs">
+            <thead class="bg-[#0B8786] text-white">
+              <tr><th class="p-3">Group</th>${subjects.map(n => `<th class="p-3 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / الكل</span></th>`).join("")}</tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${state.groups.map(g => `
+                <tr class="hover:bg-slate-50">
+                  <td class="p-3 font-extrabold text-[#0B8786] font-en">${escapeHtml(g.name)}</td>
+                  ${subjects.map(n => `<td class="p-3 text-center font-bold font-en">${timLedgerTaken(L, g.id, n)} / ${timLedgerTotal(L, n)}</td>`).join("")}
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <p class="text-[11px] text-slate-500">اختر مجموعة من القائمة أعلاه لعرض المتبقي ونسبة الإنجاز لكل مادة بالتفصيل.</p>`;
+    } else {
+      const g = state.groups.find(x => String(x.id) === sel);
+      body = `
+        <div class="overflow-x-auto">
+          <table class="w-full text-right text-xs">
+            <thead class="bg-[#0B8786] text-white">
+              <tr><th class="p-3">المادة</th><th class="p-3 text-center">مأخوذة</th><th class="p-3 text-center">الكل المخطط</th><th class="p-3 text-center">المتبقي</th><th class="p-3 min-w-[160px]">الإنجاز %</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${subjects.map(n => {
+                const taken = timLedgerTaken(L, sel, n);
+                const total = timLedgerTotal(L, n);
+                const rem = Math.max(0, total - taken);
+                const pct = total > 0 ? Math.min(100, Math.round((taken / total) * 100)) : 0;
+                return `
+                  <tr class="hover:bg-slate-50">
+                    <td class="p-3 font-bold text-slate-700">${escapeHtml(n)}</td>
+                    <td class="p-3 text-center font-bold text-emerald-600 font-en">${taken}</td>
+                    <td class="p-3 text-center font-bold font-en">${total}</td>
+                    <td class="p-3 text-center font-bold text-slate-700 font-en">${rem}</td>
+                    <td class="p-3"><div class="flex items-center gap-2"><div class="flex-1 bg-slate-200 rounded-full h-2 overflow-hidden"><div class="bg-[#0EA5A4] h-2 rounded-full transition-all" style="width:${pct}%"></div></div><span class="font-extrabold text-[#0B8786] w-10 text-left font-en">${pct}%</span></div></td>
+                  </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+        ${g ? `<p class="text-[11px] text-slate-500">عرض تفصيلي: ${escapeHtml(g.name)}</p>` : ""}`;
+    }
+    return `
+      <div class="bg-white rounded-2xl border-2 border-[#0EA5A4]/40 shadow-xs p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-extrabold text-[#0B8786]">سجل التقدم التراكمي المحفوظ — حسب المادة (Ledger)</h2>
+            <p class="text-xs text-slate-500">أرقام محفوظة دائماً من السجل التراكمي — لا تتأثر بحذف أو تعديل خلايا الجدول. التعديل اليدوي والنشر من شاشة الإعدادات.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="pl-progress-group" class="text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold">
+              <option value="ALL" ${sel === "ALL" ? "selected" : ""}>كل المجموعات (ملخص)</option>
+              ${state.groups.map(g => `<option value="${g.id}" ${String(g.id) === sel ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+            </select>
+            <button id="pl-csv-btn" type="button" class="px-4 py-2.5 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold shadow-sm transition">⬇️ تصدير CSV</button>
+          </div>
+        </div>
+        ${body}
+      </div>
+    `;
+  }
+
+  function timLedgerExportCsv() {
+    const L = ensureProgressLedger();
+    const subjects = timLedgerSubjectNames();
+    const esc = (v) => '"' + String(v === null || v === undefined ? "" : v).replace(/"/g, '""') + '"';
+    const rows = [];
+    state.groups.forEach(g => {
+      subjects.forEach(n => {
+        const taken = timLedgerTaken(L, g.id, n);
+        const total = timLedgerTotal(L, n);
+        const rem = Math.max(0, total - taken);
+        const pct = total > 0 ? Math.min(100, Math.round((taken / total) * 100)) : 0;
+        rows.push([g.name, n, taken, total, rem, pct + "%"]);
+      });
+    });
+    const csv = "\uFEFF" + [["Group", "Subject", "Taken", "Total Planned", "Remaining", "Completion %"].map(esc).join(","), ...rows.map(r => r.map(esc).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "TRUST_IN_MED_Progress_Ledger.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("تم تصدير سجل التقدم CSV بنجاح.", "success");
+  }
+
+  // ---------------- Event binding (called from renderApp) ------------------
+  function bindProgressLedgerEvents() {
+    const gSel = document.getElementById("pl-group-select");
+    if (gSel) gSel.addEventListener("change", e => { ledgerUi.settingsGroup = e.target.value; renderApp(); });
+    const saveBtn = document.getElementById("pl-save-btn");
+    if (saveBtn) saveBtn.addEventListener("click", () => {
+      if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("تعديل سجل التقدم للإدارة فقط.", "error"); return; }
+      timLedgerReadSettingsInputs();
+      saveState();
+      renderApp();
+      showToast("💾 تم حفظ سجل التقدم التراكمي.", "success");
+    });
+    const pubBtn = document.getElementById("pl-publish-btn");
+    if (pubBtn) pubBtn.addEventListener("click", () => {
+      if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("نشر التقدم للإدارة فقط.", "error"); return; }
+      const L = timLedgerReadSettingsInputs();
+      L.published = JSON.parse(JSON.stringify({ subjectTotals: L.subjectTotals, taken: L.taken, publishedAt: new Date().toISOString() }));
+      saveState();
+      renderApp();
+      showToast("📣 تم نشر التقدم للطلاب — يرون الآن الأرقام المنشورة فقط.", "success");
+    });
+    const sSel = document.getElementById("pl-student-group");
+    if (sSel) sSel.addEventListener("change", e => { ledgerUi.studentGroup = e.target.value; renderApp(); });
+    const pSel = document.getElementById("pl-progress-group");
+    if (pSel) pSel.addEventListener("change", e => { ledgerUi.progressGroup = e.target.value; renderApp(); });
+    const csvBtn = document.getElementById("pl-csv-btn");
+    if (csvBtn) csvBtn.addEventListener("click", timLedgerExportCsv);
   }
 
   function computeGroupStats(group) {
@@ -1355,6 +1682,12 @@ create policy "Authenticated write vault"
       if (labObj && labObj.defaultFloor && !lec.floor) lec.floor = labObj.defaultFloor;
     }
 
+    // LEDGER auto-count: if the cell now holds a Completed lecture,
+    // count it once in state.progressLedger (dedupe by timId in
+    // countedIds). Un-completing / editing / deleting later NEVER
+    // decrements — history is preserved (owner requirement).
+    timLedgerMaybeCount(group, group.lectures[slotIdx]);
+
     saveState();
     renderApp();
   }
@@ -1382,6 +1715,7 @@ create policy "Authenticated write vault"
     const group = state.groups.find(g => g.id === groupId);
     if (!group) return;
     group.lectures[slotIdx] = JSON.parse(JSON.stringify(ui.clipboard));
+    delete group.lectures[slotIdx].timId; // LEDGER: a pasted copy is a new occurrence
     saveState();
     renderApp();
     showToast("تم لصق المحاضرة في " + group.name + " – محاضرة " + (slotIdx + 1), "success");
@@ -1393,6 +1727,7 @@ create policy "Authenticated write vault"
     if (!group) return;
     if (slotIdx < 4) {
       const copy = JSON.parse(JSON.stringify(group.lectures[slotIdx]));
+      delete copy.timId; // LEDGER: a duplicated copy is a new occurrence
       if (copy.endTime) {
         copy.startTime = copy.endTime;
         copy.endTime = addMinutes(copy.startTime, state.meta.defaultDurationMins || 90);
@@ -1405,6 +1740,7 @@ create policy "Authenticated write vault"
       const nextGroup = state.groups.find(g => g.id === groupId + 1);
       if (nextGroup) {
         nextGroup.lectures[slotIdx] = JSON.parse(JSON.stringify(group.lectures[slotIdx]));
+        delete nextGroup.lectures[slotIdx].timId; // LEDGER: a duplicated copy is a new occurrence
         saveState();
         renderApp();
         showToast("تم تكرار المحاضرة إلى " + nextGroup.name, "success");
@@ -8836,13 +9172,13 @@ async function timBootGate() {
     else if (ui.activeView === "quick-entry") container.innerHTML = renderQuickEntry();
     else if (ui.activeView === "labs") container.innerHTML = renderLabsView();
     else if (ui.activeView === "doctors") container.innerHTML = renderDoctorsView();
-    else if (ui.activeView === "progress") container.innerHTML = renderProgressView();
+    else if (ui.activeView === "progress") container.innerHTML = renderProgressView() + renderProgressLedgerAdminTable();
     else if (ui.activeView === "print-export") container.innerHTML = renderPrintExportView();
     else if (ui.activeView === "settings") {
       if (ui.role === "Student" || ui.role === "Doctor" || (extState.prodSecurity && extState.prodSecurity.lockedAndHidden && ui.role !== "Super Admin")) {
         container.innerHTML = renderProdSecurityCard();
       } else {
-        container.innerHTML = renderProdSecurityCard() + renderGithubSyncCard() + renderSettingsView() + renderGlobalSettingsControlCenter();
+        container.innerHTML = renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + renderSettingsView() + renderGlobalSettingsControlCenter();
       }
     }
     else if (ui.activeView === "all-schedules") container.innerHTML = renderAllSchedulesView();
@@ -8851,12 +9187,13 @@ async function timBootGate() {
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
     else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView();
+    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentProgressLedger();
     else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView();
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
 
     bindViewEvents();
+    bindProgressLedgerEvents();
     bindExtensionEvents();
     bindV31Events();
     bindBatchVaultEvents();
