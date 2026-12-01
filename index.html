@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="4c71bb91d704" />
+  <meta name="tim-build" content="e14cd046ed00" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "4c71bb91d704";
+  const TIM_BUILD_ID = "e14cd046ed00";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1217,6 +1217,12 @@ create policy "Authenticated write vault"
           <button id="pl-save-btn" type="button" class="px-5 py-2.5 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold shadow-sm transition">💾 حفظ السجل</button>
           <button id="pl-publish-btn" type="button" class="px-5 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold shadow-sm transition">📣 نشر للطلاب</button>
         </div>
+        ${ui.role === "Super Admin" ? `
+        <div class="border-t-2 border-dashed border-rose-200 pt-3 space-y-1.5">
+          <h3 class="text-xs font-extrabold text-rose-700">منطقة الخطر — فورمات السجل (للسوبر أدمن فقط)</h3>
+          <p class="text-[11px] text-slate-500 leading-relaxed">يمسح كل بيانات التقرير — الإجماليات، الأعداد المأخوذة، سجلات المحاضرات، والنسخة المنشورة (عملي + نظري) — ويعيدها إلى الصفر. لا يمس الجدول إطلاقاً، ولا يمكن التراجع عنه.</p>
+          <button id="pl-format-btn" type="button" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition">🧹 فورمات السجل</button>
+        </div>` : ''}
       </div>
     `;
   }
@@ -1250,7 +1256,13 @@ create policy "Authenticated write vault"
   // ---------------- Student read-only section (PUBLISHED snapshot only) ----
   function renderStudentProgressLedger() {
     const L = ensureProgressLedger();
-    const pub = L.published;
+    // BATCH_BUNDLE (section 26): prefer the CLOUD-published report
+    // (payload.report, fetched on portal render into
+    // state.publishedReportCache) over this device's local snapshot,
+    // so a student on any device sees the report the administration
+    // actually published — falling back to the local snapshot when no
+    // cloud report has been fetched/published yet.
+    const pub = (typeof timEffectivePublishedSnapshot === "function") ? timEffectivePublishedSnapshot() : L.published;
     if (!pub || !pub.subjectTotals || !pub.taken) {
       return `
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 text-center space-y-1">
@@ -1334,7 +1346,7 @@ create policy "Authenticated write vault"
               ${state.groups.map(g => `
                 <tr class="hover:bg-slate-50">
                   <td class="p-3 font-extrabold text-[#0B8786] font-en">${escapeHtml(g.name)}</td>
-                  ${subjects.map(n => `<td class="p-3 text-center font-bold font-en">${timLedgerTaken(L, g.id, n)} / ${timLedgerTotal(L, n)}</td>`).join("")}
+                  ${subjects.map(n => `<td class="p-3 text-center font-bold">${timLedgerCellPairHtml("prac", g.id, n)}</td>`).join("")}
                 </tr>`).join("")}
             </tbody>
           </table>
@@ -1548,11 +1560,17 @@ create policy "Authenticated write vault"
           <button id="ms-tab-prac" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabCls(tab === "prac")}">🔬 تنسيق الجدول العملي</button>
           <button id="ms-tab-theo" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabCls(tab === "theo")}">📖 تنسيق الجدول النظري</button>
         </div>
-        ${canPublish ? `
+        <div class="flex flex-wrap items-center gap-2">
+          ${canEditSchedule() ? `
+          <button id="ms-delete-schedule-btn" type="button" class="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
+            <span>🗑️ حذف الجدول</span>
+          </button>` : ''}
+          ${canPublish ? `
           <button id="ms-publish-btn" type="button" class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
             <i data-lucide="megaphone" class="w-3.5 h-3.5"></i>
             <span>📣 نشر الجدول للطلاب</span>
           </button>` : ''}
+        </div>
       </div>
     `;
   }
@@ -1649,10 +1667,10 @@ create policy "Authenticated write vault"
         <p class="text-[11px] font-bold text-slate-500">${escapeHtml(gName)} • ${escapeHtml(dLabel)} • المحاضرة ${slotIdx + 1}</p>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">المادة (Subject)</label>
-          <select id="theo-subject" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
-            <option value="">— اختر المادة —</option>
-            ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}" ${lec.subject === s.name ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}
-          </select>
+          <input id="theo-subject" list="theo-subject-list" type="text" value="${escapeHtml(lec.subject || "")}" placeholder="اختر مادة موجودة أو اكتب مادة جديدة..." class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]" />
+          <datalist id="theo-subject-list">
+            ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}"></option>`).join("")}
+          </datalist>
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدرس / عنوان المحاضرة (Lesson Title)</label>
@@ -1661,24 +1679,19 @@ create policy "Authenticated write vault"
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدكتور (Doctor)</label>
-          <select id="theo-doctor" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
-            <option value="">— اختر الدكتور —</option>
-            ${state.doctors.map(dr => `<option value="${escapeHtml(dr.name)}" ${lec.doctor === dr.name ? "selected" : ""}>${escapeHtml(dr.name)}</option>`).join("")}
-            ${lec.doctor && !state.doctors.some(dr => dr.name === lec.doctor) ? `<option value="${escapeHtml(lec.doctor)}" selected>${escapeHtml(lec.doctor)}</option>` : ''}
-          </select>
+          <input id="theo-doctor" list="theo-doctor-list" type="text" value="${escapeHtml(lec.doctor || "")}" placeholder="اختر دكتوراً أو اكتب اسمه يدوياً..." class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <datalist id="theo-doctor-list">
+            ${state.doctors.map(dr => `<option value="${escapeHtml(dr.name)}"></option>`).join("")}
+          </datalist>
         </div>
         <div class="grid grid-cols-2 gap-3" dir="ltr">
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5 text-right" dir="rtl">وقت البداية</label>
-            <select id="theo-start" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en">
-              ${TIME_OPTIONS.map(t => `<option value="${t}" ${startDef === t ? "selected" : ""}>${t}</option>`).join("")}
-            </select>
+            <input id="theo-start" type="time" value="${timTimeTo24(startDef)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en" />
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5 text-right" dir="rtl">وقت النهاية</label>
-            <select id="theo-end" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en">
-              ${TIME_OPTIONS.map(t => `<option value="${t}" ${endDef === t ? "selected" : ""}>${t}</option>`).join("")}
-            </select>
+            <input id="theo-end" type="time" value="${timTimeTo24(endDef)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en" />
           </div>
         </div>
         <div>
@@ -1713,8 +1726,11 @@ create policy "Authenticated write vault"
       // saved Completed here records its real title in the reports.
       target.title = document.getElementById("theo-title").value || "";
       target.doctor = document.getElementById("theo-doctor").value || "";
-      target.startTime = document.getElementById("theo-start").value || "";
-      target.endTime = document.getElementById("theo-end").value || "";
+      // BATCH_BUNDLE (section 31): the time fields are now <input
+      // type="time"> (24-hour "HH:MM", minute-precise) — convert back
+      // to the app's stored 12-hour string format.
+      target.startTime = timTimeTo12(document.getElementById("theo-start").value || "");
+      target.endTime = timTimeTo12(document.getElementById("theo-end").value || "");
       target.lab = document.getElementById("theo-lab").value || "";
       target.floor = document.getElementById("theo-floor").value || "";
       target.status = document.getElementById("theo-status").value || "Not Taken";
@@ -1815,16 +1831,33 @@ create policy "Authenticated write vault"
       const codeEl = document.getElementById("sched-pub-code");
       const errEl = document.getElementById("sched-pub-err");
       const code = codeEl ? codeEl.value : "";
-      const payload = timBuildSchedulePayload();
-      timPublishScheduleRpc(code, payload).then(() => {
-        state.publishedScheduleCache = payload;
-        saveState();
-        close();
-        showToast("تم نشر الجدول — يصل الطلاب الآن", "success");
-      }).catch(err => {
+      const showErr = err => {
         if (errEl) { errEl.textContent = (err && err.message) || "تعذر النشر."; errEl.classList.remove("hidden"); }
         showToast((err && err.message) || "تعذر النشر.", "error");
-      });
+      };
+      // BATCH_BUNDLE (section 29): MERGE-PRESERVE — the cloud payload
+      // is a single row shared with the published REPORT (payload.
+      // report / payload.reportPublishedAt). Fetch the current
+      // payload first and merge the new schedule over it, so a
+      // schedule publish can never wipe a published report (and a
+      // failed fetch aborts the publish instead of publishing blind).
+      (async () => {
+        const current = await timFetchPublishedSchedule();
+        if (current === undefined) {
+          showErr(new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حتى لا يُفقد التقرير المنشور. تحقق من الاتصال ثم حاول مرة أخرى."));
+          return;
+        }
+        const payload = (typeof timMergePayloadPreserve === "function")
+          ? timMergePayloadPreserve(current, timBuildSchedulePayload())
+          : timBuildSchedulePayload();
+        try {
+          await timPublishScheduleRpc(code, payload);
+          state.publishedScheduleCache = payload;
+          saveState();
+          close();
+          showToast("تم نشر الجدول — يصل الطلاب الآن", "success");
+        } catch (err) { showErr(err); }
+      })();
       return true; // keep the modal open until the RPC settles
     }, "📣 نشر الآن", "bg-emerald-600 hover:bg-emerald-700");
   }
@@ -2095,12 +2128,16 @@ create policy "Authenticated write vault"
         kind: kind, groupId: gid, groupLabel: timReportGroupLabel(kind, gid),
         title: r.title || (subjectName + " — محاضرة"),
         doctor: timReportDoctorFor(subjectName, r.doctor),
-        date: r.date || "", status: "taken", statusLabel: "أُخذت"
+        date: r.date || "", status: "taken", statusLabel: "أُخذت",
+        // BATCH_BUNDLE (section 28): row identity for inline editing —
+        // a record row is addressed by its lecId; day/slot are filled
+        // only for live schedule rows (see pushSched below).
+        lecId: r.lecId || "", hasRecord: true, dayValue: "", slotIdx: -1
       });
       if (r.lecId) seenLecIds[r.lecId] = true;
     });
     const countedIds = kind === "theo" ? L.theoCountedIds : L.countedIds;
-    const pushSched = (lec, slotIdx, dateLabel) => {
+    const pushSched = (lec, slotIdx, dateLabel, dayValue) => {
       if (!lec || lec.subject !== subjectName) return;
       if (lec.timId && seenLecIds[lec.timId]) return;
       const counted = !!(lec.timId && countedIds.indexOf(lec.timId) !== -1);
@@ -2111,7 +2148,11 @@ create policy "Authenticated write vault"
         // lecture's real lesson title when set, else the fallback.
         title: (lec.title && String(lec.title).trim()) ? String(lec.title).trim() : subjectName + " — المحاضرة " + (slotIdx + 1),
         doctor: timReportDoctorFor(subjectName, lec.doctor),
-        date: dateLabel, status: taken ? "taken" : "not", statusLabel: taken ? "أُخذت" : "لم تُؤخذ"
+        date: dateLabel, status: taken ? "taken" : "not", statusLabel: taken ? "أُخذت" : "لم تُؤخذ",
+        // BATCH_BUNDLE (section 28): row identity for inline editing —
+        // a live schedule row is addressed by its timId when it has
+        // one, else by (dayValue, slotIdx).
+        lecId: lec.timId || "", hasRecord: false, dayValue: dayValue || "", slotIdx: slotIdx, counted: counted
       });
     };
     if (kind === "theo") {
@@ -2119,14 +2160,14 @@ create policy "Authenticated write vault"
       const T = (state.theoSchedule && state.theoSchedule[gid]) || {};
       DAYS.forEach(d => {
         const arr = Array.isArray(T[d.value]) ? T[d.value] : [];
-        arr.forEach((lec, i) => pushSched(lec, i, d.label));
+        arr.forEach((lec, i) => pushSched(lec, i, d.label, d.value));
       });
     } else {
       const g = (state.groups || []).find(x => String(x.id) === gid);
       if (g) {
         const dObj = DAYS.find(d => d.value === g.day);
         const dateLabel = dObj ? dObj.label : (g.day || "");
-        (Array.isArray(g.lectures) ? g.lectures : []).forEach((lec, i) => pushSched(lec, i, dateLabel));
+        (Array.isArray(g.lectures) ? g.lectures : []).forEach((lec, i) => pushSched(lec, i, dateLabel, g.day));
       }
     }
     return rows;
@@ -2174,7 +2215,7 @@ create policy "Authenticated write vault"
               ${m.rows.map(r => `
                 <tr class="hover:bg-slate-50">
                   <td class="p-3 font-extrabold text-[#5B63F6]">${escapeHtml(r.label)}</td>
-                  ${r.cells.map(c => `<td class="p-3 text-center font-bold font-en">${c.taken} / ${c.total}</td>`).join("")}
+                  ${r.cells.map(c => `<td class="p-3 text-center font-bold">${timLedgerCellPairHtml("theo", r.id, c.subject)}</td>`).join("")}
                   <td class="p-3 text-center font-extrabold font-en">${r.sumTaken} / ${r.sumTotal}</td>
                 </tr>`).join("")}
             </tbody>
@@ -2200,6 +2241,10 @@ create policy "Authenticated write vault"
       kind: "theo", id: g.key, label: g.name,
       taken: timLedgerTheoTaken(L, g.key, subj), total: timLedgerTheoTotal(L, subj)
     }));
+    // BATCH_BUNDLE (section 28): Admin + Super Admin can edit a row's
+    // lesson title / doctor inline and toggle its taken status right
+    // here; everyone else sees the plain read-only table.
+    const canEditRows = ui.role === "Admin" || ui.role === "Super Admin";
     const detailGroups = entries
       .map(e => ({ entry: e, rows: timReportRowsFor(e.kind, e.id, subj) }))
       .filter(x => x.rows.length);
@@ -2244,14 +2289,26 @@ create policy "Authenticated write vault"
                   <tr><th class="p-2.5">المجموعة</th><th class="p-2.5">اسم الدرس</th><th class="p-2.5">الدكتور</th><th class="p-2.5">التاريخ</th><th class="p-2.5 text-center">الحالة</th></tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${x.rows.map(r => `
+                  ${x.rows.map(r => {
+                    const pillCls = r.status === "taken" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200";
+                    if (!canEditRows) return `
                     <tr class="hover:bg-slate-50">
                       <td class="p-2.5 font-bold text-slate-600">${escapeHtml(r.groupLabel)}</td>
                       <td class="p-2.5 font-bold text-slate-800">${escapeHtml(r.title)}</td>
                       <td class="p-2.5 text-slate-600">${escapeHtml(r.doctor || "—")}</td>
                       <td class="p-2.5 text-slate-600">${escapeHtml(r.date || "—")}</td>
-                      <td class="p-2.5 text-center"><span class="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${r.status === "taken" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"}">${r.statusLabel}</span></td>
-                    </tr>`).join("")}
+                      <td class="p-2.5 text-center"><span class="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${pillCls}">${r.statusLabel}</span></td>
+                    </tr>`;
+                    const rowAttrs = `data-kind="${r.kind}" data-group="${escapeHtml(r.groupId)}" data-subject="${escapeHtml(subj)}" data-lecid="${escapeHtml(r.lecId || "")}" data-record="${r.hasRecord ? "1" : "0"}" data-day="${escapeHtml(r.dayValue || "")}" data-slot="${typeof r.slotIdx === "number" ? r.slotIdx : -1}" data-status="${r.status}"`;
+                    return `
+                    <tr class="hover:bg-slate-50">
+                      <td class="p-2.5 font-bold text-slate-600">${escapeHtml(r.groupLabel)}</td>
+                      <td class="p-2.5 font-bold text-slate-800 cursor-pointer hover:bg-amber-50" data-lr-row-field="title" data-value="${escapeHtml(r.title || "")}" ${rowAttrs} title="اضغط لتعديل اسم الدرس">${escapeHtml(r.title)}</td>
+                      <td class="p-2.5 text-slate-600 cursor-pointer hover:bg-amber-50" data-lr-row-field="doctor" data-value="${escapeHtml(r.doctor || "")}" ${rowAttrs} title="اضغط لتعديل اسم الدكتور">${escapeHtml(r.doctor || "—")}</td>
+                      <td class="p-2.5 text-slate-600">${escapeHtml(r.date || "—")}</td>
+                      <td class="p-2.5 text-center"><button type="button" data-lr-row-toggle ${rowAttrs} title="اضغط لتبديل حالة المحاضرة (يُحدّث العدد ويُنشر تلقائياً)" class="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer hover:ring-2 hover:ring-amber-300 ${pillCls}">${r.statusLabel} ⇄</button></td>
+                    </tr>`;
+                  }).join("")}
                 </tbody>
               </table>
             </div>
@@ -2281,7 +2338,7 @@ create policy "Authenticated write vault"
               ${allRows.map(x => `
                 <tr class="hover:bg-slate-50 ${x.kind === "theo" ? "bg-indigo-50/50" : ""}">
                   <td class="p-3 font-extrabold ${x.kind === "theo" ? "text-[#5B63F6]" : "text-[#0B8786]"}">${escapeHtml(x.r.label)}${x.kind === "theo" ? " (نظري)" : ""}</td>
-                  ${x.r.cells.map(c => `<td class="p-3 text-center font-bold font-en">${c.taken} / ${c.total}</td>`).join("")}
+                  ${x.r.cells.map(c => `<td class="p-3 text-center font-bold">${timLedgerCellPairHtml(x.kind, x.r.id, c.subject)}</td>`).join("")}
                   <td class="p-3 text-center font-extrabold font-en">${x.r.sumTaken} / ${x.r.sumTotal}</td>
                 </tr>`).join("")}
               <tr class="bg-slate-100 font-extrabold">
@@ -2312,6 +2369,7 @@ create policy "Authenticated write vault"
         <div class="flex flex-wrap gap-2">
           <button id="lr-xls-btn" type="button" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">⬇️ تصدير Excel</button>
           <button id="lr-print-btn" type="button" class="px-4 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold shadow-sm transition">🖨️ طباعة التقرير</button>
+          ${(ui.role === "Representative" || ui.role === "Admin" || ui.role === "Super Admin") ? `<button id="lr-publish-report-btn" type="button" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition">📣 نشر التقرير</button>` : ''}
         </div>
       </div>
       ${renderLedgerTheoTable()}
@@ -2437,7 +2495,7 @@ create policy "Authenticated write vault"
     const theo = timReportMatrix("theo");
     const matrixTable = (m, caption) => `
       <h3 style="margin:14px 0 6px;font-size:13px;">${esc(caption)}</h3>
-      <table class="print-table">
+      <table class="print-table tim-matrix">
         <thead><tr><th>المجموعة</th>${m.subjects.map(n => `<th>${esc(n)}<br/>مأخوذة / المطلوب</th>`).join("")}<th>المجموع</th></tr></thead>
         <tbody>
           ${m.rows.map(r => `<tr><td><strong>${esc(r.label)}</strong></td>${r.cells.map(c => `<td>${c.taken} / ${c.total}</td>`).join("")}<td><strong>${r.sumTaken} / ${r.sumTotal}</strong></td></tr>`).join("")}
@@ -2463,15 +2521,26 @@ create policy "Authenticated write vault"
           </table>`;
       }
     });
+    // BATCH_BUNDLE (section 27): ONE PAGE PER SUMMARY — the practical
+    // matrix (with the report header) fills printed page 1 and the
+    // theoretical matrix fills printed page 2, each wrapped in a
+    // .tim-ppage block (page-break-after: always) and rendered with
+    // the compact .tim-matrix table style (~9px, tight padding) so a
+    // full 19-group × all-subjects matrix fits a single landscape
+    // page. The per-subject detail sections follow on later pages.
     return `
       <div dir="rtl">
-        <div style="text-align:center;margin-bottom:10px;">
-          <h2 style="font-size:17px;margin:0;">تقرير المحاضرات — TRUST IN MED</h2>
-          <p style="font-size:11px;margin:4px 0;">${esc(state.meta && state.meta.termTitle ? state.meta.termTitle : "")}</p>
-          <p style="font-size:11px;margin:0;">المندوب: ${esc(state.meta && state.meta.repName ? state.meta.repName : "—")} — التاريخ: ${esc(new Date().toLocaleDateString("ar"))}</p>
+        <div class="tim-ppage">
+          <div style="text-align:center;margin-bottom:10px;">
+            <h2 style="font-size:17px;margin:0;">تقرير المحاضرات — TRUST IN MED</h2>
+            <p style="font-size:11px;margin:4px 0;">${esc(state.meta && state.meta.termTitle ? state.meta.termTitle : "")}</p>
+            <p style="font-size:11px;margin:0;">المندوب: ${esc(state.meta && state.meta.repName ? state.meta.repName : "—")} — التاريخ: ${esc(new Date().toLocaleDateString("ar"))}</p>
+          </div>
+          ${matrixTable(prac, "الملخص الشامل — العملي (المجموعات 1–19)")}
         </div>
-        ${matrixTable(prac, "الملخص الشامل — العملي (المجموعات 1–19)")}
-        ${matrixTable(theo, "الملخص الشامل — النظري (A / B)")}
+        <div class="tim-ppage">
+          ${matrixTable(theo, "الملخص الشامل — النظري (A / B)")}
+        </div>
         <h3 style="margin:16px 0 6px;font-size:14px;">تفاصيل المحاضرات لكل مادة</h3>
         ${details || `<p style="font-size:11px;">لا توجد محاضرات مسجلة بعد.</p>`}
       </div>
@@ -2499,6 +2568,9 @@ create policy "Authenticated write vault"
       ".print-table th, .print-table td { border: 1px solid #94A3B8; padding: 4px 5px; vertical-align: top; word-wrap: break-word; }",
       ".print-table th { background-color: #5B63F6 !important; color: #FFFFFF !important; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
       ".print-table tbody tr:nth-child(even) { background-color: #F8FAFC !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+      ".tim-ppage { page-break-after: always; break-after: page; }",
+      ".print-table.tim-matrix { font-size: 9px; }",
+      ".print-table.tim-matrix th, .print-table.tim-matrix td { padding: 2px 3px; }",
       ".tim-print-bar { text-align: center; margin: 0 0 14px; }",
       ".tim-print-bar button { font-family: inherit; font-size: 17px; font-weight: 700; padding: 13px 40px; border: 0; border-radius: 12px; background: #5B63F6; color: #FFFFFF; cursor: pointer; box-shadow: 0 2px 8px rgba(91, 99, 246, 0.35); }",
       ".tim-print-hint { font-size: 12.5px; color: #475569; margin: 9px 0 0; }",
@@ -2550,6 +2622,753 @@ create policy "Authenticated write vault"
     if (xBtn) xBtn.addEventListener("click", timLedgerExportExcel);
     const pBtn = document.getElementById("lr-print-btn");
     if (pBtn) pBtn.addEventListener("click", timLedgerPrintReport);
+  }
+
+  // =========================================================================
+  // FEATURE (2026-12-01, owner request, sections 26-33): BATCH REPORT
+  // BUNDLE — تقرير الدفعة الكامل (BATCH_REPORT_BUNDLE)
+  //
+  //   A. One-page print: the standalone print document (ledger_reports.js)
+  //      now puts the PRACTICAL matrix alone on printed page 1 and the
+  //      THEORETICAL matrix alone on page 2 (compact 9px tables), with
+  //      the per-subject details after — see timLedgerBuildPrintHtml.
+  //   B. INLINE EDITING inside the Group Progress reports (Admin +
+  //      Super Admin only): the prac/theo summary matrices are
+  //      click-to-edit (timLedgerCellPairHtml / timLedgerSetCellValue —
+  //      every save AUTO-PUBLISHES via timLedgerAutoPublish), and in
+  //      «تقرير مادة» a lecture row's lesson title / doctor can be
+  //      edited inline and its taken status toggled (±1 on the ledger
+  //      count, never below 0, auto-published).
+  //   C. PUBLISH THE REPORT to students AND doctors through the cloud
+  //      (tim_publish_schedule RPC, single payload row): the report
+  //      lives under payload.report NEXT TO the published schedule —
+  //      both publish flows fetch the current payload first and MERGE
+  //      (timMergePayloadPreserve), so neither can wipe the other, and
+  //      both abort when the current payload cannot be fetched.
+  //      Student portal prefers the cloud report; the Doctor portal
+  //      gains a read-only «📊 تقرير الدفعة المنشور» section.
+  //   D. CATALOG CRUD completion (Admin + Super Admin only —
+  //      timCanManageCatalog): edit doctor, edit lab, and a subjects
+  //      management card in the Doctors view (add / edit / delete).
+  //      Lectures store doctor/subject NAMES as strings, so deleting
+  //      or renaming a catalog entry never touches existing lectures.
+  //   E. EDITOR UPGRADES: doctor + subject fields in the practical
+  //      drawer and the theoretical modal are now free-text inputs
+  //      with a <datalist> (type a new name or pick an existing one),
+  //      and start/end are minute-precise <input type="time"> (the
+  //      app stores "08:00 AM" strings — timTimeTo24 / timTimeTo12
+  //      convert at the field boundary).
+  //   F. «🗑️ حذف الجدول» (Master Schedule tabs bar, canEditSchedule
+  //      roles): clears ONLY the two schedules; the ledger is never
+  //      touched. F2. «🧹 فورمات السجل» (Settings ledger card, Super
+  //      Admin only, two-step confirm): resets ONLY the ledger.
+  // =========================================================================
+
+  // ---------------- Shared gates + time conversion -------------------------
+  function timCanManageCatalog() {
+    return ui.role === "Admin" || ui.role === "Super Admin";
+  }
+
+  function timCanEditLedgerInline() {
+    return ui.role === "Admin" || ui.role === "Super Admin";
+  }
+
+  // The app stores lecture times as 12-hour strings ("08:00 AM");
+  // <input type="time"> speaks 24-hour "08:00". Convert at the edges.
+  function timTimeTo24(str12) {
+    const mins = parseTimeToMinutes(str12 || "");
+    if (mins === null) return "";
+    return String(Math.floor(mins / 60)).padStart(2, "0") + ":" + String(mins % 60).padStart(2, "0");
+  }
+
+  function timTimeTo12(str24) {
+    if (!str24) return "";
+    const m = String(str24).trim().match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return "";
+    return minutesToTimeStr(parseInt(m[1], 10) * 60 + parseInt(m[2], 10));
+  }
+
+  // ---------------- C) Cloud report: snapshot, merge, publish ------------
+  // The snapshot students/doctors see: the CLOUD-published report when
+  // this device has fetched one (state.publishedReportCache), else this
+  // device's local auto-published ledger snapshot.
+  function timEffectivePublishedSnapshot() {
+    const cache = (typeof state === "object" && state) ? state.publishedReportCache : null;
+    if (cache && cache.report && typeof cache.report === "object" && cache.report.subjectTotals && cache.report.taken) {
+      return cache.report;
+    }
+    const L = ensureProgressLedger();
+    return L.published || null;
+  }
+
+  // The report payload published to the cloud: the current published
+  // ledger snapshot (prac + theo totals/taken) PLUS the lecture-level
+  // records, so portals can render details too.
+  function timBuildReportPayload() {
+    const L = ensureProgressLedger();
+    const base = L.published ? L.published : timLedgerAutoPublish(L);
+    const snap = JSON.parse(JSON.stringify(base));
+    snap.records = JSON.parse(JSON.stringify(L.records || []));
+    return snap;
+  }
+
+  // Merge helper shared by BOTH publish flows: start from the payload
+  // currently stored in the cloud and overwrite ONLY the keys the new
+  // publish owns. A schedule publish owns {prac, theo, publishedAt} and
+  // therefore preserves {report, reportPublishedAt}; a report publish
+  // owns {report, reportPublishedAt} and preserves the schedule keys.
+  function timMergePayloadPreserve(current, additions) {
+    const out = {};
+    if (current && typeof current === "object" && !Array.isArray(current)) {
+      Object.keys(current).forEach(k => { out[k] = current[k]; });
+    }
+    if (additions && typeof additions === "object") {
+      Object.keys(additions).forEach(k => { out[k] = additions[k]; });
+    }
+    return out;
+  }
+
+  async function timPublishReportToCloud(code) {
+    const current = await timFetchPublishedSchedule();
+    if (current === undefined) {
+      // Never publish blind: without the current payload we cannot
+      // prove the stored schedule would survive the merge.
+      throw new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حتى لا يُفقد الجدول المنشور. تحقق من الاتصال ثم حاول مرة أخرى.");
+    }
+    const report = timBuildReportPayload();
+    const merged = timMergePayloadPreserve(current, {
+      report: report,
+      reportPublishedAt: new Date().toISOString()
+    });
+    await timPublishScheduleRpc(code, merged);
+    state.publishedReportCache = { report: report, reportPublishedAt: merged.reportPublishedAt };
+    saveState();
+    return merged;
+  }
+
+  function openPublishReportModal() {
+    if (ui.role !== "Representative" && ui.role !== "Admin" && ui.role !== "Super Admin") {
+      showToast("نشر التقرير للمندوب والإدارة فقط.", "error");
+      return;
+    }
+    openModal("📣 نشر التقرير للطلاب والدكاترة", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيتم نشر <strong>تقرير الدفعة الحالي</strong> (سجل العملي + سجل النظري بكل أعداده وسجلات محاضراته) إلى السحابة، ليراه الطلاب في بوابتهم والدكاترة في بوابتهم فوراً. النشر آمن: يُدمج التقرير مع الجدول المنشور الحالي دون أن يمسّه. أدخل رمز الأدمن أو السوبر أدمن للتأكيد (يتحقق الخادم من الرمز قبل النشر).</p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز النشر (أدمن / سوبر أدمن)</label>
+          <input id="rep-pub-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
+        </div>
+        <p id="rep-pub-err" class="hidden text-xs font-bold text-rose-600"></p>
+      </div>
+    `, (close) => {
+      const codeEl = document.getElementById("rep-pub-code");
+      const errEl = document.getElementById("rep-pub-err");
+      const code = codeEl ? codeEl.value : "";
+      timPublishReportToCloud(code).then(() => {
+        close();
+        renderApp();
+        showToast("تم نشر التقرير — يصل الطلاب والدكاترة الآن", "success");
+      }).catch(err => {
+        if (errEl) { errEl.textContent = (err && err.message) || "تعذر النشر."; errEl.classList.remove("hidden"); }
+        showToast((err && err.message) || "تعذر النشر.", "error");
+      });
+      return true; // keep the modal open until the RPC settles
+    }, "📣 نشر التقرير", "bg-emerald-600 hover:bg-emerald-700");
+  }
+
+  // Fetch the cloud payload on portal renders and cache its report key
+  // (mirrors timRefreshPublishedSchedule for the schedule key).
+  const timReportCloudUi = { fetching: false };
+  async function timRefreshPublishedReport() {
+    if (timReportCloudUi.fetching) return;
+    if (ui.activeView !== "student-portal" && ui.activeView !== "doctor-portal") return;
+    timReportCloudUi.fetching = true;
+    try {
+      const payload = await timFetchPublishedSchedule();
+      if (payload && typeof payload === "object" && payload.report && typeof payload.report === "object") {
+        const next = { report: payload.report, reportPublishedAt: payload.reportPublishedAt || null };
+        const prevJson = state.publishedReportCache ? JSON.stringify(state.publishedReportCache) : "";
+        if (JSON.stringify(next) !== prevJson) {
+          state.publishedReportCache = next;
+          saveState(true); // local cache only — never push a portal fetch back
+          renderApp();
+        }
+      }
+    } catch (e) { /* offline: whatever snapshot we already have stays */ }
+    timReportCloudUi.fetching = false;
+  }
+
+  // ---------------- C) Doctor portal: published batch report -------------
+  function renderDoctorPublishedReport() {
+    return `
+      <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 تقرير الدفعة المنشور</h3>
+        <div>${timDoctorReportBodyHtml()}</div>
+      </div>
+    `;
+  }
+
+  function timDoctorReportBodyHtml() {
+    const cache = (typeof state === "object" && state) ? state.publishedReportCache : null;
+    const rep = cache && cache.report && typeof cache.report === "object" ? cache.report : null;
+    if (!rep || !rep.subjectTotals || !rep.taken) {
+      return `<p class="text-xs text-slate-500 text-center py-2">لم يتم نشر التقرير بعد</p>`;
+    }
+    const snap = {
+      subjectTotals: rep.subjectTotals || {}, taken: rep.taken || {},
+      theoSubjectTotals: rep.theoSubjectTotals || {}, theoTaken: rep.theoTaken || {}
+    };
+    const subjects = timLedgerSubjectNames();
+    const when = cache.reportPublishedAt
+      ? `<p class="text-[11px] font-bold text-emerald-700">آخر نشر: ${escapeHtml(new Date(cache.reportPublishedAt).toLocaleString("ar"))}</p>`
+      : "";
+    const pracTable = `
+      <div class="overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-[#0B8786] text-white"><tr><th class="p-2.5">العملي — المجموعة</th>${subjects.map(n => `<th class="p-2.5 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / المطلوب</span></th>`).join("")}</tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            ${(state.groups || []).map(g => `<tr class="hover:bg-slate-50"><td class="p-2.5 font-extrabold text-[#0B8786] font-en">${escapeHtml(g.name)}</td>${subjects.map(n => `<td class="p-2.5 text-center font-bold font-en">${timLedgerTaken(snap, g.id, n)} / ${timLedgerTotal(snap, n)}</td>`).join("")}</tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`;
+    const theoTable = `
+      <div class="overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">النظري — المجموعة</th>${subjects.map(n => `<th class="p-2.5 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / المطلوب</span></th>`).join("")}</tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            ${timLedgerTheoGroups().map(g => `<tr class="hover:bg-slate-50"><td class="p-2.5 font-extrabold text-[#5B63F6]">${escapeHtml(g.name)}</td>${subjects.map(n => `<td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, g.key, n)} / ${timLedgerTheoTotal(snap, n)}</td>`).join("")}</tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`;
+    const subjectSummary = `
+      <div class="overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-700 text-white"><tr><th class="p-2.5">المادة</th><th class="p-2.5 text-center">عملي: مجموع المأخوذ (كل المجموعات)</th><th class="p-2.5 text-center">عملي: المطلوب لكل مجموعة</th><th class="p-2.5 text-center">نظري A: مأخوذ / مطلوب</th><th class="p-2.5 text-center">نظري B: مأخوذ / مطلوب</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            ${subjects.map(n => {
+              const pracSum = (state.groups || []).reduce((a, g) => a + timLedgerTaken(snap, g.id, n), 0);
+              return `<tr class="hover:bg-slate-50"><td class="p-2.5 font-bold text-slate-700">${escapeHtml(n)}</td><td class="p-2.5 text-center font-bold font-en">${pracSum}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTotal(snap, n)}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, "A", n)} / ${timLedgerTheoTotal(snap, n)}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, "B", n)} / ${timLedgerTheoTotal(snap, n)}</td></tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>`;
+    return `
+      ${when}
+      <div class="space-y-3">
+        ${pracTable}
+        ${theoTable}
+        <h4 class="text-xs font-extrabold text-slate-700">ملخص كل مادة (المأخوذ / المطلوب)</h4>
+        ${subjectSummary}
+        <p class="text-[11px] text-slate-400">تقرير منشور للاطلاع فقط — التعديل من شاشة «تقدم المجموعات» لدى الإدارة والمندوب.</p>
+      </div>
+    `;
+  }
+
+  // ---------------- B) Inline editing: matrix cells ----------------------
+  // One "taken / total" cell pair for the prac/theo/combined matrices.
+  // Admin + Super Admin get two click-to-edit number spans; everyone
+  // else gets the plain text they always saw.
+  function timLedgerCellPairHtml(kind, groupId, subject) {
+    const L = ensureProgressLedger();
+    const isTheo = kind === "theo";
+    const taken = isTheo ? timLedgerTheoTaken(L, groupId, subject) : timLedgerTaken(L, groupId, subject);
+    const total = isTheo ? timLedgerTheoTotal(L, subject) : timLedgerTotal(L, subject);
+    if (!timCanEditLedgerInline()) return taken + " / " + total;
+    const attrs = f => `data-lr-edit="${f}" data-kind="${kind}" data-group="${escapeHtml(String(groupId))}" data-subject="${escapeHtml(subject)}" title="اضغط للتعديل — يُحفظ ويُنشر تلقائياً"`;
+    return `<span ${attrs("taken")} class="cursor-pointer hover:bg-amber-100 rounded px-1 font-en">${taken}</span> / <span ${attrs("total")} class="cursor-pointer hover:bg-amber-100 rounded px-1 font-en">${total}</span>`;
+  }
+
+  // Core mutation behind the inline cell editor (also used by tests):
+  // sets one taken/total value in the draft ledger and AUTO-PUBLISHES.
+  function timLedgerSetCellValue(kind, groupId, subject, field, value) {
+    const L = ensureProgressLedger();
+    const v = Math.max(0, parseInt(value, 10) || 0);
+    const gid = String(groupId);
+    if (kind === "theo") {
+      if (field === "total") L.theoSubjectTotals[subject] = v;
+      else {
+        if (!L.theoTaken[gid] || typeof L.theoTaken[gid] !== "object") L.theoTaken[gid] = {};
+        L.theoTaken[gid][subject] = v;
+      }
+    } else {
+      if (field === "total") L.subjectTotals[subject] = v;
+      else {
+        if (!L.taken[gid] || typeof L.taken[gid] !== "object") L.taken[gid] = {};
+        L.taken[gid][subject] = v;
+      }
+    }
+    timLedgerAutoPublish(L);
+    return v;
+  }
+
+  function timLedgerInlineCellActivate(el) {
+    if (!timCanEditLedgerInline()) return;
+    if (el.getAttribute("data-editing") === "1") return;
+    el.setAttribute("data-editing", "1");
+    const kind = el.getAttribute("data-kind");
+    const gid = el.getAttribute("data-group");
+    const subj = el.getAttribute("data-subject");
+    const field = el.getAttribute("data-lr-edit");
+    const inp = document.createElement("input");
+    inp.type = "number"; inp.min = "0"; inp.step = "1";
+    inp.value = (el.textContent || "").replace(/[^0-9]/g, "") || "0";
+    inp.className = "w-16 text-center text-xs p-1 rounded-lg border-2 border-amber-400 font-en bg-white";
+    inp.setAttribute("dir", "ltr");
+    el.innerHTML = "";
+    el.appendChild(inp);
+    inp.focus();
+    try { inp.select(); } catch (e) {}
+    let done = false;
+    const commit = save => {
+      if (done) return;
+      done = true;
+      if (save) {
+        timLedgerSetCellValue(kind, gid, subj, field, inp.value);
+        saveState();
+        showToast("تم تحديث الرقم — ونُشر التعديل تلقائياً للطلاب.", "success");
+      }
+      renderApp();
+    };
+    inp.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); commit(true); }
+      else if (e.key === "Escape") { e.preventDefault(); commit(false); }
+    });
+    inp.addEventListener("click", e => e.stopPropagation());
+    inp.addEventListener("blur", () => commit(true));
+  }
+
+  // ---------------- B) Inline editing: subject-report rows ---------------
+  function timFindLedgerRecord(kind, groupId, subject, lecId) {
+    const L = ensureProgressLedger();
+    if (!lecId) return -1;
+    return (L.records || []).findIndex(r => r && r.kind === kind && String(r.groupId) === String(groupId) && r.subject === subject && r.lecId === lecId);
+  }
+
+  function timLectureAt(kind, groupId, dayValue, slotIdx) {
+    if (slotIdx === null || slotIdx === undefined || slotIdx < 0) return null;
+    if (kind === "theo") {
+      ensureTheoSchedule();
+      const arr = state.theoSchedule && state.theoSchedule[String(groupId)] && state.theoSchedule[String(groupId)][dayValue];
+      return Array.isArray(arr) ? (arr[slotIdx] || null) : null;
+    }
+    const g = (state.groups || []).find(x => String(x.id) === String(groupId));
+    return g && Array.isArray(g.lectures) ? (g.lectures[slotIdx] || null) : null;
+  }
+
+  function timFindLiveLecture(kind, groupId, lecId) {
+    if (!lecId) return null;
+    if (kind === "theo") {
+      ensureTheoSchedule();
+      const T = state.theoSchedule && state.theoSchedule[String(groupId)];
+      if (!T) return null;
+      for (let di = 0; di < DAYS.length; di++) {
+        const arr = Array.isArray(T[DAYS[di].value]) ? T[DAYS[di].value] : [];
+        for (let i = 0; i < arr.length; i++) {
+          if (arr[i] && arr[i].timId === lecId) return { lec: arr[i], dayValue: DAYS[di].value, slotIdx: i };
+        }
+      }
+      return null;
+    }
+    const g = (state.groups || []).find(x => String(x.id) === String(groupId));
+    if (!g || !Array.isArray(g.lectures)) return null;
+    for (let i = 0; i < g.lectures.length; i++) {
+      if (g.lectures[i] && g.lectures[i].timId === lecId) return { lec: g.lectures[i], dayValue: g.day, slotIdx: i };
+    }
+    return null;
+  }
+
+  function timLedgerAdjustTaken(kind, groupId, subject, delta) {
+    const L = ensureProgressLedger();
+    const gid = String(groupId);
+    if (kind === "theo") {
+      if (!L.theoTaken[gid] || typeof L.theoTaken[gid] !== "object") L.theoTaken[gid] = {};
+      L.theoTaken[gid][subject] = Math.max(0, timLedgerTheoTaken(L, gid, subject) + delta);
+    } else {
+      if (!L.taken[gid] || typeof L.taken[gid] !== "object") L.taken[gid] = {};
+      L.taken[gid][subject] = Math.max(0, timLedgerTaken(L, gid, subject) + delta);
+    }
+  }
+
+  // Toggle one report row between taken / not-taken. Semantics (kept
+  // consistent with the ledger's one-way counting rules):
+  //   taken → not: the ledger count drops by 1 (never below 0), the
+  //     lecture's detail record (if any) is removed, its counted id is
+  //     freed (so a later genuine completion can count it again), and
+  //     if the lecture still sits in the schedule it is un-completed
+  //     there too — otherwise the derived report row would resurrect
+  //     it as taken. This is the ONLY path that ever decrements, and
+  //     it is an explicit Admin/Super-Admin correction.
+  //   not → taken: the live schedule lecture is marked Completed and
+  //     run through the normal counting hook, which adds exactly +1
+  //     and appends the detail record (dedupe-safe). A row whose
+  //     lecture no longer exists in the schedule cannot be toggled up.
+  // Either way the published snapshot refreshes (auto-publish).
+  function timLedgerToggleRowStatus(info) {
+    const L = ensureProgressLedger();
+    const kind = info.kind, gid = String(info.groupId), subject = info.subject;
+    const live = timFindLiveLecture(kind, gid, info.lecId);
+    if (info.status === "taken") {
+      const ri = timFindLedgerRecord(kind, gid, subject, info.lecId);
+      if (ri !== -1) L.records.splice(ri, 1);
+      const ids = kind === "theo" ? L.theoCountedIds : L.countedIds;
+      if (info.lecId) {
+        const ii = ids.indexOf(info.lecId);
+        if (ii !== -1) ids.splice(ii, 1);
+      }
+      timLedgerAdjustTaken(kind, gid, subject, -1);
+      if (live) live.lec.status = "Not Taken";
+    } else {
+      if (!live) return false;
+      live.lec.status = "Completed";
+      if (kind === "theo") {
+        if (typeof timLedgerMaybeCountTheo === "function") timLedgerMaybeCountTheo(gid, live.dayValue, live.lec);
+      } else {
+        const g = (state.groups || []).find(x => String(x.id) === gid);
+        if (g && typeof timLedgerMaybeCount === "function") timLedgerMaybeCount(g, live.lec);
+      }
+    }
+    timLedgerAutoPublish(L);
+    return true;
+  }
+
+  // Inline title/doctor edit for one report row: updates the ledger
+  // record (when the row has one) AND the live schedule lecture (when
+  // it still exists), so the report, the schedule and future exports
+  // agree. Schedule-derived rows without a timId are located by
+  // day/slot. Pure text edit — counts and the snapshot are untouched.
+  function timLedgerEditRowField(info, field, value) {
+    const v = String(value === null || value === undefined ? "" : value).trim();
+    let touched = false;
+    if (info.lecId) {
+      const ri = timFindLedgerRecord(info.kind, String(info.groupId), info.subject, info.lecId);
+      if (ri !== -1) { ensureProgressLedger().records[ri][field] = v; touched = true; }
+    }
+    const live = timFindLiveLecture(info.kind, String(info.groupId), info.lecId);
+    if (live) { live.lec[field] = v; touched = true; }
+    if (!touched) {
+      const lec = timLectureAt(info.kind, String(info.groupId), info.dayValue, info.slotIdx);
+      if (lec) { lec[field] = v; touched = true; }
+    }
+    return touched;
+  }
+
+  function timRowInfoFromEl(el) {
+    const slot = parseInt(el.getAttribute("data-slot"), 10);
+    return {
+      kind: el.getAttribute("data-kind"),
+      groupId: el.getAttribute("data-group"),
+      subject: el.getAttribute("data-subject"),
+      lecId: el.getAttribute("data-lecid") || "",
+      hasRecord: el.getAttribute("data-record") === "1",
+      dayValue: el.getAttribute("data-day") || "",
+      slotIdx: isNaN(slot) ? -1 : slot,
+      status: el.getAttribute("data-status")
+    };
+  }
+
+  function timLedgerInlineRowActivate(el) {
+    if (!timCanEditLedgerInline()) return;
+    if (el.getAttribute("data-editing") === "1") return;
+    el.setAttribute("data-editing", "1");
+    const field = el.getAttribute("data-lr-row-field");
+    const info = timRowInfoFromEl(el);
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.value = el.getAttribute("data-value") || "";
+    inp.className = "w-full min-w-[140px] text-xs p-1.5 rounded-lg border-2 border-amber-400 bg-white font-bold";
+    el.innerHTML = "";
+    el.appendChild(inp);
+    inp.focus();
+    try { inp.select(); } catch (e) {}
+    let done = false;
+    const commit = save => {
+      if (done) return;
+      done = true;
+      if (save && timLedgerEditRowField(info, field, inp.value)) {
+        saveState();
+        showToast(field === "title" ? "تم تحديث اسم الدرس." : "تم تحديث اسم الدكتور.", "success");
+      }
+      renderApp();
+    };
+    inp.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); commit(true); }
+      else if (e.key === "Escape") { e.preventDefault(); commit(false); }
+    });
+    inp.addEventListener("click", e => e.stopPropagation());
+    inp.addEventListener("blur", () => commit(true));
+  }
+
+  function timLedgerRowToggleClick(el) {
+    if (!timCanEditLedgerInline()) return;
+    const info = timRowInfoFromEl(el);
+    if (!timLedgerToggleRowStatus(info)) {
+      showToast("لا يمكن تعليم هذه المحاضرة كمأخوذة — لم تعد موجودة في الجدول.", "error");
+      return;
+    }
+    saveState();
+    renderApp();
+    showToast("تم تحديث حالة المحاضرة — ونُشر التعديل تلقائياً.", "success");
+  }
+
+  // ---------------- F) Delete the schedule (schedules ONLY) --------------
+  // Core reset behind «🗑️ حذف الجدول»: empties every lecture cell of
+  // BOTH schedules (slot counts preserved as empty lectures). It never
+  // reads or writes state.progressLedger — the report ledger, its
+  // counts and its records stay exactly as they were.
+  function timClearAllSchedules() {
+    (state.groups || []).forEach(g => {
+      const n = Array.isArray(g.lectures) ? g.lectures.length : 0;
+      g.lectures = [];
+      for (let i = 0; i < n; i++) g.lectures.push(createEmptyLecture());
+    });
+    ensureTheoSchedule();
+    timTheoGroupList().forEach(g => {
+      DAYS.forEach(d => {
+        const arr = state.theoSchedule[g.key][d.value];
+        state.theoSchedule[g.key][d.value] = arr.map(() => createEmptyLecture());
+      });
+    });
+  }
+
+  function openDeleteScheduleModal() {
+    if (!canEditSchedule()) {
+      showToast("حذف الجدول لمن يملكون صلاحية تعديل الجدول فقط.", "error");
+      return;
+    }
+    openModal("🗑️ حذف الجدول", `
+      <div class="space-y-3">
+        <p class="text-xs font-bold text-rose-700 leading-relaxed">سيتم حذف جميع محاضرات الجدول (العملي والنظري) فقط — سجل التقرير والأعداد المحفوظة لن تتأثر إطلاقاً</p>
+        <p class="text-xs text-slate-600 leading-relaxed">استخدم هذا عندما تُدخل الجدول بخطأ وتريد إعادة بنائه من جديد: تُمسح كل خلايا الجدول الرئيسي (المجموعات 1–19) والجدول النظري (A/B)، وتبقى أعداد سجل التقرير وسجلات المحاضرات والنسخة المنشورة كما هي تماماً. لا يمكن التراجع عن الحذف.</p>
+      </div>
+    `, () => {
+      timClearAllSchedules();
+      saveState();
+      renderApp();
+      showToast("تم حذف الجدول بالكامل (عملي + نظري) — سجل التقرير لم يتأثر إطلاقاً.", "success");
+    }, "🗑️ حذف الجدول نهائياً", "bg-rose-600 hover:bg-rose-700");
+  }
+
+  // ---------------- F2) Format the ledger (ledger ONLY) ------------------
+  // Core reset behind «🧹 فورمات السجل»: the whole progress ledger —
+  // totals, taken counts, counted ids, lecture records and the
+  // published snapshot, prac AND theo — back to a fresh empty
+  // structure. The schedules are never touched. The device cache of
+  // the cloud-published report is also dropped, so this device stops
+  // showing the old report (the cloud copy itself is replaced at the
+  // next «نشر التقرير»).
+  function timResetProgressLedger() {
+    state.progressLedger = createEmptyProgressLedger();
+    state.publishedReportCache = null;
+  }
+
+  function openFormatLedgerModal() {
+    if (ui.role !== "Super Admin") {
+      showToast("فورمات السجل للسوبر أدمن فقط.", "error");
+      return;
+    }
+    openModal("🧹 فورمات السجل — تحذير", `
+      <div class="space-y-3">
+        <p class="text-xs font-bold text-rose-700 leading-relaxed">سيتم مسح جميع بيانات التقرير نهائياً: إجماليات المحاضرات، الأعداد المأخوذة، سجلات المحاضرات التفصيلية، والنسخة المنشورة للطلاب — للسجلَّين العملي والنظري معاً — وإعادتها إلى الصفر.</p>
+        <p class="text-xs text-slate-600 leading-relaxed">الجدول (العملي والنظري) لن يتأثر إطلاقاً. لا يمكن التراجع عن الفورمات.</p>
+      </div>
+    `, () => {
+      // Step 2 opens after this modal closes (same backdrop element).
+      setTimeout(() => {
+        openModal("🧹 فورمات السجل — تأكيد أخير", `
+          <div class="space-y-3">
+            <p class="text-xs font-bold text-rose-700 leading-relaxed">هذا هو التأكيد الأخير. بالضغط على «فورمات نهائي» تُمسح كل أرقام وسجلات التقرير (عملي + نظري) فوراً وتعود إلى الصفر، ولا توجد أي طريقة لاستعادتها.</p>
+          </div>
+        `, () => {
+          timResetProgressLedger();
+          saveState();
+          renderApp();
+          showToast("تم فورمات السجل بالكامل — عادت كل أرقام التقرير إلى الصفر. الجدول لم يتأثر.", "success");
+        }, "🧹 فورمات نهائي", "bg-rose-700 hover:bg-rose-800");
+      }, 60);
+    }, "متابعة", "bg-amber-600 hover:bg-amber-700");
+  }
+
+  // ---------------- D) Catalog CRUD: edit modals -------------------------
+  function timFindSubject(idOrName) {
+    return (state.subjects || []).find(s => s.id === idOrName || s.name === idOrName) || null;
+  }
+
+  function openEditDoctorModal(docId) {
+    if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return; }
+    const d = (state.doctors || []).find(x => x.id === docId);
+    if (!d) return;
+    const subs = Array.isArray(d.subjects) ? d.subjects : [];
+    openModal("تعديل الدكتور", `
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدكتور</label>
+          <input id="te-doc-name" type="text" value="${escapeHtml(d.name)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">المحاضرات المجدولة سابقاً تحتفظ بالاسم كنص كما هو — تغيير الاسم هنا لا يعيد كتابة الجدول القديم.</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المواد المرتبطة</label>
+          <div class="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
+            ${(state.subjects || []).map(s => `<label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer hover:bg-slate-50"><input type="checkbox" name="te-doc-sub" value="${escapeHtml(s.name)}" ${subs.indexOf(s.name) !== -1 ? "checked" : ""} /><span>${escapeHtml(s.name)}</span></label>`).join("")}
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ملاحظات</label>
+          <input id="te-doc-notes" type="text" value="${escapeHtml(d.notes || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+      </div>
+    `, () => {
+      const name = (document.getElementById("te-doc-name").value || "").trim();
+      if (!name) { showToast("اسم الدكتور مطلوب.", "error"); return true; }
+      d.name = name;
+      d.subjects = Array.from(document.querySelectorAll("input[name='te-doc-sub']:checked")).map(cb => cb.value);
+      d.notes = (document.getElementById("te-doc-notes").value || "").trim();
+      saveState();
+      renderApp();
+      showToast("تم تحديث بيانات الدكتور.", "success");
+    }, "حفظ التعديل");
+  }
+
+  function openEditLabModal(labId) {
+    if (!timCanManageCatalog()) { showToast("إدارة المعامل للأدمن والسوبر أدمن فقط.", "error"); return; }
+    const lab = (state.labs || []).find(x => x.id === labId);
+    if (!lab) return;
+    openModal("تعديل المعمل", `
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم المعمل</label>
+          <input id="te-lab-name" type="text" value="${escapeHtml(lab.name)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">المحاضرات المجدولة سابقاً تحتفظ باسم المعمل كنص كما هو.</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الدور الافتراضي</label>
+          <select id="te-lab-floor" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            ${FLOORS.map(f => `<option value="${escapeHtml(f.value)}" ${lab.defaultFloor === f.value ? "selected" : ""}>${escapeHtml(f.value)}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المادة المرتبطة</label>
+          <select id="te-lab-subject" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— عام (بدون مادة) —</option>
+            ${(state.subjects || []).map(s => `<option value="${escapeHtml(s.name)}" ${lab.defaultSubject === s.name ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+    `, () => {
+      const name = (document.getElementById("te-lab-name").value || "").trim();
+      if (!name) { showToast("اسم المعمل مطلوب.", "error"); return true; }
+      lab.name = name;
+      lab.defaultFloor = document.getElementById("te-lab-floor").value;
+      lab.defaultSubject = document.getElementById("te-lab-subject").value;
+      saveState();
+      renderApp();
+      showToast("تم تحديث بيانات المعمل.", "success");
+    }, "حفظ التعديل");
+  }
+
+  function openEditSubjectModal(idOrName) {
+    if (!timCanManageCatalog()) { showToast("إدارة المواد للأدمن والسوبر أدمن فقط.", "error"); return; }
+    const s = timFindSubject(idOrName);
+    if (!s) return;
+    openModal("تعديل المادة", `
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم المادة</label>
+          <input id="te-sub-name" type="text" value="${escapeHtml(s.name)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">المحاضرات وأرقام سجل التقرير تحتفظ باسم المادة كنص كما هو — إعادة التسمية هنا لا تعيد كتابة القديم.</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الدكتور الافتراضي</label>
+          <select id="te-sub-doc" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— بدون —</option>
+            ${(state.doctors || []).map(d => `<option value="${escapeHtml(d.id)}" ${s.defaultDoctorId === d.id ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المعمل الافتراضي</label>
+          <select id="te-sub-lab" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— بدون —</option>
+            ${(state.labs || []).map(l => `<option value="${escapeHtml(l.id)}" ${s.defaultLabId === l.id ? "selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+    `, () => {
+      const name = (document.getElementById("te-sub-name").value || "").trim();
+      if (!name) { showToast("اسم المادة مطلوب.", "error"); return true; }
+      if (name !== s.name && (state.subjects || []).some(x => x !== s && x.name === name)) {
+        showToast("توجد مادة أخرى بهذا الاسم.", "error");
+        return true;
+      }
+      s.name = name;
+      s.defaultDoctorId = document.getElementById("te-sub-doc").value || "";
+      s.defaultLabId = document.getElementById("te-sub-lab").value || "";
+      saveState();
+      renderApp();
+      showToast("تم تحديث بيانات المادة.", "success");
+    }, "حفظ التعديل");
+  }
+
+  function openDeleteSubjectModal(idOrName) {
+    if (!timCanManageCatalog()) { showToast("إدارة المواد للأدمن والسوبر أدمن فقط.", "error"); return; }
+    const s = timFindSubject(idOrName);
+    if (!s) return;
+    openModal("حذف المادة", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيتم حذف المادة <strong>${escapeHtml(s.name)}</strong> من قوائم المواد. المحاضرات المجدولة باسمها وأرقام سجل التقرير تحتفظ بالاسم كنص كما هو — الحذف لا يمس الجدول ولا السجل، لكن المادة لن تظهر في القوائم والتقارير بعد ذلك.</p>
+      </div>
+    `, () => {
+      state.subjects = (state.subjects || []).filter(x => x !== s);
+      saveState();
+      renderApp();
+      showToast("تم حذف المادة من القوائم.", "success");
+    }, "حذف المادة", "bg-rose-600 hover:bg-rose-700");
+  }
+
+  // ---------------- Event binding (called from renderApp) ----------------
+  function bindBatchReportEvents() {
+    const delSchedBtn = document.getElementById("ms-delete-schedule-btn");
+    if (delSchedBtn) delSchedBtn.addEventListener("click", openDeleteScheduleModal);
+    const pubRepBtn = document.getElementById("lr-publish-report-btn");
+    if (pubRepBtn) pubRepBtn.addEventListener("click", openPublishReportModal);
+    const fmtBtn = document.getElementById("pl-format-btn");
+    if (fmtBtn) fmtBtn.addEventListener("click", openFormatLedgerModal);
+    document.querySelectorAll("[data-lr-edit]").forEach(el => {
+      el.addEventListener("click", () => timLedgerInlineCellActivate(el));
+    });
+    document.querySelectorAll("[data-lr-row-field]").forEach(el => {
+      el.addEventListener("click", () => timLedgerInlineRowActivate(el));
+    });
+    document.querySelectorAll("[data-lr-row-toggle]").forEach(el => {
+      el.addEventListener("click", () => timLedgerRowToggleClick(el));
+    });
+    document.querySelectorAll("[data-action='edit-doc']").forEach(btn => {
+      btn.addEventListener("click", () => openEditDoctorModal(btn.getAttribute("data-id")));
+    });
+    document.querySelectorAll("[data-action='edit-lab']").forEach(btn => {
+      btn.addEventListener("click", () => openEditLabModal(btn.getAttribute("data-id")));
+    });
+    document.querySelectorAll("[data-action='tim-edit-subject']").forEach(btn => {
+      btn.addEventListener("click", () => openEditSubjectModal(btn.getAttribute("data-id")));
+    });
+    document.querySelectorAll("[data-action='tim-del-subject']").forEach(btn => {
+      btn.addEventListener("click", () => openDeleteSubjectModal(btn.getAttribute("data-id")));
+    });
+    const addSubForm = document.getElementById("tim-add-subject-form");
+    if (addSubForm) addSubForm.addEventListener("submit", e => {
+      e.preventDefault();
+      if (!timCanManageCatalog()) { showToast("إدارة المواد للأدمن والسوبر أدمن فقط.", "error"); return; }
+      const name = (document.getElementById("tim-new-subject-name").value || "").trim();
+      if (!name) return;
+      if ((state.subjects || []).some(s => s.name === name)) { showToast("توجد مادة بهذا الاسم مسبقاً.", "error"); return; }
+      state.subjects.push({ id: "sub_" + Date.now(), name: name, defaultLabId: "", defaultDoctorId: "" });
+      saveState();
+      renderApp();
+      showToast("تمت إضافة المادة.", "success");
+    });
+    // Portals: pull the cloud-published report (schedule fetch carries
+    // it in the same payload) so students/doctors see the latest.
+    if (ui.activeView === "student-portal" || ui.activeView === "doctor-portal") timRefreshPublishedReport();
   }
 
   function computeGroupStats(group) {
@@ -2675,10 +3494,11 @@ create policy "Authenticated write vault"
       <div class="p-5 flex-1 overflow-y-auto space-y-4">
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">المادة (Subject)</label>
-          <select id="dr-subject" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
-            <option value="">— اختر المادة (يملأ الدكتور والمعمل تلقائياً) —</option>
-            ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}" ${lec.subject === s.name ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}
-          </select>
+          <input id="dr-subject" list="dr-subject-list" type="text" value="${escapeHtml(lec.subject || "")}" placeholder="اختر مادة موجودة أو اكتب مادة جديدة..." class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]" />
+          <datalist id="dr-subject-list">
+            ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}"></option>`).join("")}
+          </datalist>
+          <p class="text-[10px] text-slate-400 mt-1">اختر من القائمة (يملأ الدكتور والمعمل تلقائياً للمادة المعروفة) أو اكتب اسماً جديداً يدوياً.</p>
         </div>
 
         <div>
@@ -2689,30 +3509,21 @@ create policy "Authenticated write vault"
 
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدكتور (Doctor)</label>
-          <select id="dr-doctor" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
-            <option value="">— اختر الدكتور —</option>
-            ${subjectDocs.length ? `<optgroup label="دكاترة ${escapeHtml(lec.subject)}">${subjectDocs.map(d => `<option value="${escapeHtml(d.name)}" ${lec.doctor === d.name ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}</optgroup>` : ''}
-            <optgroup label="جميع الدكاترة">
-              ${otherDocs.map(d => `<option value="${escapeHtml(d.name)}" ${lec.doctor === d.name ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}
-            </optgroup>
-            ${lec.doctor && !state.doctors.some(d => d.name === lec.doctor) ? `<option value="${escapeHtml(lec.doctor)}" selected>${escapeHtml(lec.doctor)}</option>` : ''}
-          </select>
+          <input id="dr-doctor" list="dr-doctor-list" type="text" value="${escapeHtml(lec.doctor || "")}" placeholder="اختر دكتوراً أو اكتب اسمه يدوياً..." class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <datalist id="dr-doctor-list">
+            ${state.doctors.map(d => `<option value="${escapeHtml(d.name)}"></option>`).join("")}
+          </datalist>
+          <p class="text-[10px] text-slate-400 mt-1">اكتب اسم الدكتور يدوياً أو اختره من القائمة المنسدلة.</p>
         </div>
 
         <div class="grid grid-cols-2 gap-3" dir="ltr">
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5 text-right" dir="rtl">وقت البداية</label>
-            <select id="dr-start" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en">
-              <option value="">Start Time</option>
-              ${TIME_OPTIONS.map(t => `<option value="${t}" ${lec.startTime === t ? "selected" : ""}>${t}</option>`).join("")}
-            </select>
+            <input id="dr-start" type="time" value="${timTimeTo24(lec.startTime)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en" />
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5 text-right" dir="rtl">وقت النهاية (+90د)</label>
-            <select id="dr-end" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en">
-              <option value="">End Time</option>
-              ${TIME_OPTIONS.map(t => `<option value="${t}" ${lec.endTime === t ? "selected" : ""}>${t}</option>`).join("")}
-            </select>
+            <input id="dr-end" type="time" value="${timTimeTo24(lec.endTime)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en" />
           </div>
         </div>
 
@@ -2776,11 +3587,11 @@ create policy "Authenticated write vault"
       updateLectureField(groupId, slotIdx, "title", e.target.value);
     });
     document.getElementById("dr-start").addEventListener("change", e => {
-      updateLectureField(groupId, slotIdx, "startTime", e.target.value);
+      updateLectureField(groupId, slotIdx, "startTime", timTimeTo12(e.target.value));
       renderLectureDrawer();
     });
     document.getElementById("dr-end").addEventListener("change", e => {
-      updateLectureField(groupId, slotIdx, "endTime", e.target.value);
+      updateLectureField(groupId, slotIdx, "endTime", timTimeTo12(e.target.value));
     });
     document.getElementById("dr-lab").addEventListener("change", e => {
       updateLectureField(groupId, slotIdx, "lab", e.target.value);
@@ -3799,7 +4610,7 @@ create policy "Authenticated write vault"
 
   // --- SCREEN 4: LABORATORIES MANAGEMENT ---
   function renderLabsView() {
-    const editable = canManageSystem();
+    const editable = (ui.role === "Admin" || ui.role === "Super Admin"); // BATCH_BUNDLE (section 30): catalog CRUD is Admin/Super Admin only
     const labUsage = {};
     state.groups.forEach(g => g.lectures.forEach(l => { if (l.lab) labUsage[l.lab] = (labUsage[l.lab] || 0) + 1; }));
 
@@ -3851,7 +4662,7 @@ create policy "Authenticated write vault"
                   <select data-action="lab-floor-update" data-id="${lab.id}" class="text-[11px] p-1.5 rounded-lg border border-slate-200 bg-slate-50">
                     ${FLOORS.map(f => `<option value="${escapeHtml(f.value)}" ${lab.defaultFloor === f.value ? "selected" : ""}>${escapeHtml(f.short)}</option>`).join("")}
                   </select>
-                  <button data-action="delete-lab" data-id="${lab.id}" type="button" class="text-xs text-rose-600 hover:underline font-bold">حذف</button>
+                  <span class="flex items-center gap-3"><button data-action="edit-lab" data-id="${lab.id}" type="button" class="text-xs text-[#5B63F6] hover:underline font-bold">تعديل</button><button data-action="delete-lab" data-id="${lab.id}" type="button" class="text-xs text-rose-600 hover:underline font-bold">حذف</button></span>
                 </div>
               ` : ''}
             </div>
@@ -3863,7 +4674,7 @@ create policy "Authenticated write vault"
 
   // --- SCREEN 5: DOCTORS MANAGEMENT ---
   function renderDoctorsView() {
-    const editable = canManageSystem();
+    const editable = (ui.role === "Admin" || ui.role === "Super Admin"); // BATCH_BUNDLE (section 30): catalog CRUD is Admin/Super Admin only
     const docUsage = {};
     state.groups.forEach(g => g.lectures.forEach(l => { if (l.doctor) docUsage[l.doctor] = (docUsage[l.doctor] || 0) + 1; }));
 
@@ -3912,12 +4723,34 @@ create policy "Authenticated write vault"
                   <td class="p-3">${(d.subjects || []).map(s => `<span class="inline-block bg-[#EBF4FB] text-[#7C83FD] font-bold px-2.5 py-0.5 rounded-full text-[11px] ml-1">${escapeHtml(s)}</span>`).join("")}</td>
                   <td class="p-3 text-center font-bold font-en">${docUsage[d.name] || 0}</td>
                   <td class="p-3 text-slate-500">${escapeHtml(d.notes || "—")}</td>
-                  ${editable ? `<td class="p-3 text-center"><button data-action="delete-doc" data-id="${d.id}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></td>` : ''}
+                  ${editable ? `<td class="p-3 text-center"><button data-action="edit-doc" data-id="${d.id}" type="button" class="text-[#5B63F6] font-bold hover:underline ml-2">تعديل</button><button data-action="delete-doc" data-id="${d.id}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></td>` : ''}
                 </tr>
               `).join("")}
             </tbody>
           </table>
         </div>
+
+        ${editable ? `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+          <div>
+            <h3 class="text-sm font-extrabold text-[#5B63F6]">إدارة المواد (Subjects Management)</h3>
+            <p class="text-[11px] text-slate-500">إضافة مادة جديدة، أو تعديل اسمها ودكتورها ومعملها الافتراضي، أو حذفها من القوائم. المحاضرات المجدولة وسجل التقرير يحتفظان باسم المادة كنص كما هو — الحذف والتعديل هنا لا يمسّان الجدول ولا السجل.</p>
+          </div>
+          <form id="tim-add-subject-form" class="flex flex-wrap gap-2">
+            <input id="tim-new-subject-name" type="text" required placeholder="اسم المادة الجديدة..." class="p-2.5 rounded-xl border border-slate-300 flex-1 min-w-[180px] text-xs" />
+            <button type="submit" class="bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold px-4 py-2.5 rounded-xl text-xs">+ إضافة مادة</button>
+          </form>
+          <div class="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
+            ${state.subjects.map(s => `
+              <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white">
+                <span class="font-bold text-xs text-slate-700">${escapeHtml(s.name)}</span>
+                <span class="flex items-center gap-3">
+                  <button data-action="tim-edit-subject" data-id="${escapeHtml(s.id || s.name)}" type="button" class="text-xs text-[#5B63F6] font-bold hover:underline">تعديل</button>
+                  <button data-action="tim-del-subject" data-id="${escapeHtml(s.id || s.name)}" type="button" class="text-xs text-rose-600 font-bold hover:underline">حذف</button>
+                </span>
+              </div>`).join("")}
+          </div>
+        </div>` : ''}
       </div>
     `;
   }
@@ -10702,7 +11535,7 @@ async function timBootGate() {
     else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
     else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentProgressLedger() + renderStudentPublishedSchedule();
-    else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView();
+    else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + renderDoctorPublishedReport();
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
 
@@ -10710,6 +11543,7 @@ async function timBootGate() {
     bindProgressLedgerEvents();
     bindSchedulePublishEvents();
     bindLedgerReportsEvents();
+    bindBatchReportEvents();
     bindExtensionEvents();
     bindV31Events();
     bindBatchVaultEvents();
