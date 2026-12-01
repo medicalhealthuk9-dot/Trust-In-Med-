@@ -3844,13 +3844,14 @@ create policy "Authenticated write vault"
 
   function renderStudentMyGroupsCard() {
     const mg = timLoadMyGroups();
+    const mgIsSet = timMyGroupsIsSet();
     const pracOptions = (state.groups || []).map(g =>
       `<option value="${g.id}" ${String(g.id) === mg.prac ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
     return `
       <div class="bg-white rounded-3xl border border-slate-200 shadow-xs p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 class="font-extrabold text-slate-800 text-sm">👥 مجموعتي</h3>
-          <span class="text-[10px] font-bold text-slate-400">تُحفظ على هذا الجهاز فقط</span>
+          <span class="text-[10px] font-bold ${mgIsSet ? "text-slate-400" : "text-amber-600"}">${mgIsSet ? "تُحفظ على هذا الجهاز فقط" : "افتراضي — لم يُحفظ بعد"}</span>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -3865,7 +3866,7 @@ create policy "Authenticated write vault"
             </select>
           </div>
         </div>
-        <p class="text-[11px] text-slate-400 mt-2">تُستخدم مجموعتاك تلقائياً في «محاضرات غداً» والجدول المنشور والتقدم المنشور بالأسفل.</p>
+        <p class="text-[11px] text-slate-400 mt-2">${mgIsSet ? "تُستخدم مجموعتاك تلقائياً في «محاضرات غداً» والجدول المنشور والتقدم المنشور بالأسفل." : "المعروض الآن هو الافتراضي (المجموعة 1 / A). غيّر أي اختيار ليُحفظ على جهازك وتتخصص كل إجاباتك."}</p>
       </div>`;
   }
 
@@ -4684,7 +4685,7 @@ create policy "Authenticated write vault"
     const cache = (state.publishedScheduleCache && typeof state.publishedScheduleCache === "object") ? state.publishedScheduleCache : null;
     const hasGroups = timMyGroupsIsSet();
     const mg = timLoadMyGroups();
-    const unsetNote = hasGroups ? "" : "ℹ️ لم تُعيّن «مجموعتي» بعد — الإجابة أدناه بالمجموعات الافتراضية (Group 1 / A). عيّن مجموعتيك من بطاقة «مجموعتي» في بوابتك لتخصيص كل الإجابات.\n";
+    const unsetNote = hasGroups ? "" : "ℹ️ لم تحفظ «مجموعتي» بعد — أعرض الافتراضي (Group 1 / A) كما يظهر في بطاقة «مجموعتي». غيّر اختيارك في البطاقة ليُحفظ وتتخصص كل إجاباتك.\n";
 
     const subj = timAssistantFindSubjectFrom(qn, timPublishedSubjectNames(facade));
     if (subj && qn.indexOf("دكتور") !== -1 && !/(باقي|ناقص)/.test(qn)) {
@@ -7321,6 +7322,21 @@ create policy "Authenticated write vault"
         .subscribe();
       return true;
     } catch (err) {
+      // The legacy workspace table requires a Supabase Auth session,
+      // which code-based visitors never have, so its probe fails even
+      // while every RPC cloud channel (codes, published schedule,
+      // lecture files, attendance) is healthy. Probe one public RPC
+      // before declaring the cloud unreachable, so the header badge
+      // reflects the channels students actually use.
+      try {
+        const rpcProbe = await supabaseClient.rpc("tim_get_code_hashes");
+        if (!rpcProbe.error) {
+          isSupabaseConnected = false;
+          updateSyncBadge("online", "السحابة تعمل");
+          if (!silent) showToast("السحابة تعمل: رموز الدخول والجداول المنشورة والملفات والحضور متصلة.", "success");
+          return false;
+        }
+      } catch (e2) { /* fall through to the real error below */ }
       isSupabaseConnected = false;
       updateSyncBadge("error", "تعذر الاتصال");
       if (!silent) showToast("تعذر الاتصال بـ Supabase: تأكد من الرابط والمفتاح وتشغيل SQL.", "error");
@@ -15764,11 +15780,20 @@ async function timCodesPollCheck() {
   const GH_CFG_KEY = "trust_in_med_github_cfg_v1";
 
   function loadGithubCfg() {
+    let cfg = null;
     try {
       const raw = localStorage.getItem(GH_CFG_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) cfg = JSON.parse(raw);
     } catch (e) {}
-    return { owner: "", repo: "trust-in-med", branch: "main", token: "", autoPush: true };
+    if (!cfg || typeof cfg !== "object") cfg = { owner: "", repo: "", branch: "main", token: "", autoPush: true };
+    // Correct the repo names typed during setup (the real repo is
+    // medicalhealthuk9-dot/Trust-In-Med-); an empty owner defaults
+    // to the project owner so only the token remains to be entered.
+    const wrongRepos = ["trust-in-med", "med-in-trust", "trustinmed", "trust_in_med"];
+    if (!cfg.repo || wrongRepos.indexOf(String(cfg.repo).trim().toLowerCase()) !== -1) cfg.repo = "Trust-In-Med-";
+    if (!cfg.owner) cfg.owner = "medicalhealthuk9-dot";
+    if (!cfg.branch) cfg.branch = "main";
+    return cfg;
   }
 
   let ghCfg = loadGithubCfg();
@@ -15932,7 +15957,7 @@ async function timCodesPollCheck() {
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div><label class="font-bold block mb-1 font-en">GitHub Username</label><input id="gh-owner" dir="ltr" value="${escapeHtml(ghCfg.owner)}" placeholder="your-username" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
-          <div><label class="font-bold block mb-1 font-en">Repository Name</label><input id="gh-repo" dir="ltr" value="${escapeHtml(ghCfg.repo)}" placeholder="trust-in-med" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
+          <div><label class="font-bold block mb-1 font-en">Repository Name</label><input id="gh-repo" dir="ltr" value="${escapeHtml(ghCfg.repo)}" placeholder="Trust-In-Med-" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
           <div><label class="font-bold block mb-1 font-en">Branch</label><input id="gh-branch" dir="ltr" value="${escapeHtml(ghCfg.branch || 'main')}" placeholder="main" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
           <div><label class="font-bold block mb-1 font-en">GitHub Token (PAT)</label><input id="gh-token" type="password" dir="ltr" value="${escapeHtml(ghCfg.token)}" placeholder="ghp_xxxxxxxx..." class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
         </div>
@@ -15954,7 +15979,7 @@ async function timCodesPollCheck() {
       e.preventDefault();
       ghCfg = {
         owner: document.getElementById("gh-owner").value.trim(),
-        repo: document.getElementById("gh-repo").value.trim() || "trust-in-med",
+        repo: document.getElementById("gh-repo").value.trim() || "Trust-In-Med-",
         branch: document.getElementById("gh-branch").value.trim() || "main",
         token: document.getElementById("gh-token").value.trim(),
         autoPush: document.getElementById("gh-autopush").checked
