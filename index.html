@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="6aefa5361b0f" />
+  <meta name="tim-build" content="cfdfd1fe30a0" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "6aefa5361b0f";
+  const TIM_BUILD_ID = "cfdfd1fe30a0";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -858,7 +858,8 @@ create policy "Authenticated write vault"
       groups: createDefaultGroups(),
       progressLedger: createEmptyProgressLedger(),
       theoSchedule: createEmptyTheoSchedule(),
-      publishedScheduleCache: null
+      publishedScheduleCache: null,
+      lectureCloudCache: []
     };
   }
 
@@ -887,6 +888,7 @@ create policy "Authenticated write vault"
   let state = loadState();
   ensureProgressLedger(); // LEDGER: old saved states may lack progressLedger
   ensureTheoSchedule(); // SCHED_TABS: old saved states may lack theoSchedule
+  ensureLectureCloudCache(); // LECTURE_CLOUD: old saved states may lack lectureCloudCache
   let supabaseCfg = loadSupabaseConfig();
   let supabaseClient = null;
   let supabaseChannel = null;
@@ -917,6 +919,7 @@ create policy "Authenticated write vault"
     state.meta.lastUpdated = new Date().toISOString();
     ensureProgressLedger(); // LEDGER: never persist a state missing the ledger
     ensureTheoSchedule(); // SCHED_TABS: never persist a state missing theoSchedule
+    ensureLectureCloudCache(); // LECTURE_CLOUD: never persist a state missing lectureCloudCache
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
     if (!skipCloudPush && isSupabaseConnected && supabaseCfg.autoSync && canEditSchedule()) {
       pushToSupabase(true);
@@ -1078,11 +1081,53 @@ create policy "Authenticated write vault"
     return Math.min(100, Math.round((timLedgerTheoTaken(L, groupKey, subjectName) / total) * 100));
   }
 
+  // CONSISTENCY_FIX (assemble section 45) — REAL cloud auto-publish.
+  // The publish RPC needs an Admin/Super Admin code; the gate now
+  // retains one in memory for Admin/SA sessions (timGetSessionCode,
+  // access_codes_sync.js section 44). timLedgerCloudPub is the shared
+  // publish slot: timPublishAllToCloud itself marks it busy while a
+  // (manual or automatic) publish is in flight, and a save landing
+  // mid-publish coalesces into ONE follow-up publish (pending flag)
+  // instead of a concurrent duplicate. Best-effort throughout: a
+  // failed RPC never breaks the save that triggered it.
+  const timLedgerCloudPub = { busy: false, pending: false };
+
+  function timLedgerHasSessionCode() {
+    return typeof timGetSessionCode === "function" && !!timGetSessionCode();
+  }
+
+  // The honest suffix for every ledger-save toast: «نُشر» may be
+  // claimed ONLY when a session code exists and the real cloud
+  // publish has been kicked off; otherwise the toast says plainly
+  // that the save is on this device until «نشر» is pressed.
+  function timLedgerPublishSuffix() {
+    return timLedgerHasSessionCode()
+      ? "نُشر التعديل تلقائياً للطلاب."
+      : "تم الحفظ على هذا الجهاز — اضغط «نشر» ليصل لكل الأجهزة.";
+  }
+
+  function timLedgerCloudPublishKick() {
+    if (!timLedgerHasSessionCode()) return false;
+    if (typeof timPublishAllToCloud !== "function") return false;
+    if (timLedgerCloudPub.busy) { timLedgerCloudPub.pending = true; return true; }
+    let p;
+    try { p = timPublishAllToCloud(timGetSessionCode()); }
+    catch (e) { p = Promise.reject(e); }
+    Promise.resolve(p).catch(() => {
+      try { showToast("تم الحفظ على هذا الجهاز — تعذّر النشر السحابي الآن، اضغط «نشر» ليصل لكل الأجهزة.", "error"); } catch (e) {}
+    });
+    return true;
+  }
+
   // AUTO-PUBLISH (LEDGER_REPORTS, owner requirement): refresh the
   // student-visible snapshot from the CURRENT draft — practical AND
   // theoretical — so any Admin/Super-Admin correction is published the
   // moment it is saved, with no separate publish step. The manual
   // «نشر للطلاب» button remains as a harmless explicit re-publish.
+  // CONSISTENCY_FIX: BOTH local published snapshots are refreshed on
+  // every save path (L.published AND state.publishedReportCache), and
+  // for Admin/Super-Admin sessions the merged bundle is then pushed
+  // to the cloud for real via timLedgerCloudPublishKick().
   function timLedgerAutoPublish(L) {
     L = L || ensureProgressLedger();
     L.published = JSON.parse(JSON.stringify({
@@ -1092,6 +1137,12 @@ create policy "Authenticated write vault"
       theoTaken: L.theoTaken,
       publishedAt: new Date().toISOString()
     }));
+    try {
+      if (typeof state === "object" && state && typeof timBuildReportPayload === "function") {
+        state.publishedReportCache = { report: timBuildReportPayload(), reportPublishedAt: new Date().toISOString() };
+      }
+    } catch (e) { /* local cache sync is best-effort */ }
+    try { timLedgerCloudPublishKick(); } catch (e) { /* never break a save */ }
     return L.published;
   }
 
@@ -1487,7 +1538,7 @@ create policy "Authenticated write vault"
       timLedgerAutoPublish(L);
       saveState();
       renderApp();
-      showToast("💾 تم حفظ السجل — ويُنشر التعديل تلقائياً للطلاب.", "success");
+      showToast("💾 تم حفظ السجل — " + timLedgerPublishSuffix(), "success");
     });
     const pubBtn = document.getElementById("pl-publish-btn");
     if (pubBtn) pubBtn.addEventListener("click", () => {
@@ -1496,7 +1547,7 @@ create policy "Authenticated write vault"
       timLedgerAutoPublish(L);
       saveState();
       renderApp();
-      showToast("📣 تم نشر التقدم للطلاب — يرون الآن الأرقام المنشورة فقط.", "success");
+      showToast("📣 تم حفظ النشر — " + timLedgerPublishSuffix(), "success");
     });
     const sSel = document.getElementById("pl-student-group");
     if (sSel) sSel.addEventListener("change", e => { ledgerUi.studentGroup = e.target.value; renderApp(); });
@@ -3077,7 +3128,7 @@ create policy "Authenticated write vault"
       if (save) {
         timLedgerSetCellValue(kind, gid, subj, field, inp.value);
         saveState();
-        showToast("تم تحديث الرقم — ونُشر التعديل تلقائياً للطلاب.", "success");
+        showToast("تم تحديث الرقم — " + timLedgerPublishSuffix(), "success");
       }
       renderApp();
     };
@@ -3261,7 +3312,7 @@ create policy "Authenticated write vault"
     }
     saveState();
     renderApp();
-    showToast("تم تحديث حالة المحاضرة — ونُشر التعديل تلقائياً.", "success");
+    showToast("تم تحديث حالة المحاضرة — " + timLedgerPublishSuffix(), "success");
   }
 
   // ---------------- F) Delete the schedule (schedules ONLY) --------------
@@ -3561,24 +3612,40 @@ create policy "Authenticated write vault"
   // merge through timMergePayloadPreserve so any key this build
   // does not send survives untouched.
   async function timPublishAllToCloud(code) {
-    const current = await timFetchPublishedSchedule();
-    if (current === undefined) {
-      throw new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حمايةً للبيانات المنشورة. تحقق من الاتصال ثم حاول مرة أخرى.");
+    // CONSISTENCY_FIX (assemble section 45): occupy the shared
+    // ledger cloud-publish slot (progress_ledger.js) for the whole
+    // call, so a ledger save landing mid-publish sets `pending`
+    // and coalesces into ONE follow-up publish instead of racing
+    // a concurrent duplicate.
+    if (typeof timLedgerCloudPub === "object" && timLedgerCloudPub) timLedgerCloudPub.busy = true;
+    try {
+      const current = await timFetchPublishedSchedule();
+      if (current === undefined) {
+        throw new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حمايةً للبيانات المنشورة. تحقق من الاتصال ثم حاول مرة أخرى.");
+      }
+      const sched = timBuildSchedulePayload();
+      const report = timBuildReportPayload();
+      const merged = timMergePayloadPreserve(current, {
+        prac: sched.prac,
+        theo: sched.theo,
+        publishedAt: sched.publishedAt,
+        report: report,
+        reportPublishedAt: new Date().toISOString()
+      });
+      await timPublishScheduleRpc(code, merged);
+      state.publishedScheduleCache = merged;
+      state.publishedReportCache = { report: report, reportPublishedAt: merged.reportPublishedAt };
+      saveState();
+      return merged;
+    } finally {
+      if (typeof timLedgerCloudPub === "object" && timLedgerCloudPub) {
+        timLedgerCloudPub.busy = false;
+        if (timLedgerCloudPub.pending) {
+          timLedgerCloudPub.pending = false;
+          if (typeof timLedgerCloudPublishKick === "function") timLedgerCloudPublishKick();
+        }
+      }
     }
-    const sched = timBuildSchedulePayload();
-    const report = timBuildReportPayload();
-    const merged = timMergePayloadPreserve(current, {
-      prac: sched.prac,
-      theo: sched.theo,
-      publishedAt: sched.publishedAt,
-      report: report,
-      reportPublishedAt: new Date().toISOString()
-    });
-    await timPublishScheduleRpc(code, merged);
-    state.publishedScheduleCache = merged;
-    state.publishedReportCache = { report: report, reportPublishedAt: merged.reportPublishedAt };
-    saveState();
-    return merged;
   }
 
   // One shared code modal for BOTH publish buttons: one code
@@ -4208,8 +4275,13 @@ create policy "Authenticated write vault"
 //   * STUDENT panel: PUBLISHED schedule + published report ONLY
 //     (state.publishedScheduleCache / the effective published
 //     snapshot) — never the unpublished draft.
-//   * DOCTOR panel: published schedule + published report +
-//     catalog (doctors/subjects).
+//   * DOCTOR panel: published report + catalog, and — since the
+//     CONSISTENCY_FIX (assemble section 46) — the LIVE app
+//     schedule (state.groups + state.theoSchedule) for SCHEDULE
+//     questions, the exact source the Doctor Portal's own
+//     «المحاضرات المجدولة عليك» list reads, so the assistant can
+//     never contradict the portal. Report questions stay on the
+//     published report, like the portal's report section.
 //   * ADMIN panel (Master Schedule): v1 engine on the draft +
 //     the new intents (plan / tomorrow / doctor lookup / advice).
 // ============================================================
@@ -4232,7 +4304,7 @@ create policy "Authenticated write vault"
   }
 
   function timAssistantDoctorHelp() {
-    return "أنا المساعد الذكي 🤖 — أجيب من الجدول والتقرير المنشورَين. جرّب:\n• ايش عندي غداً؟\n• محاضراتي هذا الأسبوع\n• كم باقي للدفعة 11؟\n• ملخص الدفعة\n• من دكتور الباثولوجي؟\n• ما هي مواد د. خلدون؟";
+    return "أنا المساعد الذكي 🤖 — أجيب عن محاضراتك من جدول التطبيق الحالي (نفس ما يظهر في بوابتك)، وعن التقدم من التقرير المنشور. جرّب:\n• ايش عندي غداً؟\n• محاضراتي هذا الأسبوع\n• كم باقي للدفعة 11؟\n• ملخص الدفعة\n• من دكتور الباثولوجي؟\n• ما هي مواد د. خلدون؟";
   }
 
   // ---- Published-data facade -----------------------------------
@@ -4339,6 +4411,25 @@ create policy "Authenticated write vault"
     });
     ["A", "B"].forEach(k => {
       const dayArr = (cache.theo && cache.theo[k] && cache.theo[k][dayValue]) || [];
+      dayArr.forEach(l => { if (l && l.subject) theo.push({ kind: "theo", groupKey: k, lec: l }); });
+    });
+    return { prac, theo };
+  }
+
+  // CONSISTENCY_FIX (section 46): every lecture on one grid day
+  // inside the LIVE app schedule — state.groups (practical, each
+  // group owns one grid day) + state.theoSchedule (A/B) — in the
+  // same normalised shape as timPublishedLecturesForDay. This is
+  // the source the Doctor Portal itself renders from.
+  function timLiveLecturesForDay(dayValue) {
+    const prac = [], theo = [];
+    (state.groups || []).forEach(g => {
+      if (!g || g.day !== dayValue) return;
+      (g.lectures || []).forEach(l => { if (l && l.subject) prac.push({ kind: "prac", groupId: g.id, groupName: g.name || ("Group " + g.id), lec: l }); });
+    });
+    if (typeof ensureTheoSchedule === "function") ensureTheoSchedule();
+    ["A", "B"].forEach(k => {
+      const dayArr = (state.theoSchedule && state.theoSchedule[k] && state.theoSchedule[k][dayValue]) || [];
       dayArr.forEach(l => { if (l && l.subject) theo.push({ kind: "theo", groupKey: k, lec: l }); });
     });
     return { prac, theo };
@@ -4483,7 +4574,7 @@ create policy "Authenticated write vault"
     const docName = timAssistantFindDoctor(qn) || timAssistantProfileDoctor();
     const subj = timAssistantFindSubjectFrom(qn, timPublishedSubjectNames(facade));
 
-    if (/(مواد|يدرس|يشرح)/.test(qn) && timAssistantFindDoctor(qn)) return timAssistantDoctorSubjectsAnswer(timAssistantFindDoctor(qn), "published");
+    if (/(مواد|يدرس|يشرح)/.test(qn) && timAssistantFindDoctor(qn)) return timAssistantDoctorSubjectsAnswer(timAssistantFindDoctor(qn), "live");
     if (subj && qn.indexOf("دكتور") !== -1 && !/(باقي|ناقص)/.test(qn)) {
       const docs = timAssistantDoctorsFor(subj);
       return docs.length ? ("دكتور " + subj + ": " + docs.join("، ") + ".") : ("لا يوجد دكتور مسجل لمادة " + subj + " بعد.");
@@ -4491,35 +4582,33 @@ create policy "Authenticated write vault"
 
     if (/(الاسبوع|اسبوع)/.test(qn)) {
       if (!docName) return "لم أعرف أي دكتور تقصد — اختر اسمك من قائمة الدكاترة في بوابتك أولاً، أو ضمّن اسم الدكتور في سؤالك (مثال: محاضرات د. خلدون هذا الأسبوع).";
-      if (!cache) return "لم يتم نشر الجدول بعد.";
-      const lines = ["محاضرات " + docName + " هذا الأسبوع (الجدول المنشور):"];
+      const lines = ["محاضرات " + docName + " هذا الأسبوع (جدول التطبيق الحالي):"];
       let total = 0;
       DAYS.forEach(d => {
-        const dl = timPublishedLecturesForDay(cache, d.value);
+        const dl = timLiveLecturesForDay(d.value);
         const mine = dl.prac.concat(dl.theo).filter(x => x.lec.doctor === docName);
         if (mine.length) { total += mine.length; lines.push("— " + d.label + ":"); mine.forEach(x => lines.push("• " + x.lec.subject + " — " + (x.kind === "prac" ? x.groupName : "نظري " + x.groupKey) + (x.lec.startTime ? " • " + x.lec.startTime : ""))); }
       });
-      if (!total) return "لا توجد محاضرات منشورة باسم " + docName + " هذا الأسبوع.";
+      if (!total) return "لا توجد محاضرات مجدولة باسم " + docName + " هذا الأسبوع في جدول التطبيق الحالي.";
       lines.push("المجموع: " + total + " محاضرة.");
       return lines.join("\n");
     }
 
     if (/(غدا|الغد|بكره|باكر)/.test(qn)) {
-      if (!cache) return "لم يتم نشر الجدول بعد.";
       const target = timNextGridDay(new Date());
       if (!target) return "تعذر تحديد يوم غداً الدراسي.";
-      const dl = timPublishedLecturesForDay(cache, target.dayValue);
+      const dl = timLiveLecturesForDay(target.dayValue);
       const fmt = x => "• " + x.lec.subject + " — " + (x.kind === "prac" ? x.groupName : "نظري " + x.groupKey) + (x.lec.startTime ? " • " + x.lec.startTime : "") + (x.lec.doctor ? " • " + x.lec.doctor : "");
       const named = timAssistantFindDoctor(qn);
       if (named || docName) {
         const who = named || docName;
         const mine = dl.prac.concat(dl.theo).filter(x => x.lec.doctor === who);
-        if (!mine.length) return "لا توجد محاضرات مجدولة باسم " + who + " غداً (يوم " + target.dayLabel + ") في الجدول المنشور.";
+        if (!mine.length) return "لا توجد محاضرات مجدولة باسم " + who + " غداً (يوم " + target.dayLabel + ") في جدول التطبيق الحالي.";
         return "محاضرات " + who + " غداً — يوم " + target.dayLabel + ":\n" + mine.map(fmt).join("\n");
       }
       const all = dl.prac.concat(dl.theo);
-      if (!all.length) return "لا توجد محاضرات منشورة غداً (يوم " + target.dayLabel + ").";
-      const lines = ["محاضرات غداً — يوم " + target.dayLabel + " (الجدول المنشور):"];
+      if (!all.length) return "لا توجد محاضرات مجدولة غداً (يوم " + target.dayLabel + ") في جدول التطبيق الحالي.";
+      const lines = ["محاضرات غداً — يوم " + target.dayLabel + " (جدول التطبيق الحالي):"];
       all.slice(0, 15).forEach(x => lines.push(fmt(x)));
       if (all.length > 15) lines.push("… و" + (all.length - 15) + " محاضرة أخرى.");
       return lines.join("\n");
@@ -4726,7 +4815,7 @@ create policy "Authenticated write vault"
       <div class="tim-gloss-card rounded-2xl border border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-3" style="background:linear-gradient(to left,#eef2ff,#ffffff);">
         <div>
           <h3 class="text-sm font-extrabold text-indigo-700">🤖 اسأل المساعد الذكي</h3>
-          <p class="text-[11px] text-slate-500">${isDoc ? "اسأل عن محاضراتك غداً، المتبقي للدفعة 11، وملخص الدفعة — يجيب من الجدول والتقرير المنشورَين، ويعمل بدون إنترنت." : "اسأل عن محاضراتك غداً واليوم، المتبقي لمجموعتك، وجدولك الأسبوعي — يجيب من الجدول والتقرير المنشورَين فقط، ويعمل بدون إنترنت."}</p>
+          <p class="text-[11px] text-slate-500">${isDoc ? "اسأل عن محاضراتك غداً، المتبقي للدفعة 11، وملخص الدفعة — يجيب من جدول التطبيق الحالي والتقرير المنشور، ويعمل بدون إنترنت." : "اسأل عن محاضراتك غداً واليوم، المتبقي لمجموعتك، وجدولك الأسبوعي — يجيب من الجدول والتقرير المنشورَين فقط، ويعمل بدون إنترنت."}</p>
         </div>
         <button id="${isDoc ? "dp" : "sp"}-assistant-btn" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm transition">🤖 اسأل المساعد الذكي</button>
       </div>`;
@@ -4759,7 +4848,7 @@ create policy "Authenticated write vault"
     const n = timSetFinalTotals(map);
     saveState();
     renderApp();
-    showToast("تم حفظ الإجماليات النهائية لـ " + n + " مادة — تُحسب المتبقيات منها الآن لكل الدفعة، ونُشر الحفظ تلقائياً للطلاب.", "success");
+    showToast("تم حفظ الإجماليات النهائية لـ " + n + " مادة — تُحسب المتبقيات منها الآن لكل الدفعة. " + timLedgerPublishSuffix(), "success");
   }
 
   function bindAssistantV2Events() {
@@ -4769,6 +4858,537 @@ create policy "Authenticated write vault"
     if (dpBtn) dpBtn.addEventListener("click", () => timAssistantSetOpen(true, "doctor"));
     const ftBtn = document.getElementById("tim-final-totals-btn");
     if (ftBtn) ftBtn.addEventListener("click", timSaveFinalTotalsFromCard);
+  }
+
+  // ============================================================ LECTURE_CLOUD
+  // Owner request (2026-12-01), assemble.py sections 47-50. Doctor
+  // lecture files become TRULY cloud-based, following the proven
+  // SECURITY DEFINER RPC pattern of the access codes / published
+  // schedule (patched/tim_lecture_files.sql — written, run by the
+  // owner in the Supabase dashboard):
+  //   * The Doctor Portal form keeps its existing local flow
+  //     (plan + IndexedDB copy) UNTOUCHED; when a file is attached
+  //     it is ADDITIONALLY uploaded via tim_upload_lecture_file,
+  //     proven by the doctor's gate code (retained in memory by
+  //     the codes module, or prompted in a small modal).
+  //   * Students list files via tim_list_lecture_files (metadata
+  //     only) and fetch bytes on demand via tim_get_lecture_file,
+  //     so an upload on the doctor's phone appears on EVERY
+  //     student's phone — the old IndexedDB copy never left the
+  //     uploader's device.
+  //   * Admin / Super Admin can delete cloud files from the
+  //     Library view (tim_delete_lecture_file, code-proven).
+  //   * FEATURE-DETECT: until the SQL is run, the list RPC errors
+  //     (PGRST202) — the module then stays silent and the app
+  //     behaves exactly as before (local files only, no crashes).
+
+  const TIM_LF_MAX_BYTES = 6 * 1024 * 1024; // mirrors the SQL cap
+  const timLfState = { fetching: false, lastFetchAt: 0, available: null, lastSig: "" };
+
+  function ensureLectureCloudCache() {
+    if (typeof state !== "object" || !state) return;
+    if (!Array.isArray(state.lectureCloudCache)) state.lectureCloudCache = [];
+  }
+
+  function timLfItems() {
+    ensureLectureCloudCache();
+    return state.lectureCloudCache || [];
+  }
+
+  // One RPC round-trip through the decoupled codes client (FIX2):
+  // never gated on the workspace-sync flag. Result is a tagged
+  // object so callers can tell "SQL not run yet" (missing) apart
+  // from "offline" and from a server-side rejection.
+  async function timLfRpc(name, args, ms) {
+    if (!(await timEnsureCodesClient())) return { ok: false, kind: "offline", error: "تعذّر إنشاء اتصال بالسحابة." };
+    let r;
+    try {
+      r = await timWithTimeout(supabaseClient.rpc(name, args || {}), ms || 10000);
+    } catch (e) {
+      return { ok: false, kind: "error", error: String((e && e.message) || e) };
+    }
+    if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "انتهت مهلة الاتصال بالسحابة." };
+    if (r.error) {
+      const probe = ((r.error.message || "") + " " + (r.error.code || ""));
+      const missing = /PGRST202|does not exist|Could not find the function/i.test(probe);
+      return { ok: false, kind: missing ? "missing" : "error", error: r.error.message || "خطأ غير معروف من الخادم" };
+    }
+    return { ok: true, data: r.data };
+  }
+
+  function timLfNormalize(items) {
+    if (!Array.isArray(items)) return [];
+    return items.filter(x => x && x.id).map(x => ({
+      id: String(x.id),
+      subject: String(x.subject || ""),
+      title: String(x.title || ""),
+      doctor_name: String(x.doctor_name || ""),
+      batch: String(x.batch || ""),
+      target_date: String(x.target_date || ""),
+      start_time: String(x.start_time || ""),
+      file_name: String(x.file_name || ""),
+      mime_type: String(x.mime_type || "application/pdf"),
+      size_bytes: Number(x.size_bytes || 0),
+      created_at: String(x.created_at || "")
+    }));
+  }
+
+  // ---- public RPC API -------------------------------------------------
+  async function timLfList() {
+    const res = await timLfRpc("tim_list_lecture_files", {}, 8000);
+    if (!res.ok) return res;
+    return { ok: true, items: timLfNormalize(res.data) };
+  }
+
+  async function timLfUpload(code, meta, dataBase64) {
+    const m = meta || {};
+    const res = await timLfRpc("tim_upload_lecture_file", {
+      p_code: (code || "").trim(),
+      p_subject: m.subject || "",
+      p_title: m.title || "",
+      p_doctor: m.doctor || "",
+      p_batch: m.batch || "",
+      p_target_date: m.targetDate || "",
+      p_start_time: m.startTime || "",
+      p_file_name: m.fileName || "lecture.pdf",
+      p_mime: m.mime || "application/pdf",
+      p_data_base64: dataBase64 || ""
+    }, 60000);
+    if (!res.ok) return res;
+    const d = res.data;
+    if (!d || d.ok !== true) {
+      return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الرفع — تحقق من الرمز." };
+    }
+    return { ok: true, id: d.id || "", data: d };
+  }
+
+  async function timLfGet(id) {
+    const res = await timLfRpc("tim_get_lecture_file", { p_id: id }, 30000);
+    if (!res.ok) return res;
+    const d = res.data;
+    if (!d || d.ok !== true || !d.data_base64) {
+      return { ok: false, kind: "rejected", error: (d && d.error) || "الملف غير موجود في السحابة." };
+    }
+    return { ok: true, fileName: d.file_name || "lecture.pdf", mimeType: d.mime_type || "application/pdf", dataBase64: d.data_base64 };
+  }
+
+  async function timLfDelete(code, id) {
+    const res = await timLfRpc("tim_delete_lecture_file", {
+      p_code: (code || "").trim(),
+      p_id: id
+    }, 10000);
+    if (!res.ok) return res;
+    const d = res.data;
+    if (!d || d.ok !== true) {
+      return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الحذف — يلزم رمز الأدمن أو السوبر أدمن." };
+    }
+    return { ok: true, data: d };
+  }
+
+  // Refresh the cached list (throttled, best-effort). On a changed
+  // list the cache is persisted and the current view re-renders if
+  // it is one that shows cloud files. Missing RPC => available=false
+  // and total silence (pre-SQL behaviour).
+  async function timLfRefresh(force) {
+    const now = Date.now();
+    if (timLfState.fetching) return timLfItems();
+    if (!force && now - timLfState.lastFetchAt < 30000) return timLfItems();
+    timLfState.fetching = true;
+    timLfState.lastFetchAt = now;
+    try {
+      const res = await timLfList();
+      if (res.ok) {
+        timLfState.available = true;
+        const sig = JSON.stringify(res.items);
+        if (sig !== timLfState.lastSig) {
+          timLfState.lastSig = sig;
+          state.lectureCloudCache = res.items;
+          saveState();
+          if (["student-portal", "library", "doctor-portal"].indexOf(ui.activeView) !== -1) renderApp();
+        }
+      } else if (res.kind === "missing") {
+        timLfState.available = false;
+      }
+      // offline / error: keep whatever is cached, say nothing.
+    } catch (e) { /* best-effort only */ }
+    timLfState.fetching = false;
+    return timLfItems();
+  }
+
+  // ---- base64 <-> bytes (pure; shared by upload, open, download) ------
+  function timLfBytesToBase64(bytes) {
+    let bin = "";
+    const CH = 0x8000;
+    for (let i = 0; i < bytes.length; i += CH) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    }
+    return btoa(bin);
+  }
+
+  function timLfBase64ToBytes(b64) {
+    const bin = atob(String(b64 || ""));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  function timLfBase64ToBlob(b64, mime) {
+    return new Blob([timLfBase64ToBytes(b64)], { type: mime || "application/octet-stream" });
+  }
+
+  async function timLfBlobToBase64(blob) {
+    const buf = await blob.arrayBuffer();
+    return timLfBytesToBase64(new Uint8Array(buf));
+  }
+
+  // ---- dedupe: a cloud file already present as a LOCAL library file
+  // (same file_name + size — e.g. on the uploader's own device) is
+  // shown once, as the local copy; everywhere else it shows as cloud.
+  function timLfDedupe(cloudItems, localFiles) {
+    const keys = {};
+    (localFiles || []).forEach(f => {
+      if (f && !f.deleted) keys[(f.fileName || "") + "|" + (f.sizeBytes || 0)] = true;
+    });
+    return (cloudItems || []).filter(f => !keys[(f.file_name || "") + "|" + (f.size_bytes || 0)]);
+  }
+
+  function timLfVisibleCloudItems() {
+    return timLfDedupe(timLfItems(), extState.libraryFiles);
+  }
+
+  function timLfSizeLabel(n) {
+    return (Number(n || 0) / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function timLfReasonText(res) {
+    if (!res) return "خطأ غير معروف";
+    if (res.kind === "missing") return "ميزة الرفع السحابي غير مفعّلة بعد على الخادم";
+    if (res.kind === "offline") return "لا يوجد اتصال بالإنترنت";
+    return res.error || "خطأ غير معروف";
+  }
+
+  // ---- doctor upload orchestration ------------------------------------
+  async function timLfDoctorUpload(file, meta) {
+    if (!file) return;
+    if (file.size > TIM_LF_MAX_BYTES) {
+      showToast("⚠️ الملف أكبر من 6MB — حُفظ على هذا الجهاز فقط ولم يُرفع إلى السحابة.", "warning");
+      return;
+    }
+    let code = null;
+    if (typeof timGetDoctorSessionCode === "function") code = timGetDoctorSessionCode();
+    if (!code && typeof timGetSessionCode === "function") code = timGetSessionCode();
+    if (!code) { timLfPromptCodeAndUpload(file, meta); return; }
+    await timLfDoUpload(code, file, meta);
+  }
+
+  async function timLfDoUpload(code, file, meta) {
+    showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
+    let b64 = "";
+    try {
+      b64 = await timLfBlobToBase64(file);
+    } catch (e) {
+      showToast("تعذّرت قراءة الملف — حُفظ على هذا الجهاز فقط.", "error");
+      return;
+    }
+    const res = await timLfUpload(code, meta, b64);
+    if (res.ok) {
+      showToast("تم رفع الملف إلى السحابة — سيصل لكل الطلاب", "success");
+      timLfRefresh(true);
+    } else {
+      showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(res) + ") — الملف محفوظ على هذا الجهاز فقط.", "warning");
+    }
+  }
+
+  // The doctor code is the upload proof (same modal pattern as the
+  // publish flow). Shown only when no gate code was retained.
+  function timLfPromptCodeAndUpload(file, meta) {
+    openModal("☁️ رفع ملف المحاضرة إلى السحابة", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">الملف <strong>${escapeHtml(file.name)}</strong> حُفظ على هذا الجهاز. لرفعه إلى السحابة ليصل إلى <strong>جميع الطلاب على كل الأجهزة</strong>، أدخل رمز الدكتور (أو الأدمن / السوبر أدمن) — يتحقق الخادم من الرمز قبل الرفع.</p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز الرفع</label>
+          <input id="timlf-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
+        </div>
+      </div>
+    `, () => {
+      const el = document.getElementById("timlf-code");
+      const code = el ? el.value.trim() : "";
+      if (!code) { showToast("أدخل الرمز أولاً — أو أغلق النافذة وسيبقى الملف على هذا الجهاز فقط.", "warning"); return true; }
+      timLfDoUpload(code, file, meta);
+    }, "☁️ رفع الآن", "bg-indigo-600 hover:bg-indigo-700");
+  }
+
+  // ---- open / download --------------------------------------------------
+  async function timLfFetchBlob(id) {
+    const res = await timLfGet(id);
+    if (!res.ok) {
+      showToast("تعذّر جلب الملف من السحابة (" + timLfReasonText(res) + ").", "error");
+      return null;
+    }
+    return {
+      blob: timLfBase64ToBlob(res.dataBase64, res.mimeType),
+      fileName: res.fileName,
+      mimeType: res.mimeType
+    };
+  }
+
+  async function timLfOpen(id) {
+    showToast("☁️ جارٍ جلب الملف من السحابة…", "info");
+    const got = await timLfFetchBlob(id);
+    if (!got) return;
+    const item = timLfItems().find(x => x.id === id) || {};
+    timLfShowInViewer({
+      title: item.title || got.fileName,
+      fileName: got.fileName,
+      subject: item.subject || "محاضرة سحابية",
+      sizeBytes: got.blob.size,
+      mimeType: got.mimeType
+    }, got.blob);
+  }
+
+  function timLfDownload(id) {
+    (async () => {
+      const got = await timLfFetchBlob(id);
+      if (!got) return;
+      const url = URL.createObjectURL(got.blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = got.fileName || "lecture.pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+    })();
+  }
+
+  // The SAME in-app viewer as openInAppPdfViewer (same backdrop,
+  // box, zoom + close behaviour), fed with a cloud-fetched Blob.
+  function timLfShowInViewer(meta, blob) {
+    const backdrop = document.getElementById("pdf-viewer-backdrop");
+    const box = document.getElementById("pdf-viewer-box");
+    if (!backdrop || !box) {
+      const u = URL.createObjectURL(blob);
+      window.open(u, "_blank");
+      return;
+    }
+    if (_activePdfBlobUrl) { try { URL.revokeObjectURL(_activePdfBlobUrl); } catch (e) {} }
+    _activePdfBlobUrl = URL.createObjectURL(blob);
+    _pdfZoom = 100;
+    const isPdf = meta.mimeType === "application/pdf" || (meta.fileName || "").toLowerCase().endsWith(".pdf");
+    const canDownload = typeof hasPerm === "function" ? hasPerm("canDownloadFiles") : true;
+    box.innerHTML = `
+      <div class="px-4 py-3 bg-[#5B63F6] text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div class="text-[11px] text-[#5EEAD5] font-bold">${escapeHtml(meta.subject || "عام")} • ☁️ ملف سحابي — يصل لكل الأجهزة</div>
+          <h3 class="font-extrabold text-sm truncate">${escapeHtml(meta.title)} (${escapeHtml(meta.fileName)})</h3>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="pdfv-zoom-out" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold">− تصغير</button>
+          <span id="pdfv-zoom-lbl" class="text-xs font-en font-bold px-1.5">100%</span>
+          <button id="pdfv-zoom-in" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold">+ تكبير</button>
+          ${canDownload ? `<a id="pdfv-download" href="${_activePdfBlobUrl}" download="${escapeHtml(meta.fileName)}" class="px-3 py-1 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-xs font-bold">تنزيل</a>` : ''}
+          <button id="pdfv-close" type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-bold">العودة للمكتبة ✕</button>
+        </div>
+      </div>
+      <div class="px-4 py-1.5 bg-sky-50 border-b border-sky-200 text-[11px] text-sky-900 flex items-center justify-between gap-2 shrink-0">
+        <span>هذا الملف محفوظ في السحابة — فتحته الآن من الخادم مباشرة، لا من ذاكرة هذا الجهاز.</span>
+        <span class="font-en font-bold shrink-0">${timLfSizeLabel(meta.sizeBytes)}</span>
+      </div>
+      <div class="flex-1 bg-slate-800 overflow-auto flex items-center justify-center p-2">
+        ${isPdf
+          ? `<iframe id="pdfv-frame" src="${_activePdfBlobUrl}" class="w-full h-full rounded-lg bg-white transition-transform origin-top" style="transform:scale(1);"></iframe>`
+          : `<div class="bg-white rounded-xl p-6 max-w-md text-center space-y-3">
+               <div class="font-bold text-[#5B63F6] text-sm">معاينة ملف غير PDF (${escapeHtml(meta.fileName)})</div>
+               <p class="text-xs text-slate-600">المتصفح يعرض ملفات PDF مباشرة؛ يمكنك تنزيل هذا الملف لفتحه في تطبيقه المناسب.</p>
+               ${canDownload ? `<a href="${_activePdfBlobUrl}" download="${escapeHtml(meta.fileName)}" class="inline-block px-4 py-2 rounded-xl bg-[#7C83FD] text-white text-xs font-bold">تنزيل الملف الآن</a>` : '<span class="text-xs text-rose-600 font-bold">التنزيل غير مسموح لصلاحيتك</span>'}
+             </div>`
+        }
+      </div>
+    `;
+    backdrop.classList.remove("hidden");
+    backdrop.classList.add("flex");
+    const closeViewer = () => {
+      backdrop.classList.add("hidden");
+      backdrop.classList.remove("flex");
+      if (_activePdfBlobUrl) { try { URL.revokeObjectURL(_activePdfBlobUrl); } catch (e) {} _activePdfBlobUrl = null; }
+    };
+    document.getElementById("pdfv-close").addEventListener("click", closeViewer);
+    document.getElementById("pdfv-zoom-in").addEventListener("click", () => {
+      _pdfZoom = Math.min(180, _pdfZoom + 15);
+      const fr = document.getElementById("pdfv-frame");
+      if (fr) fr.style.transform = "scale(" + (_pdfZoom / 100) + ")";
+      const lbl = document.getElementById("pdfv-zoom-lbl");
+      if (lbl) lbl.textContent = _pdfZoom + "%";
+    });
+    document.getElementById("pdfv-zoom-out").addEventListener("click", () => {
+      _pdfZoom = Math.max(60, _pdfZoom - 15);
+      const fr = document.getElementById("pdfv-frame");
+      if (fr) fr.style.transform = "scale(" + (_pdfZoom / 100) + ")";
+      const lbl = document.getElementById("pdfv-zoom-lbl");
+      if (lbl) lbl.textContent = _pdfZoom + "%";
+    });
+    if (typeof logAudit === "function") logAudit("VIEW_PDF_CLOUD", "فتح ملف سحابي: " + meta.title);
+  }
+
+  // ---- delete (Admin / Super Admin) -------------------------------------
+  async function timLfDoDelete(code, id) {
+    const res = await timLfDelete(code, id);
+    if (res.ok) {
+      state.lectureCloudCache = timLfItems().filter(x => x.id !== id);
+      timLfState.lastSig = JSON.stringify(state.lectureCloudCache);
+      saveState();
+      showToast("تم حذف الملف من السحابة.", "success");
+      renderApp();
+      timLfRefresh(true);
+    } else {
+      showToast("تعذّر حذف الملف من السحابة (" + timLfReasonText(res) + ").", "error");
+    }
+  }
+
+  function timLfAskDelete(id) {
+    if (ui.role !== "Admin" && ui.role !== "Super Admin") {
+      showToast("حذف الملفات السحابية للأدمن والسوبر أدمن فقط.", "error");
+      return;
+    }
+    const item = timLfItems().find(x => x.id === id) || {};
+    const retained = typeof timGetSessionCode === "function" ? timGetSessionCode() : null;
+    if (retained) { timLfDoDelete(retained, id); return; }
+    openModal("🗑️ حذف ملف سحابي", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيُحذف الملف <strong>${escapeHtml(item.title || item.file_name || "")}</strong> من السحابة نهائياً ولن يعود ظاهراً لأي طالب. أدخل رمز الأدمن أو السوبر أدمن للتأكيد.</p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز الحذف</label>
+          <input id="timlf-del-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
+        </div>
+      </div>
+    `, () => {
+      const el = document.getElementById("timlf-del-code");
+      const code = el ? el.value.trim() : "";
+      if (!code) { showToast("أدخل الرمز أولاً.", "warning"); return true; }
+      timLfDoDelete(code, id);
+    }, "🗑️ حذف نهائي", "bg-rose-600 hover:bg-rose-700");
+  }
+
+  // ---- render: shared cloud card ----------------------------------------
+  function timLfCardHtml(f, opts) {
+    const canDownload = typeof hasPerm === "function" ? hasPerm("canDownloadFiles") : true;
+    const isAdmin = ui.role === "Admin" || ui.role === "Super Admin";
+    return `
+      <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 flex flex-col justify-between gap-3">
+        <div>
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">${escapeHtml(f.subject || "عام")}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">☁️ سحابي</span>
+            </div>
+            <span class="text-[10px] font-en font-bold text-slate-400">${timLfSizeLabel(f.size_bytes)}</span>
+          </div>
+          <h3 class="font-extrabold text-sm text-[#5B63F6] mt-2">${escapeHtml(f.title || f.file_name)}</h3>
+          <div class="text-[11px] text-slate-500 font-en truncate">${escapeHtml(f.file_name)}</div>
+          <div class="text-[11px] text-slate-600 mt-2 space-y-0.5">
+            ${f.doctor_name ? `<div>👨‍⚕️ <strong>الدكتور:</strong> ${escapeHtml(f.doctor_name)}</div>` : ''}
+            ${f.batch ? `<div>👥 <strong>الدفعة:</strong> ${escapeHtml(f.batch)}</div>` : ''}
+            ${f.target_date ? `<div>📅 <strong>تاريخ المحاضرة:</strong> ${escapeHtml(f.target_date)}${f.start_time ? ' • <span class="font-en" dir="ltr">' + escapeHtml(f.start_time) + '</span>' : ''}</div>` : ''}
+            ${f.created_at ? `<div>☁️ <strong>رُفع إلى السحابة:</strong> ${escapeHtml(String(f.created_at).slice(0, 10))}</div>` : ''}
+          </div>
+        </div>
+        <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+          <button data-timlf-open="${f.id}" type="button" class="px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">فتح</button>
+          ${canDownload ? `<button data-timlf-dl="${f.id}" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold">تنزيل</button>` : ''}
+          ${isAdmin && !(opts && opts.noDelete) ? `<button data-timlf-del="${f.id}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline ms-auto">حذف من السحابة</button>` : ''}
+        </div>
+      </div>`;
+  }
+
+  // ---- render: Academic Library cloud section ---------------------------
+  function renderTimLfLibrarySection() {
+    if (timLfState.available === false) return ""; // SQL not run yet — old behaviour only
+    const items = timLfVisibleCloudItems();
+    if (!items.length) {
+      if (timLfState.available === true) {
+        return `
+        <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 text-xs text-slate-500">
+          ☁️ <strong class="text-sky-800">الملفات السحابية:</strong> لا توجد ملفات سحابية بعد — عندما يرفع دكتور ملف محاضرة من بوابته، يظهر هنا ويصل إلى كل الأجهزة.
+        </div>`;
+      }
+      return ""; // not fetched yet this session — the binder is fetching
+    }
+    return `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+          <h3 class="text-sm font-extrabold text-sky-800">☁️ ملفات سحابية — تصل لكل الأجهزة (${items.length})</h3>
+          <span class="text-[10px] font-bold text-slate-400">تُجلب من الخادم مباشرة — ليست من ذاكرة هذا الجهاز</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          ${items.map(f => timLfCardHtml(f)).join("")}
+        </div>
+      </div>`;
+  }
+
+  // ---- render: Student Portal «محاضرات غداً» cloud files -----------------
+  function renderTimLfStudentCloudSection() {
+    if (timLfState.available === false) return ""; // SQL not run yet
+    let items = timLfVisibleCloudItems(); // deduped vs local copies, as in the Library
+    const prof = (extState && extState.studentProfile) || {};
+    if (prof.batch) items = items.filter(f => !f.batch || f.batch === prof.batch);
+    const tab = (typeof portalUi !== "undefined" && portalUi && portalUi.studentDayTab) || "tomorrow";
+    let title = "";
+    if (tab === "week") {
+      title = "☁️ ملفات الدكاترة السحابية";
+    } else {
+      const info = getOffsetDayInfo(tab === "today" ? 0 : 1);
+      items = items.filter(f => f.target_date === info.isoDate);
+      title = "☁️ ملفات محاضرات " + (tab === "today" ? "اليوم" : "غداً") + " من الدكاترة (" + escapeHtml(info.isoDate) + ")";
+    }
+    if (!items.length) return "";
+    return `
+      <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 space-y-3">
+        <h3 class="text-sm font-extrabold text-sky-800">${title} (${items.length})</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          ${items.map(f => timLfCardHtml(f, { noDelete: true })).join("")}
+        </div>
+      </div>`;
+  }
+
+  // ---- binding ------------------------------------------------------------
+  function bindTimLfEvents() {
+    if (["student-portal", "library", "doctor-portal"].indexOf(ui.activeView) !== -1) {
+      timLfRefresh(false);
+    }
+    document.querySelectorAll("[data-timlf-open]").forEach(b =>
+      b.addEventListener("click", () => timLfOpen(b.getAttribute("data-timlf-open"))));
+    document.querySelectorAll("[data-timlf-dl]").forEach(b =>
+      b.addEventListener("click", () => timLfDownload(b.getAttribute("data-timlf-dl"))));
+    document.querySelectorAll("[data-timlf-del]").forEach(b =>
+      b.addEventListener("click", () => timLfAskDelete(b.getAttribute("data-timlf-del"))));
+
+    // Doctor Portal form: the existing submit handler (bindV31Events)
+    // keeps doing the local plan + IndexedDB save untouched. This
+    // SECOND listener only mirrors an attached file to the cloud.
+    const form = document.getElementById("dp-publish-form");
+    if (form && !form.dataset.timLfHooked) {
+      form.dataset.timLfHooked = "1";
+      form.addEventListener("submit", () => {
+        try {
+          const fileInp = document.getElementById("dp-pdf-file");
+          const file = fileInp && fileInp.files && fileInp.files[0];
+          if (!file) return;
+          const val = id => { const el = document.getElementById(id); return el ? el.value : ""; };
+          const docName = (extState.doctorProfile && extState.doctorProfile.doctorName)
+            || (state.doctors[0] ? state.doctors[0].name : "دكتور المادة");
+          timLfDoctorUpload(file, {
+            subject: val("dp-subject"),
+            title: val("dp-topic"),
+            doctor: docName,
+            batch: val("dp-batch"),
+            targetDate: val("dp-date"),
+            startTime: val("dp-start"),
+            fileName: file.name,
+            mime: file.type || "application/pdf"
+          });
+        } catch (e) { /* cloud mirror is best-effort; the local flow is untouched */ }
+      });
+    }
   }
 
   function computeGroupStats(group) {
@@ -7797,6 +8417,7 @@ create policy "Authenticated write vault"
             </div>
           `).join("") : `<div class="md:col-span-2 lg:col-span-3 tim-gloss-card rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد ملفات في المكتبة حالياً. ارفع أول ملف PDF حقيقي من النموذج أعلاه.</div>`}
         </div>
+        ${renderTimLfLibrarySection()}
       </div>
     `;
   }
@@ -11235,6 +11856,58 @@ async function timBootGate() {
   }
 }
 
+// =========================================================================
+// CONSISTENCY_FIX (assemble section 44) — SESSION CODE RETENTION.
+// Live testing proved the ledger's "auto-publish" never reached the
+// cloud: the publish RPC (tim_publish_schedule) demands an Admin /
+// Super Admin code as proof, and at ledger-save time no code was
+// available — the gate had validated it and thrown it away. From
+// now on, when validation returns an Admin or Super Admin role, the
+// entered code is retained in a JS in-memory variable ONLY
+// (window.__timSessionCode): it is never written to any web storage,
+// never logged, and it dies with the page — sessions already end on
+// reload, so nothing about the session lifetime changes. Student /
+// Doctor validations clear it (their codes would be rejected by the
+// publish RPC anyway). The ledger auto-publish (progress_ledger.js)
+// uses it to perform the REAL merged cloud publish after a save.
+//
+// LECTURE_CLOUD extension (assemble section 47): the Doctor code is
+// retained under the SAME in-memory-only posture in a SEPARATE
+// variable (window.__timDoctorCode), because the lecture-file
+// upload RPC (tim_upload_lecture_file) accepts Doctor codes as the
+// upload proof — without retention, every doctor upload would need
+// a code re-prompt. It is never written to any web storage, never
+// logged, dies with the page, and any non-Doctor validation clears
+// it. Student validations clear BOTH variables (a student code is
+// never retained for anything).
+// =========================================================================
+window.__timSessionCode = null;
+window.__timDoctorCode = null;
+
+function timGetSessionCode() {
+  return window.__timSessionCode || null;
+}
+
+function timGetDoctorSessionCode() {
+  return window.__timDoctorCode || null;
+}
+
+const timValidateCodeImpl44 = timValidateCode;
+timValidateCode = async function (code) {
+  const role = await timValidateCodeImpl44(code);
+  if (role === "Admin" || role === "Super Admin") {
+    window.__timSessionCode = (code || "").trim();
+    window.__timDoctorCode = null;
+  } else if (role === "Doctor") {
+    window.__timSessionCode = null;
+    window.__timDoctorCode = (code || "").trim();
+  } else if (role === "Student") {
+    window.__timSessionCode = null;
+    window.__timDoctorCode = null;
+  }
+  return role;
+};
+
   const prodSession = {
     // FIX2 fail-closed: a session starts LOCKED and UNVALIDATED. It is
     // released only by timBootGate() (proven: no shared codes exist
@@ -12944,7 +13617,7 @@ async function timBootGate() {
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
     else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule();
+    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection();
     else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + renderDoctorPublishedReport() + timAssistantPortalButtonHtml("doctor");
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
@@ -12956,6 +13629,7 @@ async function timBootGate() {
     bindBatchReportEvents();
     bindSmartBundleEvents();
     bindAssistantV2Events();
+    bindTimLfEvents();
     bindExtensionEvents();
     bindV31Events();
     bindBatchVaultEvents();
