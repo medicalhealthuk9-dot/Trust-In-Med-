@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="e34782214b54" />
+  <meta name="tim-build" content="4c71bb91d704" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "e34782214b54";
+  const TIM_BUILD_ID = "4c71bb91d704";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -2411,8 +2411,20 @@ create policy "Authenticated write vault"
   // New mechanism (timLedgerPrintReport below): build a complete
   // standalone printable HTML document — its content is the SAME
   // timLedgerBuildPrintHtml() output, so there is no divergent copy
-  // of the report logic — and open it in a NEW tab, where it
-  // auto-prints once on load and offers its own «🖨️ طباعة» button.
+  // of the report logic — and open it in a NEW tab, which offers
+  // its own «🖨️ طباعة» button.
+  // SECTION 25: the standalone document NO LONGER auto-prints on
+  // load. Live re-test of section 24: the new tab opened correctly
+  // (full report + its button, success toast), yet the app tab's
+  // buttons ALL stopped responding afterwards anyway. The only
+  // print() call left anywhere in the flow was the new tab's
+  // on-load auto-print — and a print() whose Chromium modal preview
+  // cannot surface/complete leaves a pending modal print layer
+  // that hangs window input, the exact signature of the original
+  // bug (which also always involved a print() call and never
+  // showed a dialog in the test browser). So printing now happens
+  // ONLY when the user presses the «🖨️ طباعة» button inside the
+  // print tab itself — never automatically.
   // The app tab is never mutated by this flow: no #print-sheet-root
   // fill, no body classes, no ui flags, no listeners. If the popup
   // is blocked, the same document is downloaded as
@@ -2471,6 +2483,12 @@ create policy "Authenticated write vault"
   // timLedgerArmPrintSafetyNet / the afterprint registration — which
   // is removed entirely: with no in-page print there is no print
   // session in the app tab left to tear down.)
+  // SECTION 25 — the document built below contains NO on-load
+  // auto-print: its only print trigger is the «🖨️ طباعة» button's
+  // own click handler (see the section-25 note in the comment block
+  // above for the live re-test evidence). The popup-blocked
+  // download fallback serves this same document, so the downloaded
+  // file likewise prints only via its button.
   function timLedgerBuildStandalonePrintHtml() {
     const css = [
       "* { box-sizing: border-box; }",
@@ -2482,7 +2500,8 @@ create policy "Authenticated write vault"
       ".print-table th { background-color: #5B63F6 !important; color: #FFFFFF !important; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
       ".print-table tbody tr:nth-child(even) { background-color: #F8FAFC !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
       ".tim-print-bar { text-align: center; margin: 0 0 14px; }",
-      ".tim-print-bar button { font-family: inherit; font-size: 14px; font-weight: 700; padding: 8px 22px; border: 0; border-radius: 10px; background: #5B63F6; color: #FFFFFF; cursor: pointer; }",
+      ".tim-print-bar button { font-family: inherit; font-size: 17px; font-weight: 700; padding: 13px 40px; border: 0; border-radius: 12px; background: #5B63F6; color: #FFFFFF; cursor: pointer; box-shadow: 0 2px 8px rgba(91, 99, 246, 0.35); }",
+      ".tim-print-hint { font-size: 12.5px; color: #475569; margin: 9px 0 0; }",
       "@page { size: A4 landscape; margin: 8mm; }",
       "@media print { .tim-print-bar { display: none !important; } body { margin: 0; } }"
     ].join("\n");
@@ -2491,9 +2510,8 @@ create policy "Authenticated write vault"
       + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n"
       + "<title>تقرير المحاضرات — TRUST IN MED</title>\n"
       + "<style>" + css + "</style>\n</head>\n<body>\n"
-      + "<div class=\"tim-print-bar\"><button type=\"button\" onclick=\"window.print()\">🖨️ طباعة</button></div>\n"
+      + "<div class=\"tim-print-bar\"><button type=\"button\" onclick=\"window.print()\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
       + timLedgerBuildPrintHtml()
-      + "\n<script>window.addEventListener(\"load\", function () { try { window.print(); } catch (e) {} });<\/script>\n"
       + "</body>\n</html>";
   }
 
