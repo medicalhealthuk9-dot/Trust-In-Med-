@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="fdb7dbba9e62" />
+  <meta name="tim-build" content="78d39895b738" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "fdb7dbba9e62";
+  const TIM_BUILD_ID = "78d39895b738";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -2402,6 +2402,8 @@ create policy "Authenticated write vault"
   // ---------------- Print (Representative / Admin / Super Admin) ---------
   // Reuses the app's print engine: fill #print-sheet-root (the only
   // node shown by the @media print CSS) and call window.print().
+  // SECTION 23 FIX: the print session is now ALWAYS torn down — see
+  // timLedgerCleanupPrintRoot / timLedgerArmPrintSafetyNet below.
   function timLedgerBuildPrintHtml() {
     const esc = escapeHtml;
     const subjects = timLedgerSubjectNames();
@@ -2450,11 +2452,60 @@ create policy "Authenticated write vault"
     `;
   }
 
+  // SECTION 23 — guaranteed print-session teardown.
+  // The original handler filled #print-sheet-root and called
+  // window.print() with NO cleanup at all. window.print() hands the
+  // tab to the browser's MODAL print layer: while it is open the page
+  // ignores every click, and in headless/automated browsers print()
+  // can be a silent no-op that never fires 'afterprint' — the live
+  // test (2026-12-01) saw exactly that: no visible dialog, the page
+  // stayed on Group Progress, and ALL navigation (sidebar,
+  // breadcrumbs) stayed dead until a full reload. The pre-existing
+  // print flows share the same fill+print pattern, but this was the
+  // flow exercised end-to-end, and none of them had a recovery path.
+  // Fix: cleanup is registered on 'afterprint', on a print()
+  // exception, AND on a safety timer — and is idempotent — so the
+  // app always returns to a clean, navigable state with no reload.
+  let timLedgerPrintTimer = null;
+
+  function timLedgerCleanupPrintRoot() {
+    if (timLedgerPrintTimer) { clearTimeout(timLedgerPrintTimer); timLedgerPrintTimer = null; }
+    window.removeEventListener("afterprint", timLedgerCleanupPrintRoot);
+    const root = document.getElementById("print-sheet-root");
+    if (root && root.innerHTML) root.innerHTML = "";
+  }
+
+  // Safety net, armed right after window.print() is invoked: poll
+  // once a second. While a real print preview is open, Chromium
+  // matches matchMedia("print") for the page, so keep waiting —
+  // 'afterprint' performs the cleanup when the user dismisses it.
+  // If no print session is active (print() was a no-op and
+  // 'afterprint' never fires), clean up immediately. Hard cap ~2
+  // minutes so the timer can never outlive the session.
+  function timLedgerArmPrintSafetyNet() {
+    let checks = 0;
+    const tick = () => {
+      timLedgerPrintTimer = null;
+      checks += 1;
+      let printing = false;
+      try { printing = !!(window.matchMedia && window.matchMedia("print").matches); } catch (e) { printing = false; }
+      if (printing && checks < 120) { timLedgerPrintTimer = setTimeout(tick, 1000); return; }
+      timLedgerCleanupPrintRoot();
+    };
+    timLedgerPrintTimer = setTimeout(tick, 1000);
+  }
+
   function timLedgerPrintReport() {
     const root = document.getElementById("print-sheet-root");
     if (!root) { showToast("تعذّر تجهيز الطباعة في هذه الصفحة.", "error"); return; }
+    timLedgerCleanupPrintRoot(); // drop any stale sheet/timer/listener from a previous attempt
     root.innerHTML = timLedgerBuildPrintHtml();
-    setTimeout(() => window.print(), 150);
+    window.addEventListener("afterprint", timLedgerCleanupPrintRoot);
+    setTimeout(() => {
+      try { window.print(); }
+      catch (e) { timLedgerCleanupPrintRoot(); return; }
+      timLedgerArmPrintSafetyNet();
+    }, 150);
   }
 
   // ---------------- Event binding (called from renderApp) ----------------
