@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="a90231adae0b" />
+  <meta name="tim-build" content="8f3bfad6e741" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "a90231adae0b";
+  const TIM_BUILD_ID = "8f3bfad6e741";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -853,7 +853,9 @@ create policy "Authenticated write vault"
       doctors: JSON.parse(JSON.stringify(DEFAULT_DOCTORS)),
       labs: JSON.parse(JSON.stringify(DEFAULT_LABS)),
       groups: createDefaultGroups(),
-      progressLedger: createEmptyProgressLedger()
+      progressLedger: createEmptyProgressLedger(),
+      theoSchedule: createEmptyTheoSchedule(),
+      publishedScheduleCache: null
     };
   }
 
@@ -881,6 +883,7 @@ create policy "Authenticated write vault"
 
   let state = loadState();
   ensureProgressLedger(); // LEDGER: old saved states may lack progressLedger
+  ensureTheoSchedule(); // SCHED_TABS: old saved states may lack theoSchedule
   let supabaseCfg = loadSupabaseConfig();
   let supabaseClient = null;
   let supabaseChannel = null;
@@ -888,6 +891,7 @@ create policy "Authenticated write vault"
 
   const ui = {
     activeView: "master-schedule",
+    msTab: "prac", // SCHED_TABS: "prac" | "theo" coordination tab in the Master Schedule view
     role: "Student",
     masterMode: "cards", // 'cards' (ultra-clean smart cards) | 'inline' (direct dropdowns) | 'matrix' (time x groups)
     filterDay: "ALL",
@@ -909,6 +913,7 @@ create policy "Authenticated write vault"
   function saveState(skipCloudPush) {
     state.meta.lastUpdated = new Date().toISOString();
     ensureProgressLedger(); // LEDGER: never persist a state missing the ledger
+    ensureTheoSchedule(); // SCHED_TABS: never persist a state missing theoSchedule
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
     if (!skipCloudPush && isSupabaseConnected && supabaseCfg.autoSync && canEditSchedule()) {
       pushToSupabase(true);
@@ -1282,6 +1287,514 @@ create policy "Authenticated write vault"
     if (pSel) pSel.addEventListener("change", e => { ledgerUi.progressGroup = e.target.value; renderApp(); });
     const csvBtn = document.getElementById("pl-csv-btn");
     if (csvBtn) csvBtn.addEventListener("click", timLedgerExportCsv);
+  }
+
+  // =========================================================================
+  // FEATURE (2026-12-01, owner request): MASTER SCHEDULE COORDINATION TABS
+  // (عملي / نظري) + INSTANT CROSS-DEVICE PUBLISH — تنسيق الجدول العملي /
+  // تنسيق الجدول النظري / نشر الجدول للطلاب (SCHED_TABS_PUBLISH)
+  //
+  // The Master Schedule view gains two coordination tabs:
+  //   * «🔬 تنسيق الجدول العملي» — the existing practical grid, unchanged
+  //     (state.groups 1..19, each with its day + lecture slots).
+  //   * «📖 تنسيق الجدول النظري» — a NEW grid for theoretical lectures:
+  //     rows = the two theoretical groups from the students module
+  //     ("A" = Group A – البنات, "B" = Group B – العيال) × DAYS × the
+  //     same lecture slots as the practical grid. Cells hold lectures
+  //     with the SAME object shape as practical lectures
+  //     (createEmptyLecture: subject, doctor, startTime, endTime, lab,
+  //     floor, status). Data model:
+  //       state.theoSchedule = {
+  //         A: { <dayValue>: [lec, lec, lec, lec, lec], ... },
+  //         B: { <dayValue>: [lec, ...], ... }
+  //       }
+  //     persisted inside `state` via the existing saveState() path and
+  //     initialised lazily (ensureTheoSchedule) for old saved states.
+  //     NOTE: theoretical lectures deliberately do NOT feed the
+  //     progress ledger — the ledger is keyed by the PRACTICAL groups
+  //     1..19 and the theoretical A/B groups have no mapping onto it.
+  //
+  // PUBLISH (instant, cross-device): the workspace-state sync cannot be
+  // trusted across devices (anon is RLS-blocked on tim_workspace_state),
+  // so publishing goes through the SAME proven pattern as the access
+  // codes: narrow SECURITY DEFINER RPCs (tim_published_schedule.sql —
+  // run ONCE by the owner in the Supabase SQL editor):
+  //   * tim_publish_schedule(p_code, p_payload) — the server re-validates
+  //     the publisher's code against the tim_access_codes hashes; only
+  //     Admin / Super Admin codes may publish.
+  //   * tim_get_published_schedule() — returns the published payload to
+  //     anyone (published schedules are public to all students).
+  // The payload is { prac: [...19 groups...], theo: {...}, publishedAt }
+  // and is also cached on the publisher's device as
+  // state.publishedScheduleCache (offline viewing / instant placeholder
+  // on student devices until the RPC refresh lands).
+  // =========================================================================
+  function timTheoGroupList() {
+    return [
+      { key: "A", name: "Group A – البنات" },
+      { key: "B", name: "Group B – العيال" }
+    ];
+  }
+
+  function createEmptyTheoSchedule() {
+    const out = {};
+    timTheoGroupList().forEach(g => {
+      out[g.key] = {};
+      DAYS.forEach(d => {
+        out[g.key][d.value] = [];
+        for (let i = 0; i < DEFAULT_SLOT_STARTS.length; i++) out[g.key][d.value].push(createEmptyLecture());
+      });
+    });
+    return out;
+  }
+
+  function ensureTheoSchedule() {
+    if (!state || typeof state !== "object") return createEmptyTheoSchedule();
+    let T = state.theoSchedule;
+    if (!T || typeof T !== "object" || Array.isArray(T)) {
+      state.theoSchedule = createEmptyTheoSchedule();
+      T = state.theoSchedule;
+    }
+    timTheoGroupList().forEach(g => {
+      if (!T[g.key] || typeof T[g.key] !== "object" || Array.isArray(T[g.key])) T[g.key] = {};
+      DAYS.forEach(d => {
+        if (!Array.isArray(T[g.key][d.value])) T[g.key][d.value] = [];
+        while (T[g.key][d.value].length < DEFAULT_SLOT_STARTS.length) T[g.key][d.value].push(createEmptyLecture());
+        T[g.key][d.value].forEach((lec, i) => {
+          if (!lec || typeof lec !== "object" || Array.isArray(lec)) T[g.key][d.value][i] = createEmptyLecture();
+        });
+      });
+    });
+    if (!("publishedScheduleCache" in state)) state.publishedScheduleCache = null;
+    return state.theoSchedule;
+  }
+
+  // ---------------- Master Schedule tabs bar (+ publish button) -----------
+  function renderMsTabsBar() {
+    const tab = ui.msTab === "theo" ? "theo" : "prac";
+    const canPublish = ui.role === "Admin" || ui.role === "Super Admin";
+    const tabCls = active => active
+      ? "bg-[#5B63F6] text-white shadow-xs"
+      : "text-slate-600 hover:text-[#5B63F6]";
+    return `
+      <!-- SCHED_TABS: coordination tabs (Practical / Theoretical) + publish -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+          <button id="ms-tab-prac" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabCls(tab === "prac")}">🔬 تنسيق الجدول العملي</button>
+          <button id="ms-tab-theo" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabCls(tab === "theo")}">📖 تنسيق الجدول النظري</button>
+        </div>
+        ${canPublish ? `
+          <button id="ms-publish-btn" type="button" class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
+            <i data-lucide="megaphone" class="w-3.5 h-3.5"></i>
+            <span>📣 نشر الجدول للطلاب</span>
+          </button>` : ''}
+      </div>
+    `;
+  }
+
+  // ---------------- Theoretical coordination grid -------------------------
+  function renderTheoScheduleGrid() {
+    ensureTheoSchedule();
+    const editable = canEditSchedule();
+    const T = state.theoSchedule;
+    const groupsHtml = timTheoGroupList().map(g => {
+      const rows = DAYS.map(d => {
+        const cells = T[g.key][d.value].map((lec, idx) => {
+          const statusObj = STATUSES.find(s => s.value === lec.status) || STATUSES[0];
+          if (!lec.subject) {
+            return `
+              <td data-theo-cell="${g.key}|${d.value}|${idx}" class="p-2 min-w-[180px] w-[180px] bg-white/70 ${editable ? 'cursor-pointer' : ''}">
+                <div class="min-h-[64px] rounded-xl border border-dashed border-slate-200 ${editable ? 'hover:border-[#0EA5A4] hover:bg-[#E6F8F8]/30' : ''} p-2 flex items-center justify-center transition">
+                  <span class="text-[11px] font-bold ${editable ? 'text-slate-400' : 'text-slate-300'}">${editable ? '+ إضافة محاضرة' : '—'}</span>
+                </div>
+              </td>`;
+          }
+          const theme = getSubjectTheme(lec.subject);
+          const place = [lec.lab, lec.floor].filter(Boolean).join(" • ");
+          return `
+            <td data-theo-cell="${g.key}|${d.value}|${idx}" class="p-2 min-w-[180px] w-[180px] ${editable ? 'cursor-pointer' : ''}">
+              <div class="rounded-xl border ${theme.border} ${theme.bg} p-2.5 shadow-xs h-full" style="border-right: 4px solid ${theme.accent};">
+                <div class="flex items-start justify-between gap-1.5">
+                  <span class="font-extrabold text-[12.5px] text-[#5B63F6] leading-snug">${escapeHtml(lec.subject)}</span>
+                  <span class="shrink-0 inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full border ${statusObj.pill}">
+                    <span class="w-1.5 h-1.5 rounded-full ${statusObj.dot}"></span>${statusObj.label}
+                  </span>
+                </div>
+                <div class="mt-1.5 space-y-1 text-[11px] text-slate-700">
+                  <div class="truncate font-semibold">${escapeHtml(lec.doctor || "بدون دكتور محدد")}</div>
+                  <div class="font-en text-[10.5px] font-bold text-[#7C83FD]" dir="ltr">${escapeHtml(lec.startTime || "--:--")} – ${escapeHtml(lec.endTime || "--:--")}</div>
+                  ${place ? `<div class="truncate text-slate-500">${escapeHtml(place)}</div>` : ''}
+                </div>
+              </div>
+            </td>`;
+        }).join("");
+        return `
+          <tr class="border-t border-slate-100">
+            <td class="p-2.5 font-extrabold text-xs text-[#5B63F6] whitespace-nowrap bg-slate-50/60">${escapeHtml(d.label)}</td>
+            ${cells}
+          </tr>`;
+      }).join("");
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 mb-3 space-y-3">
+          <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">
+            <i data-lucide="book-open" class="w-4 h-4 text-[#0EA5A4]"></i>
+            <span>الجدول النظري — ${escapeHtml(g.name)}</span>
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse">
+              <thead>
+                <tr>
+                  <th class="p-2 text-right text-[11px] font-bold text-slate-500">اليوم</th>
+                  ${DEFAULT_SLOT_STARTS.map((t, i) => `<th class="p-2 text-center text-[11px] font-bold text-slate-500">المحاضرة ${i + 1}<span class="block font-en text-[10px] text-slate-400">${escapeHtml(t)}</span></th>`).join("")}
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </div>`;
+    }).join("");
+    return `
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 mb-3">
+        <h2 class="text-base font-extrabold text-[#5B63F6] flex items-center gap-2">
+          <i data-lucide="table-2" class="w-5 h-5 text-[#0EA5A4]"></i>
+          <span>تنسيق الجدول النظري – Theoretical Schedule</span>
+        </h2>
+        <p class="text-[11.5px] text-slate-500">محاضرات النظري لمجموعتي A (البنات) وB (العيال) — اضغط على أي خانة لإضافة محاضرة أو تعديلها. تُحفظ في نفس بيانات التطبيق وتُبثّ للطلاب عند الضغط على «نشر الجدول للطلاب».</p>
+      </div>
+      ${groupsHtml}
+    `;
+  }
+
+  // ---------------- Theoretical lecture editor (compact modal) ------------
+  function openTheoLectureEditor(groupKey, dayValue, slotIdx) {
+    if (!canEditSchedule()) {
+      showToast("وضع القراءة فقط: لا يمكن تعديل الجدول النظري.", "warning");
+      return;
+    }
+    ensureTheoSchedule();
+    const T = state.theoSchedule;
+    if (!T[groupKey] || !T[groupKey][dayValue] || !T[groupKey][dayValue][slotIdx]) return;
+    const lec = T[groupKey][dayValue][slotIdx];
+    const gName = (timTheoGroupList().find(g => g.key === groupKey) || {}).name || groupKey;
+    const dLabel = (DAYS.find(d => d.value === dayValue) || {}).label || dayValue;
+    const startDef = lec.startTime || DEFAULT_SLOT_STARTS[slotIdx] || "08:00 AM";
+    const endDef = lec.endTime || addMinutes(startDef, 90);
+    const body = `
+      <div class="space-y-3">
+        <p class="text-[11px] font-bold text-slate-500">${escapeHtml(gName)} • ${escapeHtml(dLabel)} • المحاضرة ${slotIdx + 1}</p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المادة (Subject)</label>
+          <select id="theo-subject" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
+            <option value="">— اختر المادة —</option>
+            ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}" ${lec.subject === s.name ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدكتور (Doctor)</label>
+          <select id="theo-doctor" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— اختر الدكتور —</option>
+            ${state.doctors.map(dr => `<option value="${escapeHtml(dr.name)}" ${lec.doctor === dr.name ? "selected" : ""}>${escapeHtml(dr.name)}</option>`).join("")}
+            ${lec.doctor && !state.doctors.some(dr => dr.name === lec.doctor) ? `<option value="${escapeHtml(lec.doctor)}" selected>${escapeHtml(lec.doctor)}</option>` : ''}
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-3" dir="ltr">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5 text-right" dir="rtl">وقت البداية</label>
+            <select id="theo-start" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en">
+              ${TIME_OPTIONS.map(t => `<option value="${t}" ${startDef === t ? "selected" : ""}>${t}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5 text-right" dir="rtl">وقت النهاية</label>
+            <select id="theo-end" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en">
+              ${TIME_OPTIONS.map(t => `<option value="${t}" ${endDef === t ? "selected" : ""}>${t}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">القاعة / المكان (Location)</label>
+          <select id="theo-lab" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— اختر القاعة / المعمل —</option>
+            ${state.labs.map(l => `<option value="${escapeHtml(l.name)}" ${lec.lab === l.name ? "selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}
+            ${lec.lab && !state.labs.some(l => l.name === lec.lab) ? `<option value="${escapeHtml(lec.lab)}" selected>${escapeHtml(lec.lab)}</option>` : ''}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الدور (Floor)</label>
+          <select id="theo-floor" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— اختر الدور —</option>
+            ${FLOORS.map(f => `<option value="${escapeHtml(f.value)}" ${lec.floor === f.value ? "selected" : ""}>${escapeHtml(f.value)}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">حالة المحاضرة (Status)</label>
+          <select id="theo-status" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            ${STATUSES.map(st => `<option value="${st.value}" ${lec.status === st.value ? "selected" : ""}>${st.label} (${st.value})</option>`).join("")}
+          </select>
+        </div>
+        ${lec.subject ? `<button id="theo-del-btn" type="button" class="w-full px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition">🗑️ حذف هذه المحاضرة (مسح الخانة)</button>` : ''}
+      </div>
+    `;
+    openModal("تنظيم محاضرة النظري", body, () => {
+      const target = state.theoSchedule[groupKey][dayValue][slotIdx];
+      target.subject = document.getElementById("theo-subject").value || "";
+      target.doctor = document.getElementById("theo-doctor").value || "";
+      target.startTime = document.getElementById("theo-start").value || "";
+      target.endTime = document.getElementById("theo-end").value || "";
+      target.lab = document.getElementById("theo-lab").value || "";
+      target.floor = document.getElementById("theo-floor").value || "";
+      target.status = document.getElementById("theo-status").value || "Not Taken";
+      saveState();
+      renderApp();
+      showToast("تم حفظ محاضرة النظري.", "success");
+    }, "حفظ المحاضرة");
+    const delBtn = document.getElementById("theo-del-btn");
+    if (delBtn) delBtn.addEventListener("click", () => {
+      state.theoSchedule[groupKey][dayValue][slotIdx] = createEmptyLecture();
+      saveState();
+      const cancel = document.getElementById("modal-cancel-btn");
+      if (cancel) cancel.click();
+      renderApp();
+      showToast("تم مسح خانة محاضرة النظري.", "success");
+    });
+  }
+
+  // ---------------- Publish payload + RPCs --------------------------------
+  function timSchedLecOut(lec) {
+    const l = lec && typeof lec === "object" ? lec : {};
+    return {
+      subject: l.subject || "",
+      doctor: l.doctor || "",
+      lab: l.lab || "",
+      floor: l.floor || "",
+      startTime: l.startTime || "",
+      endTime: l.endTime || "",
+      status: l.status || "Not Taken"
+    };
+  }
+
+  function timBuildSchedulePayload() {
+    ensureTheoSchedule();
+    const prac = state.groups.map(g => ({
+      id: g.id,
+      name: g.name,
+      day: g.day,
+      lectures: (Array.isArray(g.lectures) ? g.lectures : []).map(timSchedLecOut)
+    }));
+    const theo = {};
+    timTheoGroupList().forEach(g => {
+      theo[g.key] = {};
+      DAYS.forEach(d => {
+        const arr = (state.theoSchedule[g.key] && state.theoSchedule[g.key][d.value]) || [];
+        theo[g.key][d.value] = arr.map(timSchedLecOut);
+      });
+    });
+    return { prac: prac, theo: theo, publishedAt: new Date().toISOString() };
+  }
+
+  async function timPublishScheduleRpc(code, payload) {
+    if (!(await timEnsureCodesClient())) {
+      throw new Error("النشر يتطلب اتصالاً بالإنترنت للوصول إلى السحابة. اتصل بالإنترنت ثم حاول مرة أخرى — لم يتم نشر أي شيء.");
+    }
+    const r = await timWithTimeout(supabaseClient.rpc("tim_publish_schedule", {
+      p_code: (code || "").trim(),
+      p_payload: payload
+    }), 12000);
+    if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
+    if (r.error) throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    const data = r.data;
+    if (!data || data.ok !== true) {
+      throw new Error((data && data.error) || "رمز النشر غير صحيح أو غير مخوّل — يلزم رمز الأدمن أو السوبر أدمن.");
+    }
+    return data;
+  }
+
+  async function timFetchPublishedSchedule() {
+    if (!(await timEnsureCodesClient())) return undefined;
+    const r = await timWithTimeout(supabaseClient.rpc("tim_get_published_schedule"), 8000);
+    if (!r || r.__timTimeout || r.error) return undefined;
+    return r.data || null;
+  }
+
+  function openPublishScheduleModal() {
+    if (ui.role !== "Admin" && ui.role !== "Super Admin") {
+      showToast("النشر للأدمن والسوبر أدمن فقط", "error");
+      return;
+    }
+    openModal("📣 نشر الجدول للطلاب", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيتم نشر الجدول الحالي كاملاً — <strong>العملي</strong> (المجموعات 1–19) و<strong>النظري</strong> (A/B) — ليصل فوراً إلى أجهزة جميع الطلاب. أدخل رمز الأدمن أو السوبر أدمن للتأكيد (يتحقق الخادم من الرمز قبل النشر).</p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز النشر (أدمن / سوبر أدمن)</label>
+          <input id="sched-pub-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
+        </div>
+        <p id="sched-pub-err" class="hidden text-xs font-bold text-rose-600"></p>
+      </div>
+    `, (close) => {
+      const codeEl = document.getElementById("sched-pub-code");
+      const errEl = document.getElementById("sched-pub-err");
+      const code = codeEl ? codeEl.value : "";
+      const payload = timBuildSchedulePayload();
+      timPublishScheduleRpc(code, payload).then(() => {
+        state.publishedScheduleCache = payload;
+        saveState();
+        close();
+        showToast("تم نشر الجدول — يصل الطلاب الآن", "success");
+      }).catch(err => {
+        if (errEl) { errEl.textContent = (err && err.message) || "تعذر النشر."; errEl.classList.remove("hidden"); }
+        showToast((err && err.message) || "تعذر النشر.", "error");
+      });
+      return true; // keep the modal open until the RPC settles
+    }, "📣 نشر الآن", "bg-emerald-600 hover:bg-emerald-700");
+  }
+
+  // ---------------- Student portal: published schedule --------------------
+  function timSchedPubUi() {
+    if (!ui.schedPub || typeof ui.schedPub !== "object") {
+      ui.schedPub = { type: "prac", pracGroup: "1", theoGroup: "A", fetching: false };
+    }
+    return ui.schedPub;
+  }
+
+  function renderStudentPublishedSchedule() {
+    return `
+      <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">📅 الجدول المنشور</h3>
+        <div id="sched-pub-body">${timSchedPubBodyHtml()}</div>
+      </div>
+    `;
+  }
+
+  function timSchedPubBodyHtml() {
+    const cache = state.publishedScheduleCache;
+    const s = timSchedPubUi();
+    if (!cache || (!Array.isArray(cache.prac) && !cache.theo)) {
+      return `<p class="text-xs text-slate-500 text-center py-2">لم يتم نشر الجدول بعد</p>`;
+    }
+    const isTheo = s.type === "theo";
+    let groupOptions = "";
+    if (isTheo) {
+      groupOptions = timTheoGroupList().map(g => `<option value="${g.key}" ${s.theoGroup === g.key ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
+    } else {
+      const pracArr = Array.isArray(cache.prac) ? cache.prac : [];
+      groupOptions = pracArr.map(g => `<option value="${escapeHtml(String(g.id))}" ${String(s.pracGroup) === String(g.id) ? "selected" : ""}>${escapeHtml(g.name || ("Group " + g.id))}</option>`).join("");
+    }
+    const when = cache.publishedAt
+      ? `<p class="text-[11px] font-bold text-emerald-700">آخر نشر: ${escapeHtml(new Date(cache.publishedAt).toLocaleString("ar"))}</p>`
+      : "";
+    return `
+      ${when}
+      <div class="flex flex-wrap gap-2">
+        <div class="flex-1 min-w-[150px]">
+          <label class="block text-[11px] font-bold text-slate-600 mb-1">نوع الجدول</label>
+          <select id="sched-pub-type" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
+            <option value="prac" ${!isTheo ? "selected" : ""}>🔬 العملي (المجموعات 1–19)</option>
+            <option value="theo" ${isTheo ? "selected" : ""}>📖 النظري (A / B)</option>
+          </select>
+        </div>
+        <div class="flex-1 min-w-[150px]">
+          <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة</label>
+          <select id="sched-pub-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
+            ${groupOptions}
+          </select>
+        </div>
+      </div>
+      <div class="space-y-3">${timSchedPubDaysHtml(cache, s)}</div>
+    `;
+  }
+
+  function timSchedPubDaysHtml(cache, s) {
+    // Normalise the selected group into [{day, lectures[]}] sections.
+    let sections = [];
+    if (s.type === "theo") {
+      const theo = cache.theo && cache.theo[s.theoGroup] ? cache.theo[s.theoGroup] : {};
+      sections = DAYS.map(d => ({ day: d.label, lectures: Array.isArray(theo[d.value]) ? theo[d.value] : [] }));
+    } else {
+      const pracArr = Array.isArray(cache.prac) ? cache.prac : [];
+      const g = pracArr.find(x => String(x.id) === String(s.pracGroup)) || pracArr[0];
+      if (!g) return `<p class="text-xs text-slate-500 text-center py-2">لا محاضرات منشورة لهذه المجموعة</p>`;
+      const dObj = DAYS.find(d => d.value === g.day);
+      sections = [{ day: dObj ? dObj.label : (g.day || ""), lectures: Array.isArray(g.lectures) ? g.lectures : [] }];
+    }
+    let any = false;
+    const html = sections.map(sec => {
+      const lecs = sec.lectures.filter(l => l && l.subject);
+      if (!lecs.length) return "";
+      any = true;
+      const rows = lecs.map(lec => {
+        const statusObj = STATUSES.find(x => x.value === lec.status) || STATUSES[0];
+        const place = [lec.lab, lec.floor].filter(Boolean).join(" • ");
+        return `
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 bg-slate-50 rounded-xl border border-slate-100 px-3 py-2">
+            <span class="font-en text-[11px] font-bold text-[#7C83FD]" dir="ltr">${escapeHtml(lec.startTime || "--:--")} – ${escapeHtml(lec.endTime || "--:--")}</span>
+            <span class="font-extrabold text-xs text-slate-800">${escapeHtml(lec.subject)}</span>
+            ${lec.doctor ? `<span class="text-[11px] text-slate-600">${escapeHtml(lec.doctor)}</span>` : ''}
+            ${place ? `<span class="text-[11px] text-slate-500">${escapeHtml(place)}</span>` : ''}
+            <span class="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full border ${statusObj.pill}"><span class="w-1.5 h-1.5 rounded-full ${statusObj.dot}"></span>${statusObj.label}</span>
+          </div>`;
+      }).join("");
+      return `
+        <div>
+          <h4 class="text-xs font-extrabold text-[#0B8786] mb-1.5">${escapeHtml(sec.day)}</h4>
+          <div class="space-y-1.5">${rows}</div>
+        </div>`;
+    }).join("");
+    return any ? html : `<p class="text-xs text-slate-500 text-center py-2">لا محاضرات منشورة لهذه المجموعة</p>`;
+  }
+
+  function timBindSchedPubSelects() {
+    const typeSel = document.getElementById("sched-pub-type");
+    if (typeSel) typeSel.addEventListener("change", e => {
+      timSchedPubUi().type = e.target.value === "theo" ? "theo" : "prac";
+      const body = document.getElementById("sched-pub-body");
+      if (body) { body.innerHTML = timSchedPubBodyHtml(); timBindSchedPubSelects(); }
+    });
+    const grpSel = document.getElementById("sched-pub-group");
+    if (grpSel) grpSel.addEventListener("change", e => {
+      const s = timSchedPubUi();
+      if (s.type === "theo") s.theoGroup = e.target.value;
+      else s.pracGroup = e.target.value;
+      const body = document.getElementById("sched-pub-body");
+      if (body) { body.innerHTML = timSchedPubBodyHtml(); timBindSchedPubSelects(); }
+    });
+  }
+
+  async function timRefreshPublishedSchedule() {
+    const s = timSchedPubUi();
+    if (s.fetching) return;
+    if (!document.getElementById("sched-pub-body")) return;
+    s.fetching = true;
+    try {
+      const payload = await timFetchPublishedSchedule();
+      if (payload && typeof payload === "object") {
+        const prev = state.publishedScheduleCache ? JSON.stringify(state.publishedScheduleCache) : "";
+        if (JSON.stringify(payload) !== prev) {
+          state.publishedScheduleCache = payload;
+          saveState(true); // local cache only — never push a student fetch back
+        }
+        const body = document.getElementById("sched-pub-body");
+        if (body) { body.innerHTML = timSchedPubBodyHtml(); timBindSchedPubSelects(); }
+      }
+    } catch (e) { /* offline: the local cache (if any) stays on screen */ }
+    s.fetching = false;
+  }
+
+  // ---------------- Event binding (called from renderApp) -----------------
+  function bindSchedulePublishEvents() {
+    const tabPrac = document.getElementById("ms-tab-prac");
+    if (tabPrac) tabPrac.addEventListener("click", () => { ui.msTab = "prac"; renderApp(); });
+    const tabTheo = document.getElementById("ms-tab-theo");
+    if (tabTheo) tabTheo.addEventListener("click", () => { ui.msTab = "theo"; renderApp(); });
+    const pubBtn = document.getElementById("ms-publish-btn");
+    if (pubBtn) pubBtn.addEventListener("click", openPublishScheduleModal);
+    document.querySelectorAll("[data-theo-cell]").forEach(td => {
+      td.addEventListener("click", () => {
+        const parts = (td.getAttribute("data-theo-cell") || "").split("|");
+        if (parts.length === 3) openTheoLectureEditor(parts[0], parts[1], parseInt(parts[2], 10));
+      });
+    });
+    timBindSchedPubSelects();
+    if (ui.activeView === "student-portal") timRefreshPublishedSchedule();
   }
 
   function computeGroupStats(group) {
@@ -1926,6 +2439,8 @@ create policy "Authenticated write vault"
 
   // --- SCREEN 1: MASTER SCHEDULE ---
   function renderMasterSchedule(conflicts) {
+    ensureTheoSchedule(); // SCHED_TABS: theo tab needs a valid shape
+    if (ui.msTab === "theo") return renderMsTabsBar() + renderTheoScheduleGrid();
     const editable = canEditSchedule();
     const gStats = computeGlobalStats();
 
@@ -1940,7 +2455,7 @@ create policy "Authenticated write vault"
       return true;
     });
 
-    const headerBar = `
+    const headerBar = renderMsTabsBar() + `
       <!-- Top Executive KPI Strip -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
         <div class="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between shadow-xs">
@@ -9422,13 +9937,14 @@ async function timBootGate() {
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
     else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentProgressLedger();
+    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentProgressLedger() + renderStudentPublishedSchedule();
     else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView();
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
 
     bindViewEvents();
     bindProgressLedgerEvents();
+    bindSchedulePublishEvents();
     bindExtensionEvents();
     bindV31Events();
     bindBatchVaultEvents();
