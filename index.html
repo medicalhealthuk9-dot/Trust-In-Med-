@@ -7,6 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
+  <meta name="tim-build" content="2844344ca4cc" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -581,6 +582,12 @@
 <script>
 (function() {
   'use strict';
+
+  // AUTO_UPDATE build identifier for THIS build of the app. The
+  // placeholder below is replaced by assemble.py with the first 12
+  // hex chars of the MD5 of the assembled page (placeholder in
+  // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
+  const TIM_BUILD_ID = "2844344ca4cc";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -9163,6 +9170,125 @@ async function timBootGate() {
 
   }
 
+  // =====================================================================
+  // AUTO_UPDATE (owner instruction, 2026-12-01): the page updates ITSELF.
+  // This page polls the deployed page (cache: "no-store") for a newer
+  // TIM_BUILD_ID: every 3 minutes, and again whenever the tab becomes
+  // visible or regains focus (throttled to at most one check a minute).
+  // When the remote id differs from ours, a newer version is live: the
+  // user gets a toast and the page reloads itself into the new version
+  // (the service worker is network-first for the shell, and we also poke
+  // registration.update() on each check, so the reload lands fresh).
+  // Safety guards — the reload is DEFERRED (retried every 20s until the
+  // way is clear) while any of these holds:
+  //   * the access gate is open (pre-login; also protects a half-typed
+  //     access code in #prod-gate-inp),
+  //   * a modal (#modal-backdrop) is open,
+  //   * the lecture editor drawer (#editor-drawer-backdrop) is open,
+  //   * a form field (input / textarea / select / contentEditable) has
+  //     focus, i.e. the user is mid-editing.
+  // Loop guard: at most ONE automatic reload per detected build — the
+  // target id is remembered in sessionStorage, so if the server keeps
+  // serving mixed versions after the reload, we back off to the normal
+  // polling interval instead of looping. All fetch errors are silent.
+  // =====================================================================
+  const timAutoUpdate = {
+    timer: null,
+    pendingTimer: null,
+    pendingId: null,
+    lastCheckAt: 0,
+    INTERVAL_MS: 3 * 60 * 1000,
+    THROTTLE_MS: 60 * 1000,
+    RETRY_MS: 20 * 1000
+  };
+
+  function timExtractBuildId(html) {
+    if (!html) return null;
+    let m = html.match(/TIM_BUILD_ID\s*=\s*"([0-9a-f]{12})"/);
+    if (m) return m[1];
+    m = html.match(/name="tim-build" content="([0-9a-f]{12})"/);
+    return m ? m[1] : null;
+  }
+
+  function timAutoUpdateBusy() {
+    const gate = document.getElementById("prod-access-gate");
+    if (gate && !gate.classList.contains("hidden")) return true;
+    const modal = document.getElementById("modal-backdrop");
+    if (modal && !modal.classList.contains("hidden")) return true;
+    const drawer = document.getElementById("editor-drawer-backdrop");
+    if (drawer && !drawer.classList.contains("hidden")) return true;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return true;
+    return false;
+  }
+
+  function timDoAutoReload(newId) {
+    try {
+      sessionStorage.setItem("tim-au-target", newId);
+      sessionStorage.setItem("tim-au-reloaded", "1");
+    } catch (e) {}
+    showToast("🔄 يوجد تحديث جديد — جارٍ تحديث الصفحة تلقائياً", "info");
+    setTimeout(function() { location.reload(); }, 1200);
+  }
+
+  function timMaybeAutoReload(newId) {
+    let already = false;
+    try {
+      already = sessionStorage.getItem("tim-au-target") === newId &&
+                sessionStorage.getItem("tim-au-reloaded") === "1";
+    } catch (e) {}
+    if (already) return; // already reloaded once for this build: no loops
+    if (timAutoUpdateBusy()) {
+      timAutoUpdate.pendingId = newId;
+      if (!timAutoUpdate.pendingTimer) {
+        timAutoUpdate.pendingTimer = setInterval(function() {
+          if (!timAutoUpdate.pendingId) {
+            clearInterval(timAutoUpdate.pendingTimer);
+            timAutoUpdate.pendingTimer = null;
+            return;
+          }
+          if (!timAutoUpdateBusy()) {
+            const id = timAutoUpdate.pendingId;
+            timAutoUpdate.pendingId = null;
+            clearInterval(timAutoUpdate.pendingTimer);
+            timAutoUpdate.pendingTimer = null;
+            timMaybeAutoReload(id);
+          }
+        }, timAutoUpdate.RETRY_MS);
+      }
+      return;
+    }
+    timDoAutoReload(newId);
+  }
+
+  async function timCheckForUpdate(fromTimer) {
+    const now = Date.now();
+    if (!fromTimer && now - timAutoUpdate.lastCheckAt < timAutoUpdate.THROTTLE_MS) return;
+    timAutoUpdate.lastCheckAt = now;
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) reg.update().catch(function() {});
+      }
+    } catch (e) {}
+    try {
+      const res = await fetch(location.origin + location.pathname, { cache: "no-store" });
+      if (!res || !res.ok) return;
+      const html = await res.text();
+      const remoteId = timExtractBuildId(html);
+      if (remoteId && remoteId !== TIM_BUILD_ID) timMaybeAutoReload(remoteId);
+    } catch (e) { /* offline / transient: stay silent */ }
+  }
+
+  function timStartAutoUpdate() {
+    if (timAutoUpdate.timer) return;
+    timAutoUpdate.timer = setInterval(function() { timCheckForUpdate(true); }, timAutoUpdate.INTERVAL_MS);
+    document.addEventListener("visibilitychange", function() {
+      if (document.visibilityState === "visible") timCheckForUpdate(false);
+    });
+    window.addEventListener("focus", function() { timCheckForUpdate(false); });
+  }
+
   // HELP_ICON (owner instruction, 2026-12-01): the usage guide
   // behind the header «كيفية استخدام التطبيق» icon. Instructions
   // ONLY — deliberately no links or buttons to About, deploy,
@@ -9342,6 +9468,7 @@ async function timBootGate() {
     renderApp();
     initAccessGateListeners();
     initProdGate();
+    timStartAutoUpdate();
     githubPullLiveData(true);
     if ('serviceWorker' in navigator && location.protocol && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
