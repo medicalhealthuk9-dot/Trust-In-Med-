@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="e14cd046ed00" />
+  <meta name="tim-build" content="7f6bc5818f1e" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "e14cd046ed00";
+  const TIM_BUILD_ID = "7f6bc5818f1e";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1136,8 +1136,52 @@ create policy "Authenticated write vault"
 
   const ledgerUi = { settingsGroup: "1", studentGroup: "1", progressGroup: "ALL", settingsTheoGroup: "A", studentTheoGroup: "A" };
 
+  // SMART_BUNDLE (section 38): the subject list behind every
+  // matrix / selector / export / print is DERIVED, never fixed,
+  // so reports need zero manual wiring:
+  //   1. the catalog (state.subjects) — a newly ADDED subject
+  //      appears everywhere immediately;
+  //   2. subjects carried by lectures currently in EITHER schedule
+  //      — the editors accept free-typed subject names, so a
+  //      lecture with a brand-new name surfaces it in the reports
+  //      at once;
+  //   3. subjects that live only in the ledger (totals / taken /
+  //      records, practical AND theoretical) — the ledger is
+  //      history, so their counts stay visible.
+  // A subject DELETED from the catalog is tombstoned
+  // (state.timHiddenSubjects, set by the delete flow in
+  // batch_report_bundle.js): it drops out of all current lists
+  // even if old lectures/records still carry its name — unless it
+  // is re-added to the catalog. Its records are never deleted and
+  // stay in the ledger itself.
   function timLedgerSubjectNames() {
-    return (state.subjects || []).map(s => s.name).filter(Boolean);
+    const out = [];
+    const seen = {};
+    const push = n => {
+      n = (n === null || n === undefined) ? "" : String(n).trim();
+      if (n && !seen[n]) { seen[n] = true; out.push(n); }
+    };
+    (state.subjects || []).forEach(s => push(s && s.name));
+    (state.groups || []).forEach(g => (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => { if (l) push(l.subject); }));
+    if (state.theoSchedule && typeof state.theoSchedule === "object") {
+      Object.keys(state.theoSchedule).forEach(k => {
+        const T = state.theoSchedule[k] || {};
+        Object.keys(T).forEach(dv => (Array.isArray(T[dv]) ? T[dv] : []).forEach(l => { if (l) push(l.subject); }));
+      });
+    }
+    const L = state.progressLedger;
+    if (L && typeof L === "object") {
+      Object.keys(L.subjectTotals || {}).forEach(push);
+      Object.keys(L.theoSubjectTotals || {}).forEach(push);
+      Object.keys(L.taken || {}).forEach(gid => Object.keys(L.taken[gid] || {}).forEach(push));
+      Object.keys(L.theoTaken || {}).forEach(gid => Object.keys(L.theoTaken[gid] || {}).forEach(push));
+      (Array.isArray(L.records) ? L.records : []).forEach(r => { if (r) push(r.subject); });
+    }
+    const catalog = {};
+    (state.subjects || []).forEach(s => { if (s && s.name) catalog[String(s.name).trim()] = true; });
+    const hidden = Array.isArray(state.timHiddenSubjects) ? state.timHiddenSubjects : [];
+    if (!hidden.length) return out;
+    return out.filter(n => hidden.indexOf(n) === -1 || catalog[n]);
   }
 
   // ---------------- Settings editor card (Admin + Super Admin ONLY) --------
@@ -1255,6 +1299,9 @@ create policy "Authenticated write vault"
 
   // ---------------- Student read-only section (PUBLISHED snapshot only) ----
   function renderStudentProgressLedger() {
+    // SMART_BUNDLE (section 37): the published-progress selectors
+    // default to the student's own saved groups («مجموعتي»).
+    if (typeof timApplyMyGroupsToStudentUi === "function") timApplyMyGroupsToStudentUi();
     const L = ensureProgressLedger();
     // BATCH_BUNDLE (section 26): prefer the CLOUD-published report
     // (payload.report, fetched on portal render into
@@ -1565,6 +1612,10 @@ create policy "Authenticated write vault"
           <button id="ms-delete-schedule-btn" type="button" class="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
             <span>🗑️ حذف الجدول</span>
           </button>` : ''}
+          ${canEditSchedule() ? `
+          <button id="ms-assistant-btn" type="button" class="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
+            <span>🤖 مساعد الجدول الذكي</span>
+          </button>` : ''}
           ${canPublish ? `
           <button id="ms-publish-btn" type="button" class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
             <i data-lucide="megaphone" class="w-3.5 h-3.5"></i>
@@ -1572,7 +1623,7 @@ create policy "Authenticated write vault"
           </button>` : ''}
         </div>
       </div>
-    `;
+    ` + (typeof timMsDayCountsStripHtml === "function" ? timMsDayCountsStripHtml() : "");
   }
 
   // ---------------- Theoretical coordination grid -------------------------
@@ -1617,11 +1668,16 @@ create policy "Authenticated write vault"
             ${cells}
           </tr>`;
       }).join("");
+      // SMART_BUNDLE (section 39): per-group filled/total counts in
+      // the card header (the practical cards already show theirs).
+      const theoFilled = DAYS.reduce((a, d) => a + T[g.key][d.value].filter(l => l && l.subject).length, 0);
+      const theoTotal = DAYS.length * DEFAULT_SLOT_STARTS.length;
       return `
         <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 mb-3 space-y-3">
           <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">
             <i data-lucide="book-open" class="w-4 h-4 text-[#0EA5A4]"></i>
             <span>الجدول النظري — ${escapeHtml(g.name)}</span>
+            <span class="text-[11px] font-bold text-slate-500 bg-slate-100 rounded-full px-2.5 py-0.5">${theoFilled} / ${theoTotal} محاضرة</span>
           </h3>
           <div class="overflow-x-auto">
             <table class="w-full border-collapse">
@@ -1818,6 +1874,11 @@ create policy "Authenticated write vault"
       showToast("النشر للأدمن والسوبر أدمن فقط", "error");
       return;
     }
+    // SMART_BUNDLE (section 35): one press publishes EVERYTHING —
+    // the shared modal drives timPublishAllToCloud (schedule +
+    // report in a single RPC call, one code, one toast). The
+    // schedule-only flow below remains only as a fallback.
+    if (typeof openPublishAllModal === "function") { openPublishAllModal(); return; }
     openModal("📣 نشر الجدول للطلاب", `
       <div class="space-y-3">
         <p class="text-xs text-slate-600 leading-relaxed">سيتم نشر الجدول الحالي كاملاً — <strong>العملي</strong> (المجموعات 1–19) و<strong>النظري</strong> (A/B) — ليصل فوراً إلى أجهزة جميع الطلاب. أدخل رمز الأدمن أو السوبر أدمن للتأكيد (يتحقق الخادم من الرمز قبل النشر).</p>
@@ -2368,7 +2429,10 @@ create policy "Authenticated write vault"
         </div>
         <div class="flex flex-wrap gap-2">
           <button id="lr-xls-btn" type="button" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">⬇️ تصدير Excel</button>
-          <button id="lr-print-btn" type="button" class="px-4 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold shadow-sm transition">🖨️ طباعة التقرير</button>
+          <button id="lr-print-btn" type="button" class="px-4 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold shadow-sm transition">🖨️ طباعة الكل</button>
+          <button id="lr-print-prac-btn" type="button" class="px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text-[#5B63F6] hover:bg-indigo-50 text-xs font-bold shadow-sm transition">طباعة العملي فقط</button>
+          <button id="lr-print-theo-btn" type="button" class="px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text-[#5B63F6] hover:bg-indigo-50 text-xs font-bold shadow-sm transition">طباعة النظري فقط</button>
+          <button id="lr-print-subject-btn" type="button" class="px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text-[#5B63F6] hover:bg-indigo-50 text-xs font-bold shadow-sm transition">طباعة تقرير المادة الحالية</button>
           ${(ui.role === "Representative" || ui.role === "Admin" || ui.role === "Super Admin") ? `<button id="lr-publish-report-btn" type="button" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition">📣 نشر التقرير</button>` : ''}
         </div>
       </div>
@@ -2488,9 +2552,24 @@ create policy "Authenticated write vault"
   // is blocked, the same document is downloaded as
   // trust-in-med-report-print.html instead. The app's OTHER print
   // flows keep their existing fill+print behaviour untouched.
+  // SMART_BUNDLE (section 40): print variants, selected through
+  // timPrintUi by timLedgerPrintReport(mode, subject):
+  //   "all"     — everything (the original document);
+  //   "prac"    — practical matrix + practical detail rows only;
+  //   "theo"    — theoretical matrix + theoretical rows only;
+  //   "subject" — the currently selected subject only: its
+  //               per-group summary + its detail rows.
+  // The document is an OFFICIAL black-on-white report: formal
+  // header, thin black borders, a date footer and a signature
+  // block — like a Word/Excel-produced official document.
+  const timPrintUi = { mode: "all", subject: "" };
+
   function timLedgerBuildPrintHtml() {
     const esc = escapeHtml;
-    const subjects = timLedgerSubjectNames();
+    const mode = timPrintUi.mode || "all";
+    const onlySubject = mode === "subject" ? (timPrintUi.subject || ledgerReportsUi.subject || "") : "";
+    const subjects = onlySubject ? [onlySubject] : timLedgerSubjectNames();
+    const kindFilter = mode === "prac" ? "prac" : (mode === "theo" ? "theo" : "");
     const prac = timReportMatrix("prac");
     const theo = timReportMatrix("theo");
     const matrixTable = (m, caption) => `
@@ -2507,11 +2586,13 @@ create policy "Authenticated write vault"
       const groupEntries = [];
       (state.groups || []).forEach(g => groupEntries.push({ kind: "prac", id: String(g.id) }));
       timLedgerTheoGroups().forEach(g => groupEntries.push({ kind: "theo", id: g.key }));
-      const rowsHtml = groupEntries.map(ge => {
-        const rows = timReportRowsFor(ge.kind, ge.id, subj);
-        return rows.map(r => `
-          <tr><td>${ge.kind === "theo" ? "نظري" : "عملي"}</td><td>${esc(r.groupLabel)}</td><td>${esc(r.title)}</td><td>${esc(r.doctor || "—")}</td><td>${esc(r.date || "—")}</td><td>${r.statusLabel}</td></tr>`).join("");
-      }).join("");
+      const rowsHtml = groupEntries
+        .filter(ge => !kindFilter || ge.kind === kindFilter)
+        .map(ge => {
+          const rows = timReportRowsFor(ge.kind, ge.id, subj);
+          return rows.map(r => `
+            <tr><td>${ge.kind === "theo" ? "نظري" : "عملي"}</td><td>${esc(r.groupLabel)}</td><td>${esc(r.title)}</td><td>${esc(r.doctor || "—")}</td><td>${esc(r.date || "—")}</td><td>${r.statusLabel}</td></tr>`).join("");
+        }).join("");
       if (rowsHtml) {
         details += `
           <h3 style="margin:14px 0 6px;font-size:13px;">تقرير مادة: ${esc(subj)}</h3>
@@ -2521,6 +2602,36 @@ create policy "Authenticated write vault"
           </table>`;
       }
     });
+    // Subject mode: a compact per-group summary for the one subject
+    // (required / taken / remaining, both kinds) above its details.
+    let subjectSummary = "";
+    if (onlySubject) {
+      const L = ensureProgressLedger();
+      const sumRows = [];
+      (state.groups || []).forEach(g => {
+        const total = timLedgerTotal(L, onlySubject);
+        const taken = timLedgerTaken(L, g.id, onlySubject);
+        sumRows.push(`<tr><td>عملي</td><td>${esc(g.name)}</td><td>${total}</td><td>${taken}</td><td>${Math.max(0, total - taken)}</td></tr>`);
+      });
+      timLedgerTheoGroups().forEach(tg => {
+        const total = timLedgerTheoTotal(L, onlySubject);
+        const taken = timLedgerTheoTaken(L, tg.key, onlySubject);
+        sumRows.push(`<tr><td>نظري</td><td>${esc(tg.name)}</td><td>${total}</td><td>${taken}</td><td>${Math.max(0, total - taken)}</td></tr>`);
+      });
+      subjectSummary = `
+        <h3 style="margin:14px 0 6px;font-size:13px;">ملخص مادة: ${esc(onlySubject)} (المطلوب / المأخوذ / المتبقي)</h3>
+        <table class="print-table">
+          <thead><tr><th>النوع</th><th>المجموعة</th><th>المطلوب</th><th>المأخوذ</th><th>المتبقي</th></tr></thead>
+          <tbody>${sumRows.join("")}</tbody>
+        </table>`;
+    }
+    const todayStr = esc(new Date().toLocaleDateString("ar"));
+    const headerHtml = `
+      <div class="tim-doc-head">
+        <h2 style="font-size:17px;margin:0;">تقرير رسمي — TRUST IN MED</h2>
+        <p style="font-size:11px;margin:4px 0;">${esc(state.meta && state.meta.termTitle ? state.meta.termTitle : "")} — الدفعة 11</p>
+        <p style="font-size:11px;margin:0;">المندوب: ${esc(state.meta && state.meta.repName ? state.meta.repName : "—")} — التاريخ: ${todayStr}</p>
+      </div>`;
     // BATCH_BUNDLE (section 27): ONE PAGE PER SUMMARY — the practical
     // matrix (with the report header) fills printed page 1 and the
     // theoretical matrix fills printed page 2, each wrapped in a
@@ -2528,21 +2639,30 @@ create policy "Authenticated write vault"
     // the compact .tim-matrix table style (~9px, tight padding) so a
     // full 19-group × all-subjects matrix fits a single landscape
     // page. The per-subject detail sections follow on later pages.
-    return `
-      <div dir="rtl">
+    // SMART_BUNDLE (section 40): variants compose from the same two
+    // page blocks — "prac"/"theo" keep only their page, "subject"
+    // swaps the matrices for the one subject's summary.
+    const pracPage = `
         <div class="tim-ppage">
-          <div style="text-align:center;margin-bottom:10px;">
-            <h2 style="font-size:17px;margin:0;">تقرير المحاضرات — TRUST IN MED</h2>
-            <p style="font-size:11px;margin:4px 0;">${esc(state.meta && state.meta.termTitle ? state.meta.termTitle : "")}</p>
-            <p style="font-size:11px;margin:0;">المندوب: ${esc(state.meta && state.meta.repName ? state.meta.repName : "—")} — التاريخ: ${esc(new Date().toLocaleDateString("ar"))}</p>
-          </div>
+          ${headerHtml}
           ${matrixTable(prac, "الملخص الشامل — العملي (المجموعات 1–19)")}
-        </div>
+        </div>`;
+    const theoPage = `
         <div class="tim-ppage">
           ${matrixTable(theo, "الملخص الشامل — النظري (A / B)")}
-        </div>
+        </div>`;
+    let pages = "";
+    if (mode === "prac") pages = pracPage;
+    else if (mode === "theo") pages = headerHtml + theoPage;
+    else if (mode === "subject") pages = headerHtml + subjectSummary;
+    else pages = pracPage + theoPage;
+    return `
+      <div dir="rtl">
+        ${pages}
         <h3 style="margin:16px 0 6px;font-size:14px;">تفاصيل المحاضرات لكل مادة</h3>
         ${details || `<p style="font-size:11px;">لا توجد محاضرات مسجلة بعد.</p>`}
+        <div class="tim-sig-block"><span>توقيع المندوب: ____________________</span><span>توقيع الإدارة: ____________________</span></div>
+        <div class="tim-doc-footer">TRUST IN MED — تقرير رسمي — تاريخ الطباعة: ${todayStr}</div>
       </div>
     `;
   }
@@ -2559,35 +2679,49 @@ create policy "Authenticated write vault"
   // download fallback serves this same document, so the downloaded
   // file likewise prints only via its button.
   function timLedgerBuildStandalonePrintHtml() {
+    // SMART_BUNDLE (section 40): OFFICIAL black-on-white styling —
+    // strictly black text on white, thin black table borders, no
+    // colored backgrounds or badges anywhere, so the document
+    // looks like a Word/Excel-produced official report. The
+    // formal header (.tim-doc-head), the signature block
+    // (.tim-sig-block) and the date footer (.tim-doc-footer) are
+    // part of the report body built by timLedgerBuildPrintHtml.
     const css = [
       "* { box-sizing: border-box; }",
-      "body { font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif; margin: 16px; color: #0F172A; background: #FFFFFF; }",
+      "body { font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif; margin: 16px; color: #000; background: #fff; }",
       ".print-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px; margin-bottom: 10px; }",
       ".print-table thead { display: table-header-group; }",
       ".print-table tr { break-inside: avoid; page-break-inside: avoid; }",
-      ".print-table th, .print-table td { border: 1px solid #94A3B8; padding: 4px 5px; vertical-align: top; word-wrap: break-word; }",
-      ".print-table th { background-color: #5B63F6 !important; color: #FFFFFF !important; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
-      ".print-table tbody tr:nth-child(even) { background-color: #F8FAFC !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+      ".print-table th, .print-table td { border: 1px solid #000; padding: 4px 5px; vertical-align: top; word-wrap: break-word; }",
+      ".print-table th { background: #fff; color: #000; font-weight: 800; border-bottom: 2px solid #000; }",
       ".tim-ppage { page-break-after: always; break-after: page; }",
       ".print-table.tim-matrix { font-size: 9px; }",
       ".print-table.tim-matrix th, .print-table.tim-matrix td { padding: 2px 3px; }",
+      ".tim-doc-head { text-align: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 10px; }",
+      ".tim-sig-block { margin-top: 28px; display: flex; justify-content: space-between; gap: 24px; font-size: 12px; font-weight: 700; }",
+      ".tim-doc-footer { margin-top: 12px; border-top: 1px solid #000; padding-top: 6px; font-size: 10px; text-align: center; }",
       ".tim-print-bar { text-align: center; margin: 0 0 14px; }",
-      ".tim-print-bar button { font-family: inherit; font-size: 17px; font-weight: 700; padding: 13px 40px; border: 0; border-radius: 12px; background: #5B63F6; color: #FFFFFF; cursor: pointer; box-shadow: 0 2px 8px rgba(91, 99, 246, 0.35); }",
-      ".tim-print-hint { font-size: 12.5px; color: #475569; margin: 9px 0 0; }",
+      ".tim-print-bar button { font-family: inherit; font-size: 17px; font-weight: 700; padding: 13px 40px; border: 2px solid #000; border-radius: 12px; background: #fff; color: #000; cursor: pointer; }",
+      ".tim-print-hint { font-size: 12.5px; color: #333; margin: 9px 0 0; }",
       "@page { size: A4 landscape; margin: 8mm; }",
       "@media print { .tim-print-bar { display: none !important; } body { margin: 0; } }"
     ].join("\n");
     return "<!DOCTYPE html>\n"
       + "<html lang=\"ar\" dir=\"rtl\">\n<head>\n<meta charset=\"utf-8\"/>\n"
       + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n"
-      + "<title>تقرير المحاضرات — TRUST IN MED</title>\n"
+      + "<title>تقرير رسمي — TRUST IN MED</title>\n"
       + "<style>" + css + "</style>\n</head>\n<body>\n"
       + "<div class=\"tim-print-bar\"><button type=\"button\" onclick=\"window.print()\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
       + timLedgerBuildPrintHtml()
       + "</body>\n</html>";
   }
 
-  function timLedgerPrintReport() {
+  function timLedgerPrintReport(mode, subject) {
+    // SMART_BUNDLE (section 40): variant selection — a non-string
+    // first argument (e.g. a click event from a legacy binding)
+    // keeps the previous/default variant.
+    if (typeof mode === "string" && mode) timPrintUi.mode = mode;
+    if (typeof subject === "string") timPrintUi.subject = subject;
     const html = timLedgerBuildStandalonePrintHtml();
     let win = null;
     try { win = window.open("", "_blank"); } catch (e) { win = null; }
@@ -2621,7 +2755,15 @@ create policy "Authenticated write vault"
     const xBtn = document.getElementById("lr-xls-btn");
     if (xBtn) xBtn.addEventListener("click", timLedgerExportExcel);
     const pBtn = document.getElementById("lr-print-btn");
-    if (pBtn) pBtn.addEventListener("click", timLedgerPrintReport);
+    if (pBtn) pBtn.addEventListener("click", () => timLedgerPrintReport("all"));
+    // SMART_BUNDLE (section 40): separate print variants — each
+    // opens the standalone print tab with ONLY its own content.
+    const ppBtn = document.getElementById("lr-print-prac-btn");
+    if (ppBtn) ppBtn.addEventListener("click", () => timLedgerPrintReport("prac"));
+    const ptBtn = document.getElementById("lr-print-theo-btn");
+    if (ptBtn) ptBtn.addEventListener("click", () => timLedgerPrintReport("theo"));
+    const psBtn = document.getElementById("lr-print-subject-btn");
+    if (psBtn) psBtn.addEventListener("click", () => timLedgerPrintReport("subject", ledgerReportsUi.subject || ""));
   }
 
   // =========================================================================
@@ -2729,6 +2871,12 @@ create policy "Authenticated write vault"
   }
 
   async function timPublishReportToCloud(code) {
+    // SMART_BUNDLE (section 35): publishing is unified — this
+    // entry point now publishes the COMPLETE bundle (schedule +
+    // report) in one RPC call via timPublishAllToCloud. The
+    // report-only flow below remains only as a fallback for a
+    // build without the smart-bundle module.
+    if (typeof timPublishAllToCloud === "function") return timPublishAllToCloud(code);
     const current = await timFetchPublishedSchedule();
     if (current === undefined) {
       // Never publish blind: without the current payload we cannot
@@ -2751,6 +2899,10 @@ create policy "Authenticated write vault"
       showToast("نشر التقرير للمندوب والإدارة فقط.", "error");
       return;
     }
+    // SMART_BUNDLE (section 35): one press publishes EVERYTHING —
+    // the shared modal drives timPublishAllToCloud (schedule +
+    // report in a single RPC call, one code, one toast).
+    if (typeof openPublishAllModal === "function") { openPublishAllModal(); return; }
     openModal("📣 نشر التقرير للطلاب والدكاترة", `
       <div class="space-y-3">
         <p class="text-xs text-slate-600 leading-relaxed">سيتم نشر <strong>تقرير الدفعة الحالي</strong> (سجل العملي + سجل النظري بكل أعداده وسجلات محاضراته) إلى السحابة، ليراه الطلاب في بوابتهم والدكاترة في بوابتهم فوراً. النشر آمن: يُدمج التقرير مع الجدول المنشور الحالي دون أن يمسّه. أدخل رمز الأدمن أو السوبر أدمن للتأكيد (يتحقق الخادم من الرمز قبل النشر).</p>
@@ -3319,6 +3471,14 @@ create policy "Authenticated write vault"
       </div>
     `, () => {
       state.subjects = (state.subjects || []).filter(x => x !== s);
+      // SMART_BUNDLE (section 38): tombstone the name so the
+      // derived subject lists (timLedgerSubjectNames) keep it out
+      // of current matrices/reports even though scheduled lectures
+      // and ledger records still carry it as text — exactly what
+      // this modal promises. Re-adding the subject to the catalog
+      // lifts the tombstone automatically.
+      if (!Array.isArray(state.timHiddenSubjects)) state.timHiddenSubjects = [];
+      if (state.timHiddenSubjects.indexOf(s.name) === -1) state.timHiddenSubjects.push(s.name);
       saveState();
       renderApp();
       showToast("تم حذف المادة من القوائم.", "success");
@@ -3369,6 +3529,633 @@ create policy "Authenticated write vault"
     // Portals: pull the cloud-published report (schedule fetch carries
     // it in the same payload) so students/doctors see the latest.
     if (ui.activeView === "student-portal" || ui.activeView === "doctor-portal") timRefreshPublishedReport();
+  }
+
+
+  // ============================================================ SMART_BUNDLE
+  // Owner request (2026-12-01), assemble.py sections 34-40. One
+  // module, five features:
+  //   A. ONE-PRESS PUBLISH EVERYTHING — timPublishAllToCloud()
+  //      publishes the schedule AND the report in a single RPC
+  //      call behind the proven fetch-merge safety; both publish
+  //      buttons (Master Schedule + Group Progress) drive it.
+  //   C. SMART ASSISTANT — a fully local, offline, rule-based
+  //      Arabic chatbot («🤖 مساعد الجدول الذكي») that answers
+  //      from state.progressLedger + the schedules only. NO
+  //      network calls, NO external APIs.
+  //   E. STUDENT PERSONAL VIEW — «مجموعتي» (per-device saved
+  //      groups) + a «📅 محاضرات غداً» card driven by the
+  //      PUBLISHED schedule, plus selector defaults.
+  //   F. MASTER SCHEDULE strip — per-weekday lecture counts
+  //      (timMsDayCountsStripHtml, rendered by the tabs bar).
+  // Everything here is defensive: missing helpers degrade to a
+  // no-op instead of breaking the render.
+
+  const smartBundleUi = { appliedMyGroups: null };
+
+  // ---------------------------------------------------------- A
+  // The complete publish bundle in ONE RPC call. Fetch-merge
+  // safety preserved exactly: read the current cloud payload
+  // first; on fetch FAILURE (undefined) abort so a published
+  // schedule/report can never be wiped by a blind overwrite;
+  // merge through timMergePayloadPreserve so any key this build
+  // does not send survives untouched.
+  async function timPublishAllToCloud(code) {
+    const current = await timFetchPublishedSchedule();
+    if (current === undefined) {
+      throw new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حمايةً للبيانات المنشورة. تحقق من الاتصال ثم حاول مرة أخرى.");
+    }
+    const sched = timBuildSchedulePayload();
+    const report = timBuildReportPayload();
+    const merged = timMergePayloadPreserve(current, {
+      prac: sched.prac,
+      theo: sched.theo,
+      publishedAt: sched.publishedAt,
+      report: report,
+      reportPublishedAt: new Date().toISOString()
+    });
+    await timPublishScheduleRpc(code, merged);
+    state.publishedScheduleCache = merged;
+    state.publishedReportCache = { report: report, reportPublishedAt: merged.reportPublishedAt };
+    saveState();
+    return merged;
+  }
+
+  // One shared code modal for BOTH publish buttons: one code
+  // entry, one RPC call, one toast. The server still validates
+  // the code (Admin / Super Admin only) inside the RPC.
+  function openPublishAllModal() {
+    const existing = document.getElementById("tim-publish-all-modal");
+    if (existing) existing.remove();
+    const modal = document.createElement("div");
+    modal.id = "tim-publish-all-modal";
+    modal.className = "fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[110] p-4";
+    modal.innerHTML = `
+      <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 relative" dir="rtl">
+        <button type="button" id="all-pub-close" class="absolute top-4 left-4 text-slate-400 hover:text-slate-600 text-xl font-bold">✕</button>
+        <h3 class="text-lg font-extrabold text-slate-800 mb-1">📣 نشر الكل للطلاب والدكاترة</h3>
+        <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً، ويصل التحديث فوراً إلى أجهزة الطلاب والدكاترة. أدخل كود الإدارة أو المشرف العام للتأكيد.</p>
+        <label class="block text-xs font-bold text-slate-600 mb-1">كود النشر (إدارة / مشرف عام)</label>
+        <input id="all-pub-code" type="password" autocomplete="off" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[#5B63F6]" placeholder="••••••••" />
+        <p id="all-pub-err" class="hidden text-xs font-bold text-rose-600 mt-2"></p>
+        <div class="flex gap-2 mt-5">
+          <button type="button" id="all-pub-confirm" class="flex-1 bg-[#5B63F6] hover:bg-[#4a51d9] text-white font-bold py-2.5 rounded-xl text-sm">📣 نشر الكل الآن</button>
+          <button type="button" id="all-pub-cancel" class="px-4 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-2.5 rounded-xl text-sm">إلغاء</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    const close = () => modal.remove();
+    const showErr = msg => {
+      const e = document.getElementById("all-pub-err");
+      if (e) { e.textContent = msg; e.classList.remove("hidden"); }
+    };
+    modal.querySelector("#all-pub-close").addEventListener("click", close);
+    modal.querySelector("#all-pub-cancel").addEventListener("click", close);
+    modal.addEventListener("click", e => { if (e.target === modal) close(); });
+    const codeInput = modal.querySelector("#all-pub-code");
+    if (codeInput) codeInput.focus();
+    modal.querySelector("#all-pub-confirm").addEventListener("click", () => {
+      const code = (codeInput ? codeInput.value : "").trim();
+      if (!code) { showErr("أدخل كود النشر أولاً."); return; }
+      (async () => {
+        try {
+          await timPublishAllToCloud(code);
+          close();
+          showToast("تم النشر — الجدول والتقرير وصلا للطلاب والدكاترة", "success");
+        } catch (err) { showErr(err && err.message ? err.message : String(err)); }
+      })();
+    });
+  }
+
+  // ---------------------------------------------------------- E
+  // «مجموعتي»: the student's own practical + theoretical groups,
+  // saved per-device. localStorage only — never synced, never
+  // shared; it personalises THIS device's defaults.
+  const TIM_MY_GROUPS_KEY = "tim_my_groups";
+
+  function timLoadMyGroups() {
+    let prac = "", theo = "";
+    try {
+      const raw = window.localStorage.getItem(TIM_MY_GROUPS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          prac = parsed.prac === null || parsed.prac === undefined ? "" : String(parsed.prac);
+          theo = parsed.theo === "B" ? "B" : (parsed.theo === "A" ? "A" : "");
+        }
+      }
+    } catch (e) { /* storage unavailable — fall through to defaults */ }
+    if (!prac || !theo) {
+      // Sensible first-run defaults from the portal's own profile.
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : null;
+      if (!prac && prof && prof.pracGroup !== null && prof.pracGroup !== undefined && String(prof.pracGroup) !== "") prac = String(prof.pracGroup);
+      if (!theo && prof && prof.theoGroup) theo = String(prof.theoGroup).indexOf("B") !== -1 ? "B" : "A";
+    }
+    if (!prac) prac = "1";
+    if (theo !== "A" && theo !== "B") theo = "A";
+    // A saved practical group that no longer exists falls back to
+    // the first real group.
+    if (Array.isArray(state.groups) && state.groups.length && !state.groups.some(g => String(g.id) === prac)) prac = String(state.groups[0].id);
+    return { prac: prac, theo: theo };
+  }
+
+  function timSaveMyGroups(prac, theo) {
+    const mg = { prac: String(prac || "1"), theo: theo === "B" ? "B" : "A" };
+    try { window.localStorage.setItem(TIM_MY_GROUPS_KEY, JSON.stringify(mg)); } catch (e) { /* non-fatal */ }
+    return mg;
+  }
+
+  // Point the student-side selectors (published progress +
+  // published schedule) at the saved groups. Runs once per saved
+  // value: a manual selector change afterwards is left alone
+  // until «مجموعتي» itself changes.
+  function timApplyMyGroupsToStudentUi(force) {
+    let raw = null;
+    try { raw = window.localStorage.getItem(TIM_MY_GROUPS_KEY); } catch (e) { /* ignore */ }
+    if (!force && smartBundleUi.appliedMyGroups === raw) return;
+    smartBundleUi.appliedMyGroups = raw;
+    const mg = timLoadMyGroups();
+    if (typeof ledgerUi !== "undefined" && ledgerUi) {
+      ledgerUi.studentGroup = mg.prac;
+      ledgerUi.studentTheoGroup = mg.theo;
+    }
+    if (typeof timSchedPubUi === "function") {
+      const s = timSchedPubUi();
+      s.pracGroup = mg.prac;
+      s.theoGroup = mg.theo;
+    }
+  }
+
+  function renderStudentMyGroupsCard() {
+    const mg = timLoadMyGroups();
+    const pracOptions = (state.groups || []).map(g =>
+      `<option value="${g.id}" ${String(g.id) === mg.prac ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
+    return `
+      <div class="bg-white rounded-3xl border border-slate-200 shadow-xs p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="font-extrabold text-slate-800 text-sm">👥 مجموعتي</h3>
+          <span class="text-[10px] font-bold text-slate-400">تُحفظ على هذا الجهاز فقط</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">مجموعتي العملية</label>
+            <select id="sp-my-prac" class="w-full text-xs font-bold border border-slate-200 rounded-xl px-3 py-2 bg-white">${pracOptions}</select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">مجموعتي النظرية</label>
+            <select id="sp-my-theo" class="w-full text-xs font-bold border border-slate-200 rounded-xl px-3 py-2 bg-white">
+              <option value="A" ${mg.theo === "A" ? "selected" : ""}>Group A – البنات</option>
+              <option value="B" ${mg.theo === "B" ? "selected" : ""}>Group B – العيال</option>
+            </select>
+          </div>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-2">تُستخدم مجموعتاك تلقائياً في «محاضرات غداً» والجدول المنشور والتقدم المنشور بالأسفل.</p>
+      </div>`;
+  }
+
+  // The next day that EXISTS in the grid, starting from tomorrow:
+  // DAYS has no Friday, so a Thursday rolls forward to Saturday
+  // (offset 2) and the card labels it by its real day name.
+  // Pure and date-injectable for the smoke tests.
+  function timNextGridDay(fromDate) {
+    const base = fromDate ? new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate()) : new Date();
+    for (let off = 1; off <= 7; off++) {
+      const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + off);
+      const val = JS_WEEKDAYS[d.getDay()];
+      const dayObj = DAYS.find(x => x.value === val);
+      if (dayObj) return { dayValue: val, dayLabel: dayObj.label, offset: off };
+    }
+    return null;
+  }
+
+  // Normalised lecture rows for one weekday out of the PUBLISHED
+  // payload, for the student's own two groups.
+  function timTomorrowLectures(cache, mg, target) {
+    const out = { prac: [], theo: [] };
+    if (!cache || !target) return out;
+    const pracEntry = (Array.isArray(cache.prac) ? cache.prac : []).find(g => String(g.id) === String(mg.prac));
+    if (pracEntry && pracEntry.day === target.dayValue) {
+      (Array.isArray(pracEntry.lectures) ? pracEntry.lectures : []).forEach(l => {
+        if (l && l.subject) out.prac.push(l);
+      });
+    }
+    const theoDay = (cache.theo && cache.theo[mg.theo]) ? cache.theo[mg.theo][target.dayValue] : null;
+    if (Array.isArray(theoDay)) theoDay.forEach(l => { if (l && l.subject) out.theo.push(l); });
+    return out;
+  }
+
+  function timTomorrowRowHtml(l) {
+    const where = [l.lab, l.floor].filter(Boolean).join(" — ");
+    return `
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border border-slate-100 rounded-2xl px-3 py-2">
+        <span class="font-extrabold text-slate-800 text-xs">${escapeHtml(l.subject)}</span>
+        <span class="text-[11px] font-bold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(l.startTime || "")}${l.endTime ? " – " + escapeHtml(l.endTime) : ""}</span>
+        ${l.doctor ? `<span class="text-[11px] text-slate-500">👨‍⚕️ ${escapeHtml(l.doctor)}</span>` : ""}
+        ${where ? `<span class="text-[11px] text-slate-500">📍 ${escapeHtml(where)}</span>` : ""}
+      </div>`;
+  }
+
+  function renderStudentTomorrowCard() {
+    const mg = timLoadMyGroups();
+    const cache = (state.publishedScheduleCache && typeof state.publishedScheduleCache === "object") ? state.publishedScheduleCache : null;
+    const head = `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 class="font-extrabold text-slate-800 text-sm">📅 محاضرات غداً</h3>
+      </div>`;
+    if (!cache || (!Array.isArray(cache.prac) && !cache.theo)) {
+      return `
+      <div class="bg-gradient-to-l from-indigo-50 to-white rounded-3xl border border-indigo-100 shadow-xs p-5">
+        ${head}
+        <p class="text-xs font-bold text-slate-500">لم يتم نشر الجدول بعد — ستظهر هنا محاضرات غداً فور نشر الإدارة للجدول.</p>
+      </div>`;
+    }
+    const target = timNextGridDay(new Date());
+    const found = timTomorrowLectures(cache, mg, target);
+    const pracGroupName = (() => { const g = (state.groups || []).find(x => String(x.id) === mg.prac); return g ? g.name : ("Group " + mg.prac); })();
+    const theoName = mg.theo === "B" ? "Group B – العيال" : "Group A – البنات";
+    const rollNote = target && target.offset > 1
+      ? `<p class="text-[11px] font-bold text-amber-600 mb-2">غداً لا توجد أيام دراسية في الجدول (الجمعة) — هذه محاضرات أقرب يوم دراسي.</p>` : "";
+    const section = (title, rows) => `
+      <div class="mb-3">
+        <p class="text-[11px] font-extrabold text-slate-500 mb-1.5">${title}</p>
+        ${rows.length ? `<div class="space-y-1.5">${rows.map(timTomorrowRowHtml).join("")}</div>` : `<p class="text-xs font-bold text-slate-400">لا توجد محاضرات</p>`}
+      </div>`;
+    return `
+      <div class="bg-gradient-to-l from-indigo-50 to-white rounded-3xl border border-indigo-100 shadow-xs p-5">
+        ${head}
+        ${target ? `<p class="text-xs font-bold text-slate-600 mb-2">يوم <span class="text-[#5B63F6]">${escapeHtml(target.dayLabel)}</span> — حسب الجدول المنشور ${cache.publishedAt ? `(آخر نشر: <span class="font-en" dir="ltr">${escapeHtml(String(cache.publishedAt).slice(0, 10))}</span>)` : ""}</p>` : ""}
+        ${rollNote}
+        ${section("🔬 العملي — " + escapeHtml(pracGroupName), found.prac)}
+        ${section("📖 النظري — " + escapeHtml(theoName), found.theo)}
+      </div>`;
+  }
+
+  // ---------------------------------------------------------- F
+  // Per-weekday lecture counts strip for the Master Schedule:
+  // practical lectures (and how many are completed) + theoretical
+  // lectures scheduled on each grid day.
+  function timMsDayCountsStripHtml() {
+    try {
+      ensureTheoSchedule();
+      const chips = DAYS.map(d => {
+        let prac = 0, done = 0, theo = 0;
+        (state.groups || []).forEach(g => {
+          if (g.day !== d.value) return;
+          (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => {
+            if (l && l.subject) { prac++; if (l.status === "Completed") done++; }
+          });
+        });
+        timTheoGroupList().forEach(tg => {
+          const arr = (state.theoSchedule[tg.key] || {})[d.value] || [];
+          arr.forEach(l => { if (l && l.subject) theo++; });
+        });
+        return `<span class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-full px-3 py-1 text-[11px] font-bold text-slate-600">${escapeHtml(d.label)}: عملي <b class="text-slate-800">${prac}</b> (اكتمل <b class="text-emerald-600">${done}</b>) • نظري <b class="text-slate-800">${theo}</b></span>`;
+      }).join("");
+      return `<div class="flex flex-wrap gap-1.5 mt-2" title="عدد المحاضرات في كل يوم">${chips}</div>`;
+    } catch (e) { return ""; }
+  }
+
+  // ---------------------------------------------------------- C
+  // SMART ASSISTANT — deterministic, rule-based, 100% local.
+  // Parses: group references (مجموعة N / جروب N / bare digits /
+  // البنات / العيال / A / B), subject names (catalog + ledger,
+  // Arabic aliases, partial English), and keyword intents
+  // (ناقص / باقي / أخذت / كم / متأخر / اقترح / ملخص).
+  const timAssistantUi = { msgs: [] };
+
+  const TIM_SUBJECT_ALIASES = [
+    { name: "Pathology", keys: ["باثولوجي", "الباثولوجي", "باثولوجيا", "علم الامراض", "الامراض"] },
+    { name: "Pharmacology", keys: ["فارما", "الفارما", "فارماكولوجي", "ادويه", "الادويه", "عقاقير"] },
+    { name: "Microbiology", keys: ["ميكرو", "الميكرو", "ميكروبيولوجي", "احياء دقيقه"] },
+    { name: "Biochemistry", keys: ["بايوكمستري", "بايو كيمستري", "كيمياء حيويه", "بيوكيمياء"] },
+    { name: "Histology", keys: ["هستولوجي", "الهستولوجي", "انسجه", "علم الانسجه"] },
+    { name: "Metabolism", keys: ["ميتابوليزم", "الميتابوليزم", "ايض", "الايض", "تمثيل غذائي"] },
+    { name: "Computer Skills", keys: ["حاسوب", "الحاسوب", "كمبيوتر", "مهارات الحاسوب"] }
+  ];
+
+  function timAssistantNorm(q) {
+    return String(q === null || q === undefined ? "" : q)
+      .replace(/[\u064B-\u065F\u0670]/g, "")
+      .replace(/[إأآ]/g, "ا")
+      .replace(/ة/g, "ه")
+      .replace(/ى/g, "ي")
+      .replace(/ؤ/g, "و")
+      .replace(/ئ/g, "ي")
+      .toLowerCase()
+      .trim();
+  }
+
+  function timAssistantFindSubject(qn) {
+    const names = timLedgerSubjectNames();
+    for (let i = 0; i < names.length; i++) {
+      if (qn.indexOf(timAssistantNorm(names[i])) !== -1) return names[i];
+    }
+    for (let a = 0; a < TIM_SUBJECT_ALIASES.length; a++) {
+      const al = TIM_SUBJECT_ALIASES[a];
+      for (let k = 0; k < al.keys.length; k++) {
+        if (qn.indexOf(timAssistantNorm(al.keys[k])) !== -1) {
+          if (names.indexOf(al.name) !== -1) return al.name;
+          // The subject may exist only as an alias target in the
+          // ledger under its English name — still answerable.
+          return al.name;
+        }
+      }
+    }
+    // Partial English: a typed fragment of a catalog name.
+    const tokens = qn.split(/\s+/);
+    for (let t = 0; t < tokens.length; t++) {
+      if (tokens[t].length < 4) continue;
+      for (let i = 0; i < names.length; i++) {
+        if (timAssistantNorm(names[i]).indexOf(tokens[t]) !== -1) return names[i];
+      }
+    }
+    return "";
+  }
+
+  function timAssistantParse(rawQ) {
+    const qn = timAssistantNorm(rawQ);
+    const out = { qn: qn, pracGroup: "", theoGroup: "", subject: "", wantsTheo: false };
+    // Theoretical group markers.
+    if (qn.indexOf("البنات") !== -1) { out.theoGroup = "A"; out.wantsTheo = true; }
+    if (qn.indexOf("العيال") !== -1 || qn.indexOf("الاولاد") !== -1) { out.theoGroup = "B"; out.wantsTheo = true; }
+    if (qn.indexOf("نظري") !== -1) {
+      out.wantsTheo = true;
+      if (!out.theoGroup) {
+        if (/(^|\s)a(\s|$)/.test(qn)) out.theoGroup = "A";
+        else if (/(^|\s)b(\s|$)/.test(qn)) out.theoGroup = "B";
+      }
+    }
+    // Practical group number: keyword form first, then bare digits.
+    let m = qn.match(/(?:مجموعه|جروب|group|م)\s*[-#]?\s*(\d{1,2})/);
+    if (!m) m = qn.match(/(?:^|\s)(\d{1,2})(?:\s|$)/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n >= 1 && n <= 19) out.pracGroup = String(n);
+    }
+    out.subject = timAssistantFindSubject(qn);
+    return out;
+  }
+
+  function timAssistantDoctorsFor(subject) {
+    const names = [];
+    (Array.isArray(state.doctors) ? state.doctors : []).forEach(d => {
+      if (d && Array.isArray(d.subjects) && d.subjects.indexOf(subject) !== -1 && names.indexOf(d.name) === -1) names.push(d.name);
+    });
+    const def = timReportDoctorFor(subject, "");
+    if (def && names.indexOf(def) === -1) names.unshift(def);
+    return names;
+  }
+
+  function timAssistantGroupName(gid) {
+    const g = (state.groups || []).find(x => String(x.id) === String(gid));
+    return g ? g.name : ("Group " + gid);
+  }
+
+  function timAssistantHelp() {
+    return "أنا مساعد الجدول الذكي 🤖 — أجيب من بيانات الجدول وسجل التقدم مباشرة (بدون إنترنت). جرّب:\n" +
+      "• كم أخذت المجموعة 5 في الباثولوجي؟\n" +
+      "• إيش ناقص المجموعة 3؟\n" +
+      "• أعطني المجموعات الناقصة في الفارما\n" +
+      "• اقترح للمجموعة 5 — ماذا نعطيهم؟\n" +
+      "• كم أخذت البنات في الباثولوجي؟\n" +
+      "• ملخص الدفعة";
+  }
+
+  function timAssistantAnswer(rawQ) {
+    const p = timAssistantParse(rawQ);
+    const qn = p.qn;
+    if (!qn) return timAssistantHelp();
+    if (/^(سلام|مرحبا|هلا|اهلا|hello|hi)/.test(qn)) return "أهلاً بك 👋\n" + timAssistantHelp();
+    const L = ensureProgressLedger();
+    const subjects = timLedgerSubjectNames();
+    const isSuggest = /(اقترح|اقتراح|نعطي|تعطي|نديهم|نعطيهم|ماذا نعطي|ايش نعطي)/.test(qn);
+    const isRemaining = /(ناقص|باقي|متبقي|يحتاج|لسا|ينقص|متاخر|نواقص)/.test(qn);
+    const isSummary = /(ملخص|نظره|الدفعه|الكلي|عموم|كل المواد)/.test(qn);
+
+    const pracCell = (gid, s) => {
+      const total = timLedgerTotal(L, s);
+      const taken = timLedgerTaken(L, gid, s);
+      return { total: total, taken: taken, rem: Math.max(0, total - taken) };
+    };
+    const theoCell = (k, s) => {
+      const total = timLedgerTheoTotal(L, s);
+      const taken = timLedgerTheoTaken(L, k, s);
+      return { total: total, taken: taken, rem: Math.max(0, total - taken) };
+    };
+
+    // ---- suggestions («ماذا نعطيهم؟» / «اقترح»)
+    if (isSuggest) {
+      if (p.theoGroup) {
+        const rows = subjects.map(s => ({ s: s, c: theoCell(p.theoGroup, s) })).filter(r => r.c.rem > 0).sort((a, b) => b.c.rem - a.c.rem);
+        if (!rows.length) return "مجموعة النظري " + p.theoGroup + " أكملت كل المواد — لا شيء ناقص 🎉";
+        return "اقتراح لمجموعة النظري " + p.theoGroup + " (الأكثر نقصاً أولاً):\n" + rows.slice(0, 5).map(r => {
+          const docs = timAssistantDoctorsFor(r.s);
+          return "• " + r.s + " — باقي " + r.c.rem + " محاضرة (أخذت " + r.c.taken + " من " + r.c.total + ")" + (docs.length ? " — الدكتور: " + docs.join("، ") : "");
+        }).join("\n");
+      }
+      if (p.pracGroup) {
+        const rows = subjects.map(s => ({ s: s, c: pracCell(p.pracGroup, s) })).filter(r => r.c.rem > 0).sort((a, b) => b.c.rem - a.c.rem);
+        if (!rows.length) return timAssistantGroupName(p.pracGroup) + " أكملت كل المواد — لا شيء ناقص 🎉";
+        return "اقتراح لـ" + timAssistantGroupName(p.pracGroup) + " (الأكثر نقصاً أولاً):\n" + rows.slice(0, 5).map(r => {
+          const docs = timAssistantDoctorsFor(r.s);
+          return "• " + r.s + " — باقي " + r.c.rem + " محاضرة (أخذت " + r.c.taken + " من " + r.c.total + ")" + (docs.length ? " — الدكتور: " + docs.join("، ") : "");
+        }).join("\n");
+      }
+      // Overall: the subject with the largest total shortfall.
+      let best = null;
+      subjects.forEach(s => {
+        let rem = 0;
+        (state.groups || []).forEach(g => { rem += pracCell(g.id, s).rem; });
+        if (!best || rem > best.rem) best = { s: s, rem: rem };
+      });
+      if (!best || best.rem <= 0) return "الدفعة أكملت كل المواد العملية 🎉 جرّب: «اقترح للمجموعة 5» لاقتراح مخصص.";
+      const docs = timAssistantDoctorsFor(best.s);
+      return "أكثر مادة متأخرة على مستوى الدفعة: " + best.s + " — مجموع الباقي " + best.rem + " محاضرة عبر المجموعات" + (docs.length ? " (الدكتور: " + docs.join("، ") + ")" : "") + ".\nحدد مجموعة لاقتراح أدق: «اقترح للمجموعة 5».";
+    }
+
+    // ---- one group + one subject
+    if (p.subject && (p.pracGroup || p.theoGroup)) {
+      const lines = [];
+      if (p.theoGroup) {
+        const c = theoCell(p.theoGroup, p.subject);
+        lines.push("مجموعة النظري " + p.theoGroup + (p.theoGroup === "A" ? " (البنات)" : " (العيال)") + " — " + p.subject + ": أخذت " + c.taken + " من " + c.total + "، باقي " + c.rem + ".");
+      }
+      if (p.pracGroup && !p.wantsTheo) {
+        const c = pracCell(p.pracGroup, p.subject);
+        lines.push(timAssistantGroupName(p.pracGroup) + " — " + p.subject + " (عملي): أخذت " + c.taken + " من " + c.total + "، باقي " + c.rem + ".");
+      }
+      if (lines.length) return lines.join("\n");
+    }
+
+    // ---- groups missing a subject
+    if (p.subject && (isRemaining || qn.indexOf("مجموعات") !== -1 || qn.indexOf("مين") !== -1 || qn.indexOf("من هي") !== -1)) {
+      const lines = [];
+      const total = timLedgerTotal(L, p.subject);
+      if (total > 0) {
+        const missing = [];
+        (state.groups || []).forEach(g => {
+          const c = pracCell(g.id, p.subject);
+          if (c.rem > 0) missing.push({ name: timAssistantGroupName(g.id), c: c });
+        });
+        lines.push(missing.length
+          ? "المجموعات التي لم تُكمل " + p.subject + " عملي (المطلوب " + total + "):\n" + missing.map(x => "• " + x.name + ": أخذت " + x.c.taken + " من " + x.c.total + " (باقي " + x.c.rem + ")").join("\n")
+          : "كل المجموعات أكملت " + p.subject + " عملي 🎉");
+      } else {
+        lines.push("لم يُحدد بعد إجمالي محاضرات " + p.subject + " العملية في سجل التقدم.");
+      }
+      const tTotal = timLedgerTheoTotal(L, p.subject);
+      if (tTotal > 0) {
+        const tLines = [];
+        ["A", "B"].forEach(k => {
+          const c = theoCell(k, p.subject);
+          if (c.rem > 0) tLines.push("• نظري " + k + ": أخذت " + c.taken + " من " + c.total + " (باقي " + c.rem + ")");
+        });
+        lines.push(tLines.length ? "والنظري:\n" + tLines.join("\n") : "النظري: A و B أكملتا " + p.subject + " 🎉");
+      }
+      return lines.join("\n");
+    }
+
+    // ---- what is a group missing
+    if ((p.pracGroup || p.theoGroup) && isRemaining) {
+      if (p.theoGroup) {
+        const rows = subjects.map(s => ({ s: s, c: theoCell(p.theoGroup, s) })).filter(r => r.c.rem > 0).sort((a, b) => b.c.rem - a.c.rem);
+        if (!rows.length) return "مجموعة النظري " + p.theoGroup + " أكملت كل المواد النظرية 🎉";
+        return "ناقص مجموعة النظري " + p.theoGroup + ":\n" + rows.map(r => "• " + r.s + ": باقي " + r.c.rem + " (أخذت " + r.c.taken + " من " + r.c.total + ")").join("\n");
+      }
+      const rows = subjects.map(s => ({ s: s, c: pracCell(p.pracGroup, s) })).filter(r => r.c.rem > 0).sort((a, b) => b.c.rem - a.c.rem);
+      if (!rows.length) return timAssistantGroupName(p.pracGroup) + " أكملت كل المواد 🎉";
+      return "ناقص " + timAssistantGroupName(p.pracGroup) + ":\n" + rows.map(r => "• " + r.s + ": باقي " + r.c.rem + " (أخذت " + r.c.taken + " من " + r.c.total + ")").join("\n");
+    }
+
+    // ---- one group overview
+    if (p.pracGroup || p.theoGroup) {
+      if (p.theoGroup) {
+        return "مجموعة النظري " + p.theoGroup + ":\n" + subjects.map(s => { const c = theoCell(p.theoGroup, s); return "• " + s + ": " + c.taken + " من " + c.total + " (باقي " + c.rem + ")"; }).join("\n");
+      }
+      return timAssistantGroupName(p.pracGroup) + ":\n" + subjects.map(s => { const c = pracCell(p.pracGroup, s); return "• " + s + ": " + c.taken + " من " + c.total + " (باقي " + c.rem + ")"; }).join("\n");
+    }
+
+    // ---- one subject overview
+    if (p.subject) {
+      const total = timLedgerTotal(L, p.subject);
+      let sum = 0, behind = 0;
+      (state.groups || []).forEach(g => { const c = pracCell(g.id, p.subject); sum += c.taken; if (c.rem > 0) behind++; });
+      const tTotal = timLedgerTheoTotal(L, p.subject);
+      const ca = theoCell("A", p.subject), cb = theoCell("B", p.subject);
+      const docs = timAssistantDoctorsFor(p.subject);
+      return p.subject + ":\n" +
+        "• عملي: المطلوب " + total + " لكل مجموعة — مجموع المأخوذ " + sum + "، و" + behind + " مجموعة لم تُكمل بعد.\n" +
+        "• نظري: A أخذت " + ca.taken + " من " + tTotal + "، B أخذت " + cb.taken + " من " + tTotal + "." +
+        (docs.length ? "\n• الدكتور: " + docs.join("، ") : "");
+    }
+
+    // ---- batch summary
+    if (isSummary) {
+      if (!subjects.length) return "لا توجد مواد بعد في السجل.";
+      return "ملخص الدفعة:\n" + subjects.map(s => {
+        const total = timLedgerTotal(L, s);
+        let sum = 0;
+        (state.groups || []).forEach(g => { sum += pracCell(g.id, s).taken; });
+        const tTotal = timLedgerTheoTotal(L, s);
+        const ca = theoCell("A", s), cb = theoCell("B", s);
+        return "• " + s + ": عملي مجموع المأخوذ " + sum + " (المطلوب " + total + " لكل مجموعة) — نظري A: " + ca.taken + "/" + tTotal + "، B: " + cb.taken + "/" + tTotal;
+      }).join("\n");
+    }
+
+    return "لم أفهم السؤال تماماً.\n" + timAssistantHelp();
+  }
+
+  function timAssistantEnsurePanel() {
+    if (document.getElementById("tim-assistant-panel")) return;
+    const wrap = document.createElement("div");
+    wrap.id = "tim-assistant-panel";
+    wrap.className = "hidden";
+    wrap.setAttribute("dir", "rtl");
+    wrap.innerHTML = `
+      <div id="tim-assistant-backdrop" style="position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:125;"></div>
+      <div style="position:fixed;top:0;bottom:0;inset-inline-start:0;width:min(390px,94vw);background:#fff;z-index:126;display:flex;flex-direction:column;box-shadow:0 0 40px rgba(0,0,0,.25);">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #e2e8f0;background:#5B63F6;color:#fff;">
+          <span style="font-weight:800;font-size:14px;">🤖 مساعد الجدول الذكي</span>
+          <button type="button" id="tim-assistant-close" style="color:#fff;font-size:18px;font-weight:800;background:none;border:none;cursor:pointer;">✕</button>
+        </div>
+        <div style="padding:8px 12px;border-bottom:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="tim-assist-chip" data-q="ملخص الدفعة" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">ملخص الدفعة</button>
+          <button type="button" class="tim-assist-chip" data-q="إيش ناقص المجموعة 1؟" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">إيش ناقص المجموعة 1؟</button>
+          <button type="button" class="tim-assist-chip" data-q="المجموعات الناقصة في الباثولوجي" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">المجموعات الناقصة في الباثولوجي</button>
+          <button type="button" class="tim-assist-chip" data-q="اقترح للمجموعة 1" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">اقترح للمجموعة 1</button>
+        </div>
+        <div id="tim-assistant-msgs" style="flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:#f8fafc;"></div>
+        <div style="display:flex;gap:8px;padding:10px 12px;border-top:1px solid #e2e8f0;background:#fff;">
+          <input id="tim-assistant-input" type="text" placeholder="اسأل… مثال: كم أخذت المجموعة 5 في الباثولوجي؟" style="flex:1;border:1px solid #cbd5e1;border-radius:12px;padding:9px 12px;font-size:13px;" />
+          <button type="button" id="tim-assistant-send" style="background:#5B63F6;color:#fff;font-weight:800;border:none;border-radius:12px;padding:9px 16px;font-size:13px;cursor:pointer;">إرسال</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelector("#tim-assistant-close").addEventListener("click", () => timAssistantSetOpen(false));
+    wrap.querySelector("#tim-assistant-backdrop").addEventListener("click", () => timAssistantSetOpen(false));
+    const send = () => {
+      const input = document.getElementById("tim-assistant-input");
+      const q = input ? input.value.trim() : "";
+      if (!q) return;
+      if (input) input.value = "";
+      timAssistantAsk(q);
+    };
+    wrap.querySelector("#tim-assistant-send").addEventListener("click", send);
+    wrap.querySelector("#tim-assistant-input").addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+    wrap.querySelectorAll(".tim-assist-chip").forEach(ch => ch.addEventListener("click", () => timAssistantAsk(ch.getAttribute("data-q") || "")));
+  }
+
+  function timAssistantRenderMsgs() {
+    const box = document.getElementById("tim-assistant-msgs");
+    if (!box) return;
+    box.innerHTML = timAssistantUi.msgs.map(m => m.from === "user"
+      ? `<div style="align-self:flex-start;max-width:85%;background:#5B63F6;color:#fff;border-radius:14px;border-start-start-radius:4px;padding:8px 12px;font-size:13px;line-height:1.7;white-space:pre-wrap;">${escapeHtml(m.text)}</div>`
+      : `<div style="align-self:flex-end;max-width:88%;background:#fff;border:1px solid #e2e8f0;color:#1e293b;border-radius:14px;border-start-end-radius:4px;padding:8px 12px;font-size:13px;line-height:1.7;white-space:pre-wrap;">${escapeHtml(m.text)}</div>`
+    ).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function timAssistantAsk(q) {
+    timAssistantUi.msgs.push({ from: "user", text: q });
+    let answer;
+    try { answer = timAssistantAnswer(q); }
+    catch (e) { answer = "حدث خطأ أثناء حساب الإجابة — حاول صياغة السؤال بشكل أبسط."; }
+    timAssistantUi.msgs.push({ from: "bot", text: answer });
+    timAssistantRenderMsgs();
+  }
+
+  function timAssistantSetOpen(open) {
+    timAssistantEnsurePanel();
+    const panel = document.getElementById("tim-assistant-panel");
+    if (panel) panel.classList.toggle("hidden", !open);
+    if (open) {
+      if (!timAssistantUi.msgs.length) timAssistantUi.msgs.push({ from: "bot", text: "أهلاً 👋 " + timAssistantHelp() });
+      timAssistantRenderMsgs();
+      const input = document.getElementById("tim-assistant-input");
+      if (input) input.focus();
+    }
+  }
+
+  // ---------------------------------------------------------- bind
+  function bindSmartBundleEvents() {
+    const aBtn = document.getElementById("ms-assistant-btn");
+    if (aBtn) aBtn.addEventListener("click", () => timAssistantSetOpen(true));
+    const pracSel = document.getElementById("sp-my-prac");
+    if (pracSel) pracSel.addEventListener("change", () => {
+      const theoSel = document.getElementById("sp-my-theo");
+      timSaveMyGroups(pracSel.value, theoSel ? theoSel.value : timLoadMyGroups().theo);
+      timApplyMyGroupsToStudentUi(true);
+      showToast("تم حفظ مجموعتيك على هذا الجهاز.", "success");
+      renderApp();
+    });
+    const theoSel2 = document.getElementById("sp-my-theo");
+    if (theoSel2) theoSel2.addEventListener("change", () => {
+      const pSel = document.getElementById("sp-my-prac");
+      timSaveMyGroups(pSel ? pSel.value : timLoadMyGroups().prac, theoSel2.value);
+      timApplyMyGroupsToStudentUi(true);
+      showToast("تم حفظ مجموعتيك على هذا الجهاز.", "success");
+      renderApp();
+    });
   }
 
   function computeGroupStats(group) {
@@ -4036,7 +4823,7 @@ create policy "Authenticated write vault"
         <div class="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between shadow-xs">
           <div>
             <div class="text-[11px] font-semibold text-slate-500">المجموعات الموحّدة</div>
-            <div class="text-xl font-extrabold text-[#5B63F6] font-en">19 <span class="text-xs font-semibold text-slate-400">Groups</span></div>
+            <div class="text-xl font-extrabold text-[#5B63F6] font-en">${state.groups.length} <span class="text-xs font-semibold text-slate-400">Groups</span></div>
           </div>
           <div class="w-9 h-9 rounded-xl bg-[#EBF4FB] text-[#7C83FD] flex items-center justify-center"><i data-lucide="users" class="w-4 h-4"></i></div>
         </div>
@@ -11534,7 +12321,7 @@ async function timBootGate() {
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
     else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentProgressLedger() + renderStudentPublishedSchedule();
+    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + renderStudentProgressLedger() + renderStudentPublishedSchedule();
     else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + renderDoctorPublishedReport();
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
@@ -11544,6 +12331,7 @@ async function timBootGate() {
     bindSchedulePublishEvents();
     bindLedgerReportsEvents();
     bindBatchReportEvents();
+    bindSmartBundleEvents();
     bindExtensionEvents();
     bindV31Events();
     bindBatchVaultEvents();
