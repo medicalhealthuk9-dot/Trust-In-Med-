@@ -323,6 +323,11 @@
           <span id="sync-label" class="font-medium text-slate-100">حفظ محلي</span>
         </button>
 
+        <button id="tim-help-btn" type="button" class="hidden items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-white/15 transition" title="كيفية استخدام التطبيق" aria-label="كيفية استخدام التطبيق">
+          <i data-lucide="help-circle" class="w-3.5 h-3.5 text-[#5EEAD4]"></i>
+          <span class="hidden sm:inline">كيفية استخدام التطبيق</span>
+        </button>
+
         <button id="header-role-btn" type="button" class="inline-flex items-center gap-1.5 bg-[#E6F8F8] text-[#5B63F6] hover:bg-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm transition">
           <i data-lucide="shield-check" class="w-3.5 h-3.5 text-[#0EA5A4]"></i>
           <span id="header-role-text">المندوب</span>
@@ -9158,6 +9163,62 @@ async function timBootGate() {
 
   }
 
+  // HELP_ICON (owner instruction, 2026-12-01): the usage guide
+  // behind the header «كيفية استخدام التطبيق» icon. Instructions
+  // ONLY — deliberately no links or buttons to About, deploy,
+  // GitHub, Supabase settings, or code management.
+  function timHelpGuideHtml() {
+    const general = `
+      <div>
+        <h4 class="font-extrabold text-[#5B63F6] text-sm mb-1.5">🌐 تعليمات عامة</h4>
+        <ul class="list-disc pr-5 space-y-1 text-slate-600">
+          <li>سجّل الدخول من بوابة الدخول برمز الدخول الخاص بدورك.</li>
+          <li>تحديث الصفحة أو إغلاقها يعيدك إلى البوابة، فأدخل رمزك من جديد.</li>
+          <li>للطباعة أو تنزيل الجداول بصيغة PDF أو Excel استخدم قسم «الطباعة وتصدير PDF/Excel».</li>
+          <li>هذا الدليل متاح في أي وقت من زر «كيفية استخدام التطبيق» في الأعلى.</li>
+        </ul>
+      </div>`;
+    const student = `
+      <div>
+        <h4 class="font-extrabold text-[#5B63F6] text-sm mb-1.5">🎓 للطالب</h4>
+        <ul class="list-disc pr-5 space-y-1 text-slate-600">
+          <li>«بوابة الطالب» تعرض محاضراتك اليوم وغداً.</li>
+          <li>قسم «تقدم المجموعات» داخل بوابتك يعرض ما نُشر لك: كم محاضرة أُخذت من كل مادة وكم تبقّى.</li>
+          <li>«المكتبة الأكاديمية» و«ملخصات وملفات الدفعة (Vault)» لتنزيل الملخصات والملفات وقراءتها.</li>
+          <li>دورك للاطّلاع والقراءة فقط، وأي تعديل يتم عبر الإدارة.</li>
+        </ul>
+      </div>`;
+    const doctor = `
+      <div>
+        <h4 class="font-extrabold text-[#5B63F6] text-sm mb-1.5">👨‍⚕️ للدكتور</h4>
+        <ul class="list-disc pr-5 space-y-1 text-slate-600">
+          <li>«بوابة الدكتور» تعرض جدولك اليوم وغداً.</li>
+          <li>من بوابتك يمكنك رفع محاضرة الغد للطلاب.</li>
+          <li>«المكتبة الأكاديمية» و«ملخصات وملفات الدفعة (Vault)» للاطّلاع على الملفات والملخصات.</li>
+        </ul>
+      </div>`;
+    const admin = `
+      <div>
+        <h4 class="font-extrabold text-[#5B63F6] text-sm mb-1.5">🛡️ للإدارة</h4>
+        <ul class="list-disc pr-5 space-y-1 text-slate-600">
+          <li>«الجدول الرئيسي (Master)» لإدخال الجدول وتعديله.</li>
+          <li>عند إتمام محاضرة علّمها «مكتملة» في الجدول لتُحتسب تلقائياً في سجل التقدم التراكمي المحفوظ.</li>
+          <li>إدارة سجل التقدم (إجمالي محاضرات كل مادة وعدد ما أُخذ لكل مجموعة) ونشره للطلاب تتم من «الإعدادات والمزامنة».</li>
+          <li>الطلاب يرون آخر نسخة منشورة فقط؛ بعد أي تعديل في السجل أعد النشر ليظهر لهم التحديث.</li>
+        </ul>
+      </div>`;
+    let html = general;
+    if (ui.role === "Super Admin") html += student + doctor + admin;
+    else if (ui.role === "Student") html += student;
+    else if (ui.role === "Doctor") html += doctor;
+    else if (ui.role === "Admin" || ui.role === "Representative") html += admin;
+    return `<div class="space-y-4 text-[13px] leading-relaxed max-h-[70vh] overflow-y-auto pl-1">${html}</div>`;
+  }
+
+  function openTimHelpGuide() {
+    openModal("كيفية استخدام التطبيق", timHelpGuideHtml(), null);
+  }
+
   function renderApp() {
     // HIDE_VIEWS + ABOUT_SA_ONLY final safety net: whatever code
     // path set ui.activeView, a Student/Doctor session never renders
@@ -9173,6 +9234,17 @@ async function timBootGate() {
     const roleLabels = { "Super Admin": "المشرف الأعلى", Admin: "مسؤول النظام", Doctor: "دكتور", Representative: "المندوب", Student: "طالب (قراءة)" };
     const roleTxt = document.getElementById("header-role-text");
     if (roleTxt) roleTxt.textContent = roleLabels[ui.role] || ui.role;
+
+    // HELP_ICON: reveal the usage-guide button only once the
+    // access gate is closed (after login) — never on the
+    // pre-login gate screen.
+    const timHelpBtn = document.getElementById("tim-help-btn");
+    if (timHelpBtn) {
+      const gateEl = document.getElementById("prod-access-gate");
+      const gateOpen = Boolean(gateEl) && !gateEl.classList.contains("hidden");
+      timHelpBtn.classList.toggle("hidden", gateOpen);
+      timHelpBtn.classList.toggle("inline-flex", !gateOpen);
+    }
 
     document.querySelectorAll(".nav-btn").forEach(btn => {
       btn.classList.toggle("active", btn.getAttribute("data-view") === ui.activeView);
@@ -9253,6 +9325,7 @@ async function timBootGate() {
 
     document.getElementById("header-role-btn").addEventListener("click", () => { if (extState.prodSecurity && extState.prodSecurity.lockedAndHidden) { openProdGate(); } else if (extState.securityLock && extState.securityLock.superAdminLocked) { showAccessGate(ui.role); } else { ui.activeView = "settings"; renderApp(); } });
     document.getElementById("header-sync-btn").addEventListener("click", () => { ui.activeView = "settings"; renderApp(); });
+    document.getElementById("tim-help-btn").addEventListener("click", openTimHelpGuide);
     document.getElementById("switch-to-rep-quick").addEventListener("click", () => { ui.activeView = "settings"; renderApp(); });
     document.getElementById("clear-demo-banner-btn").addEventListener("click", clearScheduleData);
 
