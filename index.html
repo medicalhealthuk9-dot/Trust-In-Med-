@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="78d39895b738" />
+  <meta name="tim-build" content="e34782214b54" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "78d39895b738";
+  const TIM_BUILD_ID = "e34782214b54";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -2400,10 +2400,24 @@ create policy "Authenticated write vault"
   }
 
   // ---------------- Print (Representative / Admin / Super Admin) ---------
-  // Reuses the app's print engine: fill #print-sheet-root (the only
-  // node shown by the @media print CSS) and call window.print().
-  // SECTION 23 FIX: the print session is now ALWAYS torn down — see
-  // timLedgerCleanupPrintRoot / timLedgerArmPrintSafetyNet below.
+  // SECTION 24: the report print NO LONGER prints from the app tab.
+  // Sections 21/23 filled #print-sheet-root and called window.print()
+  // in THIS tab. window.print() hands the tab to the browser's MODAL
+  // print layer, which page JS cannot dismiss: when the preview
+  // never surfaced/completed (live test, twice), ALL navigation in
+  // the app tab stayed dead until a reload — and section 23's DOM
+  // cleanup (afterprint listener + safety-net poll) could not change
+  // that, because the sheet/listener were never what blocked input.
+  // New mechanism (timLedgerPrintReport below): build a complete
+  // standalone printable HTML document — its content is the SAME
+  // timLedgerBuildPrintHtml() output, so there is no divergent copy
+  // of the report logic — and open it in a NEW tab, where it
+  // auto-prints once on load and offers its own «🖨️ طباعة» button.
+  // The app tab is never mutated by this flow: no #print-sheet-root
+  // fill, no body classes, no ui flags, no listeners. If the popup
+  // is blocked, the same document is downloaded as
+  // trust-in-med-report-print.html instead. The app's OTHER print
+  // flows keep their existing fill+print behaviour untouched.
   function timLedgerBuildPrintHtml() {
     const esc = escapeHtml;
     const subjects = timLedgerSubjectNames();
@@ -2452,60 +2466,62 @@ create policy "Authenticated write vault"
     `;
   }
 
-  // SECTION 23 — guaranteed print-session teardown.
-  // The original handler filled #print-sheet-root and called
-  // window.print() with NO cleanup at all. window.print() hands the
-  // tab to the browser's MODAL print layer: while it is open the page
-  // ignores every click, and in headless/automated browsers print()
-  // can be a silent no-op that never fires 'afterprint' — the live
-  // test (2026-12-01) saw exactly that: no visible dialog, the page
-  // stayed on Group Progress, and ALL navigation (sidebar,
-  // breadcrumbs) stayed dead until a full reload. The pre-existing
-  // print flows share the same fill+print pattern, but this was the
-  // flow exercised end-to-end, and none of them had a recovery path.
-  // Fix: cleanup is registered on 'afterprint', on a print()
-  // exception, AND on a safety timer — and is idempotent — so the
-  // app always returns to a clean, navigable state with no reload.
-  let timLedgerPrintTimer = null;
-
-  function timLedgerCleanupPrintRoot() {
-    if (timLedgerPrintTimer) { clearTimeout(timLedgerPrintTimer); timLedgerPrintTimer = null; }
-    window.removeEventListener("afterprint", timLedgerCleanupPrintRoot);
-    const root = document.getElementById("print-sheet-root");
-    if (root && root.innerHTML) root.innerHTML = "";
-  }
-
-  // Safety net, armed right after window.print() is invoked: poll
-  // once a second. While a real print preview is open, Chromium
-  // matches matchMedia("print") for the page, so keep waiting —
-  // 'afterprint' performs the cleanup when the user dismisses it.
-  // If no print session is active (print() was a no-op and
-  // 'afterprint' never fires), clean up immediately. Hard cap ~2
-  // minutes so the timer can never outlive the session.
-  function timLedgerArmPrintSafetyNet() {
-    let checks = 0;
-    const tick = () => {
-      timLedgerPrintTimer = null;
-      checks += 1;
-      let printing = false;
-      try { printing = !!(window.matchMedia && window.matchMedia("print").matches); } catch (e) { printing = false; }
-      if (printing && checks < 120) { timLedgerPrintTimer = setTimeout(tick, 1000); return; }
-      timLedgerCleanupPrintRoot();
-    };
-    timLedgerPrintTimer = setTimeout(tick, 1000);
+  // SECTION 24 — standalone print document + new-tab print handler.
+  // (Replaces the section-23 machinery — timLedgerCleanupPrintRoot /
+  // timLedgerArmPrintSafetyNet / the afterprint registration — which
+  // is removed entirely: with no in-page print there is no print
+  // session in the app tab left to tear down.)
+  function timLedgerBuildStandalonePrintHtml() {
+    const css = [
+      "* { box-sizing: border-box; }",
+      "body { font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif; margin: 16px; color: #0F172A; background: #FFFFFF; }",
+      ".print-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px; margin-bottom: 10px; }",
+      ".print-table thead { display: table-header-group; }",
+      ".print-table tr { break-inside: avoid; page-break-inside: avoid; }",
+      ".print-table th, .print-table td { border: 1px solid #94A3B8; padding: 4px 5px; vertical-align: top; word-wrap: break-word; }",
+      ".print-table th { background-color: #5B63F6 !important; color: #FFFFFF !important; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+      ".print-table tbody tr:nth-child(even) { background-color: #F8FAFC !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+      ".tim-print-bar { text-align: center; margin: 0 0 14px; }",
+      ".tim-print-bar button { font-family: inherit; font-size: 14px; font-weight: 700; padding: 8px 22px; border: 0; border-radius: 10px; background: #5B63F6; color: #FFFFFF; cursor: pointer; }",
+      "@page { size: A4 landscape; margin: 8mm; }",
+      "@media print { .tim-print-bar { display: none !important; } body { margin: 0; } }"
+    ].join("\n");
+    return "<!DOCTYPE html>\n"
+      + "<html lang=\"ar\" dir=\"rtl\">\n<head>\n<meta charset=\"utf-8\"/>\n"
+      + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n"
+      + "<title>تقرير المحاضرات — TRUST IN MED</title>\n"
+      + "<style>" + css + "</style>\n</head>\n<body>\n"
+      + "<div class=\"tim-print-bar\"><button type=\"button\" onclick=\"window.print()\">🖨️ طباعة</button></div>\n"
+      + timLedgerBuildPrintHtml()
+      + "\n<script>window.addEventListener(\"load\", function () { try { window.print(); } catch (e) {} });<\/script>\n"
+      + "</body>\n</html>";
   }
 
   function timLedgerPrintReport() {
-    const root = document.getElementById("print-sheet-root");
-    if (!root) { showToast("تعذّر تجهيز الطباعة في هذه الصفحة.", "error"); return; }
-    timLedgerCleanupPrintRoot(); // drop any stale sheet/timer/listener from a previous attempt
-    root.innerHTML = timLedgerBuildPrintHtml();
-    window.addEventListener("afterprint", timLedgerCleanupPrintRoot);
-    setTimeout(() => {
-      try { window.print(); }
-      catch (e) { timLedgerCleanupPrintRoot(); return; }
-      timLedgerArmPrintSafetyNet();
-    }, 150);
+    const html = timLedgerBuildStandalonePrintHtml();
+    let win = null;
+    try { win = window.open("", "_blank"); } catch (e) { win = null; }
+    if (win && win.document) {
+      try {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        try { win.focus(); } catch (e) {}
+        showToast("فُتح التقرير في تبويب جديد — اطبع منه ثم أغلقه. تبويب التطبيق لم يتأثر.", "success");
+        return;
+      } catch (e) { /* fall through to the download fallback */ }
+    }
+    // Popup blocked / new tab unavailable: download the SAME
+    // standalone document as a file — still never the old in-page
+    // print, and the app tab stays untouched.
+    const blob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "trust-in-med-report-print.html";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("تعذّر فتح تبويب جديد (النوافذ المنبثقة محظورة) — تم تنزيل ملف التقرير: افتحه ثم اضغط «🖨️ طباعة» فيه.", "warning");
   }
 
   // ---------------- Event binding (called from renderApp) ----------------
