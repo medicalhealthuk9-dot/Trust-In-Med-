@@ -7728,10 +7728,10 @@ async function timBootGate() {
     const locked = Boolean(extState.prodSecurity && extState.prodSecurity.lockedAndHidden);
     const allowedByRole = {
       "Super Admin": null,
-      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "about"],
-      "Doctor": ["doctor-portal", "batch-vault", "library", "print-export", "about"],
-      "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "about"],
-      "Student": ["student-portal", "batch-vault", "library", "print-export", "about"]
+      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports"],
+      "Doctor": ["doctor-portal", "batch-vault", "library", "print-export"],
+      "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports"],
+      "Student": ["student-portal", "batch-vault", "library", "print-export"]
     };
     if (ui.role === "Super Admin") {
       document.querySelectorAll(".nav-btn").forEach(btn => btn.classList.remove("hidden"));
@@ -7749,6 +7749,13 @@ async function timBootGate() {
     // is the visual half of the same rule.
     if (ui.role === "Student" || ui.role === "Doctor") {
       document.querySelectorAll('[data-nav-jump="master-schedule"], [data-nav-jump="progress"], [data-quick-view="master-schedule"], [data-quick-view="progress"]').forEach(el => el.classList.add("hidden"));
+    }
+    // ABOUT_SA_ONLY: also hide in-page jump / quick-view elements
+    // targeting the About view for every non-Super-Admin role.
+    // timViewBlockedForRole blocks such navigation anyway; this is
+    // the visual half of the same rule.
+    if (ui.role !== "Super Admin") {
+      document.querySelectorAll('[data-nav-jump="about"], [data-quick-view="about"]').forEach(el => el.classList.add("hidden"));
     }
   }
 
@@ -8109,7 +8116,13 @@ async function timBootGate() {
   }
 
   function renderGithubSyncCard() {
-    if (ui.role !== "Super Admin" && extState.prodSecurity && extState.prodSecurity.lockedAndHidden) return "";
+    // ABOUT_SA_ONLY (owner instruction, 2026-12-01): this card holds
+    // the GitHub Token (PAT) and the publish/pull controls — the same
+    // cloud linking/publishing capability as the About deploy hub.
+    // Its old guard hid it only while the device-local locked flag
+    // was set, which left it rendered for Admin/Representative on
+    // any fresh device. Now Super Admin ONLY, like the About view.
+    if (ui.role !== "Super Admin") return "";
     return `
       <form id="gh-sync-form" class="tim-gloss-card rounded-2xl border-2 border-sky-200 p-5 space-y-3 text-xs mt-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -8273,13 +8286,22 @@ async function timBootGate() {
   // or edit them. The sidebar lists exclude them, every navigation
   // path is guarded here, and renderApp() re-checks as a final safety
   // net. Blocked navigation lands the role on its own portal instead.
+  // ABOUT_SA_ONLY (owner instruction, 2026-12-01): the About view
+  // (about — «حول التطبيق والمؤسس», home of the cloud link & publish
+  // hub renderAboutSubDeploy) is Super-Admin-ONLY: blocked for every
+  // other role, Admin included. A blocked Admin/Representative lands
+  // on master-schedule (the Admin home since the FIX2 gate), never
+  // on the student/doctor portals.
   function timViewBlockedForRole(view) {
+    if (view === "about") return ui.role !== "Super Admin";
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
     return view === "master-schedule" || view === "progress";
   }
 
   function timRoleHomeView() {
-    return ui.role === "Doctor" ? "doctor-portal" : "student-portal";
+    if (ui.role === "Doctor") return "doctor-portal";
+    if (ui.role === "Student") return "student-portal";
+    return "master-schedule"; // Admin / Representative home (ABOUT_SA_ONLY)
   }
 
   function navigateToView(viewId, subPage) {
@@ -9137,9 +9159,10 @@ async function timBootGate() {
   }
 
   function renderApp() {
-    // HIDE_VIEWS final safety net: whatever code path set
-    // ui.activeView, a Student/Doctor session never renders
-    // master-schedule or progress — it lands on its own portal.
+    // HIDE_VIEWS + ABOUT_SA_ONLY final safety net: whatever code
+    // path set ui.activeView, a Student/Doctor session never renders
+    // master-schedule or progress, and no non-Super-Admin session
+    // renders about — blocked views land on the role home view.
     if (timViewBlockedForRole(ui.activeView)) ui.activeView = timRoleHomeView();
     const demoBanner = document.getElementById("demo-banner");
     if (demoBanner) demoBanner.classList.toggle("hidden", !state.isDemoMode);
