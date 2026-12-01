@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="8f3bfad6e741" />
+  <meta name="tim-build" content="fdb7dbba9e62" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "8f3bfad6e741";
+  const TIM_BUILD_ID = "fdb7dbba9e62";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -816,7 +816,10 @@ create policy "Authenticated write vault"
   // 3. STATE MANAGEMENT
   // =========================================================================
   function createEmptyLecture() {
-    return { subject: "", doctor: "", startTime: "", endTime: "", lab: "", floor: "", status: "Not Taken" };
+    // LESSON_TITLE (section 22): title = the real lesson name
+    // («اسم الدرس»), free text, default "" — reports fall back to
+    // «المادة — المحاضرة N» only while it stays empty.
+    return { subject: "", doctor: "", startTime: "", endTime: "", lab: "", floor: "", status: "Not Taken", title: "" };
   }
 
   function createDefaultGroups() {
@@ -984,6 +987,20 @@ create policy "Authenticated write vault"
   //     countedIds:    [ <lecture timId already counted> ],
   //     published:     null | { subjectTotals, taken, publishedAt }
   //   }
+  //
+  // LEDGER_REPORTS extension (2026-12-01, section 21): the ledger now
+  // has a THEORETICAL branch mirroring the practical one, lecture-level
+  // detail records for the per-subject reports, and AUTO-PUBLISH:
+  //   theoSubjectTotals: { <subjectName>: <int total planned (theo)> },
+  //   theoTaken:         { "A"|"B": { <subjectName>: <int taken> } },
+  //   theoCountedIds:    [ <theo lecture timId already counted> ],
+  //   records:           [ { kind:"prac"|"theo", groupId, subject,
+  //                          title, doctor, date, status:"taken",
+  //                          lecId } ]  — append-only history, one entry
+  //                          per counted lecture; never removed.
+  //   published snapshots now also carry theoSubjectTotals/theoTaken,
+  //   and every Settings save refreshes the snapshot automatically
+  //   (timLedgerAutoPublish) so corrections reach students at once.
   // Keys: lectures store their subject as the subject NAME string
   // (lec.subject === state.subjects[].name) and groups are identified
   // by their stable numeric id (state.groups[].id, 1..19) as a string.
@@ -991,7 +1008,12 @@ create policy "Authenticated write vault"
   // `timId` to a lecture the first time it is counted.
   // =========================================================================
   function createEmptyProgressLedger() {
-    return { subjectTotals: {}, taken: {}, countedIds: [], published: null };
+    return {
+      subjectTotals: {}, taken: {}, countedIds: [],
+      theoSubjectTotals: {}, theoTaken: {}, theoCountedIds: [],
+      records: [],
+      published: null
+    };
   }
 
   function ensureProgressLedger() {
@@ -1004,6 +1026,11 @@ create policy "Authenticated write vault"
     if (!L.subjectTotals || typeof L.subjectTotals !== "object" || Array.isArray(L.subjectTotals)) L.subjectTotals = {};
     if (!L.taken || typeof L.taken !== "object" || Array.isArray(L.taken)) L.taken = {};
     if (!Array.isArray(L.countedIds)) L.countedIds = [];
+    // LEDGER_REPORTS: theoretical branch + lecture-level records.
+    if (!L.theoSubjectTotals || typeof L.theoSubjectTotals !== "object" || Array.isArray(L.theoSubjectTotals)) L.theoSubjectTotals = {};
+    if (!L.theoTaken || typeof L.theoTaken !== "object" || Array.isArray(L.theoTaken)) L.theoTaken = {};
+    if (!Array.isArray(L.theoCountedIds)) L.theoCountedIds = [];
+    if (!Array.isArray(L.records)) L.records = [];
     if (!("published" in L)) L.published = null;
     return L;
   }
@@ -1029,6 +1056,45 @@ create policy "Authenticated write vault"
     return Math.min(100, Math.round((timLedgerTaken(L, groupId, subjectName) / total) * 100));
   }
 
+  // ---- Theoretical branch helpers (mirror the practical ones) --------
+  function timLedgerTheoTaken(L, groupKey, subjectName) {
+    const g = L.theoTaken ? L.theoTaken[String(groupKey)] : null;
+    const v = g ? parseInt(g[subjectName], 10) : NaN;
+    return isNaN(v) || v < 0 ? 0 : v;
+  }
+
+  function timLedgerTheoTotal(L, subjectName) {
+    const v = parseInt(L.theoSubjectTotals ? L.theoSubjectTotals[subjectName] : undefined, 10);
+    return isNaN(v) || v < 0 ? 0 : v;
+  }
+
+  function timLedgerTheoRemaining(L, groupKey, subjectName) {
+    return Math.max(0, timLedgerTheoTotal(L, subjectName) - timLedgerTheoTaken(L, groupKey, subjectName));
+  }
+
+  function timLedgerTheoPct(L, groupKey, subjectName) {
+    const total = timLedgerTheoTotal(L, subjectName);
+    if (total <= 0) return 0;
+    return Math.min(100, Math.round((timLedgerTheoTaken(L, groupKey, subjectName) / total) * 100));
+  }
+
+  // AUTO-PUBLISH (LEDGER_REPORTS, owner requirement): refresh the
+  // student-visible snapshot from the CURRENT draft — practical AND
+  // theoretical — so any Admin/Super-Admin correction is published the
+  // moment it is saved, with no separate publish step. The manual
+  // «نشر للطلاب» button remains as a harmless explicit re-publish.
+  function timLedgerAutoPublish(L) {
+    L = L || ensureProgressLedger();
+    L.published = JSON.parse(JSON.stringify({
+      subjectTotals: L.subjectTotals,
+      taken: L.taken,
+      theoSubjectTotals: L.theoSubjectTotals,
+      theoTaken: L.theoTaken,
+      publishedAt: new Date().toISOString()
+    }));
+    return L.published;
+  }
+
   // AUTO-COUNT HOOK — called from updateLectureField() (the single funnel
   // for every lecture edit: drawer, inline dropdowns, quick entry) right
   // before saveState(). Counts a lecture exactly once: when it is
@@ -1048,10 +1114,27 @@ create policy "Authenticated write vault"
     const gk = String(group.id);
     if (!L.taken[gk] || typeof L.taken[gk] !== "object") L.taken[gk] = {};
     L.taken[gk][lec.subject] = timLedgerTaken(L, group.id, lec.subject) + 1;
+    // LEDGER_REPORTS: keep a lecture-level detail record for the
+    // per-subject reports. LESSON_TITLE (section 22): the record's
+    // title is the lecture's REAL lesson title (lec.title, set in the
+    // drawer) when one was entered; only when it is empty does the
+    // title fall back to the composed «المادة — المحاضرة N» (slot
+    // position). The "date" is the group's schedule day label — the
+    // only date the practical grid has. Records are append-only
+    // history, exactly like the counts: never decremented, never
+    // removed.
+    const slotIdx = Array.isArray(group.lectures) ? group.lectures.indexOf(lec) : -1;
+    const dayObj = DAYS.find(d => d.value === group.day);
+    L.records.push({
+      kind: "prac", groupId: gk, subject: lec.subject,
+      title: (lec.title && String(lec.title).trim()) ? String(lec.title).trim() : lec.subject + " — المحاضرة " + (slotIdx >= 0 ? slotIdx + 1 : "—"),
+      doctor: lec.doctor || "", date: dayObj ? dayObj.label : (group.day || ""),
+      status: "taken", lecId: lec.timId
+    });
     return true;
   }
 
-  const ledgerUi = { settingsGroup: "1", studentGroup: "1", progressGroup: "ALL" };
+  const ledgerUi = { settingsGroup: "1", studentGroup: "1", progressGroup: "ALL", settingsTheoGroup: "A", studentTheoGroup: "A" };
 
   function timLedgerSubjectNames() {
     return (state.subjects || []).map(s => s.name).filter(Boolean);
@@ -1063,12 +1146,14 @@ create policy "Authenticated write vault"
     const L = ensureProgressLedger();
     const subjects = timLedgerSubjectNames();
     const gk = String(ledgerUi.settingsGroup || "1");
+    const tgk = String(ledgerUi.settingsTheoGroup || "A");
     const pub = L.published;
     return `
       <div class="bg-white rounded-2xl border-2 border-[#0EA5A4]/40 p-5 shadow-xs space-y-4">
         <div>
           <h2 class="text-base font-extrabold text-[#0B8786]">📊 سجل التقدم التراكمي المحفوظ (Progress Ledger)</h2>
-          <p class="text-xs text-slate-500 leading-relaxed">سجل دائم لكل مجموعة × مادة: المحاضرات المأخوذة تُحفظ هنا ولا تُحذف أبداً عند حذف أو تعديل الجدول. تُعدّ المحاضرة تلقائياً عند تعليمها «مكتملة» في الجدول الرئيسي، ويمكنك تصحيح أي رقم يدوياً هنا. الطلاب لا يرون إلا ما تنشره بزر «نشر للطلاب».</p>
+          <p class="text-xs text-slate-500 leading-relaxed">سجل دائم لكل مجموعة × مادة: المحاضرات المأخوذة تُحفظ هنا ولا تُحذف أبداً عند حذف أو تعديل الجدول. تُعدّ المحاضرة تلقائياً عند تعليمها «مكتملة» في الجدول الرئيسي (للعملي) أو حفظها «مكتملة» في منسّق النظري، ويمكنك تصحيح أي رقم يدوياً هنا — للسجلَّين العملي والنظري.</p>
+          <p class="text-[11px] font-extrabold text-indigo-700">يُنشر التعديل تلقائياً للطلاب</p>
           <p class="text-[11px] font-bold ${pub ? 'text-emerald-700' : 'text-amber-700'}">${pub ? "آخر نشر للطلاب: " + escapeHtml(new Date(pub.publishedAt).toLocaleString("ar")) : "لم يتم نشر التقدم للطلاب بعد."}</p>
         </div>
 
@@ -1100,6 +1185,34 @@ create policy "Authenticated write vault"
           </div>
         </div>
 
+        <div class="space-y-2 border-t-2 border-dashed border-[#5B63F6]/30 pt-4">
+          <h3 class="text-xs font-extrabold text-[#5B63F6]">📖 سجل النظري — إجمالي المحاضرات المخططة لكل مادة (لمجموعتي A وB)</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            ${subjects.map(n => `
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">${escapeHtml(n)} — نظري</label>
+                <input data-pl-theo-total="${escapeHtml(n)}" type="number" min="0" step="1" value="${timLedgerTheoTotal(L, n)}" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 font-en" />
+              </div>`).join("")}
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <h3 class="text-xs font-extrabold text-[#5B63F6]">📖 المحاضرات النظرية المأخوذة — تعديل حسب المجموعة</h3>
+          <div class="max-w-xs">
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة النظرية</label>
+            <select id="pl-theo-group-select" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold">
+              ${timLedgerTheoGroups().map(g => `<option value="${g.key}" ${g.key === tgk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            ${subjects.map(n => `
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">${escapeHtml(n)} — نظري مأخوذة</label>
+                <input data-pl-theo-taken="${escapeHtml(n)}" type="number" min="0" step="1" value="${timLedgerTheoTaken(L, tgk, n)}" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 font-en" />
+              </div>`).join("")}
+          </div>
+        </div>
+
         <div class="flex flex-wrap gap-2 pt-1">
           <button id="pl-save-btn" type="button" class="px-5 py-2.5 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold shadow-sm transition">💾 حفظ السجل</button>
           <button id="pl-publish-btn" type="button" class="px-5 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold shadow-sm transition">📣 نشر للطلاب</button>
@@ -1120,6 +1233,17 @@ create policy "Authenticated write vault"
       const v = parseInt(inp.value, 10);
       L.taken[gk][inp.getAttribute("data-pl-taken")] = isNaN(v) || v < 0 ? 0 : v;
     });
+    // LEDGER_REPORTS: theoretical totals + taken (selected A/B group).
+    document.querySelectorAll("[data-pl-theo-total]").forEach(inp => {
+      const v = parseInt(inp.value, 10);
+      L.theoSubjectTotals[inp.getAttribute("data-pl-theo-total")] = isNaN(v) || v < 0 ? 0 : v;
+    });
+    const tgk = String(ledgerUi.settingsTheoGroup || "A");
+    if (!L.theoTaken[tgk] || typeof L.theoTaken[tgk] !== "object") L.theoTaken[tgk] = {};
+    document.querySelectorAll("[data-pl-theo-taken]").forEach(inp => {
+      const v = parseInt(inp.value, 10);
+      L.theoTaken[tgk][inp.getAttribute("data-pl-theo-taken")] = isNaN(v) || v < 0 ? 0 : v;
+    });
     return L;
   }
 
@@ -1137,6 +1261,34 @@ create policy "Authenticated write vault"
     const snap = { subjectTotals: pub.subjectTotals, taken: pub.taken };
     const subjects = timLedgerSubjectNames();
     const gk = String(ledgerUi.studentGroup || "1");
+    // LEDGER_REPORTS: published THEORETICAL figures (auto-published
+    // snapshots carry theoSubjectTotals/theoTaken; legacy snapshots
+    // published before this feature simply show no theo block).
+    const tgk = String(ledgerUi.studentTheoGroup || "A");
+    const theoSnap = { subjectTotals: pub.theoSubjectTotals || {}, taken: pub.theoTaken || {} };
+    const theoHtml = (pub.theoSubjectTotals && typeof pub.theoSubjectTotals === "object") ? `
+        <div class="border-t border-dashed border-slate-200 pt-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-xs font-extrabold text-[#5B63F6]">📖 تقدم النظري (A / B)</h4>
+            <div class="min-w-[170px]">
+              <select id="pl-student-theo-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
+                ${timLedgerTheoGroups().map(g => `<option value="${g.key}" ${g.key === tgk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          ${subjects.map(n => {
+            const taken = timLedgerTaken(theoSnap, tgk, n);
+            const total = timLedgerTotal(theoSnap, n);
+            const rem = Math.max(0, total - taken);
+            const pct = total > 0 ? Math.min(100, Math.round((taken / total) * 100)) : 0;
+            return `
+              <div class="flex items-center gap-3 text-xs">
+                <span class="w-32 shrink-0 font-bold text-slate-700">${escapeHtml(n)}</span>
+                <div class="flex-1 bg-slate-200 rounded-full h-2 overflow-hidden"><div class="bg-[#5B63F6] h-2 rounded-full transition-all" style="width:${pct}%"></div></div>
+                <span class="shrink-0 font-bold font-en text-slate-600">أُخذت ${taken} من ${total} — باقي ${rem} (${pct}%)</span>
+              </div>`;
+          }).join("")}
+        </div>` : "";
     return `
       <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1161,6 +1313,7 @@ create policy "Authenticated write vault"
               </div>`;
           }).join("")}
         </div>
+        ${theoHtml}
       </div>`;
   }
 
@@ -1264,25 +1417,32 @@ create policy "Authenticated write vault"
   function bindProgressLedgerEvents() {
     const gSel = document.getElementById("pl-group-select");
     if (gSel) gSel.addEventListener("change", e => { ledgerUi.settingsGroup = e.target.value; renderApp(); });
+    const tgSel = document.getElementById("pl-theo-group-select");
+    if (tgSel) tgSel.addEventListener("change", e => { ledgerUi.settingsTheoGroup = e.target.value; renderApp(); });
     const saveBtn = document.getElementById("pl-save-btn");
     if (saveBtn) saveBtn.addEventListener("click", () => {
       if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("تعديل سجل التقدم للإدارة فقط.", "error"); return; }
-      timLedgerReadSettingsInputs();
+      const L = timLedgerReadSettingsInputs();
+      // LEDGER_REPORTS auto-publish: saving IS publishing — the
+      // student snapshot (prac + theo) refreshes immediately.
+      timLedgerAutoPublish(L);
       saveState();
       renderApp();
-      showToast("💾 تم حفظ سجل التقدم التراكمي.", "success");
+      showToast("💾 تم حفظ السجل — ويُنشر التعديل تلقائياً للطلاب.", "success");
     });
     const pubBtn = document.getElementById("pl-publish-btn");
     if (pubBtn) pubBtn.addEventListener("click", () => {
       if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("نشر التقدم للإدارة فقط.", "error"); return; }
       const L = timLedgerReadSettingsInputs();
-      L.published = JSON.parse(JSON.stringify({ subjectTotals: L.subjectTotals, taken: L.taken, publishedAt: new Date().toISOString() }));
+      timLedgerAutoPublish(L);
       saveState();
       renderApp();
       showToast("📣 تم نشر التقدم للطلاب — يرون الآن الأرقام المنشورة فقط.", "success");
     });
     const sSel = document.getElementById("pl-student-group");
     if (sSel) sSel.addEventListener("change", e => { ledgerUi.studentGroup = e.target.value; renderApp(); });
+    const stSel = document.getElementById("pl-student-theo-group");
+    if (stSel) stSel.addEventListener("change", e => { ledgerUi.studentTheoGroup = e.target.value; renderApp(); });
     const pSel = document.getElementById("pl-progress-group");
     if (pSel) pSel.addEventListener("change", e => { ledgerUi.progressGroup = e.target.value; renderApp(); });
     const csvBtn = document.getElementById("pl-csv-btn");
@@ -1303,16 +1463,21 @@ create policy "Authenticated write vault"
   //     same lecture slots as the practical grid. Cells hold lectures
   //     with the SAME object shape as practical lectures
   //     (createEmptyLecture: subject, doctor, startTime, endTime, lab,
-  //     floor, status). Data model:
+  //     floor, status — plus title since section 22, the real lesson
+  //     title edited in both editors). Data model:
   //       state.theoSchedule = {
   //         A: { <dayValue>: [lec, lec, lec, lec, lec], ... },
   //         B: { <dayValue>: [lec, ...], ... }
   //       }
   //     persisted inside `state` via the existing saveState() path and
   //     initialised lazily (ensureTheoSchedule) for old saved states.
-  //     NOTE: theoretical lectures deliberately do NOT feed the
-  //     progress ledger — the ledger is keyed by the PRACTICAL groups
-  //     1..19 and the theoretical A/B groups have no mapping onto it.
+  //     NOTE (superseded by section 21, LEDGER_REPORTS): theoretical
+  //     lectures now DO feed the progress ledger — through its own
+  //     theoretical branch (theoTaken / theoSubjectTotals /
+  //     theoCountedIds / records, keyed by "A"/"B"). The editor's save
+  //     callback below calls timLedgerMaybeCountTheo() so a theo
+  //     lecture saved as Completed counts exactly once (dedupe by
+  //     timId), mirroring the practical hook in updateLectureField.
   //
   // PUBLISH (instant, cross-device): the workspace-state sync cannot be
   // trusted across devices (anon is RLS-blocked on tim_workspace_state),
@@ -1490,6 +1655,11 @@ create policy "Authenticated write vault"
           </select>
         </div>
         <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدرس / عنوان المحاضرة (Lesson Title)</label>
+          <input id="theo-title" type="text" value="${escapeHtml(lec.title || "")}" placeholder="مثال: التهاب الكبد الفيروسي" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">اختياري — يظهر باسم الدرس في تقارير المحاضرات وتصدير Excel. إن تُرك فارغاً يُستخدم «المادة — المحاضرة N».</p>
+        </div>
+        <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدكتور (Doctor)</label>
           <select id="theo-doctor" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
             <option value="">— اختر الدكتور —</option>
@@ -1538,12 +1708,23 @@ create policy "Authenticated write vault"
     openModal("تنظيم محاضرة النظري", body, () => {
       const target = state.theoSchedule[groupKey][dayValue][slotIdx];
       target.subject = document.getElementById("theo-subject").value || "";
+      // LESSON_TITLE (section 22): persist the real lesson title on
+      // the lecture BEFORE the ledger hook below runs, so a lecture
+      // saved Completed here records its real title in the reports.
+      target.title = document.getElementById("theo-title").value || "";
       target.doctor = document.getElementById("theo-doctor").value || "";
       target.startTime = document.getElementById("theo-start").value || "";
       target.endTime = document.getElementById("theo-end").value || "";
       target.lab = document.getElementById("theo-lab").value || "";
       target.floor = document.getElementById("theo-floor").value || "";
       target.status = document.getElementById("theo-status").value || "Not Taken";
+      // LEDGER_REPORTS auto-count: a theoretical lecture saved as
+      // Completed counts once in the ledger's theoretical branch
+      // (dedupe by timId in theoCountedIds) and leaves a detail
+      // record for the per-subject reports. One-way only — clearing
+      // or un-completing the cell later never decrements (the delete
+      // path below deliberately has no ledger code).
+      if (typeof timLedgerMaybeCountTheo === "function") timLedgerMaybeCountTheo(groupKey, dayValue, target);
       saveState();
       renderApp();
       showToast("تم حفظ محاضرة النظري.", "success");
@@ -1797,6 +1978,495 @@ create policy "Authenticated write vault"
     if (ui.activeView === "student-portal") timRefreshPublishedSchedule();
   }
 
+  // =========================================================================
+  // FEATURE (2026-12-01, owner request, section 21): LEDGER REPORTS —
+  // تقارير سجل المحاضرات (النظري + العملي)
+  //
+  // Extends the section-15 progress ledger into a full reporting
+  // system, per the owner's requirements:
+  //   1. TWO ledgers: the existing PRACTICAL ledger (groups 1..19) and
+  //      a new THEORETICAL branch (groups A/B) living in the same
+  //      state.progressLedger object (theoSubjectTotals / theoTaken /
+  //      theoCountedIds — fields added in progress_ledger.js).
+  //   2. Both ledgers are editable by Admin / Super Admin from the
+  //      same Settings card; every save AUTO-PUBLISHES
+  //      (timLedgerAutoPublish in progress_ledger.js), so a corrected
+  //      count reaches students immediately.
+  //   3. A REPORT FOR EVERY SUBJECT: taken count, not-taken count,
+  //      and EVERY lecture listed with its lesson name (اسم الدرس),
+  //      the subject's doctor, the date (schedule day), and whether
+  //      it was taken — built from ledger.records (taken history,
+  //      append-only) + the not-yet-completed lectures still sitting
+  //      in the two schedules.
+  //   4. A combined summary matrix (every group x every subject,
+  //      taken/total, with the required totals) exportable as ONE
+  //      Excel file together with both matrices and all details.
+  //   5. The REPRESENTATIVE prints the report from the Group Progress
+  //      view (that role already has "progress" in its sidebar scope
+  //      and is not blocked by timViewBlockedForRole).
+  //
+  // Lecture "title"/"date" note: LESSON_TITLE (section 22) added a
+  // real per-lecture lesson-title field (lec.title, edited in the
+  // practical drawer and the theoretical editor modal). Reports show
+  // the real title whenever one was entered; only an empty title
+  // falls back to the composed «المادة — المحاضرة N» (slot position).
+  // The schedules still have no calendar dates, so a lecture's "date"
+  // remains the schedule day label (e.g. «السبت – Saturday») — for
+  // practical groups their single group day, for theoretical
+  // lectures the day of their cell.
+  // =========================================================================
+  function timLedgerTheoGroups() {
+    return [
+      { key: "A", name: "Group A – البنات" },
+      { key: "B", name: "Group B – العيال" }
+    ];
+  }
+
+  // AUTO-COUNT HOOK (theoretical) — called from the theo editor's save
+  // callback in schedule_tabs_publish.js. Mirrors timLedgerMaybeCount:
+  // counts a lecture exactly once when it is saved Completed with a
+  // subject (dedupe by timId in theoCountedIds), and appends a detail
+  // record. One-way only: un-completing / editing / clearing the cell
+  // afterwards never decrements and never removes the record.
+  function timLedgerMaybeCountTheo(groupKey, dayValue, lec) {
+    if (!lec || typeof lec !== "object") return false;
+    if (lec.status !== "Completed" || !lec.subject) return false;
+    if (timLedgerTheoGroups().map(g => g.key).indexOf(String(groupKey)) === -1) return false;
+    const L = ensureProgressLedger();
+    if (!lec.timId) {
+      lec.timId = "lec_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e9).toString(36);
+    }
+    if (L.theoCountedIds.indexOf(lec.timId) !== -1) return false;
+    L.theoCountedIds.push(lec.timId);
+    const gk = String(groupKey);
+    if (!L.theoTaken[gk] || typeof L.theoTaken[gk] !== "object") L.theoTaken[gk] = {};
+    L.theoTaken[gk][lec.subject] = timLedgerTheoTaken(L, gk, lec.subject) + 1;
+    const dayArr = (state.theoSchedule && state.theoSchedule[gk] && Array.isArray(state.theoSchedule[gk][dayValue])) ? state.theoSchedule[gk][dayValue] : [];
+    const slotIdx = dayArr.indexOf(lec);
+    const dayObj = DAYS.find(d => d.value === dayValue);
+    L.records.push({
+      kind: "theo", groupId: gk, subject: lec.subject,
+      // LESSON_TITLE (section 22): the real lesson title when entered,
+      // else the composed «المادة — المحاضرة N» fallback.
+      title: (lec.title && String(lec.title).trim()) ? String(lec.title).trim() : lec.subject + " — المحاضرة " + (slotIdx >= 0 ? slotIdx + 1 : "—"),
+      doctor: lec.doctor || "", date: dayObj ? dayObj.label : (dayValue || ""),
+      status: "taken", lecId: lec.timId
+    });
+    return true;
+  }
+
+  // The subject's teacher: the lecture's own doctor when set, else the
+  // subject's default doctor (state.subjects[].defaultDoctorId).
+  function timReportDoctorFor(subjectName, lecDoctor) {
+    if (lecDoctor) return lecDoctor;
+    const so = (state.subjects || []).find(s => s.name === subjectName);
+    if (so && so.defaultDoctorId) {
+      const d = (state.doctors || []).find(x => x.id === so.defaultDoctorId);
+      if (d && d.name) return d.name;
+    }
+    return "";
+  }
+
+  function timReportGroupLabel(kind, groupId) {
+    if (kind === "theo") {
+      const g = timLedgerTheoGroups().find(x => x.key === String(groupId));
+      return g ? g.name : ("Group " + groupId);
+    }
+    const g = (state.groups || []).find(x => String(x.id) === String(groupId));
+    return g ? g.name : ("Group " + groupId);
+  }
+
+  // Lecture-level detail rows for one (kind, group, subject):
+  //   * taken rows come FIRST from ledger.records (permanent history —
+  //     they survive schedule deletions, exactly like the counts);
+  //   * then the group's CURRENT schedule cells for that subject:
+  //     a Completed (or previously counted) cell not already covered
+  //     by a record yields a taken row (covers lectures completed
+  //     before records existed); any other cell yields a not-taken
+  //     row. Dedupe between the two lists is by the lecture timId.
+  function timReportRowsFor(kind, groupId, subjectName) {
+    const L = ensureProgressLedger();
+    const gid = String(groupId);
+    const rows = [];
+    const seenLecIds = {};
+    (L.records || []).forEach(r => {
+      if (!r || r.kind !== kind || String(r.groupId) !== gid || r.subject !== subjectName) return;
+      rows.push({
+        kind: kind, groupId: gid, groupLabel: timReportGroupLabel(kind, gid),
+        title: r.title || (subjectName + " — محاضرة"),
+        doctor: timReportDoctorFor(subjectName, r.doctor),
+        date: r.date || "", status: "taken", statusLabel: "أُخذت"
+      });
+      if (r.lecId) seenLecIds[r.lecId] = true;
+    });
+    const countedIds = kind === "theo" ? L.theoCountedIds : L.countedIds;
+    const pushSched = (lec, slotIdx, dateLabel) => {
+      if (!lec || lec.subject !== subjectName) return;
+      if (lec.timId && seenLecIds[lec.timId]) return;
+      const counted = !!(lec.timId && countedIds.indexOf(lec.timId) !== -1);
+      const taken = lec.status === "Completed" || counted;
+      rows.push({
+        kind: kind, groupId: gid, groupLabel: timReportGroupLabel(kind, gid),
+        // LESSON_TITLE (section 22): pending/live rows show the
+        // lecture's real lesson title when set, else the fallback.
+        title: (lec.title && String(lec.title).trim()) ? String(lec.title).trim() : subjectName + " — المحاضرة " + (slotIdx + 1),
+        doctor: timReportDoctorFor(subjectName, lec.doctor),
+        date: dateLabel, status: taken ? "taken" : "not", statusLabel: taken ? "أُخذت" : "لم تُؤخذ"
+      });
+    };
+    if (kind === "theo") {
+      ensureTheoSchedule();
+      const T = (state.theoSchedule && state.theoSchedule[gid]) || {};
+      DAYS.forEach(d => {
+        const arr = Array.isArray(T[d.value]) ? T[d.value] : [];
+        arr.forEach((lec, i) => pushSched(lec, i, d.label));
+      });
+    } else {
+      const g = (state.groups || []).find(x => String(x.id) === gid);
+      if (g) {
+        const dObj = DAYS.find(d => d.value === g.day);
+        const dateLabel = dObj ? dObj.label : (g.day || "");
+        (Array.isArray(g.lectures) ? g.lectures : []).forEach((lec, i) => pushSched(lec, i, dateLabel));
+      }
+    }
+    return rows;
+  }
+
+  // Groups x subjects matrix for one kind, from the ledger counts.
+  function timReportMatrix(kind) {
+    const L = ensureProgressLedger();
+    const subjects = timLedgerSubjectNames();
+    const isTheo = kind === "theo";
+    const groups = isTheo
+      ? timLedgerTheoGroups().map(g => ({ id: g.key, label: g.name }))
+      : (state.groups || []).map(g => ({ id: String(g.id), label: g.name }));
+    const rows = groups.map(g => {
+      let sumTaken = 0, sumTotal = 0;
+      const cells = subjects.map(n => {
+        const taken = isTheo ? timLedgerTheoTaken(L, g.id, n) : timLedgerTaken(L, g.id, n);
+        const total = isTheo ? timLedgerTheoTotal(L, n) : timLedgerTotal(L, n);
+        sumTaken += taken; sumTotal += total;
+        return { subject: n, taken: taken, total: total };
+      });
+      return { id: g.id, label: g.label, cells: cells, sumTaken: sumTaken, sumTotal: sumTotal };
+    });
+    const totalsRow = subjects.map(n => isTheo ? timLedgerTheoTotal(L, n) : timLedgerTotal(L, n));
+    return { subjects: subjects, rows: rows, totalsRow: totalsRow };
+  }
+
+  const ledgerReportsUi = { subject: "" };
+
+  // ---------------- Group Progress view: theoretical ledger table --------
+  function renderLedgerTheoTable() {
+    const m = timReportMatrix("theo");
+    return `
+      <div class="bg-white rounded-2xl border-2 border-[#5B63F6]/40 shadow-xs p-4 space-y-3 mt-4">
+        <div>
+          <h2 class="text-base font-extrabold text-[#5B63F6]">سجل التقدم النظري — حسب المادة (Theoretical Ledger)</h2>
+          <p class="text-xs text-slate-500">محاضرات النظري المأخوذة لمجموعتي A (البنات) وB (العيال) من السجل التراكمي المحفوظ — لا تتأثر بحذف أو تعديل خلايا الجدول النظري. التعديل اليدوي من شاشة الإعدادات (يُنشر تلقائياً).</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-right text-xs">
+            <thead class="bg-[#5B63F6] text-white">
+              <tr><th class="p-3">Group</th>${m.subjects.map(n => `<th class="p-3 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / الكل</span></th>`).join("")}<th class="p-3 text-center">المجموع</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${m.rows.map(r => `
+                <tr class="hover:bg-slate-50">
+                  <td class="p-3 font-extrabold text-[#5B63F6]">${escapeHtml(r.label)}</td>
+                  ${r.cells.map(c => `<td class="p-3 text-center font-bold font-en">${c.taken} / ${c.total}</td>`).join("")}
+                  <td class="p-3 text-center font-extrabold font-en">${r.sumTaken} / ${r.sumTotal}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------------- Group Progress view: per-subject report --------------
+  function renderLedgerSubjectReport() {
+    const L = ensureProgressLedger();
+    const subjects = timLedgerSubjectNames();
+    if (!subjects.length) return "";
+    if (!ledgerReportsUi.subject || subjects.indexOf(ledgerReportsUi.subject) === -1) ledgerReportsUi.subject = subjects[0];
+    const subj = ledgerReportsUi.subject;
+    const entries = [];
+    (state.groups || []).forEach(g => entries.push({
+      kind: "prac", id: String(g.id), label: g.name,
+      taken: timLedgerTaken(L, g.id, subj), total: timLedgerTotal(L, subj)
+    }));
+    timLedgerTheoGroups().forEach(g => entries.push({
+      kind: "theo", id: g.key, label: g.name,
+      taken: timLedgerTheoTaken(L, g.key, subj), total: timLedgerTheoTotal(L, subj)
+    }));
+    const detailGroups = entries
+      .map(e => ({ entry: e, rows: timReportRowsFor(e.kind, e.id, subj) }))
+      .filter(x => x.rows.length);
+    const sumTaken = entries.reduce((a, e) => a + e.taken, 0);
+    return `
+      <div class="bg-white rounded-2xl border-2 border-[#0EA5A4]/40 shadow-xs p-4 space-y-3 mt-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-extrabold text-[#0B8786]">📄 تقرير مادة — ${escapeHtml(subj)}</h2>
+            <p class="text-xs text-slate-500">كل محاضرات المادة (عملي + نظري): اسم الدرس، الدكتور، التاريخ، وهل أُخذت أم لا. إجمالي المأخوذ في كل المجموعات: <strong class="font-en">${sumTaken}</strong></p>
+          </div>
+          <div class="min-w-[190px]">
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">اختر المادة</label>
+            <select id="lr-subject-select" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold">
+              ${subjects.map(n => `<option value="${escapeHtml(n)}" ${n === subj ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-right text-xs">
+            <thead class="bg-[#0B8786] text-white">
+              <tr><th class="p-3">المجموعة</th><th class="p-3 text-center">النوع</th><th class="p-3 text-center">المطلوب</th><th class="p-3 text-center">المأخوذ</th><th class="p-3 text-center">المتبقي</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${entries.map(e => `
+                <tr class="hover:bg-slate-50">
+                  <td class="p-3 font-bold text-slate-700">${escapeHtml(e.label)}</td>
+                  <td class="p-3 text-center">${e.kind === "theo" ? "📖 نظري" : "🔬 عملي"}</td>
+                  <td class="p-3 text-center font-bold font-en">${e.total}</td>
+                  <td class="p-3 text-center font-bold text-emerald-600 font-en">${e.taken}</td>
+                  <td class="p-3 text-center font-bold text-slate-700 font-en">${Math.max(0, e.total - e.taken)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        ${detailGroups.length ? detailGroups.map(x => `
+          <div class="space-y-1.5">
+            <h3 class="text-xs font-extrabold text-slate-700">${escapeHtml(x.entry.label)} — ${x.entry.kind === "theo" ? "نظري" : "عملي"} (${x.rows.filter(r => r.status === "taken").length} أُخذت / ${x.rows.filter(r => r.status !== "taken").length} لم تُؤخذ)</h3>
+            <div class="overflow-x-auto">
+              <table class="w-full text-right text-xs">
+                <thead class="bg-slate-100 text-slate-700">
+                  <tr><th class="p-2.5">المجموعة</th><th class="p-2.5">اسم الدرس</th><th class="p-2.5">الدكتور</th><th class="p-2.5">التاريخ</th><th class="p-2.5 text-center">الحالة</th></tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${x.rows.map(r => `
+                    <tr class="hover:bg-slate-50">
+                      <td class="p-2.5 font-bold text-slate-600">${escapeHtml(r.groupLabel)}</td>
+                      <td class="p-2.5 font-bold text-slate-800">${escapeHtml(r.title)}</td>
+                      <td class="p-2.5 text-slate-600">${escapeHtml(r.doctor || "—")}</td>
+                      <td class="p-2.5 text-slate-600">${escapeHtml(r.date || "—")}</td>
+                      <td class="p-2.5 text-center"><span class="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${r.status === "taken" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"}">${r.statusLabel}</span></td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>`).join("") : `<p class="text-[11px] text-slate-500">لا توجد محاضرات مسجلة لهذه المادة بعد — لا في السجل ولا في الجداول الحالية.</p>`}
+      </div>
+    `;
+  }
+
+  // ---------------- Group Progress view: combined summary matrix ---------
+  function renderLedgerCombinedMatrix() {
+    const prac = timReportMatrix("prac");
+    const theo = timReportMatrix("theo");
+    const subjects = prac.subjects;
+    const allRows = prac.rows.map(r => ({ r: r, kind: "prac" })).concat(theo.rows.map(r => ({ r: r, kind: "theo" })));
+    return `
+      <div class="bg-white rounded-2xl border-2 border-slate-300 shadow-xs p-4 space-y-3 mt-4">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-800">📊 الملخص الشامل — كل المجموعات × كل المواد</h2>
+          <p class="text-xs text-slate-500">لكل مجموعة: كم محاضرة أُخذت من كل مادة وكم يجب أن تأخذ (المطلوب). صفوف النظري (A/B) تستخدم إجماليات النظري، وباقي الصفوف إجماليات العملي.</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-right text-xs">
+            <thead class="bg-slate-700 text-white">
+              <tr><th class="p-3">المجموعة</th>${subjects.map(n => `<th class="p-3 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / المطلوب</span></th>`).join("")}<th class="p-3 text-center">مجموع المجموعة</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${allRows.map(x => `
+                <tr class="hover:bg-slate-50 ${x.kind === "theo" ? "bg-indigo-50/50" : ""}">
+                  <td class="p-3 font-extrabold ${x.kind === "theo" ? "text-[#5B63F6]" : "text-[#0B8786]"}">${escapeHtml(x.r.label)}${x.kind === "theo" ? " (نظري)" : ""}</td>
+                  ${x.r.cells.map(c => `<td class="p-3 text-center font-bold font-en">${c.taken} / ${c.total}</td>`).join("")}
+                  <td class="p-3 text-center font-extrabold font-en">${x.r.sumTaken} / ${x.r.sumTotal}</td>
+                </tr>`).join("")}
+              <tr class="bg-slate-100 font-extrabold">
+                <td class="p-3">المطلوب لكل مجموعة — عملي</td>
+                ${prac.totalsRow.map(t => `<td class="p-3 text-center font-en">${t}</td>`).join("")}
+                <td class="p-3 text-center font-en">${prac.totalsRow.reduce((a, b) => a + b, 0)}</td>
+              </tr>
+              <tr class="bg-indigo-100 font-extrabold">
+                <td class="p-3">المطلوب لكل مجموعة — نظري</td>
+                ${theo.totalsRow.map(t => `<td class="p-3 text-center font-en">${t}</td>`).join("")}
+                <td class="p-3 text-center font-en">${theo.totalsRow.reduce((a, b) => a + b, 0)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------------- Reports section composition (Progress view) ----------
+  function renderLedgerReportsSection() {
+    return `
+      <div class="bg-white rounded-2xl border-2 border-[#5B63F6]/40 shadow-xs p-4 mt-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-extrabold text-[#5B63F6]">📑 تقارير المحاضرات — النظري والعملي</h2>
+          <p class="text-xs text-slate-500">من سجل التقدم التراكمي المحفوظ: سجل نظري + سجل عملي، تقرير لكل مادة بكل دروسها، وملخص شامل لكل المجموعات — يُصدَّر كملف Excel واحد ويُطبع من هنا (الطباعة للممثل والإدارة).</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="lr-xls-btn" type="button" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">⬇️ تصدير Excel</button>
+          <button id="lr-print-btn" type="button" class="px-4 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold shadow-sm transition">🖨️ طباعة التقرير</button>
+        </div>
+      </div>
+      ${renderLedgerTheoTable()}
+      ${renderLedgerSubjectReport()}
+      ${renderLedgerCombinedMatrix()}
+    `;
+  }
+
+  // ---------------- Excel export (ONE .xls, self-contained) --------------
+  // Excel-compatible HTML workbook (no external library): section 1 =
+  // practical summary matrix, section 2 = theoretical summary matrix,
+  // section 3 = per-subject lecture details for every subject/group.
+  function timLedgerMatrixHtmlTable(m, caption) {
+    const esc = escapeHtml;
+    return `
+      <h2>${esc(caption)}</h2>
+      <table border="1">
+        <thead><tr><th>المجموعة</th>${m.subjects.map(n => `<th>${esc(n)} (مأخوذة / المطلوب)</th>`).join("")}<th>مجموع المجموعة</th></tr></thead>
+        <tbody>
+          ${m.rows.map(r => `<tr><td><strong>${esc(r.label)}</strong></td>${r.cells.map(c => `<td>${c.taken} / ${c.total}</td>`).join("")}<td><strong>${r.sumTaken} / ${r.sumTotal}</strong></td></tr>`).join("")}
+          <tr><td><strong>المطلوب لكل مجموعة</strong></td>${m.totalsRow.map(t => `<td><strong>${t}</strong></td>`).join("")}<td><strong>${m.totalsRow.reduce((a, b) => a + b, 0)}</strong></td></tr>
+        </tbody>
+      </table>`;
+  }
+
+  function timLedgerBuildExcelHtml() {
+    const esc = escapeHtml;
+    const subjects = timLedgerSubjectNames();
+    const prac = timReportMatrix("prac");
+    const theo = timReportMatrix("theo");
+    let details = "";
+    subjects.forEach(subj => {
+      const groupEntries = [];
+      (state.groups || []).forEach(g => groupEntries.push({ kind: "prac", id: String(g.id) }));
+      timLedgerTheoGroups().forEach(g => groupEntries.push({ kind: "theo", id: g.key }));
+      const rowsHtml = groupEntries.map(ge => {
+        const rows = timReportRowsFor(ge.kind, ge.id, subj);
+        return rows.map(r => `
+          <tr>
+            <td>${esc(subj)}</td><td>${ge.kind === "theo" ? "نظري" : "عملي"}</td><td>${esc(r.groupLabel)}</td>
+            <td>${esc(r.title)}</td><td>${esc(r.doctor || "")}</td><td>${esc(r.date || "")}</td><td>${r.statusLabel}</td>
+          </tr>`).join("");
+      }).join("");
+      details += `
+        <h3>تفاصيل مادة: ${esc(subj)}</h3>
+        <table border="1">
+          <thead><tr><th>المادة</th><th>النوع</th><th>المجموعة</th><th>اسم الدرس</th><th>الدكتور</th><th>التاريخ</th><th>الحالة</th></tr></thead>
+          <tbody>${rowsHtml || `<tr><td colspan="7">لا محاضرات مسجلة</td></tr>`}</tbody>
+        </table>`;
+    });
+    return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40" dir="rtl" lang="ar">
+<head>
+<meta charset="UTF-8" />
+<meta name="ProgId" content="Excel.Sheet" />
+<title>تقرير محاضرات TRUST IN MED</title>
+<style>
+  body { font-family: Arial, sans-serif; }
+  table { border-collapse: collapse; margin-bottom: 18px; }
+  th { background: #5B63F6; color: #ffffff; padding: 5px 8px; }
+  td { padding: 4px 8px; }
+  h2 { color: #0B8786; } h3 { color: #5B63F6; }
+</style>
+</head>
+<body>
+  <h1>تقرير المحاضرات — TRUST IN MED</h1>
+  <p>${esc(state.meta && state.meta.termTitle ? state.meta.termTitle : "")} — المندوب: ${esc(state.meta && state.meta.repName ? state.meta.repName : "—")} — تاريخ التصدير: ${esc(new Date().toLocaleString("ar"))}</p>
+  ${timLedgerMatrixHtmlTable(prac, "القسم 1 — الملخص الشامل: العملي (المجموعات 1–19)")}
+  ${timLedgerMatrixHtmlTable(theo, "القسم 2 — الملخص الشامل: النظري (A / B)")}
+  <h2>القسم 3 — تفاصيل المحاضرات لكل مادة</h2>
+  ${details}
+</body>
+</html>`;
+  }
+
+  function timLedgerExportExcel() {
+    const html = timLedgerBuildExcelHtml();
+    const blob = new Blob(["\ufeff" + html], { type: "application/vnd.ms-excel;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "trust-in-med-report.xls";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("تم تصدير تقرير المحاضرات Excel بنجاح.", "success");
+  }
+
+  // ---------------- Print (Representative / Admin / Super Admin) ---------
+  // Reuses the app's print engine: fill #print-sheet-root (the only
+  // node shown by the @media print CSS) and call window.print().
+  function timLedgerBuildPrintHtml() {
+    const esc = escapeHtml;
+    const subjects = timLedgerSubjectNames();
+    const prac = timReportMatrix("prac");
+    const theo = timReportMatrix("theo");
+    const matrixTable = (m, caption) => `
+      <h3 style="margin:14px 0 6px;font-size:13px;">${esc(caption)}</h3>
+      <table class="print-table">
+        <thead><tr><th>المجموعة</th>${m.subjects.map(n => `<th>${esc(n)}<br/>مأخوذة / المطلوب</th>`).join("")}<th>المجموع</th></tr></thead>
+        <tbody>
+          ${m.rows.map(r => `<tr><td><strong>${esc(r.label)}</strong></td>${r.cells.map(c => `<td>${c.taken} / ${c.total}</td>`).join("")}<td><strong>${r.sumTaken} / ${r.sumTotal}</strong></td></tr>`).join("")}
+          <tr><td><strong>المطلوب لكل مجموعة</strong></td>${m.totalsRow.map(t => `<td><strong>${t}</strong></td>`).join("")}<td><strong>${m.totalsRow.reduce((a, b) => a + b, 0)}</strong></td></tr>
+        </tbody>
+      </table>`;
+    let details = "";
+    subjects.forEach(subj => {
+      const groupEntries = [];
+      (state.groups || []).forEach(g => groupEntries.push({ kind: "prac", id: String(g.id) }));
+      timLedgerTheoGroups().forEach(g => groupEntries.push({ kind: "theo", id: g.key }));
+      const rowsHtml = groupEntries.map(ge => {
+        const rows = timReportRowsFor(ge.kind, ge.id, subj);
+        return rows.map(r => `
+          <tr><td>${ge.kind === "theo" ? "نظري" : "عملي"}</td><td>${esc(r.groupLabel)}</td><td>${esc(r.title)}</td><td>${esc(r.doctor || "—")}</td><td>${esc(r.date || "—")}</td><td>${r.statusLabel}</td></tr>`).join("");
+      }).join("");
+      if (rowsHtml) {
+        details += `
+          <h3 style="margin:14px 0 6px;font-size:13px;">تقرير مادة: ${esc(subj)}</h3>
+          <table class="print-table">
+            <thead><tr><th>النوع</th><th>المجموعة</th><th>اسم الدرس</th><th>الدكتور</th><th>التاريخ</th><th>الحالة</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>`;
+      }
+    });
+    return `
+      <div dir="rtl">
+        <div style="text-align:center;margin-bottom:10px;">
+          <h2 style="font-size:17px;margin:0;">تقرير المحاضرات — TRUST IN MED</h2>
+          <p style="font-size:11px;margin:4px 0;">${esc(state.meta && state.meta.termTitle ? state.meta.termTitle : "")}</p>
+          <p style="font-size:11px;margin:0;">المندوب: ${esc(state.meta && state.meta.repName ? state.meta.repName : "—")} — التاريخ: ${esc(new Date().toLocaleDateString("ar"))}</p>
+        </div>
+        ${matrixTable(prac, "الملخص الشامل — العملي (المجموعات 1–19)")}
+        ${matrixTable(theo, "الملخص الشامل — النظري (A / B)")}
+        <h3 style="margin:16px 0 6px;font-size:14px;">تفاصيل المحاضرات لكل مادة</h3>
+        ${details || `<p style="font-size:11px;">لا توجد محاضرات مسجلة بعد.</p>`}
+      </div>
+    `;
+  }
+
+  function timLedgerPrintReport() {
+    const root = document.getElementById("print-sheet-root");
+    if (!root) { showToast("تعذّر تجهيز الطباعة في هذه الصفحة.", "error"); return; }
+    root.innerHTML = timLedgerBuildPrintHtml();
+    setTimeout(() => window.print(), 150);
+  }
+
+  // ---------------- Event binding (called from renderApp) ----------------
+  function bindLedgerReportsEvents() {
+    const sSel = document.getElementById("lr-subject-select");
+    if (sSel) sSel.addEventListener("change", e => { ledgerReportsUi.subject = e.target.value; renderApp(); });
+    const xBtn = document.getElementById("lr-xls-btn");
+    if (xBtn) xBtn.addEventListener("click", timLedgerExportExcel);
+    const pBtn = document.getElementById("lr-print-btn");
+    if (pBtn) pBtn.addEventListener("click", timLedgerPrintReport);
+  }
+
   function computeGroupStats(group) {
     let total = 0, completed = 0, notTaken = 0, postponed = 0, cancelled = 0;
     group.lectures.forEach(l => {
@@ -1927,6 +2597,12 @@ create policy "Authenticated write vault"
         </div>
 
         <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدرس / عنوان المحاضرة (Lesson Title)</label>
+          <input id="dr-title" type="text" value="${escapeHtml(lec.title || "")}" placeholder="مثال: التهاب الكبد الفيروسي" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">اختياري — يظهر باسم الدرس في تقارير المحاضرات وتصدير Excel. إن تُرك فارغاً يُستخدم «المادة — المحاضرة N».</p>
+        </div>
+
+        <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الدكتور (Doctor)</label>
           <select id="dr-doctor" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
             <option value="">— اختر الدكتور —</option>
@@ -2010,6 +2686,9 @@ create policy "Authenticated write vault"
     });
     document.getElementById("dr-doctor").addEventListener("change", e => {
       updateLectureField(groupId, slotIdx, "doctor", e.target.value);
+    });
+    document.getElementById("dr-title").addEventListener("change", e => {
+      updateLectureField(groupId, slotIdx, "title", e.target.value);
     });
     document.getElementById("dr-start").addEventListener("change", e => {
       updateLectureField(groupId, slotIdx, "startTime", e.target.value);
@@ -9922,7 +10601,7 @@ async function timBootGate() {
     else if (ui.activeView === "quick-entry") container.innerHTML = renderQuickEntry();
     else if (ui.activeView === "labs") container.innerHTML = renderLabsView();
     else if (ui.activeView === "doctors") container.innerHTML = renderDoctorsView();
-    else if (ui.activeView === "progress") container.innerHTML = renderProgressView() + renderProgressLedgerAdminTable();
+    else if (ui.activeView === "progress") container.innerHTML = renderProgressView() + renderProgressLedgerAdminTable() + renderLedgerReportsSection();
     else if (ui.activeView === "print-export") container.innerHTML = renderPrintExportView();
     else if (ui.activeView === "settings") {
       if (ui.role === "Student" || ui.role === "Doctor" || (extState.prodSecurity && extState.prodSecurity.lockedAndHidden && ui.role !== "Super Admin")) {
@@ -9945,6 +10624,7 @@ async function timBootGate() {
     bindViewEvents();
     bindProgressLedgerEvents();
     bindSchedulePublishEvents();
+    bindLedgerReportsEvents();
     bindExtensionEvents();
     bindV31Events();
     bindBatchVaultEvents();
