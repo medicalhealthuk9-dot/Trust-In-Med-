@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="7f6bc5818f1e" />
+  <meta name="tim-build" content="6aefa5361b0f" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "7f6bc5818f1e";
+  const TIM_BUILD_ID = "6aefa5361b0f";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -3821,7 +3821,7 @@ create policy "Authenticated write vault"
   // البنات / العيال / A / B), subject names (catalog + ledger,
   // Arabic aliases, partial English), and keyword intents
   // (ناقص / باقي / أخذت / كم / متأخر / اقترح / ملخص).
-  const timAssistantUi = { msgs: [] };
+  const timAssistantUi = { msgs: [], role: "admin", pendingPlan: null };
 
   const TIM_SUBJECT_ALIASES = [
     { name: "Pathology", keys: ["باثولوجي", "الباثولوجي", "باثولوجيا", "علم الامراض", "الامراض"] },
@@ -4078,12 +4078,7 @@ create policy "Authenticated write vault"
           <span style="font-weight:800;font-size:14px;">🤖 مساعد الجدول الذكي</span>
           <button type="button" id="tim-assistant-close" style="color:#fff;font-size:18px;font-weight:800;background:none;border:none;cursor:pointer;">✕</button>
         </div>
-        <div style="padding:8px 12px;border-bottom:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:6px;">
-          <button type="button" class="tim-assist-chip" data-q="ملخص الدفعة" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">ملخص الدفعة</button>
-          <button type="button" class="tim-assist-chip" data-q="إيش ناقص المجموعة 1؟" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">إيش ناقص المجموعة 1؟</button>
-          <button type="button" class="tim-assist-chip" data-q="المجموعات الناقصة في الباثولوجي" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">المجموعات الناقصة في الباثولوجي</button>
-          <button type="button" class="tim-assist-chip" data-q="اقترح للمجموعة 1" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">اقترح للمجموعة 1</button>
-        </div>
+        <div id="tim-assistant-chips" style="padding:8px 12px;border-bottom:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:6px;"></div>
         <div id="tim-assistant-msgs" style="flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:#f8fafc;"></div>
         <div style="display:flex;gap:8px;padding:10px 12px;border-top:1px solid #e2e8f0;background:#fff;">
           <input id="tim-assistant-input" type="text" placeholder="اسأل… مثال: كم أخذت المجموعة 5 في الباثولوجي؟" style="flex:1;border:1px solid #cbd5e1;border-radius:12px;padding:9px 12px;font-size:13px;" />
@@ -4102,7 +4097,28 @@ create policy "Authenticated write vault"
     };
     wrap.querySelector("#tim-assistant-send").addEventListener("click", send);
     wrap.querySelector("#tim-assistant-input").addEventListener("keydown", e => { if (e.key === "Enter") send(); });
-    wrap.querySelectorAll(".tim-assist-chip").forEach(ch => ch.addEventListener("click", () => timAssistantAsk(ch.getAttribute("data-q") || "")));
+    // ASSISTANT_V2: chips are rendered per role (timAssistantRenderChips)
+    // and clicks are delegated, so re-rendering chips never loses binding.
+    const chipsBox = wrap.querySelector("#tim-assistant-chips");
+    if (chipsBox) chipsBox.addEventListener("click", e => {
+      const ch = e.target && e.target.closest ? e.target.closest(".tim-assist-chip") : null;
+      if (ch) timAssistantAsk(ch.getAttribute("data-q") || "");
+    });
+  }
+
+  // ASSISTANT_V2: role-scoped quick-question chips. The chip lists
+  // live in assistant_v2.js (TIM_ASSISTANT_CHIPS_V2); without it the
+  // panel falls back to the original v1 admin chips.
+  function timAssistantRenderChips() {
+    const box = document.getElementById("tim-assistant-chips");
+    if (!box) return;
+    const role = timAssistantUi.role || "admin";
+    let chips = null;
+    if (typeof TIM_ASSISTANT_CHIPS_V2 !== "undefined" && TIM_ASSISTANT_CHIPS_V2) {
+      chips = TIM_ASSISTANT_CHIPS_V2[role] || TIM_ASSISTANT_CHIPS_V2.admin || null;
+    }
+    if (!chips) chips = ["ملخص الدفعة", "إيش ناقص المجموعة 1؟", "المجموعات الناقصة في الباثولوجي", "اقترح للمجموعة 1"];
+    box.innerHTML = chips.map(q => `<button type="button" class="tim-assist-chip" data-q="${escapeHtml(q)}" style="font-size:11px;font-weight:700;border:1px solid #c7d2fe;color:#4338ca;border-radius:999px;padding:4px 10px;background:#eef2ff;cursor:pointer;">${escapeHtml(q)}</button>`).join("");
   }
 
   function timAssistantRenderMsgs() {
@@ -4110,26 +4126,48 @@ create policy "Authenticated write vault"
     if (!box) return;
     box.innerHTML = timAssistantUi.msgs.map(m => m.from === "user"
       ? `<div style="align-self:flex-start;max-width:85%;background:#5B63F6;color:#fff;border-radius:14px;border-start-start-radius:4px;padding:8px 12px;font-size:13px;line-height:1.7;white-space:pre-wrap;">${escapeHtml(m.text)}</div>`
-      : `<div style="align-self:flex-end;max-width:88%;background:#fff;border:1px solid #e2e8f0;color:#1e293b;border-radius:14px;border-start-end-radius:4px;padding:8px 12px;font-size:13px;line-height:1.7;white-space:pre-wrap;">${escapeHtml(m.text)}</div>`
+      : `<div style="align-self:flex-end;max-width:88%;background:#fff;border:1px solid #e2e8f0;color:#1e293b;border-radius:14px;border-start-end-radius:4px;padding:8px 12px;font-size:13px;line-height:1.7;white-space:pre-wrap;">${escapeHtml(m.text)}${m.action === "plan" ? (m.applied
+          ? `<div style="margin-top:8px;font-weight:800;color:#059669;">✔ تم تنفيذ هذه الخطة</div>`
+          : `<button type="button" class="tim-assist-plan-btn" style="display:block;margin-top:8px;background:#059669;color:#fff;font-weight:800;border:none;border-radius:10px;padding:8px 14px;font-size:12.5px;cursor:pointer;">✅ تنفيذ الخطة</button>`) : ""}</div>`
     ).join("");
     box.scrollTop = box.scrollHeight;
+    // ASSISTANT_V2: the plan-apply button lives inside the bot
+    // message; its handler is in assistant_v2.js.
+    box.querySelectorAll(".tim-assist-plan-btn").forEach(b => b.addEventListener("click", () => {
+      if (typeof timAssistantApplyPendingPlan === "function") timAssistantApplyPendingPlan();
+    }));
   }
 
   function timAssistantAsk(q) {
     timAssistantUi.msgs.push({ from: "user", text: q });
-    let answer;
-    try { answer = timAssistantAnswer(q); }
-    catch (e) { answer = "حدث خطأ أثناء حساب الإجابة — حاول صياغة السؤال بشكل أبسط."; }
-    timAssistantUi.msgs.push({ from: "bot", text: answer });
+    // ASSISTANT_V2: route through the role-aware dispatcher when
+    // present (student/doctor engines + admin v2 intents); the v1
+    // engine remains the fallback. An answer may be a plain string
+    // or { text, action } (the «جهز محاضرات غداً» plan carries the
+    // in-chat apply button).
+    let res;
+    try { res = (typeof timAssistantAnswerAuto === "function") ? timAssistantAnswerAuto(q) : timAssistantAnswer(q); }
+    catch (e) { res = "حدث خطأ أثناء حساب الإجابة — حاول صياغة السؤال بشكل أبسط."; }
+    if (res && typeof res === "object") timAssistantUi.msgs.push({ from: "bot", text: res.text || "", action: res.action || null });
+    else timAssistantUi.msgs.push({ from: "bot", text: String(res || "") });
     timAssistantRenderMsgs();
   }
 
-  function timAssistantSetOpen(open) {
+  function timAssistantSetOpen(open, role) {
     timAssistantEnsurePanel();
     const panel = document.getElementById("tim-assistant-panel");
     if (panel) panel.classList.toggle("hidden", !open);
     if (open) {
-      if (!timAssistantUi.msgs.length) timAssistantUi.msgs.push({ from: "bot", text: "أهلاً 👋 " + timAssistantHelp() });
+      // ASSISTANT_V2: one panel, three role contexts. The role is
+      // passed by the portal buttons or derived from the session
+      // role; switching roles starts a fresh, role-scoped chat.
+      const nextRole = role || (ui.role === "Student" ? "student" : ui.role === "Doctor" ? "doctor" : "admin");
+      if (nextRole !== timAssistantUi.role) { timAssistantUi.role = nextRole; timAssistantUi.msgs = []; timAssistantUi.pendingPlan = null; }
+      timAssistantRenderChips();
+      if (!timAssistantUi.msgs.length) {
+        const greet = (typeof timAssistantGreetingV2 === "function") ? timAssistantGreetingV2(nextRole) : ("أهلاً 👋 " + timAssistantHelp());
+        timAssistantUi.msgs.push({ from: "bot", text: greet });
+      }
       timAssistantRenderMsgs();
       const input = document.getElementById("tim-assistant-input");
       if (input) input.focus();
@@ -4156,6 +4194,581 @@ create policy "Authenticated write vault"
       showToast("تم حفظ مجموعتيك على هذا الجهاز.", "success");
       renderApp();
     });
+  }
+
+// ============================================================
+// ASSISTANT V2 (owner request 2026-12-01): the local smart
+// assistant for EVERY role, the «جهز محاضرات غداً» action
+// command, and the per-subject FINAL TOTALS editor core.
+// Inserted by assemble.py AFTER smart_bundle.js, so it can reuse
+// the v1 parser (timAssistantNorm / FindSubject / Parse /
+// DoctorsFor), the ledger helpers, timNextGridDay and
+// timTomorrowLectures. FULLY LOCAL/OFFLINE: no network calls —
+// every answer is computed from app state on this device.
+//   * STUDENT panel: PUBLISHED schedule + published report ONLY
+//     (state.publishedScheduleCache / the effective published
+//     snapshot) — never the unpublished draft.
+//   * DOCTOR panel: published schedule + published report +
+//     catalog (doctors/subjects).
+//   * ADMIN panel (Master Schedule): v1 engine on the draft +
+//     the new intents (plan / tomorrow / doctor lookup / advice).
+// ============================================================
+
+  // ---- Role-scoped quick-question chips (exact owner wording) --
+  const TIM_ASSISTANT_CHIPS_V2 = {
+    admin: ["جهز محاضرات غداً", "ما هي محاضرات غداً؟", "إيش ناقص المجموعة 1؟", "من هو دكتور الباثولوجي؟", "ماذا يجب أن أفعل؟", "المجموعات الناقصة في الباثولوجي", "اقترح للمجموعة 1", "ملخص الدفعة"],
+    student: ["ايش معي غداً؟", "ايش معي اليوم؟", "كم باقي لمجموعتي؟", "جدولي هذا الأسبوع", "ملخص مجموعتي"],
+    doctor: ["ايش عندي غداً؟", "كم باقي للدفعة 11؟", "ملخص الدفعة", "محاضراتي هذا الأسبوع"]
+  };
+
+  function timAssistantGreetingV2(role) {
+    if (role === "student") return "أهلاً بك 👋 أنا مساعدك الذكي — أجيب من الجدول والتقرير المنشورَين فقط (لا أرى أي مسودة غير منشورة).\n" + timAssistantStudentHelp();
+    if (role === "doctor") return "أهلاً بك 👋 " + timAssistantDoctorHelp();
+    return "أهلاً 👋 " + timAssistantHelp() + "\nجديد: قل «جهز محاضرات غداً» وسأبني خطة من المجموعات المتأخرة — تراجعها ثم تضغط «✅ تنفيذ الخطة» داخل المحادثة لتطبيقها. واسألني أيضاً: «من دكتور الباثولوجي؟»، «ما هي مواد د. خلدون؟»، «ماذا يجب أن أفعل؟».";
+  }
+
+  function timAssistantStudentHelp() {
+    return "جرّب أن تسألني:\n• ايش معي غداً؟\n• ايش معي اليوم؟\n• كم باقي لمجموعتي؟\n• كم باقي لي في الباثولوجي؟\n• جدولي هذا الأسبوع\n• ملخص مجموعتي\n• من دكتور الباثولوجي؟";
+  }
+
+  function timAssistantDoctorHelp() {
+    return "أنا المساعد الذكي 🤖 — أجيب من الجدول والتقرير المنشورَين. جرّب:\n• ايش عندي غداً؟\n• محاضراتي هذا الأسبوع\n• كم باقي للدفعة 11؟\n• ملخص الدفعة\n• من دكتور الباثولوجي؟\n• ما هي مواد د. خلدون؟";
+  }
+
+  // ---- Published-data facade -----------------------------------
+  // The published report snapshot has the same shape as the
+  // ledger ({subjectTotals, taken, theoSubjectTotals, theoTaken,
+  // records}), so the ledger helpers work on it directly.
+  function timPublishedFacade() {
+    if (typeof timEffectivePublishedSnapshot !== "function") return null;
+    const pub = timEffectivePublishedSnapshot();
+    if (!pub || typeof pub !== "object") return null;
+    return {
+      subjectTotals: pub.subjectTotals || {},
+      taken: pub.taken || {},
+      theoSubjectTotals: pub.theoSubjectTotals || {},
+      theoTaken: pub.theoTaken || {},
+      records: Array.isArray(pub.records) ? pub.records : []
+    };
+  }
+
+  // Subject names a student/doctor may hear about: the catalog
+  // plus anything present in the PUBLISHED report. A subject that
+  // exists only in the unpublished draft never appears here.
+  function timPublishedSubjectNames(facade) {
+    const out = []; const seen = {};
+    const push = n => { n = (n == null ? "" : String(n).trim()); if (n && !seen[n]) { seen[n] = true; out.push(n); } };
+    (state.subjects || []).forEach(s => push(s && s.name));
+    if (facade) {
+      Object.keys(facade.subjectTotals || {}).forEach(push);
+      Object.keys(facade.theoSubjectTotals || {}).forEach(push);
+      Object.keys(facade.taken || {}).forEach(gid => Object.keys(facade.taken[gid] || {}).forEach(push));
+      Object.keys(facade.theoTaken || {}).forEach(gid => Object.keys(facade.theoTaken[gid] || {}).forEach(push));
+      (facade.records || []).forEach(r => { if (r) push(r.subject); });
+    }
+    const hidden = Array.isArray(state.timHiddenSubjects) ? state.timHiddenSubjects : [];
+    if (!hidden.length) return out;
+    const catalog = {}; (state.subjects || []).forEach(s => { if (s && s.name) catalog[String(s.name).trim()] = true; });
+    return out.filter(n => hidden.indexOf(n) === -1 || catalog[n]);
+  }
+
+  // The v1 subject matcher, parameterised over an explicit name
+  // list (so the student/doctor panels never match draft-only
+  // subjects).
+  function timAssistantFindSubjectFrom(qn, names) {
+    const pool = names || [];
+    for (const n of pool) { if (qn.indexOf(timAssistantNorm(n)) !== -1) return n; }
+    for (const al of TIM_SUBJECT_ALIASES) {
+      if (pool.indexOf(al.name) === -1) continue; // published panels: the alias target must be visible there
+      for (const k of al.keys) { if (qn.indexOf(timAssistantNorm(k)) !== -1) return al.name; }
+    }
+    let best = "";
+    pool.forEach(n => { const nn = timAssistantNorm(n); if (nn && nn.length >= 3 && qn.indexOf(nn) !== -1 && nn.length > (best ? timAssistantNorm(best).length : 0)) best = n; });
+    if (best) return best;
+    let part = "";
+    pool.forEach(n => { timAssistantNorm(n).split(/[\s\-]+/).forEach(tok => { if (tok.length >= 4 && qn.indexOf(tok) !== -1 && tok.length > (part ? timAssistantNorm(part).length : 0)) part = n; }); });
+    return part;
+  }
+
+  // Doctor-name matching on a normalised question: a full-name
+  // match wins; otherwise an exact word-token match (a doctor's
+  // first name or surname, ≥3 chars) — never a raw substring, so
+  // ordinary words cannot produce a false doctor.
+  function timAssistantFindDoctor(qn) {
+    const qd = String(qn || "").replace(/[؟?.,!؛،:]/g, " ");
+    const qToks = qd.split(/\s+/).filter(Boolean);
+    let best = null;
+    (state.doctors || []).forEach(d => {
+      if (!d || !d.name) return;
+      const dn = timAssistantNorm(d.name).replace(/\./g, " ").replace(/\s+/g, " ").trim().replace(/^د\s+/, "").trim();
+      if (!dn) return;
+      if (qd.indexOf(dn) !== -1) { if (!best || dn.length > best.score) best = { name: d.name, score: dn.length }; return; }
+      dn.split(/\s+/).filter(t => t.length >= 3).forEach(t => {
+        if (qToks.indexOf(t) !== -1 && (!best || t.length > best.score)) best = { name: d.name, score: t.length };
+      });
+    });
+    return best ? best.name : "";
+  }
+
+  function timAssistantProfileDoctor() {
+    const p = (extState && extState.doctorProfile) || {};
+    return p.doctorName ? String(p.doctorName) : "";
+  }
+
+  function timMyGroupsIsSet() {
+    try { return !!window.localStorage.getItem(TIM_MY_GROUPS_KEY); } catch (e) { return false; }
+  }
+
+  function timAssistantLecLine(l) {
+    const bits = [l.subject];
+    if (l.startTime) bits.push(l.startTime + (l.endTime ? " – " + l.endTime : ""));
+    if (l.doctor) bits.push("الدكتور: " + l.doctor);
+    const where = [l.lab, l.floor].filter(Boolean).join(" — ");
+    if (where) bits.push(where);
+    return bits.join(" • ");
+  }
+
+  // Every lecture on one grid day inside the PUBLISHED payload,
+  // across all practical groups and both theo sections.
+  function timPublishedLecturesForDay(cache, dayValue) {
+    const prac = [], theo = [];
+    if (!cache) return { prac, theo };
+    (cache.prac || []).forEach(entry => {
+      if (!entry || entry.day !== dayValue) return;
+      (entry.lectures || []).forEach(l => { if (l && l.subject) prac.push({ kind: "prac", groupId: entry.id, groupName: entry.name || ("Group " + entry.id), lec: l }); });
+    });
+    ["A", "B"].forEach(k => {
+      const dayArr = (cache.theo && cache.theo[k] && cache.theo[k][dayValue]) || [];
+      dayArr.forEach(l => { if (l && l.subject) theo.push({ kind: "theo", groupKey: k, lec: l }); });
+    });
+    return { prac, theo };
+  }
+
+  function timAssistantDoctorSubjectsAnswer(docName, source) {
+    const d = (state.doctors || []).find(x => x && x.name === docName);
+    const subs = d && Array.isArray(d.subjects) ? d.subjects.slice() : [];
+    (state.subjects || []).forEach(s => { if (d && s.defaultDoctorId && s.defaultDoctorId === d.id && subs.indexOf(s.name) === -1) subs.push(s.name); });
+    let count = 0;
+    if (source === "published") {
+      const cache = state.publishedScheduleCache;
+      if (cache) DAYS.forEach(dv => { const dl = timPublishedLecturesForDay(cache, dv.value); dl.prac.concat(dl.theo).forEach(x => { if (x.lec.doctor === docName) count++; }); });
+    } else {
+      (state.groups || []).forEach(g => (g.lectures || []).forEach(l => { if (l && l.subject && l.doctor === docName) count++; }));
+      ensureTheoSchedule();
+      ["A", "B"].forEach(k => DAYS.forEach(dv => (((state.theoSchedule[k] || {})[dv.value]) || []).forEach(l => { if (l && l.subject && l.doctor === docName) count++; })));
+    }
+    if (!subs.length && !count) return "لا توجد مواد أو محاضرات مسجلة باسم " + docName + ".";
+    return docName + ":\n• المواد: " + (subs.length ? subs.join("، ") : "—") + "\n• المحاضرات المجدولة باسمه: " + count + " محاضرة (" + (source === "published" ? "في الجدول المنشور" : "في الجدول الحالي") + ").";
+  }
+
+  // ================= STUDENT ENGINE =============================
+  // Published data ONLY: the published schedule cache and the
+  // published report facade. The draft state.groups /
+  // state.theoSchedule / draft ledger are never read here.
+  function timAssistantAnswerStudent(rawQ) {
+    const qn = timAssistantNorm(rawQ);
+    if (!qn) return timAssistantStudentHelp();
+    if (/^(سلام|مرحبا|هلا|اهلا|hello|hi)\b/.test(qn)) return "أهلاً بك 👋\n" + timAssistantStudentHelp();
+    const facade = timPublishedFacade();
+    const cache = (state.publishedScheduleCache && typeof state.publishedScheduleCache === "object") ? state.publishedScheduleCache : null;
+    const hasGroups = timMyGroupsIsSet();
+    const mg = timLoadMyGroups();
+    const unsetNote = hasGroups ? "" : "ℹ️ لم تُعيّن «مجموعتي» بعد — الإجابة أدناه بالمجموعات الافتراضية (Group 1 / A). عيّن مجموعتيك من بطاقة «مجموعتي» في بوابتك لتخصيص كل الإجابات.\n";
+
+    const subj = timAssistantFindSubjectFrom(qn, timPublishedSubjectNames(facade));
+    if (subj && qn.indexOf("دكتور") !== -1 && !/(باقي|ناقص)/.test(qn)) {
+      const docs = timAssistantDoctorsFor(subj);
+      return docs.length ? ("دكتور " + subj + ": " + docs.join("، ") + ".") : ("لا يوجد دكتور مسجل لمادة " + subj + " بعد.");
+    }
+
+    const isTomorrow = /(غدا|الغد|بكره|باكر)/.test(qn);
+    const isToday = !isTomorrow && /(اليوم)/.test(qn);
+    const isWeek = /(الاسبوع|جدولي)/.test(qn);
+    const isRemaining = /(باقي|ناقص|متبقي|اخذت|أخذت|كم)/.test(qn);
+    const isSummary = /(ملخص|وضعي|تقدمي|نظره)/.test(qn);
+
+    if (isTomorrow || isToday) {
+      if (!cache) return "لم يتم نشر الجدول بعد — سأجيبك فور نشر الإدارة للجدول.";
+      let target = null;
+      if (isTomorrow) {
+        target = timNextGridDay(new Date());
+      } else {
+        const val = JS_WEEKDAYS[new Date().getDay()];
+        const dObj = DAYS.find(d => d.value === val);
+        if (!dObj) return "اليوم ليس يوماً دراسياً في الجدول (لا توجد محاضرات يوم الجمعة). جرّب: «ايش معي غداً؟»";
+        target = { dayValue: val, dayLabel: dObj.label, offset: 0 };
+      }
+      if (!target) return "تعذر تحديد اليوم الدراسي المطلوب.";
+      const found = timTomorrowLectures(cache, mg, target);
+      const lines = [(isTomorrow ? "محاضرات غداً" : "محاضرات اليوم") + " — يوم " + target.dayLabel + ":"];
+      lines.push("🔬 العملي (" + timAssistantGroupName(mg.prac) + "):" + (found.prac.length ? "" : " لا توجد محاضرات"));
+      found.prac.forEach(l => lines.push("• " + timAssistantLecLine(l)));
+      lines.push("📖 النظري (" + (mg.theo === "B" ? "Group B – العيال" : "Group A – البنات") + "):" + (found.theo.length ? "" : " لا توجد محاضرات"));
+      found.theo.forEach(l => lines.push("• " + timAssistantLecLine(l)));
+      return unsetNote + lines.join("\n");
+    }
+
+    if (isWeek) {
+      if (!cache) return "لم يتم نشر الجدول بعد.";
+      const lines = ["جدولك هذا الأسبوع (من الجدول المنشور):"];
+      let any = false;
+      DAYS.forEach(d => {
+        const found = timTomorrowLectures(cache, mg, { dayValue: d.value, dayLabel: d.label });
+        if (found.prac.length || found.theo.length) {
+          any = true;
+          lines.push("— " + d.label + ":");
+          found.prac.forEach(l => lines.push("• عملي: " + timAssistantLecLine(l)));
+          found.theo.forEach(l => lines.push("• نظري: " + timAssistantLecLine(l)));
+        }
+      });
+      if (!any) lines.push("لا توجد محاضرات منشورة لك هذا الأسبوع.");
+      return unsetNote + lines.join("\n");
+    }
+
+    if (isRemaining || isSummary || subj) {
+      if (!facade) return "لم يتم نشر التقرير بعد — ستظهر أرقام مجموعتك فور نشر الإدارة للتقرير.";
+      const names = timPublishedSubjectNames(facade);
+      const theoName = mg.theo === "B" ? "Group B – العيال" : "Group A – البنات";
+      if (subj) {
+        const pt = timLedgerTotal(facade, subj), pk = timLedgerTaken(facade, mg.prac, subj);
+        const tt = timLedgerTheoTotal(facade, subj), tk = timLedgerTheoTaken(facade, mg.theo, subj);
+        return unsetNote + subj + " لمجموعتك (من التقرير المنشور):\n• عملي (" + timAssistantGroupName(mg.prac) + "): أخذت " + pk + " من " + pt + " — باقي " + Math.max(0, pt - pk) + ".\n• نظري (" + theoName + "): أخذت " + tk + " من " + tt + " — باقي " + Math.max(0, tt - tk) + ".";
+      }
+      const lines = [(isSummary ? "ملخص مجموعتك" : "المتبقي لمجموعتك") + " (من التقرير المنشور):", "🔬 عملي — " + timAssistantGroupName(mg.prac) + ":"];
+      names.forEach(s => { const t = timLedgerTotal(facade, s), k = timLedgerTaken(facade, mg.prac, s); lines.push("• " + s + ": " + k + " من " + t + " (باقي " + Math.max(0, t - k) + ")"); });
+      lines.push("📖 نظري — " + theoName + ":");
+      names.forEach(s => { const t = timLedgerTheoTotal(facade, s), k = timLedgerTheoTaken(facade, mg.theo, s); lines.push("• " + s + ": " + k + " من " + t + " (باقي " + Math.max(0, t - k) + ")"); });
+      return unsetNote + lines.join("\n");
+    }
+
+    return "لم أفهم السؤال تماماً.\n" + timAssistantStudentHelp();
+  }
+
+  // ================= DOCTOR ENGINE ==============================
+  function timAssistantBatchRemainingText(facade) {
+    const names = timPublishedSubjectNames(facade);
+    if (!names.length) return "لا توجد مواد في التقرير المنشور بعد.";
+    const lines = ["المتبقي للدفعة 11 (من التقرير المنشور):"];
+    names.forEach(s => {
+      const total = timLedgerTotal(facade, s);
+      let remP = 0, takenP = 0;
+      (state.groups || []).forEach(g => { const k = timLedgerTaken(facade, g.id, s); takenP += k; remP += Math.max(0, total - k); });
+      const tTotal = timLedgerTheoTotal(facade, s);
+      let remT = 0; ["A", "B"].forEach(k => { remT += Math.max(0, tTotal - timLedgerTheoTaken(facade, k, s)); });
+      lines.push("• " + s + ": عملي — باقي " + remP + " محاضرة على مستوى المجموعات (أُخذ " + takenP + " من أصل " + total + " لكل مجموعة) — نظري باقي " + remT + " (المطلوب " + tTotal + " لكل من A و B)");
+    });
+    return lines.join("\n");
+  }
+
+  function timAssistantPublishedSummaryText(facade) {
+    const names = timPublishedSubjectNames(facade);
+    if (!names.length) return "لا توجد مواد في التقرير المنشور بعد.";
+    const lines = ["ملخص الدفعة 11 (من التقرير المنشور):"];
+    names.forEach(s => {
+      const total = timLedgerTotal(facade, s);
+      let takenP = 0; (state.groups || []).forEach(g => { takenP += timLedgerTaken(facade, g.id, s); });
+      const tTotal = timLedgerTheoTotal(facade, s);
+      const takenT = timLedgerTheoTaken(facade, "A", s) + timLedgerTheoTaken(facade, "B", s);
+      lines.push("• " + s + ": عملي أُخذ " + takenP + " (المطلوب " + total + " × 19 مجموعة) — نظري أُخذ " + takenT + " (المطلوب " + tTotal + " × قسمين)");
+    });
+    return lines.join("\n");
+  }
+
+  function timAssistantAnswerDoctor(rawQ) {
+    const qn = timAssistantNorm(rawQ);
+    if (!qn) return timAssistantDoctorHelp();
+    if (/^(سلام|مرحبا|هلا|اهلا|hello|hi)\b/.test(qn)) return "أهلاً بك 👋\n" + timAssistantDoctorHelp();
+    const facade = timPublishedFacade();
+    const cache = (state.publishedScheduleCache && typeof state.publishedScheduleCache === "object") ? state.publishedScheduleCache : null;
+    const docName = timAssistantFindDoctor(qn) || timAssistantProfileDoctor();
+    const subj = timAssistantFindSubjectFrom(qn, timPublishedSubjectNames(facade));
+
+    if (/(مواد|يدرس|يشرح)/.test(qn) && timAssistantFindDoctor(qn)) return timAssistantDoctorSubjectsAnswer(timAssistantFindDoctor(qn), "published");
+    if (subj && qn.indexOf("دكتور") !== -1 && !/(باقي|ناقص)/.test(qn)) {
+      const docs = timAssistantDoctorsFor(subj);
+      return docs.length ? ("دكتور " + subj + ": " + docs.join("، ") + ".") : ("لا يوجد دكتور مسجل لمادة " + subj + " بعد.");
+    }
+
+    if (/(الاسبوع|اسبوع)/.test(qn)) {
+      if (!docName) return "لم أعرف أي دكتور تقصد — اختر اسمك من قائمة الدكاترة في بوابتك أولاً، أو ضمّن اسم الدكتور في سؤالك (مثال: محاضرات د. خلدون هذا الأسبوع).";
+      if (!cache) return "لم يتم نشر الجدول بعد.";
+      const lines = ["محاضرات " + docName + " هذا الأسبوع (الجدول المنشور):"];
+      let total = 0;
+      DAYS.forEach(d => {
+        const dl = timPublishedLecturesForDay(cache, d.value);
+        const mine = dl.prac.concat(dl.theo).filter(x => x.lec.doctor === docName);
+        if (mine.length) { total += mine.length; lines.push("— " + d.label + ":"); mine.forEach(x => lines.push("• " + x.lec.subject + " — " + (x.kind === "prac" ? x.groupName : "نظري " + x.groupKey) + (x.lec.startTime ? " • " + x.lec.startTime : ""))); }
+      });
+      if (!total) return "لا توجد محاضرات منشورة باسم " + docName + " هذا الأسبوع.";
+      lines.push("المجموع: " + total + " محاضرة.");
+      return lines.join("\n");
+    }
+
+    if (/(غدا|الغد|بكره|باكر)/.test(qn)) {
+      if (!cache) return "لم يتم نشر الجدول بعد.";
+      const target = timNextGridDay(new Date());
+      if (!target) return "تعذر تحديد يوم غداً الدراسي.";
+      const dl = timPublishedLecturesForDay(cache, target.dayValue);
+      const fmt = x => "• " + x.lec.subject + " — " + (x.kind === "prac" ? x.groupName : "نظري " + x.groupKey) + (x.lec.startTime ? " • " + x.lec.startTime : "") + (x.lec.doctor ? " • " + x.lec.doctor : "");
+      const named = timAssistantFindDoctor(qn);
+      if (named || docName) {
+        const who = named || docName;
+        const mine = dl.prac.concat(dl.theo).filter(x => x.lec.doctor === who);
+        if (!mine.length) return "لا توجد محاضرات مجدولة باسم " + who + " غداً (يوم " + target.dayLabel + ") في الجدول المنشور.";
+        return "محاضرات " + who + " غداً — يوم " + target.dayLabel + ":\n" + mine.map(fmt).join("\n");
+      }
+      const all = dl.prac.concat(dl.theo);
+      if (!all.length) return "لا توجد محاضرات منشورة غداً (يوم " + target.dayLabel + ").";
+      const lines = ["محاضرات غداً — يوم " + target.dayLabel + " (الجدول المنشور):"];
+      all.slice(0, 15).forEach(x => lines.push(fmt(x)));
+      if (all.length > 15) lines.push("… و" + (all.length - 15) + " محاضرة أخرى.");
+      return lines.join("\n");
+    }
+
+    if (/(باقي|ناقص|متبقي)/.test(qn) || /(ملخص)/.test(qn)) {
+      if (!facade) return "لم يتم نشر التقرير بعد.";
+      if (subj && /(باقي|ناقص|متبقي)/.test(qn)) {
+        const total = timLedgerTotal(facade, subj);
+        let remP = 0, takenP = 0;
+        (state.groups || []).forEach(g => { const k = timLedgerTaken(facade, g.id, subj); takenP += k; remP += Math.max(0, total - k); });
+        const tTotal = timLedgerTheoTotal(facade, subj);
+        let remT = 0; ["A", "B"].forEach(k => { remT += Math.max(0, tTotal - timLedgerTheoTaken(facade, k, subj)); });
+        return subj + " — المتبقي للدفعة 11: عملي باقي " + remP + " (أُخذ " + takenP + "، المطلوب " + total + " لكل مجموعة) — نظري باقي " + remT + " (المطلوب " + tTotal + " لكل من A و B).";
+      }
+      return /(ملخص)/.test(qn) && !/(باقي|ناقص|متبقي)/.test(qn) ? timAssistantPublishedSummaryText(facade) : timAssistantBatchRemainingText(facade);
+    }
+
+    return "لم أفهم السؤال تماماً.\n" + timAssistantDoctorHelp();
+  }
+
+  // ================= ADMIN V2 INTENTS ===========================
+  function timAssistantAdminTomorrowText() {
+    const target = timNextGridDay(new Date());
+    if (!target) return "تعذر تحديد يوم غداً الدراسي.";
+    const lines = ["محاضرات غداً — يوم " + target.dayLabel + " (من الجدول الحالي):"];
+    let any = false;
+    (state.groups || []).forEach(g => {
+      if (g.day !== target.dayValue) return;
+      (g.lectures || []).forEach(l => { if (l && l.subject) { any = true; lines.push("• " + timAssistantGroupName(g.id) + ": " + timAssistantLecLine(l)); } });
+    });
+    ensureTheoSchedule();
+    ["A", "B"].forEach(k => {
+      (((state.theoSchedule[k] || {})[target.dayValue]) || []).forEach(l => { if (l && l.subject) { any = true; lines.push("• نظري " + k + ": " + timAssistantLecLine(l)); } });
+    });
+    if (!any) lines.push("لا توجد محاضرات مجدولة غداً بعد — قل «جهز محاضرات غداً» وسأبني لك خطة من المجموعات المتأخرة.");
+    return lines.join("\n");
+  }
+
+  function timAssistantAdviceText() {
+    const L = ensureProgressLedger();
+    const names = timLedgerSubjectNames();
+    if (!names.length) return "لا توجد مواد بعد — أضف المواد وإجمالياتها أولاً من إدارة المواد.";
+    const groupLag = [];
+    (state.groups || []).forEach(g => { let rem = 0; names.forEach(s => { rem += timLedgerRemaining(L, g.id, s); }); if (rem > 0) groupLag.push({ name: timAssistantGroupName(g.id), rem }); });
+    groupLag.sort((a, b) => b.rem - a.rem);
+    const subjRem = [];
+    names.forEach(s => { let rem = 0; (state.groups || []).forEach(g => { rem += timLedgerRemaining(L, g.id, s); }); rem += timLedgerTheoRemaining(L, "A", s) + timLedgerTheoRemaining(L, "B", s); if (rem > 0) subjRem.push({ s, rem }); });
+    subjRem.sort((a, b) => b.rem - a.rem);
+    const lines = ["ماذا يجب أن تفعل؟ إليك الصورة باختصار:"];
+    if (groupLag.length) { lines.push("• أكثر المجموعات تأخراً (عملي): " + groupLag.slice(0, 3).map(x => x.name + " (باقي " + x.rem + ")").join("، ") + "."); }
+    else lines.push("• العملي مكتمل لكل المجموعات 🎉");
+    if (subjRem.length) lines.push("• أكثر المواد بقاءً: " + subjRem.slice(0, 3).map(x => x.s + " (باقي " + x.rem + " على مستوى الدفعة)").join("، ") + ".");
+    const target = timNextGridDay(new Date());
+    lines.push("• الخطوة التالية المقترحة: " + (target ? ("قل «جهز محاضرات غداً» وسأجهّز محاضرات يوم " + target.dayLabel + " للمجموعات المتأخرة، ثم راجع الخطة واضغط «تنفيذ الخطة» وانشر الجدول.") : "راجع تقدم المجموعات من «تقدم المجموعات»."));
+    return lines.join("\n");
+  }
+
+  // ---- The planner: «جهز محاضرات غداً» --------------------------
+  // One lecture per group: its most-remaining subject into its
+  // first FREE slot on tomorrow's grid day. A practical group has
+  // ONE grid day (group.day), so only groups whose day IS
+  // tomorrow can receive a lecture; the rest are reported as
+  // skipped with the reason. Planning NEVER marks a lecture
+  // taken and NEVER touches the ledger.
+  function timAssistantBuildTomorrowPlan() {
+    const L = ensureProgressLedger();
+    const target = timNextGridDay(new Date());
+    const plan = { target, items: [], skipped: [] };
+    if (!target) return plan;
+    const names = timLedgerSubjectNames();
+    const mostRemainingPrac = gid => { let best = "", bestRem = 0; names.forEach(s => { const r = timLedgerRemaining(L, gid, s); if (r > bestRem) { bestRem = r; best = s; } }); return best ? { subject: best, rem: bestRem } : null; };
+    const mostRemainingTheo = key => { let best = "", bestRem = 0; names.forEach(s => { const r = timLedgerTheoRemaining(L, key, s); if (r > bestRem) { bestRem = r; best = s; } }); return best ? { subject: best, rem: bestRem } : null; };
+    (state.groups || []).forEach(g => {
+      const mr = mostRemainingPrac(g.id);
+      if (!mr) return; // nothing remaining — not a skip, just done
+      if (g.day !== target.dayValue) { plan.skipped.push(timAssistantGroupName(g.id) + ": يومها العملي " + ((DAYS.find(d => d.value === g.day) || {}).label || g.day) + " وليس غداً"); return; }
+      const freeIdx = (g.lectures || []).findIndex(l => !l || !l.subject);
+      if (freeIdx === -1) { plan.skipped.push(timAssistantGroupName(g.id) + ": كل خانات غداً ممتلئة"); return; }
+      plan.items.push({ kind: "prac", groupId: g.id, groupName: timAssistantGroupName(g.id), subject: mr.subject, rem: mr.rem, slotIdx: freeIdx, time: DEFAULT_SLOT_STARTS[freeIdx] || "" });
+    });
+    ensureTheoSchedule();
+    ["A", "B"].forEach(k => {
+      const mr = mostRemainingTheo(k);
+      if (!mr) return;
+      const dayArr = (state.theoSchedule[k] || {})[target.dayValue] || [];
+      const freeIdx = dayArr.findIndex(l => !l || !l.subject);
+      if (freeIdx === -1) { plan.skipped.push("نظري " + k + ": كل خانات غداً ممتلئة"); return; }
+      plan.items.push({ kind: "theo", groupKey: k, subject: mr.subject, rem: mr.rem, slotIdx: freeIdx, time: DEFAULT_SLOT_STARTS[freeIdx] || "" });
+    });
+    return plan;
+  }
+
+  function timAssistantPlanText(plan) {
+    if (!plan.target) return "تعذر تحديد يوم غداً الدراسي.";
+    const lines = ["خطة محاضرات غداً — يوم " + plan.target.dayLabel + " (مبنية على أكثر المواد بقاءً لكل مجموعة):"];
+    if (!plan.items.length) lines.push("لا توجد محاضرات مقترحة: إما اكتملت كل المجموعات، أو لا توجد خانات فارغة غداً للمجموعات المتأخرة.");
+    plan.items.forEach(it => {
+      lines.push("• " + (it.kind === "prac" ? it.groupName : "نظري " + it.groupKey) + " ← " + it.subject + " — الخانة " + (it.slotIdx + 1) + (it.time ? " (" + it.time + ")" : "") + " — باقي لها " + it.rem + " في هذه المادة");
+    });
+    if (plan.skipped.length) { lines.push("تخطيتُ:"); plan.skipped.slice(0, 8).forEach(s => lines.push("– " + s)); if (plan.skipped.length > 8) lines.push("– … و" + (plan.skipped.length - 8) + " غيرها"); }
+    if (plan.items.length) lines.push("راجع الخطة ثم اضغط «✅ تنفيذ الخطة» لتطبيقها — لن تُحتسب أي محاضرة كمأخوذة، ويمكنك بعدها طباعة الجدول أو نشره.");
+    return lines.join("\n");
+  }
+
+  // Theo autofill mirroring updateLectureField: default doctor
+  // (or the subject's single doctor), default lab/floor, slot
+  // start + default duration. Status stays "Not Taken" and the
+  // ledger counter is deliberately NOT called.
+  function timAssistantFillTheoLecture(key, dayValue, slotIdx, subjectName) {
+    ensureTheoSchedule();
+    if (!state.theoSchedule[key]) state.theoSchedule[key] = {};
+    if (!Array.isArray(state.theoSchedule[key][dayValue])) {
+      state.theoSchedule[key][dayValue] = Array.from({ length: 5 }, () => ({ subject: "", title: "", doctor: "", startTime: "", endTime: "", lab: "", floor: "", status: "Not Taken" }));
+    }
+    const lec = state.theoSchedule[key][dayValue][slotIdx];
+    if (!lec || lec.subject) return false;
+    lec.subject = subjectName;
+    const subjObj = getSubjectObj(subjectName);
+    let doctorName = "";
+    if (subjObj && subjObj.defaultDoctorId) { const d = (state.doctors || []).find(x => x.id === subjObj.defaultDoctorId); if (d) doctorName = d.name; }
+    if (!doctorName) { const docs = getDoctorsForSubject(subjectName); if (docs.length === 1) doctorName = docs[0].name; }
+    if (doctorName) lec.doctor = doctorName;
+    if (subjObj && subjObj.defaultLabId) { const labObj = (state.labs || []).find(x => x.id === subjObj.defaultLabId); if (labObj) { lec.lab = labObj.name; if (!lec.floor && labObj.defaultFloor) lec.floor = labObj.defaultFloor; } }
+    lec.startTime = DEFAULT_SLOT_STARTS[slotIdx] || "";
+    lec.endTime = lec.startTime ? addMinutes(lec.startTime, (state.meta && state.meta.defaultDurationMins) || 90) : "";
+    if (!lec.status || !STATUSES.some(s => s && s.value === lec.status)) lec.status = "Not Taken";
+    return true;
+  }
+
+  function timAssistantApplyPendingPlan() {
+    const pending = timAssistantUi.pendingPlan;
+    if (!pending || !pending.plan || !pending.plan.items.length) {
+      timAssistantUi.msgs.push({ from: "bot", text: "لا توجد خطة معلّقة للتنفيذ — قل «جهز محاضرات غداً» أولاً." });
+      timAssistantRenderMsgs();
+      return;
+    }
+    if (!canEditSchedule()) {
+      timAssistantUi.msgs.push({ from: "bot", text: "ليست لديك صلاحية تعديل الجدول، فلا يمكن تنفيذ الخطة." });
+      timAssistantRenderMsgs();
+      return;
+    }
+    const plan = pending.plan;
+    let applied = 0, skippedNow = 0;
+    plan.items.forEach(it => {
+      if (it.kind === "prac") {
+        const g = (state.groups || []).find(x => x.id === it.groupId);
+        // Re-validate at apply time: the cell must STILL be free.
+        if (!g || g.day !== plan.target.dayValue || !g.lectures || !g.lectures[it.slotIdx] || g.lectures[it.slotIdx].subject) { skippedNow++; return; }
+        updateLectureField(it.groupId, it.slotIdx, "subject", it.subject);
+        const after = (state.groups || []).find(x => x.id === it.groupId);
+        if (after && after.lectures[it.slotIdx] && after.lectures[it.slotIdx].subject === it.subject) applied++; else skippedNow++;
+      } else {
+        if (timAssistantFillTheoLecture(it.groupKey, plan.target.dayValue, it.slotIdx, it.subject)) applied++; else skippedNow++;
+      }
+    });
+    pending.applied = true;
+    timAssistantUi.pendingPlan = null;
+    saveState();
+    renderApp();
+    timAssistantUi.msgs.push({ from: "bot", text: "تمت إضافة " + applied + " محاضرة ليوم الغد (" + plan.target.dayLabel + ")" + (skippedNow ? " — وتخطيت " + skippedNow + " لأن خاناتها لم تعد فارغة." : ".") + "\nيمكنك الآن طباعة الجدول أو نشره ليصل إلى الطلاب والدكاترة. (المحاضرات المضافة بحالة «Not Taken» ولم يُحتسب أيٌّ منها في سجل التقدم.)" });
+    timAssistantRenderMsgs();
+    showToast("تم تنفيذ خطة الغد: أُضيفت " + applied + " محاضرة", "success");
+  }
+
+  function timAssistantAnswerAdminV2(rawQ) {
+    const qn = timAssistantNorm(rawQ);
+    // 1) The action command comes first — it must never fall
+    //    through to a read-only intent.
+    if (/(جهز|حضر|اعد|رتب)/.test(qn) && /(غدا|الغد)/.test(qn)) {
+      const plan = timAssistantBuildTomorrowPlan();
+      if (plan.items.length) timAssistantUi.pendingPlan = { plan };
+      return { text: timAssistantPlanText(plan), action: plan.items.length ? "plan" : null };
+    }
+    // 2) A doctor's subjects (needs an explicit doctor name).
+    const namedDoc = timAssistantFindDoctor(qn);
+    if (namedDoc && /(مواد|يدرس|يشرح)/.test(qn)) return timAssistantDoctorSubjectsAnswer(namedDoc, "draft");
+    // 3) Doctor lookup for a subject.
+    const subj = timAssistantFindSubject(qn);
+    if (subj && qn.indexOf("دكتور") !== -1 && !/(باقي|ناقص)/.test(qn)) {
+      const docs = timAssistantDoctorsFor(subj);
+      return docs.length ? ("دكتور " + subj + ": " + docs.join("، ") + ".") : ("لا يوجد دكتور مسجل لمادة " + subj + " بعد — أضفه من إدارة الدكاترة أو عدّل المادة لتحديد دكتورها الافتراضي.");
+    }
+    // 4) Advice.
+    if (/(ماذا يجب|ايش اسوي|ماذا افعل|ما العمل|نصيحه|انصحني)/.test(qn)) return timAssistantAdviceText();
+    // 5) Tomorrow's lectures from the working (draft) schedule.
+    if (/(غدا|الغد|بكره|باكر)/.test(qn) && /(محاضرات|جدول|ايش|ما هي|ماهي)/.test(qn)) return timAssistantAdminTomorrowText();
+    // 6) Everything v1 already knew.
+    return timAssistantAnswer(rawQ);
+  }
+
+  // Role-aware dispatcher used by timAssistantAsk (smart_bundle).
+  function timAssistantAnswerAuto(rawQ) {
+    const role = timAssistantUi.role || "admin";
+    if (role === "student") return timAssistantAnswerStudent(rawQ);
+    if (role === "doctor") return timAssistantAnswerDoctor(rawQ);
+    return timAssistantAnswerAdminV2(rawQ);
+  }
+
+  // ---- Portal entry buttons (Student / Doctor) ------------------
+  function timAssistantPortalButtonHtml(role) {
+    const isDoc = role === "doctor";
+    return `
+      <div class="tim-gloss-card rounded-2xl border border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-3" style="background:linear-gradient(to left,#eef2ff,#ffffff);">
+        <div>
+          <h3 class="text-sm font-extrabold text-indigo-700">🤖 اسأل المساعد الذكي</h3>
+          <p class="text-[11px] text-slate-500">${isDoc ? "اسأل عن محاضراتك غداً، المتبقي للدفعة 11، وملخص الدفعة — يجيب من الجدول والتقرير المنشورَين، ويعمل بدون إنترنت." : "اسأل عن محاضراتك غداً واليوم، المتبقي لمجموعتك، وجدولك الأسبوعي — يجيب من الجدول والتقرير المنشورَين فقط، ويعمل بدون إنترنت."}</p>
+        </div>
+        <button id="${isDoc ? "dp" : "sp"}-assistant-btn" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm transition">🤖 اسأل المساعد الذكي</button>
+      </div>`;
+  }
+
+  // ---- FINAL TOTALS («حتى النهائي») -----------------------------
+  // Writes the representative's per-subject final totals into the
+  // ledger and auto-publishes, so remaining is computed from them
+  // for the whole batch, every group and both sections — and the
+  // assistant's remaining answers read the same ledger totals.
+  function timSetFinalTotals(map) {
+    const L = ensureProgressLedger();
+    let n = 0;
+    Object.keys(map || {}).forEach(s => {
+      const e = map[s] || {};
+      if (e.prac !== undefined && e.prac !== null && e.prac !== "" && !isNaN(parseInt(e.prac, 10))) L.subjectTotals[s] = Math.max(0, parseInt(e.prac, 10));
+      if (e.theo !== undefined && e.theo !== null && e.theo !== "" && !isNaN(parseInt(e.theo, 10))) L.theoSubjectTotals[s] = Math.max(0, parseInt(e.theo, 10));
+      n++;
+    });
+    timLedgerAutoPublish(L);
+    return n;
+  }
+
+  function timSaveFinalTotalsFromCard() {
+    const canManage = (typeof timCanManageCatalog === "function") ? timCanManageCatalog() : (ui.role === "Admin" || ui.role === "Super Admin");
+    if (!canManage) { showToast("حفظ الإجماليات النهائية متاح للإدارة فقط.", "error"); return; }
+    const map = {};
+    document.querySelectorAll("[data-final-prac]").forEach(inp => { const s = inp.getAttribute("data-final-prac"); if (!s) return; map[s] = map[s] || {}; map[s].prac = inp.value; });
+    document.querySelectorAll("[data-final-theo]").forEach(inp => { const s = inp.getAttribute("data-final-theo"); if (!s) return; map[s] = map[s] || {}; map[s].theo = inp.value; });
+    const n = timSetFinalTotals(map);
+    saveState();
+    renderApp();
+    showToast("تم حفظ الإجماليات النهائية لـ " + n + " مادة — تُحسب المتبقيات منها الآن لكل الدفعة، ونُشر الحفظ تلقائياً للطلاب.", "success");
+  }
+
+  function bindAssistantV2Events() {
+    const spBtn = document.getElementById("sp-assistant-btn");
+    if (spBtn) spBtn.addEventListener("click", () => timAssistantSetOpen(true, "student"));
+    const dpBtn = document.getElementById("dp-assistant-btn");
+    if (dpBtn) dpBtn.addEventListener("click", () => timAssistantSetOpen(true, "doctor"));
+    const ftBtn = document.getElementById("tim-final-totals-btn");
+    if (ftBtn) ftBtn.addEventListener("click", timSaveFinalTotalsFromCard);
   }
 
   function computeGroupStats(group) {
@@ -5531,11 +6144,21 @@ create policy "Authenticated write vault"
             ${state.subjects.map(s => `
               <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white">
                 <span class="font-bold text-xs text-slate-700">${escapeHtml(s.name)}</span>
-                <span class="flex items-center gap-3">
+                <span class="flex flex-wrap items-center gap-2">
+                  <label class="flex items-center gap-1 text-[10px] font-bold text-slate-500">إجمالي العملي النهائي
+                    <input data-final-prac="${escapeHtml(s.name)}" type="number" min="0" step="1" value="${timLedgerTotal(ensureProgressLedger(), s.name)}" class="w-16 text-[11px] p-1.5 rounded-lg border border-slate-300 font-en" />
+                  </label>
+                  <label class="flex items-center gap-1 text-[10px] font-bold text-slate-500">إجمالي النظري النهائي
+                    <input data-final-theo="${escapeHtml(s.name)}" type="number" min="0" step="1" value="${timLedgerTheoTotal(ensureProgressLedger(), s.name)}" class="w-16 text-[11px] p-1.5 rounded-lg border border-slate-300 font-en" />
+                  </label>
                   <button data-action="tim-edit-subject" data-id="${escapeHtml(s.id || s.name)}" type="button" class="text-xs text-[#5B63F6] font-bold hover:underline">تعديل</button>
                   <button data-action="tim-del-subject" data-id="${escapeHtml(s.id || s.name)}" type="button" class="text-xs text-rose-600 font-bold hover:underline">حذف</button>
                 </span>
               </div>`).join("")}
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="tim-final-totals-btn" type="button" class="bg-[#0EA5A4] hover:bg-[#0B8786] text-white font-bold px-4 py-2.5 rounded-xl text-xs">💾 حفظ الإجماليات النهائية</button>
+            <p class="text-[10px] text-slate-400 flex-1 min-w-[220px]">اكتب لكل مادة إجمالي محاضراتها النهائي (حتى النهائي) مرة واحدة — يحسب التطبيق منها المتبقي لكل مجموعة ولكل الدفعة ولكلا القسمين، والحفظ يُنشر تلقائياً للطلاب.</p>
           </div>
         </div>` : ''}
       </div>
@@ -12321,8 +12944,8 @@ async function timBootGate() {
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
     else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + renderStudentProgressLedger() + renderStudentPublishedSchedule();
-    else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + renderDoctorPublishedReport();
+    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule();
+    else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + renderDoctorPublishedReport() + timAssistantPortalButtonHtml("doctor");
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
 
@@ -12332,6 +12955,7 @@ async function timBootGate() {
     bindLedgerReportsEvents();
     bindBatchReportEvents();
     bindSmartBundleEvents();
+    bindAssistantV2Events();
     bindExtensionEvents();
     bindV31Events();
     bindBatchVaultEvents();
