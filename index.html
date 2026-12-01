@@ -3939,7 +3939,7 @@ create policy "Authenticated write vault"
     return `
       <div class="bg-gradient-to-l from-indigo-50 to-white rounded-3xl border border-indigo-100 shadow-xs p-5">
         ${head}
-        ${target ? `<p class="text-xs font-bold text-slate-600 mb-2">يوم <span class="text-[#5B63F6]">${escapeHtml(target.dayLabel)}</span> — حسب الجدول المنشور ${cache.publishedAt ? `(آخر نشر: <span class="font-en" dir="ltr">${escapeHtml(String(cache.publishedAt).slice(0, 10))}</span>)` : ""}</p>` : ""}
+        ${target ? `<p class="text-xs font-bold text-slate-600 mb-2">يوم <span class="text-[#5B63F6]">${escapeHtml(target.dayLabel)}</span> — حسب الجدول المنشور ${cache.publishedAt ? `(آخر نشر: ${escapeHtml(new Date(cache.publishedAt).toLocaleDateString("ar"))})` : ""}</p>` : ""}
         ${rollNote}
         ${section("🔬 العملي — " + escapeHtml(pracGroupName), found.prac)}
         ${section("📖 النظري — " + escapeHtml(theoName), found.theo)}
