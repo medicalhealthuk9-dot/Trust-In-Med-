@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="fddaf17d6cd7" />
+  <meta name="tim-build" content="a90231adae0b" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +587,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "fddaf17d6cd7";
+  const TIM_BUILD_ID = "a90231adae0b";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -6824,9 +6824,11 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
             <p class="text-xs text-slate-500">أضف أي مادة جديدة وملازمها ومراجعها وملخصات الدفعة كملفات PDF طبيعية مع تتبع مذاكرتك، المفضلة، والتنزيل المباشر للهاتف</p>
           </div>
           <div class="flex flex-wrap gap-1.5">
+            ${ui.role === "Super Admin" ? `
             <button id="bv-add-sub-btn" type="button" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold px-3 py-1.5 rounded-xl">+ مادة جديدة</button>
             <button id="bv-sync-cloud-btn" type="button" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl">☁️ مزامنة السحابة</button>
             <button id="bv-sql-btn" type="button" class="bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-xl">SQL السحابة</button>
+            ` : ''}
             <button id="bv-cache-sub-btn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl">⬇️ حفظ المادة أوفلاين</button>
           </div>
         </div>
@@ -6859,7 +6861,7 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
         </div>
 
         <!-- Multi-PDF Upload Form -->
-        ${hasPerm("canUploadFiles") ? `
+        ${ui.role === "Super Admin" ? `
           <form id="bv-upload-form" class="tim-gloss-card rounded-2xl border-2 border-rose-200 p-4 space-y-2.5 text-xs">
             <div class="font-extrabold text-[#5B63F6]">⬆️ إرسال / رفع ملفات PDF للدفعة (يدعم عدة ملفات دفعة واحدة — يُحفظ أوفلاين وسحابياً)</div>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -6940,7 +6942,7 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
                     </div>
                     <div class="flex gap-2">
                       <button data-bv-note="${f.id}" type="button" class="text-[11px] font-bold text-indigo-700 hover:underline">🔖 ملاحظة</button>
-                      ${hasPerm("canDelete") ? `<button data-bv-del="${f.id}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline">حذف</button>` : ''}
+                      ${ui.role === "Super Admin" ? `<button data-bv-del="${f.id}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline">حذف</button>` : ''}
                     </div>
                   </div>
                 </div>
@@ -6966,6 +6968,7 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
 
     const addSub = document.getElementById("bv-add-sub-btn");
     if (addSub) addSub.addEventListener("click", () => {
+      if (ui.role !== "Super Admin") { showToast("للسوبر أدمن فقط", "error"); return; }
       openModal("إضافة مادة جديدة لمنصة الدفعة", `
         <div class="space-y-2.5 text-xs">
           <input id="bv-ms-name" type="text" placeholder="اسم المادة الجديدة (مثال: Anatomy)" class="w-full p-2 rounded-xl border border-slate-300" />
@@ -6985,9 +6988,13 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
     });
 
     const syncBtn = document.getElementById("bv-sync-cloud-btn");
-    if (syncBtn) syncBtn.addEventListener("click", () => syncVaultCloud(false));
+    if (syncBtn) syncBtn.addEventListener("click", () => {
+      if (ui.role !== "Super Admin") { showToast("للسوبر أدمن فقط", "error"); return; }
+      syncVaultCloud(false);
+    });
     const sqlBtn = document.getElementById("bv-sql-btn");
     if (sqlBtn) sqlBtn.addEventListener("click", () => {
+      if (ui.role !== "Super Admin") { showToast("للسوبر أدمن فقط", "error"); return; }
       openModal("كود SQL لتخزين ملفات الدفعة في Supabase", `<textarea id="bv-sql-ta" readonly rows="9" dir="ltr" class="w-full text-[10.5px] font-mono p-2.5 rounded-xl bg-slate-900 text-emerald-300">${escapeHtml(VAULT_CLOUD_SQL)}</textarea>`, () => {
         const ta = document.getElementById("bv-sql-ta");
         if (ta) { ta.select(); try { navigator.clipboard.writeText(VAULT_CLOUD_SQL); } catch (e) { document.execCommand("copy"); } showToast("تم نسخ كود SQL.", "success"); }
@@ -7005,6 +7012,7 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
     const upForm = document.getElementById("bv-upload-form");
     if (upForm) upForm.addEventListener("submit", async e => {
       e.preventDefault();
+      if (ui.role !== "Super Admin") { showToast("للسوبر أدمن فقط", "error"); return; }
       const files = Array.from((document.getElementById("bv-files-inp").files) || []);
       if (!files.length) return;
       const subject = document.getElementById("bv-up-sub").value;
@@ -7089,6 +7097,7 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
       }, "حفظ");
     }));
     document.querySelectorAll("[data-bv-del]").forEach(b => b.addEventListener("click", () => {
+      if (ui.role !== "Super Admin") { showToast("للسوبر أدمن فقط", "error"); return; }
       const id = b.getAttribute("data-bv-del");
       timVault.files = timVault.files.filter(x => x.id !== id);
       delete timVault.cachedIds[id];
@@ -7741,9 +7750,9 @@ async function timBootGate() {
     const allowedByRole = {
       "Super Admin": null,
       "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports"],
-      "Doctor": ["doctor-portal", "batch-vault", "library", "print-export"],
+      "Doctor": ["doctor-portal", "batch-vault", "library"],
       "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports"],
-      "Student": ["student-portal", "batch-vault", "library", "print-export"]
+      "Student": ["student-portal", "batch-vault", "library"]
     };
     if (ui.role === "Super Admin") {
       document.querySelectorAll(".nav-btn").forEach(btn => btn.classList.remove("hidden"));
@@ -7760,7 +7769,7 @@ async function timBootGate() {
     // Doctor. timViewBlockedForRole blocks such clicks anyway; this
     // is the visual half of the same rule.
     if (ui.role === "Student" || ui.role === "Doctor") {
-      document.querySelectorAll('[data-nav-jump="master-schedule"], [data-nav-jump="progress"], [data-quick-view="master-schedule"], [data-quick-view="progress"]').forEach(el => el.classList.add("hidden"));
+      document.querySelectorAll('[data-nav-jump="master-schedule"], [data-nav-jump="progress"], [data-quick-view="master-schedule"], [data-quick-view="progress"], [data-nav-jump="print-export"], [data-quick-view="print-export"]').forEach(el => el.classList.add("hidden"));
     }
     // ABOUT_SA_ONLY: also hide in-page jump / quick-view elements
     // targeting the About view for every non-Super-Admin role.
@@ -8307,7 +8316,11 @@ async function timBootGate() {
   function timViewBlockedForRole(view) {
     if (view === "about") return ui.role !== "Super Admin";
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
-    return view === "master-schedule" || view === "progress";
+    // VAULT_PRINT_RESTRICTIONS (owner instruction, 2026-12-01):
+    // print-export («الطباعة وتصدير PDF/Excel») is likewise blocked
+    // for Student/Doctor — Admin / Representative / Super Admin
+    // keep it.
+    return view === "master-schedule" || view === "progress" || view === "print-export";
   }
 
   function timRoleHomeView() {
