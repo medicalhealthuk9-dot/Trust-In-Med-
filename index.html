@@ -3,11 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TrustInMed</title>
+  <title>TRUST IN MED — ترست إن ميد | كلية الطب البشري – الدفعة 11</title>
+  <meta name="description" content="TRUST IN MED — منصة الدفعة 11 بكلية الطب البشري: الجدول الرئيسي العملي والنظري، محاضرات الغد، تقارير التقدم لكل مجموعة، ومكتبة المحاضرات وملفات الدكاترة. Trust In Med — Batch 11 Faculty of Human Medicine: master schedule, lecture files and progress reports." />
+  <meta name="keywords" content="TRUST IN MED, ترست إن ميد, Trust In Med, الدفعة 11, كلية الطب البشري, Batch 11, جدول المحاضرات, تقارير الدفعة" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://trust-in-med.vercel.app/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="TRUST IN MED" />
+  <meta property="og:title" content="TRUST IN MED — ترست إن ميد | كلية الطب البشري – الدفعة 11" />
+  <meta property="og:description" content="منصة الدفعة 11 بكلية الطب البشري: الجدول الرئيسي العملي والنظري، محاضرات الغد، تقارير التقدم لكل مجموعة، ومكتبة المحاضرات وملفات الدكاترة." />
+  <meta property="og:url" content="https://trust-in-med.vercel.app/" />
+  <script type="application/ld+json">
+  {"@context": "https://schema.org", "@type": "WebSite", "name": "TRUST IN MED", "alternateName": "ترست إن ميد", "url": "https://trust-in-med.vercel.app/"}
+  </script>
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="cfdfd1fe30a0" />
+  <meta name="tim-build" content="26f45dc67251" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -587,7 +599,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "cfdfd1fe30a0";
+  const TIM_BUILD_ID = "26f45dc67251";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -5303,8 +5315,19 @@ create policy "Authenticated write vault"
   // ---- render: Academic Library cloud section ---------------------------
   function renderTimLfLibrarySection() {
     if (timLfState.available === false) return ""; // SQL not run yet — old behaviour only
+    const allCloud = timLfItems(); // raw cloud list, BEFORE local dedupe
     const items = timLfVisibleCloudItems();
     if (!items.length) {
+      if (allCloud.length) {
+        // Every cloud file is already mirrored as a LOCAL library
+        // entry on this device (same file_name + size), so dedupe
+        // hid them all. They are NOT missing — say so, instead of
+        // the misleading "no cloud files yet" empty text.
+        return `
+        <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 text-xs text-slate-500">
+          ☁️ <strong class="text-sky-800">الملفات السحابية:</strong> ${allCloud.length} ملف — تظهر مدمجة في قائمة المكتبة أعلاه
+        </div>`;
+      }
       if (timLfState.available === true) {
         return `
         <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 text-xs text-slate-500">
