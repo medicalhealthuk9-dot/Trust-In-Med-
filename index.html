@@ -16658,7 +16658,7 @@ async function timCodesPollCheck() {
       const raw = localStorage.getItem(GH_CFG_KEY);
       if (raw) return JSON.parse(raw);
     } catch (e) {}
-    return { owner: "", repo: "trust-in-med", branch: "main", token: "", autoPush: true };
+    return { owner: "medicalhealthuk9-dot", repo: "Trust-In-Med-", branch: "main", token: "", autoPush: true };
   }
 
   let ghCfg = loadGithubCfg();
@@ -16822,7 +16822,7 @@ async function timCodesPollCheck() {
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div><label class="font-bold block mb-1 font-en">GitHub Username</label><input id="gh-owner" dir="ltr" value="${escapeHtml(ghCfg.owner)}" placeholder="your-username" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
-          <div><label class="font-bold block mb-1 font-en">Repository Name</label><input id="gh-repo" dir="ltr" value="${escapeHtml(ghCfg.repo)}" placeholder="trust-in-med" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
+          <div><label class="font-bold block mb-1 font-en">Repository Name</label><input id="gh-repo" dir="ltr" value="${escapeHtml(ghCfg.repo)}" placeholder="Trust-In-Med-" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
           <div><label class="font-bold block mb-1 font-en">Branch</label><input id="gh-branch" dir="ltr" value="${escapeHtml(ghCfg.branch || 'main')}" placeholder="main" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
           <div><label class="font-bold block mb-1 font-en">GitHub Token (PAT)</label><input id="gh-token" type="password" dir="ltr" value="${escapeHtml(ghCfg.token)}" placeholder="ghp_xxxxxxxx..." class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
         </div>
@@ -16844,7 +16844,7 @@ async function timCodesPollCheck() {
       e.preventDefault();
       ghCfg = {
         owner: document.getElementById("gh-owner").value.trim(),
-        repo: document.getElementById("gh-repo").value.trim() || "trust-in-med",
+        repo: document.getElementById("gh-repo").value.trim() || "Trust-In-Med-",
         branch: document.getElementById("gh-branch").value.trim() || "main",
         token: document.getElementById("gh-token").value.trim(),
         autoPush: document.getElementById("gh-autopush").checked
