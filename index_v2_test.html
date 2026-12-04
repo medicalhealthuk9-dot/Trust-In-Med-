@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="ee8e1fbd1d34" />
+  <meta name="tim-build" content="e9f95f6edcb1" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -599,7 +599,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "ee8e1fbd1d34";
+  const TIM_BUILD_ID = "e9f95f6edcb1";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -3479,6 +3479,22 @@ create policy "Authenticated write vault"
           <label class="block text-xs font-bold text-slate-700 mb-1.5">ملاحظات</label>
           <input id="te-doc-notes" type="text" value="${escapeHtml(d.notes || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
         </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">القسم</label>
+          <select id="te-doc-division" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="both" ${d.division === "both" || !d.division ? "selected" : ""}>عملي + نظري</option>
+            <option value="prac" ${d.division === "prac" ? "selected" : ""}>عملي فقط</option>
+            <option value="theo" ${d.division === "theo" ? "selected" : ""}>نظري فقط</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الرمز الخاص للدكتور</label>
+          <input id="te-doc-code" type="text" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الرمز الحالي" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">يُحفظ مشفّراً في السحابة ولا يظهر لأحد بعد الحفظ. إدخال رمز جديد يستبدل القديم فوراً.</p>
+        </div>
+        <div>
+          <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input id="te-doc-active" type="checkbox" ${d.active === false ? "" : "checked"} class="w-4 h-4 accent-[#5B63F6]" /><span>الحساب مفعّل (إيقافه يمنع الدخول بالرمز الخاص)</span></label>
+        </div>
       </div>
     `, () => {
       const name = (document.getElementById("te-doc-name").value || "").trim();
@@ -3486,8 +3502,11 @@ create policy "Authenticated write vault"
       d.name = name;
       d.subjects = Array.from(document.querySelectorAll("input[name='te-doc-sub']:checked")).map(cb => cb.value);
       d.notes = (document.getElementById("te-doc-notes").value || "").trim();
+      d.division = (document.getElementById("te-doc-division") || {}).value || d.division || "both"; // DOCTOR_ACCOUNTS67 (§67)
+      d.active = !document.getElementById("te-doc-active") || document.getElementById("te-doc-active").checked; // DOCTOR_ACCOUNTS67 (§67)
       saveState();
       if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); // CATALOG_SYNC (§64)
+      if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(d, (document.getElementById("te-doc-code") || {}).value || ""); // DOCTOR_ACCOUNTS67 (§67): mirror the account (+ a typed new code) to the cloud
       renderApp();
       showToast("تم تحديث بيانات الدكتور.", "success");
     }, "حفظ التعديل");
@@ -8353,14 +8372,30 @@ create policy "Authenticated write vault"
               <input id="new-doc-name" type="text" required placeholder="مثال: د. ..." class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">المادة الأساسية</label>
-              <select id="new-doc-subject" required class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white">
-                ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join("")}
-              </select>
+              <label class="block text-xs font-bold text-slate-700 mb-1">المواد المرتبطة (يمكن اختيار أكثر من مادة)</label>
+              <div class="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                ${state.subjects.map(s => `<label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 text-[11px] font-semibold cursor-pointer hover:bg-slate-50"><input type="checkbox" name="new-doc-sub" value="${escapeHtml(s.name)}" /><span>${escapeHtml(s.name)}</span></label>`).join("")}
+              </div>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">ملاحظات</label>
               <input id="new-doc-notes" type="text" placeholder="تخصص أو ملاحظة" class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">القسم</label>
+              <select id="new-doc-division" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white">
+                <option value="both">عملي + نظري</option>
+                <option value="prac">عملي فقط</option>
+                <option value="theo">نظري فقط</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">الرمز الخاص للدكتور (اختياري)</label>
+              <input id="new-doc-code" type="text" dir="ltr" placeholder="مثال: رقمه الوظيفي" class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
+              <p class="text-[10px] text-slate-400 mt-1">برمزه الخاص يدخل الدكتور إلى حسابه المقيد بمواده وقسمه فقط. يُحفظ مشفّراً في السحابة ولا يظهر لأحد بعد الحفظ.</p>
+            </div>
+            <div>
+              <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input id="new-doc-active" type="checkbox" checked class="w-4 h-4 accent-[#5B63F6]" /><span>الحساب مفعّل</span></label>
             </div>
             <button type="submit" class="bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold text-xs py-2.5 px-4 rounded-xl transition">+ إضافة دكتور</button>
           </form>
@@ -8378,15 +8413,7 @@ create policy "Authenticated write vault"
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${state.doctors.map(d => `
-                <tr class="hover:bg-slate-50">
-                  <td class="p-3 font-bold text-[#5B63F6]">${escapeHtml(d.name)}</td>
-                  <td class="p-3">${(d.subjects || []).map(s => `<span class="inline-block bg-[#EBF4FB] text-[#7C83FD] font-bold px-2.5 py-0.5 rounded-full text-[11px] ml-1">${escapeHtml(s)}</span>`).join("")}</td>
-                  <td class="p-3 text-center font-bold font-en">${docUsage[d.name] || 0}</td>
-                  <td class="p-3 text-slate-500">${escapeHtml(d.notes || "—")}</td>
-                  ${editable ? `<td class="p-3 text-center"><button data-action="edit-doc" data-id="${d.id}" type="button" class="text-[#5B63F6] font-bold hover:underline ml-2">تعديل</button><button data-action="delete-doc" data-id="${d.id}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></td>` : ''}
-                </tr>
-              `).join("")}
+              ${timDoctorAcctDoctorsRowsHtml(docUsage, editable)}
             </tbody>
           </table>
         </div>
@@ -8908,7 +8935,9 @@ create policy "Authenticated write vault"
       e.preventDefault();
       const name = document.getElementById("new-doc-name").value.trim();
       if (!name) return;
-      state.doctors.push({ id: "doc_" + Date.now(), name, subjects: [document.getElementById("new-doc-subject").value], notes: document.getElementById("new-doc-notes").value.trim() });
+      const nd67 = { id: "doc_" + Date.now(), name, subjects: Array.from(document.querySelectorAll("input[name='new-doc-sub']:checked")).map(cb => cb.value), notes: document.getElementById("new-doc-notes").value.trim(), division: (document.getElementById("new-doc-division") || {}).value || "both", active: !document.getElementById("new-doc-active") || document.getElementById("new-doc-active").checked }; // DOCTOR_ACCOUNTS67 (§67)
+      state.doctors.push(nd67);
+      if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(nd67, (document.getElementById("new-doc-code") || {}).value || ""); // DOCTOR_ACCOUNTS67 (§67): mirror the account (+ private code) to the cloud
       saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); showToast("تمت إضافة الدكتور.", "success");
     });
     document.querySelectorAll("[data-action='delete-doc']").forEach(btn => {
@@ -12083,6 +12112,10 @@ create policy "Authenticated write vault"
   // --- VIEW H: DOCTOR DAILY PORTAL ("ماذا عليّ غداً + تقرير ورفع محاضرة الغد للدفعة") ---
   function renderDoctorPortalView() {
     ensureV31State();
+    // DOCTOR_ACCOUNTS67 (§67): a bound doctor's identity is locked
+    // to his account — the portal name can never drift to another
+    // doctor while he is signed in with his private code.
+    if (typeof timBoundDoctor === "function" && timBoundDoctor() && typeof ui !== "undefined" && ui && ui.role === "Doctor") extState.doctorProfile.doctorName = timBoundDoctor().name;
     const prof = extState.doctorProfile;
     const todayInfo = getOffsetDayInfo(0);
     const tomorrowInfo = getOffsetDayInfo(1);
@@ -12101,10 +12134,10 @@ create policy "Authenticated write vault"
               <p class="text-xs text-slate-500">تعرّف على محاضراتك غداً، قرر الموضوع الذي ستشرحه للدفعة والمجموعة المحددة، وارفع ملف PDF المحاضرة ليصل للطلاب فوراً</p>
             </div>
             <div class="flex items-center gap-2">
-              <select id="dp-doctor-sel" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-extrabold text-[#5B63F6]">
+              ${(typeof timBoundDoctor === "function" && timBoundDoctor() && typeof ui !== "undefined" && ui && ui.role === "Doctor") ? `<span class="text-xs font-extrabold text-[#5B63F6] bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2">👨‍⚕️ ${escapeHtml(timBoundDoctor().name)} — حسابك الخاص</span>` : `<select id="dp-doctor-sel" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-extrabold text-[#5B63F6]">
                 <option value="">— اختر اسم الدكتور —</option>
                 ${state.doctors.map(d => `<option value="${escapeHtml(d.name)}" ${prof.doctorName === d.name ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}
-              </select>
+              </select>`}
             </div>
           </div>
 
@@ -12162,7 +12195,7 @@ create policy "Authenticated write vault"
             <div>
               <label class="font-bold block mb-1">المادة</label>
               <select id="dp-subject" required class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold">
-                ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join("")}
+                ${(typeof timDoctorAcctPortalSubjects === "function" ? timDoctorAcctPortalSubjects(state.subjects) : state.subjects).map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join("")}
               </select>
             </div>
             <div>
@@ -14693,6 +14726,10 @@ async function timCodesPollCheck() {
     }
     let subjects = [];
     try { subjects = timLedgerSubjectNames(); } catch (e) {}
+    // DOCTOR_ACCOUNTS67 (§67): a doctor signed in with a private
+    // account code sees ONLY his own subjects in this section
+    // (marking + reports), and his division pins the kind entries.
+    if (typeof timDoctorAcctApplyAttendanceScope === "function") subjects = timDoctorAcctApplyAttendanceScope(subjects);
     if (!timAttUi.subject && subjects.length) timAttUi.subject = subjects[0];
     if (!timAttUi.repSubject && subjects.length) timAttUi.repSubject = subjects[0];
     const subject = timAttUi.subject, kind = timAttUi.kind;
@@ -14722,8 +14759,8 @@ async function timCodesPollCheck() {
         <div>
           <label class="block text-[11px] font-bold text-slate-600 mb-1">النوع</label>
           <div class="flex gap-1.5">
-            <button data-timatt-kind="prac" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${kind === 'prac' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">عملي</button>
-            <button data-timatt-kind="theo" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${kind === 'theo' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">نظري</button>
+            ${(typeof timDoctorAcctKindAllowed === "function" && !timDoctorAcctKindAllowed("prac")) ? "" : `<button data-timatt-kind="prac" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${kind === 'prac' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">عملي</button>`}
+            ${(typeof timDoctorAcctKindAllowed === "function" && !timDoctorAcctKindAllowed("theo")) ? "" : `<button data-timatt-kind="theo" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${kind === 'theo' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">نظري</button>`}
           </div>
         </div>
         <div>
@@ -14760,8 +14797,8 @@ async function timCodesPollCheck() {
             </select>
           </div>
           <div class="flex gap-1.5">
-            <button data-timatt-repkind="prac" type="button" class="text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.repKind === 'prac' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">عملي</button>
-            <button data-timatt-repkind="theo" type="button" class="text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.repKind === 'theo' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">نظري</button>
+            ${(typeof timDoctorAcctKindAllowed === "function" && !timDoctorAcctKindAllowed("prac")) ? "" : `<button data-timatt-repkind="prac" type="button" class="text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.repKind === 'prac' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">عملي</button>`}
+            ${(typeof timDoctorAcctKindAllowed === "function" && !timDoctorAcctKindAllowed("theo")) ? "" : `<button data-timatt-repkind="theo" type="button" class="text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.repKind === 'theo' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">نظري</button>`}
           </div>
           <button id="timatt-rep-show" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">عرض تقرير المادة</button>
           <button id="timatt-rep-print" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700">🖨️ طباعة تقرير المادة</button>
@@ -16375,6 +16412,371 @@ async function timCodesPollCheck() {
     if (document.getElementById("timattctl-stmt-box")) timAttCtlBindStmtBox();
   }
 
+  // =====================================================================
+  // DOCTOR_ACCOUNTS67 (assemble §67) — per-doctor PRIVATE codes +
+  // practical / theoretical division binding.
+  //
+  // Owner design (2026-12-05):
+  //  * Every doctor may have his OWN private access code (set by the
+  //    Admin / Super Admin in the doctors management form), bound to
+  //    his SUBJECTS and his DIVISION ('prac' | 'theo' | 'both').
+  //    Server side: patched/tim_doctor_accounts67.sql
+  //    (tim_doctor_accounts + tim_doctor_login +
+  //    tim_admin_list_doctors / tim_admin_set_doctor /
+  //    tim_admin_delete_doctor, and the §67-bound replacements of
+  //    tim_save_attendance and tim_publish_doctor_plans).
+  //  * GATE: when an entered code is NOT one of the four shared role
+  //    codes, the gate asks tim_doctor_login. A match starts a Doctor
+  //    session BOUND to the identity {name, subjects, division}
+  //    (timBoundDoctor()). The shared Doctor code keeps working as
+  //    today — a generic, UNBOUND doctor.
+  //  * BOUND EXPERIENCE — one focused page: the Doctor Portal shows
+  //    his name locked (no doctor selector — assemble §67 patches
+  //    renderDoctorPortalView), the plan form's subject select is
+  //    limited to his subjects and the plan's doctor name is his,
+  //    his published-plans list is his own, and the attendance
+  //    section is filtered to his subjects with the kind pinned to
+  //    his division (prac → the practical entry only, theo → the
+  //    theoretical entry only, both → both, subjects still filtered).
+  //    His private code is retained in memory exactly like the Doctor
+  //    role code (§44 posture: window.__timDoctorCode, never in web
+  //    storage), so his attendance saves and plan publishes carry it
+  //    — and the SERVER enforces the binding (subject / division /
+  //    savedBy) even against a hand-crafted call.
+  //  * CATALOGS (§64): doctor entries gain `division` and `active`
+  //    fields (subjects was already an array); they ride the
+  //    published payload like every other catalog field. The doctors
+  //    management form gains a division select, a subjects
+  //    multi-select, a private-code field and an active toggle; the
+  //    list renders grouped by division (عملي لحال، نظري لحال) with
+  //    per-doctor account badges fed by tim_admin_list_doctors when
+  //    the RPC exists, degrading to the catalog fields when it does
+  //    not.
+  //  * FEATURE-DETECT: until tim_doctor_accounts67.sql is run, the
+  //    new RPCs error (PGRST202) — the gate then falls back to role
+  //    codes only, no bound session can start, and everything
+  //    behaves exactly as §66.
+  //  * The bound identity and the admin account list live in
+  //    page-session memory only — never in web storage (the §44 /
+  //    §62 posture); the session still ends on reload.
+  // =====================================================================
+  const timDoctorAcctState = {
+    bound: null,          // {name, subjects[], division} | null
+    adminList: null,      // normalized tim_admin_list_doctors rows
+    adminByName: {},      // name -> row
+    adminListSig: "",
+    available: null,      // null = unknown, false = §67 SQL not run
+    fetchingList: false,
+    lastListFetchAt: 0
+  };
+
+  // The bound identity for this session, or null for every other
+  // session (role-code Doctor, Admin, Student…). The single helper
+  // every §67 patch consults.
+  function timBoundDoctor() {
+    if (timDoctorAcctState.bound) return timDoctorAcctState.bound;
+    if (typeof window !== "undefined" && window && window.__timBoundDoctor) return window.__timBoundDoctor;
+    return null;
+  }
+
+  // ---------------- login (gate fallback) --------------------------------
+  // Pure (smoke-tested): shape a tim_doctor_login payload into an
+  // identity, or null for anything that is not a usable identity.
+  function timDoctorAcctNormalizeLogin(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    const name = String(data.name || "").trim();
+    if (!name) return null;
+    const subjects = Array.isArray(data.subjects)
+      ? data.subjects.map(x => String(x == null ? "" : x).trim()).filter(Boolean)
+      : [];
+    const division = ["prac", "theo", "both"].indexOf(data.division) !== -1 ? data.division : "both";
+    return { name: name, subjects: subjects, division: division };
+  }
+
+  // Called by the gate (assemble §67) ONLY after timValidateCode
+  // returned null for the entered code. On a match: bind the session
+  // (identity + his private code retained like a Doctor code +
+  // doctorProfile locked to his name) and return the identity. Any
+  // failure — RPC missing (SQL not run), offline, no match — returns
+  // null and the gate shows its ordinary wrong-code error: the
+  // pre-§67 behaviour, byte-for-byte.
+  async function timDoctorAcctTryLogin(code) {
+    const val = (code || "").trim();
+    if (!val) return null;
+    let res;
+    try {
+      res = await timAttRpc("tim_doctor_login", { p_code: val }, 10000);
+    } catch (e) { return null; }
+    if (!res || !res.ok) return null; // missing RPC → role codes only
+    const ident = timDoctorAcctNormalizeLogin(res.data);
+    if (!ident) return null;
+    timDoctorAcctState.bound = ident;
+    timDoctorAcctState.available = true;
+    try { window.__timBoundDoctor = ident; } catch (e) {}
+    // His private code powers his own saves / publishes this session
+    // (§44 posture: memory only, dies with the page).
+    try { window.__timDoctorCode = val; } catch (e) {}
+    try { window.__timSessionCode = null; } catch (e) {}
+    if (typeof timMarkValidated === "function") { try { timMarkValidated("Doctor"); } catch (e) {} }
+    // Lock the portal's doctor identity to his account name — the
+    // same field the (now hidden) selector used to write.
+    try {
+      if (typeof extState !== "undefined" && extState) {
+        if (!extState.doctorProfile || typeof extState.doctorProfile !== "object") extState.doctorProfile = {};
+        extState.doctorProfile.doctorName = ident.name;
+        if (typeof saveExtState === "function") saveExtState();
+      }
+    } catch (e) {}
+    return ident;
+  }
+
+  // ---------------- binding filters (pure) --------------------------------
+  // Subject NAMES (attendance pickers): a bound doctor sees only his
+  // own subjects; everyone else sees the list untouched.
+  function timDoctorAcctFilterSubjects(subjects) {
+    const list = Array.isArray(subjects) ? subjects : [];
+    const b = timBoundDoctor();
+    if (!b) return list;
+    return list.filter(s => b.subjects.indexOf(s) !== -1);
+  }
+
+  // Subject OBJECTS (the portal plan form's select): same filter on
+  // the catalog shape {id, name, …}.
+  function timDoctorAcctPortalSubjects(subjects) {
+    const list = Array.isArray(subjects) ? subjects : [];
+    const b = timBoundDoctor();
+    if (!b) return list;
+    return list.filter(s => s && b.subjects.indexOf(s.name) !== -1);
+  }
+
+  // Division gate for the attendance kind entries: 'prac' doctors
+  // never see the theoretical entry, 'theo' doctors never see the
+  // practical entry, 'both' (and every unbound session) sees both.
+  function timDoctorAcctKindAllowed(kind) {
+    const b = timBoundDoctor();
+    if (!b) return true;
+    if (b.division === "both") return true;
+    return b.division === kind;
+  }
+
+  // Applied by the §67 patch inside renderTimAttStaffSection: filter
+  // the subject list AND pin the workspace selections — a stale
+  // subject/kind chosen before the binding existed can never leak
+  // another subject or the other division into his pickers.
+  function timDoctorAcctApplyAttendanceScope(subjects) {
+    const filtered = timDoctorAcctFilterSubjects(subjects);
+    const b = timBoundDoctor();
+    if (b && typeof timAttUi !== "undefined" && timAttUi) {
+      if (filtered.indexOf(timAttUi.subject) === -1) timAttUi.subject = filtered.length ? filtered[0] : "";
+      if (filtered.indexOf(timAttUi.repSubject) === -1) timAttUi.repSubject = filtered.length ? filtered[0] : "";
+      if (b.division === "prac") { timAttUi.kind = "prac"; timAttUi.repKind = "prac"; }
+      else if (b.division === "theo") { timAttUi.kind = "theo"; timAttUi.repKind = "theo"; }
+    }
+    return filtered;
+  }
+
+  function timDoctorAcctDivisionLabel(division) {
+    if (division === "prac") return "عملي";
+    if (division === "theo") return "نظري";
+    return "عملي + نظري";
+  }
+
+  // ---------------- admin: account list -----------------------------------
+  // Pure (smoke-tested): shape a tim_admin_list_doctors payload
+  // ({ok, doctors:[…]} — a bare array is tolerated too) into
+  // normalized rows, or null when the payload is unusable.
+  function timDoctorAcctNormalizeAdminList(data) {
+    let arr = null;
+    if (Array.isArray(data)) arr = data;
+    else if (data && typeof data === "object" && Array.isArray(data.doctors)) arr = data.doctors;
+    else return null;
+    const out = [];
+    arr.forEach(a => {
+      if (!a || typeof a !== "object" || !a.name) return;
+      out.push({
+        name: String(a.name),
+        subjects: Array.isArray(a.subjects) ? a.subjects.map(x => String(x == null ? "" : x)) : [],
+        division: ["prac", "theo", "both"].indexOf(a.division) !== -1 ? a.division : "both",
+        active: a.active !== false,
+        has_code: !!a.has_code
+      });
+    });
+    return out;
+  }
+
+  // Merged per-doctor view for the management list: the SERVER
+  // account (tim_admin_list_doctors) wins when it has a row for the
+  // name; otherwise the catalog entry's own fields (§64) are used —
+  // and hasCode stays null (unknown) instead of guessing.
+  function timDoctorAcctDoctorMeta(name) {
+    let cat = null;
+    try {
+      if (typeof state !== "undefined" && state && Array.isArray(state.doctors)) {
+        cat = state.doctors.find(d => d && d.name === name) || null;
+      }
+    } catch (e) {}
+    const srv = (timDoctorAcctState.adminByName || {})[name] || null;
+    const division = (srv && srv.division) || (cat && cat.division) || "both";
+    return {
+      name: name,
+      division: ["prac", "theo", "both"].indexOf(division) !== -1 ? division : "both",
+      subjects: srv && Array.isArray(srv.subjects) ? srv.subjects
+        : (cat && Array.isArray(cat.subjects) ? cat.subjects : []),
+      active: srv ? srv.active !== false : (cat ? cat.active !== false : true),
+      hasCode: srv ? !!srv.has_code : null,
+      known: !!srv
+    };
+  }
+
+  // Throttled fetch of the account list (Admin / Super Admin with a
+  // retained session code only). Compare-before-write + re-render
+  // only on the doctors view, like the §65 plans channel. Missing
+  // RPC → available=false and the list silently uses catalog data.
+  async function timDoctorAcctFetchAdminList(force) {
+    if (!(typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"))) return;
+    const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+    if (!code) return;
+    const now = Date.now();
+    if (timDoctorAcctState.fetchingList) return;
+    if (!force && now - timDoctorAcctState.lastListFetchAt < 30000) return;
+    timDoctorAcctState.fetchingList = true;
+    timDoctorAcctState.lastListFetchAt = now;
+    try {
+      const res = await timAttRpc("tim_admin_list_doctors", { p_code: code }, 10000);
+      if (res.ok) {
+        const list = timDoctorAcctNormalizeAdminList(res.data);
+        if (list) {
+          timDoctorAcctState.available = true;
+          const sig = JSON.stringify(list);
+          if (sig !== timDoctorAcctState.adminListSig) {
+            timDoctorAcctState.adminListSig = sig;
+            timDoctorAcctState.adminList = list;
+            const byName = {};
+            list.forEach(a => { byName[a.name] = a; });
+            timDoctorAcctState.adminByName = byName;
+            if (ui.activeView === "doctors") { try { renderApp(); } catch (e) {} }
+          }
+        }
+      } else if (res.kind === "missing") {
+        timDoctorAcctState.available = false; // §67 SQL not run yet — catalog data only
+      }
+    } catch (e) { /* best-effort only */ }
+    timDoctorAcctState.fetchingList = false;
+  }
+
+  // ---------------- admin: write-through ----------------------------------
+  // After a doctors-form save (add or edit), mirror the account to
+  // the cloud: subjects / division / active always; the private code
+  // ONLY when the admin typed one (empty = keep the existing code).
+  // Silent when the RPC is missing (pre-§67 behaviour: the catalog
+  // save already landed and rides the §64 channel); a typed code
+  // that the server refused earns ONE warning toast, because the
+  // admin must know the code was not set.
+  async function timDoctorAcctSyncFromForm(doc, newCode) {
+    try {
+      if (!doc || !doc.name) return;
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) return;
+      const typed = (newCode || "").trim();
+      const res = await timAttRpc("tim_admin_set_doctor", {
+        p_code: code,
+        p_name: doc.name,
+        p_subjects: Array.isArray(doc.subjects) ? doc.subjects : [],
+        p_division: ["prac", "theo", "both"].indexOf(doc.division) !== -1 ? doc.division : "both",
+        p_new_code: typed,
+        p_active: doc.active !== false
+      }, 12000);
+      if (!res.ok) {
+        if (res.kind !== "missing" && typed) {
+          showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة (" + timAttReasonText(res) + ") — الرمز الخاص لم يُحفظ.", "warning");
+        }
+        return;
+      }
+      const d = res.data;
+      if (!d || d.ok !== true) {
+        if (typed) showToast("تعذّر حفظ الرمز الخاص للدكتور في السحابة — أعد المحاولة.", "warning");
+        return;
+      }
+      timDoctorAcctState.adminListSig = ""; // force a refetch next bind
+      if (typed) showToast("تم حفظ حساب الدكتور ورمزه الخاص في السحابة.", "success");
+    } catch (e) { /* the catalog save already landed; never break it */ }
+  }
+
+  // Deleting a doctor from the catalog also deletes his account
+  // (his private code stops working; the shared Doctor code is
+  // unaffected). Fully silent / fail-open.
+  async function timDoctorAcctDeleteAccount(name) {
+    try {
+      if (!name) return;
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) return;
+      await timAttRpc("tim_admin_delete_doctor", { p_code: code, p_name: name }, 12000);
+      timDoctorAcctState.adminListSig = "";
+    } catch (e) { /* fail-open */ }
+  }
+
+  // ---------------- doctors list: grouped rows ----------------------------
+  // The doctors management table body, grouped by division (عملي
+  // لحال، نظري لحال، ثم العملي+النظري) with the account badges from
+  // timDoctorAcctDoctorMeta. Row shape mirrors the pre-§67 template;
+  // the delete button additionally carries data-doc67-name so the
+  // §67 binder can delete the server account too.
+  function timDoctorAcctDoctorsRowsHtml(docUsage, editable) {
+    const esc = escapeHtml;
+    const usage = docUsage || {};
+    let docs = [];
+    try { if (typeof state !== "undefined" && state && Array.isArray(state.doctors)) docs = state.doctors; } catch (e) {}
+    const colspan = editable ? 5 : 4;
+    const groups = [
+      { div: "prac", label: "🛠️ دكاترة العملي" },
+      { div: "theo", label: "📖 دكاترة النظري" },
+      { div: "both", label: "🛠️📖 دكاترة العملي والنظري" }
+    ];
+    let html = "";
+    groups.forEach(g => {
+      const members = docs.filter(d => d && timDoctorAcctDoctorMeta(d.name).division === g.div);
+      if (!members.length) return;
+      html += `<tr class="bg-indigo-50/60"><td colspan="${colspan}" class="p-2.5 font-extrabold text-[#5B63F6] text-[11px]">${g.label} (${members.length})</td></tr>`;
+      members.forEach(d => {
+        const m = timDoctorAcctDoctorMeta(d.name);
+        const badges = [`<span class="inline-block bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded-full text-[10px]">${esc(timDoctorAcctDivisionLabel(m.division))}</span>`];
+        if (m.hasCode === true) badges.push(`<span class="inline-block bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded-full text-[10px]">له رمز خاص ✓</span>`);
+        else if (m.hasCode === false) badges.push(`<span class="inline-block bg-slate-100 text-slate-500 font-bold px-2 py-0.5 rounded-full text-[10px]">بدون رمز خاص</span>`);
+        if (m.active === false) badges.push(`<span class="inline-block bg-rose-50 text-rose-700 font-bold px-2 py-0.5 rounded-full text-[10px]">موقوف</span>`);
+        html += `
+                <tr class="hover:bg-slate-50">
+                  <td class="p-3 font-bold text-[#5B63F6]">${esc(d.name)}<span class="block mt-1.5 flex flex-wrap gap-1">${badges.join("")}</span></td>
+                  <td class="p-3">${(m.subjects || []).map(s => `<span class="inline-block bg-[#EBF4FB] text-[#7C83FD] font-bold px-2.5 py-0.5 rounded-full text-[11px] ml-1">${esc(s)}</span>`).join("")}</td>
+                  <td class="p-3 text-center font-bold font-en">${usage[d.name] || 0}</td>
+                  <td class="p-3 text-slate-500">${esc(d.notes || "—")}</td>
+                  ${editable ? `<td class="p-3 text-center"><button data-action="edit-doc" data-id="${d.id}" type="button" class="text-[#5B63F6] font-bold hover:underline ml-2">تعديل</button><button data-action="delete-doc" data-id="${d.id}" data-doc67-name="${esc(d.name)}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></td>` : ''}
+                </tr>`;
+      });
+    });
+    if (!html) html = `<tr><td colspan="${colspan}" class="p-3 text-slate-400">لا يوجد دكاترة مسجلون بعد.</td></tr>`;
+    return html;
+  }
+
+  // ---------------- binding -------------------------------------------------
+  function bindDoctorAccounts67Events() {
+    if (typeof ui === "undefined" || !ui) return;
+    if (ui.activeView !== "doctors") return;
+    if (!(ui.role === "Admin" || ui.role === "Super Admin")) return;
+    timDoctorAcctFetchAdminList(false);
+    // Catalog deletion (the base handler) removes the doctor from
+    // state.doctors; this second listener removes his server account
+    // too. The name rides on the button itself, so listener order
+    // does not matter.
+    document.querySelectorAll("[data-action='delete-doc'][data-doc67-name]").forEach(b => {
+      if (!b || b.dataset.timDoc67DelHooked) return;
+      b.dataset.timDoc67DelHooked = "1";
+      b.addEventListener("click", () => {
+        const nm = b.getAttribute("data-doc67-name");
+        if (nm) timDoctorAcctDeleteAccount(nm);
+      });
+    });
+  }
+
   const prodSession = {
     // FIX2 fail-closed: a session starts LOCKED and UNVALIDATED. It is
     // released only by timBootGate() (proven: no shared codes exist
@@ -16627,6 +17029,26 @@ async function timCodesPollCheck() {
         showToast(role === "Super Admin" ? "👑 تم الدخول بصلاحية السوبر أدمن." : role === "Admin" ? "🛡️ تم الدخول بصلاحية الأدمن." : role === "Doctor" ? "👨‍⚕️ تم الدخول إلى بوابة الدكاترة." : "🎓 تم الدخول إلى بوابة الطلاب.", role === "Student" ? "info" : "success");
         return;
       }
+      // DOCTOR_ACCOUNTS67 (§67): the code is not one of the shared
+      // role codes — it may be a doctor's PRIVATE account code. A
+      // match starts a Doctor session BOUND to that doctor (name /
+      // subjects / division); no match falls through to the
+      // ordinary wrong-code error below, exactly as before §67.
+      if (typeof timDoctorAcctTryLogin === "function") {
+        let bound67 = null;
+        try { bound67 = await timDoctorAcctTryLogin(val); } catch (e) { bound67 = null; }
+        if (bound67) {
+          ui.role = "Doctor"; prodSession.unlocked = true; prodSession.sessionValidated = true; prodSession.saValidated = false; lockSession.authenticated = true; closeProdGate();
+          ui.activeView = "doctor-portal";
+          if (typeof timCodesOnGateSuccess === "function") { try { timCodesOnGateSuccess(); } catch (e) {} }
+          if (typeof timCatalogsOnGateSuccess === "function") { try { timCatalogsOnGateSuccess("Doctor"); } catch (e) {} }
+          if (typeof timDpOnGateSuccess === "function") { try { timDpOnGateSuccess(); } catch (e) {} }
+          if (typeof timAttCtlOnGateSuccess === "function") { try { timAttCtlOnGateSuccess(); } catch (e) {} }
+          renderApp();
+          showToast("👨‍⚕️ تم الدخول برمزك الخاص — أهلاً " + bound67.name + ".", "success");
+          return;
+        }
+      }
       // FIX2: distinguish a wrong code from a code that could not be
       // verified at all (offline fresh device, no cache, never validated).
       if (!timGateState.lastAttemptOnline && !timCodesAreActive() && !timWasValidated()) {
@@ -16658,7 +17080,7 @@ async function timCodesPollCheck() {
       const raw = localStorage.getItem(GH_CFG_KEY);
       if (raw) return JSON.parse(raw);
     } catch (e) {}
-    return { owner: "", repo: "trust-in-med", branch: "main", token: "", autoPush: true };
+    return { owner: "medicalhealthuk9-dot", repo: "Trust-In-Med-", branch: "main", token: "", autoPush: true }; // DOCTOR_ACCOUNTS67 (§67): owner live fix f6f1a29 folded in — the GitHub sync defaults point at the real repo/owner
   }
 
   let ghCfg = loadGithubCfg();
@@ -16822,7 +17244,7 @@ async function timCodesPollCheck() {
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div><label class="font-bold block mb-1 font-en">GitHub Username</label><input id="gh-owner" dir="ltr" value="${escapeHtml(ghCfg.owner)}" placeholder="your-username" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
-          <div><label class="font-bold block mb-1 font-en">Repository Name</label><input id="gh-repo" dir="ltr" value="${escapeHtml(ghCfg.repo)}" placeholder="trust-in-med" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
+          <div><label class="font-bold block mb-1 font-en">Repository Name</label><input id="gh-repo" dir="ltr" value="${escapeHtml(ghCfg.repo)}" placeholder="Trust-In-Med-" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
           <div><label class="font-bold block mb-1 font-en">Branch</label><input id="gh-branch" dir="ltr" value="${escapeHtml(ghCfg.branch || 'main')}" placeholder="main" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
           <div><label class="font-bold block mb-1 font-en">GitHub Token (PAT)</label><input id="gh-token" type="password" dir="ltr" value="${escapeHtml(ghCfg.token)}" placeholder="ghp_xxxxxxxx..." class="w-full p-2 rounded-xl border border-slate-300 bg-white font-en" /></div>
         </div>
@@ -16844,7 +17266,7 @@ async function timCodesPollCheck() {
       e.preventDefault();
       ghCfg = {
         owner: document.getElementById("gh-owner").value.trim(),
-        repo: document.getElementById("gh-repo").value.trim() || "trust-in-med",
+        repo: document.getElementById("gh-repo").value.trim() || "Trust-In-Med-", // DOCTOR_ACCOUNTS67 (§67): owner live fix f6f1a29 folded in
         branch: document.getElementById("gh-branch").value.trim() || "main",
         token: document.getElementById("gh-token").value.trim(),
         autoPush: document.getElementById("gh-autopush").checked
@@ -18106,6 +18528,7 @@ async function timCodesPollCheck() {
     bindDoctorPlansCloudEvents();
     bindTimAttEvents();
     bindTimAttControl66Events();
+    bindDoctorAccounts67Events();
     bindTimDistEvents();
     bindTimStageEvents();
     bindExtensionEvents();
