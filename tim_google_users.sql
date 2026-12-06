@@ -1,0 +1,71 @@
+-- TRUST IN MED — Google Sign-In users (tim_google_users)
+-- Run ONCE in Supabase Dashboard > SQL Editor.
+-- Safe to re-run (CREATE TABLE IF NOT EXISTS / DO blocks).
+--
+-- Purpose: the Super Admin adds a Google email + role (+ subject for
+-- doctors) from the in-app panel "إدارة حسابات Google". When that
+-- person signs in with Google, the app looks up this table and opens
+-- the right portal (Student / Doctor filtered to his subject /
+-- Admin / Super Admin). Anyone NOT in this table still signs in,
+-- but only as a read-only Student.
+--
+-- SECURITY NOTE — read this before relying on the policies below:
+-- * SELECT is granted to `authenticated` (a signed-in Google user).
+--   The app looks the role up AFTER Google sign-in, so this works.
+-- * INSERT / UPDATE / DELETE are granted to `authenticated` too,
+--   because Supabase has no way to know who "the Super Admin" is
+--   from the anon/public key alone. The app itself only shows the
+--   add/delete buttons to a Super-Admin session, but that is a UI
+--   rule, not a database rule.
+-- * To make writes truly Super-Admin-only at the database level,
+--   the owner must do ONE of these (no UID is invented here):
+--   1. Replace the write policies with a check on the Super Admin's
+--      Supabase Auth UID, e.g.
+--        CREATE POLICY "tim_google_users_sa_write" ON public.tim_google_users
+--          FOR ALL TO authenticated
+--          USING (auth.uid() = '<SUPER_ADMIN_AUTH_UID>')
+--          WITH CHECK (auth.uid() = '<SUPER_ADMIN_AUTH_UID>');
+--      (Find the UID in Supabase Dashboard > Authentication > Users,
+--       after the Super Admin signs in with Google once.)
+--   2. Or keep writes behind the service_role key / an Edge Function.
+--   Until then, treat this table as "admin-managed, app-enforced".
+
+create table if not exists public.tim_google_users (
+  email      text primary key,          -- lowercased Google email
+  role       text not null default 'Student'
+             check (role in ('Student', 'Doctor', 'Admin', 'Representative', 'Super Admin')),
+  subject    text,                      -- subject name for doctors (e.g. Pathology)
+  name       text,                      -- display name (optional)
+  active     boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists tim_google_users_email_idx
+  on public.tim_google_users (lower(email));
+
+alter table public.tim_google_users enable row level security;
+
+drop policy if exists "tim_google_users_select_auth" on public.tim_google_users;
+create policy "tim_google_users_select_auth" on public.tim_google_users
+  for select to authenticated using (true);
+
+drop policy if exists "tim_google_users_write_auth" on public.tim_google_users;
+create policy "tim_google_users_write_auth" on public.tim_google_users
+  for all to authenticated using (true) with check (true);
+-- NOTE: tighten the write policy to the Super Admin UID as described
+-- above (section "SECURITY NOTE") before sharing the app widely.
+
+-- Keep updated_at fresh on every write.
+create or replace function public.tim_google_users_touch()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists tim_google_users_touch_trg on public.tim_google_users;
+create trigger tim_google_users_touch_trg
+  before update on public.tim_google_users
+  for each row execute function public.tim_google_users_touch();

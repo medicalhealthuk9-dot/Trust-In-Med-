@@ -617,6 +617,9 @@
       <div id="prod-gate-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
       <button id="prod-gate-submit" type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">دخول إلى التطبيق ←</button>
     </form>
+    <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
+    <button id="tim-google-signin-btn" type="button" class="w-full bg-white hover:bg-slate-50 text-slate-700 font-extrabold text-sm py-3 rounded-xl shadow-md border border-slate-300 flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg" style="color:#4285F4">G</span> الدخول بحساب Google</button>
+    <p id="tim-google-status" class="hidden p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-center text-[11px]"></p>
     <div id="prod-gate-switch-ctl79" class="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3">
       <button id="prod-gate-back79" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-extrabold hover:bg-slate-50 transition">→ رجوع</button>
       <button id="prod-gate-lock79" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm transition">🔒 قفل التطبيق</button>
@@ -11001,6 +11004,316 @@ create policy "Authenticated write vault"
       if (!silent) showToast("تعذر إنشاء عميل Supabase: تأكد من الرابط والمفتاح.", "error");
       return false;
     }
+  }
+
+
+  // =========================================================================
+  // GOOGLE SIGN-IN (§Google, 2026-12-07)
+  // Link Google into Trust in Med:
+  //  - Students sign in with their Google account and land in the
+  //    Student portal automatically.
+  //  - The Super Admin adds a Doctor/Admin/Representative by Google
+  //    email only (plus subject for doctors) from the in-app panel
+  //    "إدارة حسابات Google" — no code, no password.
+  //  - A Doctor lands in the doctor portal filtered to his subject
+  //    (resolved to the subject's default doctor), so he uploads
+  //    lectures and takes attendance for that subject only.
+  //  - The existing access-code gate is UNTOUCHED and stays as the
+  //    fallback for anyone without Google.
+  //  - Primary route: Supabase Auth OAuth (Google provider). The
+  //    provider must be enabled by the owner in the Supabase
+  //    Dashboard — see GOOGLE_SIGNIN_SETUP_AR.md. No Google Client
+  //    ID or secret is hardcoded anywhere in this file.
+  //  - Fallback: Google Identity Services (GIS) ONLY when a Google
+  //    Client ID was saved on this device in localStorage
+  //    (trust_in_med_google_cfg_v1). Otherwise Google sign-in
+  //    reports "not enabled yet" instead of failing silently.
+  // =========================================================================
+  const TIM_GOOGLE_USERS_KEY = "trust_in_med_google_users_v1";
+  const TIM_GOOGLE_SESSION_KEY = "trust_in_med_google_session_v1";
+  const TIM_GOOGLE_CFG_KEY = "trust_in_med_google_cfg_v1";
+  const TIM_GOOGLE_ROLES = ["Student", "Doctor", "Admin", "Representative"];
+
+  function timGoogleNormEmail(email) { return String(email || "").trim().toLowerCase(); }
+
+  function timGoogleLoadUsers() {
+    try {
+      const raw = localStorage.getItem(TIM_GOOGLE_USERS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function timGoogleSaveUsersLocal(list) {
+    try { localStorage.setItem(TIM_GOOGLE_USERS_KEY, JSON.stringify(list || [])); } catch (e) {}
+  }
+
+  // Lookup by email: Supabase first (tim_google_users), local list as
+  // fallback (covers entries added before the SQL was run / offline).
+  async function timGoogleLookup(email) {
+    const em = timGoogleNormEmail(email);
+    if (!em) return null;
+    if (supabaseClient) {
+      try {
+        const res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle();
+        if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false };
+        if (res.error) { /* fall through to local — cloud table may not exist yet */ }
+      } catch (e) { /* offline / table missing — fall through to local */ }
+    }
+    const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+    return local || null;
+  }
+
+  // Save one entry locally AND to Supabase when possible. A cloud
+  // failure never blocks the local save — it only shows a toast.
+  async function timGoogleSaveUser(entry) {
+    const em = timGoogleNormEmail(entry.email);
+    if (!em) return false;
+    const clean = { email: em, role: TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 ? entry.role : "Student", subject: String(entry.subject || "").trim(), name: String(entry.name || "").trim(), active: entry.active !== false, updated_at: new Date().toISOString() };
+    const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
+    list.push(clean);
+    timGoogleSaveUsersLocal(list);
+    if (supabaseClient) {
+      try {
+        const res = await supabaseClient.from("tim_google_users").upsert({ email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active });
+        if (res.error) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning");
+      } catch (e) { showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); }
+    }
+    return true;
+  }
+
+  async function timGoogleDeleteUser(email) {
+    const em = timGoogleNormEmail(email);
+    timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
+    if (supabaseClient) {
+      try { await supabaseClient.from("tim_google_users").delete().eq("email", em); } catch (e) {}
+    }
+  }
+
+  function timGoogleDecodeEmailFromJwt(credential) {
+    try {
+      const parts = String(credential || "").split(".");
+      if (parts.length < 2) return null;
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+      return { email: payload.email || null, name: payload.name || null };
+    } catch (e) { return null; }
+  }
+
+  // Resolve a Doctor's portal identity from his subject: the subject's
+  // default doctor (state.subjects[].defaultDoctorId) is the name the
+  // doctor portal already filters lectures and attendance by.
+  function timGoogleResolveDoctor(entry) {
+    const subj = String(entry.subject || "").trim();
+    if (!subj) return { doctorName: entry.name || "", subject: "" };
+    const so = (state.subjects || []).find(s => s.name === subj);
+    if (so && so.defaultDoctorId) {
+      const d = (state.doctors || []).find(x => x.id === so.defaultDoctorId);
+      if (d) return { doctorName: d.name, subject: subj };
+    }
+    return { doctorName: entry.name || "", subject: subj };
+  }
+
+  async function timGoogleApplyRole(email, displayName) {
+    const entry = await timGoogleLookup(email);
+    let role = "Student";
+    let subject = "";
+    let name = displayName || "";
+    if (entry && entry.active !== false) {
+      role = entry.role || "Student";
+      subject = entry.subject || "";
+      name = entry.name || name;
+    }
+    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString() })); } catch (e) {}
+    if (role === "Doctor") {
+      const resolved = timGoogleResolveDoctor({ subject: subject, name: name });
+      try {
+        if (!extState.doctorProfile || typeof extState.doctorProfile !== "object") extState.doctorProfile = {};
+        if (resolved.doctorName) extState.doctorProfile.doctorName = resolved.doctorName;
+        extState.doctorProfile.googleSubject = resolved.subject;
+        extState.doctorProfile.googleEmail = timGoogleNormEmail(email);
+        if (typeof saveExtState === "function") saveExtState();
+      } catch (e) {}
+      subject = resolved.subject;
+    }
+    if (role === "Student" && entry) {
+      try {
+        if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
+        extState.studentProfile.googleEmail = timGoogleNormEmail(email);
+        if (typeof saveExtState === "function") saveExtState();
+      } catch (e) {}
+    }
+    timGateEnterSession(role);
+    if (!entry) {
+      showToast("تم الدخول كطالب — اطلب من المشرف العام إضافة إيميلك لدور آخر.", "info");
+    } else if (role === "Doctor") {
+      showToast("👨‍⚕️ أهلاً " + (name || email) + (subject ? " — مادة " + subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
+    }
+    return role;
+  }
+
+  // Primary route: Supabase Auth OAuth (Google). Redirects to Google
+  // and back to this page; on return, timGoogleRestoreSession()
+  // (called at boot) picks up the session and applies the role.
+  async function timGoogleSignIn() {
+    const statusEl = document.getElementById("tim-google-status");
+    function note(msg) { if (statusEl) { statusEl.textContent = msg; statusEl.classList.remove("hidden"); } }
+    if (!supabaseClient) {
+      try { await initSupabase(true); } catch (e) {}
+    }
+    if (supabaseClient) {
+      try {
+        const res = await supabaseClient.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+        if (res && !res.error) return true; // browser is leaving for Google
+        if (res && res.error) { /* provider probably not enabled — fall through to GIS */ }
+      } catch (e) { /* fall through to GIS */ }
+    }
+    // Fallback: GIS, only when this device has a Google Client ID saved.
+    let cfg = null;
+    try { cfg = JSON.parse(localStorage.getItem(TIM_GOOGLE_CFG_KEY) || "null"); } catch (e) {}
+    if (cfg && cfg.clientId) {
+      try {
+        if (!window.google || !window.google.accounts) await loadScriptOnce("https://accounts.google.com/gsi/client");
+        window.google.accounts.id.initialize({ client_id: cfg.clientId, callback: function(resp) {
+          const decoded = timGoogleDecodeEmailFromJwt(resp && resp.credential);
+          if (decoded && decoded.email) timGoogleApplyRole(decoded.email, decoded.name);
+          else showToast("تعذّر قراءة حساب Google — حاول مرة أخرى.", "error");
+        } });
+        window.google.accounts.id.prompt();
+        return true;
+      } catch (e) { /* GIS failed — report not-enabled below */ }
+    }
+    note("الدخول بحساب Google غير مفعّل بعد — فعّله المشرف العام من Supabase (انظر GOOGLE_SIGNIN_SETUP_AR.md).");
+    showToast("الدخول بحساب Google غير مفعّل بعد.", "warning");
+    return false;
+  }
+
+  // Called at boot (after initSupabase): if Supabase already holds a
+  // Google session (e.g. just returned from Google), apply its role.
+  // Also restores a remembered Google session on a plain reload.
+  async function timGoogleRestoreSession() {
+    if (!supabaseClient) return;
+    try {
+      const res = await supabaseClient.auth.getSession();
+      const user = res && res.data && res.data.session && res.data.session.user;
+      if (user && user.email) {
+        // Only auto-enter when the gate is still showing (fresh visit /
+        // OAuth return); never hijack an already-unlocked session.
+        const gate = document.getElementById("prod-access-gate");
+        const gateOpen = gate && !gate.classList.contains("hidden");
+        if (gateOpen) await timGoogleApplyRole(user.email, (user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name)) || "");
+        return;
+      }
+    } catch (e) {}
+    try {
+      const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+      if (!raw) return;
+      const sess = JSON.parse(raw);
+      if (sess && sess.email) {
+        const gate = document.getElementById("prod-access-gate");
+        if (gate && !gate.classList.contains("hidden")) await timGoogleApplyRole(sess.email, sess.name || "");
+      }
+    } catch (e) {}
+  }
+
+  // ---- Super Admin panel: إدارة حسابات Google -------------------------
+  function timGoogleAccountsCardHtml() {
+    if (ui.role !== "Super Admin") {
+      return `
+        <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-6 max-w-lg mx-auto text-center space-y-3">
+          <div class="text-3xl">🔐</div>
+          <h2 class="text-base font-extrabold text-indigo-700">إدارة حسابات Google للسوبر أدمن فقط</h2>
+          <p class="text-xs text-slate-600">إضافة الدكاترة والمشرفين بحساب Google للسوبر أدمن فقط — ادخل من البوابة برمز السوبر أدمن لتظهر لك الأدوات.</p>
+        </div>
+      `;
+    }
+    const users = timGoogleLoadUsers();
+    const subjects = (state.subjects || []).map(s => s.name);
+    const roleLabel = { "Student": "طالب", "Doctor": "دكتور", "Admin": "أدمن", "Representative": "مندوب" };
+    return `
+      <form id="tim-google-add-form" class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-4 text-xs">
+        <div>
+          <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 إدارة حسابات Google (دخول الطلاب والدكاترة بحساب Google)</h2>
+          <p class="text-slate-500">أضف إيميل Google فقط — الطالب يدخل مباشرة لبوابة الطلاب، والدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله. بدون إيميل مضاف هنا، يدخل أي حساب Google كطالب (قراءة فقط).</p>
+          <p class="text-[11px] text-indigo-600 font-semibold">يُحفظ الإيميل محلياً، ويُزامَن مع جدول tim_google_users في Supabase عند توفر الاتصال. تفعيل مزوّد Google نفسه يتم من لوحة Supabase — انظر GOOGLE_SIGNIN_SETUP_AR.md.</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="font-extrabold text-[#5B63F6] block mb-1">إيميل Google</label>
+            <input id="tg-email" type="email" dir="ltr" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+          </div>
+          <div>
+            <label class="font-extrabold text-[#5B63F6] block mb-1">الاسم (اختياري)</label>
+            <input id="tg-name" type="text" placeholder="اسم الدكتور / الطالب" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+          </div>
+          <div>
+            <label class="font-extrabold text-[#5B63F6] block mb-1">الدور</label>
+            <select id="tg-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+              <option value="Student">🎓 طالب</option>
+              <option value="Doctor">👨‍⚕️ دكتور</option>
+              <option value="Admin">🛡️ أدمن</option>
+              <option value="Representative">🤝 مندوب</option>
+            </select>
+          </div>
+          <div>
+            <label class="font-extrabold text-[#5B63F6] block mb-1">المادة (للدكتور فقط)</label>
+            <input id="tg-subject" type="text" list="tg-subject-list" placeholder="اختر المادة..." class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+            <datalist id="tg-subject-list">${subjects.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">➕ إضافة الحساب</button>
+        </div>
+        <div>
+          <h3 class="font-extrabold text-sm text-[#5B63F6] mb-2">الحسابات المضافة (${users.length})</h3>
+          ${users.length ? users.map(u => `
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
+              <div>
+                <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
+                <div class="text-slate-600 mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""} ${u.active === false ? "• ⛔ موقوف" : ""}</div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button data-google-toggle="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold">${u.active === false ? "تفعيل" : "إيقاف"}</button>
+                <button data-google-del="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold">حذف</button>
+              </div>
+            </div>
+          `).join("") : '<div class="text-xs text-slate-500">لا توجد حسابات مضافة بعد — أضف أول إيميل أعلاه.</div>'}
+        </div>
+      </form>
+    `;
+  }
+
+  function bindTimGoogleAccountsEvents() {
+    const form = document.getElementById("tim-google-add-form");
+    if (form) form.addEventListener("submit", async e => {
+      e.preventDefault();
+      if (ui.role !== "Super Admin") { showToast("إدارة حسابات Google للسوبر أدمن فقط.", "error"); return; }
+      const email = timGoogleNormEmail(document.getElementById("tg-email").value);
+      const name = (document.getElementById("tg-name").value || "").trim();
+      const role = document.getElementById("tg-role").value;
+      const subject = (document.getElementById("tg-subject").value || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
+      if (role === "Doctor" && !subject) { showToast("حدّد المادة للدكتور قبل الإضافة.", "error"); return; }
+      await timGoogleSaveUser({ email: email, name: name, role: role, subject: subject, active: true });
+      renderApp();
+      showToast("✓ تمت إضافة " + email + (role === "Doctor" ? " كدكتور لمادة " + subject : " كـ" + role) + ".", "success");
+    });
+    document.querySelectorAll("[data-google-del]").forEach(btn => btn.addEventListener("click", async () => {
+      if (ui.role !== "Super Admin") return;
+      await timGoogleDeleteUser(btn.getAttribute("data-google-del"));
+      renderApp();
+      showToast("تم حذف الحساب.", "success");
+    }));
+    document.querySelectorAll("[data-google-toggle]").forEach(btn => btn.addEventListener("click", async () => {
+      if (ui.role !== "Super Admin") return;
+      const em = btn.getAttribute("data-google-toggle");
+      const entry = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
+      if (!entry) return;
+      await timGoogleSaveUser({ email: entry.email, name: entry.name, role: entry.role, subject: entry.subject, active: entry.active === false ? true : false });
+      renderApp();
+      showToast(entry.active === false ? "تم تفعيل الحساب." : "تم إيقاف الحساب.", "success");
+    }));
+    const gBtn = document.getElementById("tim-google-signin-btn");
+    if (gBtn && !gBtn.dataset.timGoogleBound) { gBtn.dataset.timGoogleBound = "1"; gBtn.addEventListener("click", () => { timGoogleSignIn(); }); }
   }
 
   async function pushToSupabase(silent) {
@@ -24992,7 +25305,7 @@ async function timCodesPollCheck() {
       if (ui.role === "Student" || ui.role === "Doctor" || (extState.prodSecurity && extState.prodSecurity.lockedAndHidden && ui.role !== "Super Admin" && ui.role !== "Admin")) { // FIX65: Admin gets the full settings page — the codes form stays SA-validated inside renderProdSecurityCard(), the ledger card allows Admin/SA, the GitHub card stays Super-Admin-only
         container.innerHTML = renderProdSecurityCard() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83(); // PDFFIX81 (§81): the sound toggle is per-device — every role reaches it
       } else {
-        container.innerHTML = renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83(); // PDFFIX81 (§81): sound card in the full settings branch too
+        container.innerHTML = renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83(); // PDFFIX81 (§81): sound card in the full settings branch too
       }
     }
     else if (ui.activeView === "all-schedules") container.innerHTML = renderAllSchedulesView();
@@ -25040,6 +25353,7 @@ async function timCodesPollCheck() {
     bindSecurityLockEvents();
     bindProdSecurityEvents();
     bindGithubSyncEvents();
+    bindTimGoogleAccountsEvents();
     if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
   }
 
@@ -25095,7 +25409,7 @@ async function timCodesPollCheck() {
       // failure and the gate check never ran, while the codes RPCs
       // (granted to anon) would have worked. The gate now uses its own
       // client path: timBootGate(), called from initProdGate() above.
-      initSupabase(true);
+      initSupabase(true).then(() => { if (typeof timGoogleRestoreSession === "function") timGoogleRestoreSession(); }).catch(() => {});
     }
   });
 })();
