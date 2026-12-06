@@ -606,20 +606,25 @@
     <div class="text-center space-y-1.5">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-[#5B63F6] to-rose-600 text-white flex items-center justify-center font-extrabold text-2xl font-en shadow-lg">TM</div>
       <h2 class="text-lg font-extrabold text-[#5B63F6]">TRUST IN MED</h2>
-      <p class="text-xs text-slate-500">أدخل رمز الدخول الخاص بك للوصول إلى مساحتك المصرح بها</p>
+      <p class="text-xs text-slate-500">ادخل بإيميل Google — بدون رمز، وبدون إضافة مسبقة</p>
     </div>
-    <form id="prod-gate-form" class="space-y-3.5 text-xs">
-      <div>
-        <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">رمز الدخول السري</label>
-        <input id="prod-gate-inp" type="password" autocomplete="off" required placeholder="••••••••" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center tracking-[0.3em] focus:outline-none focus:border-rose-500" />
-      </div>
-      <div id="prod-gate-status" class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-center">⏳ جاري التحقق من رموز الدخول في السحابة…</div>
-      <div id="prod-gate-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
-      <button id="prod-gate-submit" type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">دخول إلى التطبيق ←</button>
-    </form>
-    <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
-    <button id="tim-google-signin-btn" type="button" class="w-full bg-white hover:bg-slate-50 text-slate-700 font-extrabold text-sm py-3 rounded-xl shadow-md border border-slate-300 flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg" style="color:#4285F4">G</span> الدخول بحساب Google</button>
+    <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الطريقة الرئيسية</button>
+    <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب — لا يُطلب منه أي رمز، ولا يحتاج أن يضيفه أحد مسبقاً.</p>
     <p id="tim-google-status" class="hidden p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-center text-[11px]"></p>
+    <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
+    <details id="prod-gate-code-details" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
+      <summary class="cursor-pointer font-extrabold text-slate-600 text-center list-none">🔑 دخول الإدارة والدكاترة بالرمز (بديل فقط)</summary>
+      <p class="text-[11px] text-slate-500 font-bold text-center mt-2 leading-relaxed">الرمز بديل للإدارة والسوبر أدمن والدكاترة فقط — الطلاب لا يحتاجون رمزاً أبداً، يكفي إيميل Google.</p>
+      <form id="prod-gate-form" class="space-y-3.5 text-xs mt-3">
+        <div>
+          <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">رمز الدخول السري (للإدارة والدكاترة فقط)</label>
+          <input id="prod-gate-inp" type="password" autocomplete="off" required placeholder="••••••••" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center tracking-[0.3em] focus:outline-none focus:border-rose-500" />
+        </div>
+        <div id="prod-gate-status" class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-center">⏳ جاري التحقق من رموز الدخول في السحابة…</div>
+        <div id="prod-gate-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
+        <button id="prod-gate-submit" type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">دخول بالرمز ←</button>
+      </form>
+    </details>
     <div id="prod-gate-switch-ctl79" class="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3">
       <button id="prod-gate-back79" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-extrabold hover:bg-slate-50 transition">→ رجوع</button>
       <button id="prod-gate-lock79" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm transition">🔒 قفل التطبيق</button>
@@ -11011,10 +11016,15 @@ create policy "Authenticated write vault"
   // GOOGLE SIGN-IN (§Google, 2026-12-07)
   // Link Google into Trust in Med:
   //  - Students sign in with their Google account and land in the
-  //    Student portal automatically.
+  //    Student portal automatically — ANY Google email, NO pre-added
+  //    email and NO access code ever asked of a student.
   //  - The Super Admin adds a Doctor/Admin/Representative by Google
   //    email only (plus subject for doctors) from the in-app panel
-  //    "إدارة حسابات Google" — no code, no password.
+  //    "إدارة حسابات Google" — no code, no password. Students are
+  //    NOT added there.
+  //  - The gate is Google-first: the Google button is the primary
+  //    entry, above the access-code form; the code form is collapsed
+  //    below it as a fallback for Admin / Super Admin / Doctor only.
   //  - A Doctor lands in the doctor portal filtered to his subject
   //    (resolved to the subject's default doctor), so he uploads
   //    lectures and takes attendance for that subject only.
@@ -11135,7 +11145,7 @@ create policy "Authenticated write vault"
       } catch (e) {}
       subject = resolved.subject;
     }
-    if (role === "Student" && entry) {
+    if (role === "Student") {
       try {
         if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
         extState.studentProfile.googleEmail = timGoogleNormEmail(email);
@@ -11143,8 +11153,10 @@ create policy "Authenticated write vault"
       } catch (e) {}
     }
     timGateEnterSession(role);
-    if (!entry) {
-      showToast("تم الدخول كطالب — اطلب من المشرف العام إضافة إيميلك لدور آخر.", "info");
+    if (!entry && role === "Student") {
+      // Students need NO pre-added email and NO access code: any Google
+      // account lands straight in the Student portal (read-only).
+      showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
     } else if (role === "Doctor") {
       showToast("👨‍⚕️ أهلاً " + (name || email) + (subject ? " — مادة " + subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
     }
@@ -11222,7 +11234,7 @@ create policy "Authenticated write vault"
         <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-6 max-w-lg mx-auto text-center space-y-3">
           <div class="text-3xl">🔐</div>
           <h2 class="text-base font-extrabold text-indigo-700">إدارة حسابات Google للسوبر أدمن فقط</h2>
-          <p class="text-xs text-slate-600">إضافة الدكاترة والمشرفين بحساب Google للسوبر أدمن فقط — ادخل من البوابة برمز السوبر أدمن لتظهر لك الأدوات.</p>
+          <p class="text-xs text-slate-600">إضافة الدكاترة والمشرفين بحساب Google للسوبر أدمن فقط — ادخل من البوابة برمز السوبر أدمن لتظهر لك الأدوات. (الطلاب لا يحتاجون إضافة: يدخلون بأي إيميل Google تلقائياً.)</p>
         </div>
       `;
     }
@@ -11232,8 +11244,8 @@ create policy "Authenticated write vault"
     return `
       <form id="tim-google-add-form" class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-4 text-xs">
         <div>
-          <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 إدارة حسابات Google (دخول الطلاب والدكاترة بحساب Google)</h2>
-          <p class="text-slate-500">أضف إيميل Google فقط — الطالب يدخل مباشرة لبوابة الطلاب، والدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله. بدون إيميل مضاف هنا، يدخل أي حساب Google كطالب (قراءة فقط).</p>
+          <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 إدارة حسابات Google (للدكاترة والمشرفين فقط)</h2>
+          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله.</p>
           <p class="text-[11px] text-indigo-600 font-semibold">يُحفظ الإيميل محلياً، ويُزامَن مع جدول tim_google_users في Supabase عند توفر الاتصال. تفعيل مزوّد Google نفسه يتم من لوحة Supabase — انظر GOOGLE_SIGNIN_SETUP_AR.md.</p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -11243,12 +11255,11 @@ create policy "Authenticated write vault"
           </div>
           <div>
             <label class="font-extrabold text-[#5B63F6] block mb-1">الاسم (اختياري)</label>
-            <input id="tg-name" type="text" placeholder="اسم الدكتور / الطالب" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+            <input id="tg-name" type="text" placeholder="اسم الدكتور / المشرف" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
           </div>
           <div>
             <label class="font-extrabold text-[#5B63F6] block mb-1">الدور</label>
             <select id="tg-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
-              <option value="Student">🎓 طالب</option>
               <option value="Doctor">👨‍⚕️ دكتور</option>
               <option value="Admin">🛡️ أدمن</option>
               <option value="Representative">🤝 مندوب</option>
