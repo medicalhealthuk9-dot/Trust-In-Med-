@@ -79,3 +79,18 @@ drop trigger if exists tim_google_users_touch_trg on public.tim_google_users;
 create trigger tim_google_users_touch_trg
   before update on public.tim_google_users
   for each row execute function public.tim_google_users_touch();
+
+-- ---- Upgrade 2026-12-07 (§Google-Users): sign-in tracking + personal codes ----
+-- Safe to re-run. The app reads/writes these columns when present and
+-- falls back gracefully when they are not added yet — but add them so
+-- the Super Admin panel can show first/last sign-in and code changes
+-- from the cloud, not only from this device.
+alter table public.tim_google_users add column if not exists first_seen timestamptz;
+alter table public.tim_google_users add column if not exists last_seen timestamptz;
+-- Personal access code of a student (for the old code-based entry).
+-- Stored ONLY as a SHA-256 hash ("tim::" + code), computed in the app
+-- with the same function as tim_hash_code. The plaintext code and the
+-- hash are NEVER shown in the app UI — the Super Admin sees only the
+-- DATE the student changed his code (code_changed_at).
+alter table public.tim_google_users add column if not exists personal_code_hash text;
+alter table public.tim_google_users add column if not exists code_changed_at timestamptz;

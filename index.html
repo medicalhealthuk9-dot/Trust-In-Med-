@@ -502,6 +502,11 @@
               <span class="truncate">التعاميم</span>
               <span id="tim-ann-badge84" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">0</span>
             </button>
+            <button data-view="google-users" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
+              <i data-lucide="users" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+              <span class="truncate">المستخدمون (Google)</span>
+              <span id="tim-gu-badge" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-indigo-600 text-white">0</span>
+            </button>
             <button data-view="students" data-module="students" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="graduation-cap" class="w-4 h-4 text-sky-600 shrink-0"></i>
               <span class="truncate">الطلاب والمجموعات A/B</span>
@@ -623,6 +628,15 @@
         <div id="prod-gate-status" class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-center">⏳ جاري التحقق من رموز الدخول في السحابة…</div>
         <div id="prod-gate-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
         <button id="prod-gate-submit" type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">دخول بالرمز ←</button>
+      </form>
+      <form id="prod-gate-personal-form" class="space-y-3 text-xs mt-3 border-t border-slate-100 pt-3">
+        <p class="font-extrabold text-[#5B63F6] text-center">🔑 أو الدخول برمزك الشخصي (بعد تغييره من صفحتك)</p>
+        <div class="grid grid-cols-1 gap-2">
+          <input id="prod-gate-personal-email" type="email" dir="ltr" placeholder="إيميل Google الخاص بك" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+          <input id="prod-gate-personal-code" type="password" autocomplete="off" placeholder="رمزك الشخصي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
+        </div>
+        <div id="prod-gate-personal-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
+        <button type="submit" class="w-full bg-white hover:bg-slate-50 text-[#5B63F6] border-2 border-[#5B63F6] font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول برمزي الشخصي ←</button>
       </form>
     </details>
     <div id="prod-gate-switch-ctl79" class="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -11097,9 +11111,10 @@ create policy "Authenticated write vault"
     if (!em) return null;
     if (supabaseClient) {
       try {
-        let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle();
+        let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at").eq("email", em).maybeSingle();
+        if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(); // columns not added yet
         if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(); // column not added yet
-        if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false, linkedStudentId: res.data.linked_student_id || "" };
+        if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false, linkedStudentId: res.data.linked_student_id || "", firstSeen: res.data.first_seen || "", lastSeen: res.data.last_seen || "", codeChangedAt: res.data.code_changed_at || "" };
         if (res.error) { /* fall through to local — cloud table may not exist yet */ }
       } catch (e) { /* offline / table missing — fall through to local */ }
     }
@@ -11109,11 +11124,12 @@ create policy "Authenticated write vault"
 
   // Save one entry locally AND to Supabase when possible. A cloud
   // failure never blocks the local save — it only shows a toast.
-  async function timGoogleSaveUser(entry) {
+  async function timGoogleSaveUser(entry, silentCloud) {
     const em = timGoogleNormEmail(entry.email);
     if (!em) return false;
     const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
-    const clean = { email: em, role: TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 ? entry.role : "Student", subject: String(entry.subject || "").trim(), name: String(entry.name || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), updated_at: new Date().toISOString() };
+    const pick = (k, fb) => (k in entry && entry[k] !== undefined && entry[k] !== null && entry[k] !== "") ? entry[k] : ((prev && prev[k]) || fb);
+    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 || entry.role === "Super Admin") ? entry.role : ((prev && prev.role) || "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), updated_at: new Date().toISOString() };
     const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
     list.push(clean);
     timGoogleSaveUsersLocal(list);
@@ -11121,15 +11137,164 @@ create policy "Authenticated write vault"
       try {
         const payload = { email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active };
         if (clean.linkedStudentId) payload.linked_student_id = clean.linkedStudentId;
+        if (clean.firstSeen) payload.first_seen = clean.firstSeen;
+        if (clean.lastSeen) payload.last_seen = clean.lastSeen;
+        if (clean.codeChangedAt) payload.code_changed_at = clean.codeChangedAt;
+        if (clean.personalCodeHash) payload.personal_code_hash = clean.personalCodeHash;
         let res = await supabaseClient.from("tim_google_users").upsert(payload);
-        if (res.error && clean.linkedStudentId) { // column not added in Supabase yet — retry without it
-          const p2 = Object.assign({}, payload); delete p2.linked_student_id;
+        if (res.error) { // new columns not added in Supabase yet — retry without them
+          const p2 = Object.assign({}, payload); delete p2.first_seen; delete p2.last_seen; delete p2.code_changed_at; delete p2.personal_code_hash;
           res = await supabaseClient.from("tim_google_users").upsert(p2);
         }
-        if (res.error) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning");
-      } catch (e) { showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); }
+        if (res.error && clean.linkedStudentId) {
+          const p3 = Object.assign({}, payload); delete p3.linked_student_id; delete p3.first_seen; delete p3.last_seen; delete p3.code_changed_at; delete p3.personal_code_hash;
+          res = await supabaseClient.from("tim_google_users").upsert(p3);
+        }
+        if (res.error && !silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning");
+      } catch (e) { if (!silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); }
     }
     return true;
+  }
+
+  // SHA-256 of "tim::" + code, hex — the SAME hash the server computes
+  // in tim_hash_code (tim_access_codes.sql). Plaintext codes are NEVER
+  // stored anywhere; only this hash is saved.
+  async function timGoogleSha256Hex(code) {
+    try {
+      if (!window.crypto || !window.crypto.subtle) return null;
+      const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode("tim::" + String(code)));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    } catch (e) { return null; }
+  }
+
+  // Record a Google sign-in (first-seen / last sign-in). Silent cloud
+  // save — a sign-in must never spam the user with a sync toast.
+  async function timGoogleRecordSignIn(email, displayName) {
+    const em = timGoogleNormEmail(email);
+    if (!em) return;
+    const now = new Date().toISOString();
+    const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+    if (prev) {
+      await timGoogleSaveUser({ email: em, name: (prev.name || displayName || ""), role: prev.role, subject: prev.subject, linkedStudentId: prev.linkedStudentId, active: prev.active, firstSeen: prev.firstSeen || now, lastSeen: now }, true);
+    } else {
+      await timGoogleSaveUser({ email: em, name: displayName || "", role: "Student", subject: "", linkedStudentId: "", active: true, firstSeen: now, lastSeen: now }, true);
+    }
+  }
+
+  // Student record for one رقم القيد, from the EXISTING records only
+  // (roster id / extState.students studentCode). Returns null when the
+  // number is not in any record — no group is ever invented.
+  function timGoogleStudentInfoByRegId(regId) {
+    if (!regId) return null;
+    try {
+      const f = timGoogleFindStudentsByRegId(regId);
+      if (f && f.matches && f.matches.length) {
+        const m = f.matches[0];
+        return { name: m.name || "", id: String(m.id || regId), group: m.group || m.pracGroup || "", theoGroup: m.theoGroup || (m.gender === "أنثى" ? "Group A – البنات" : (m.gender === "ذكر" ? "Group B – العيال" : "")), batch: m.batch || "", gender: m.gender || "" };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function timGoogleFmtDate(iso) {
+    if (!iso) return "—";
+    try { return new Date(iso).toLocaleDateString("ar-EG", { day: "numeric", month: "short", year: "numeric" }); } catch (e) { return String(iso).slice(0, 10); }
+  }
+
+  // Group line for a linked student's personal page, from his رقم القيد
+  // record only. Empty string when the record has no group at all.
+  function timGooglePersonalGroupLine() {
+    try {
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      const info = prof.studentId ? timGoogleStudentInfoByRegId(prof.studentId) : null;
+      const theo = (info && info.theoGroup) || prof.theoGroup || "";
+      const prac = (info && info.group) || prof.studentGroup || prof.pracGroup || "";
+      const batch = (info && info.batch) || prof.batch || "";
+      const parts = [];
+      if (batch) parts.push("الدفعة: " + batch);
+      if (theo) parts.push("المجموعة النظرية: " + theo);
+      if (prac) parts.push("المجموعة العملية: " + prac);
+      return parts.join(" • ");
+    } catch (e) { return ""; }
+  }
+
+  // Fetch the cloud list (read-only) and merge it into the local list.
+  // Missing table/columns never break anything: fall back to local only.
+  async function timGoogleFetchCloudUsers() {
+    if (!supabaseClient) return false;
+    let rows = null;
+    try {
+      let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at").order("last_seen", { ascending: false }).limit(500);
+      if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").order("email").limit(500);
+      if (!res.error && Array.isArray(res.data)) rows = res.data;
+    } catch (e) { rows = null; }
+    if (!rows) return false;
+    const local = timGoogleLoadUsers();
+    let changed = false;
+    rows.forEach(r => {
+      const em = timGoogleNormEmail(r.email);
+      if (!em) return;
+      const prev = local.find(u => timGoogleNormEmail(u.email) === em);
+      const merged = {
+        email: em,
+        role: TIM_GOOGLE_ROLES.indexOf(r.role) !== -1 || r.role === "Super Admin" ? r.role : ((prev && prev.role) || "Student"),
+        subject: r.subject || (prev && prev.subject) || "",
+        name: r.name || (prev && prev.name) || "",
+        active: r.active !== false,
+        linkedStudentId: r.linked_student_id || (prev && prev.linkedStudentId) || "",
+        firstSeen: r.first_seen || (prev && prev.firstSeen) || "",
+        lastSeen: r.last_seen || (prev && prev.lastSeen) || "",
+        codeChangedAt: r.code_changed_at || (prev && prev.codeChangedAt) || "",
+        personalCodeHash: (prev && prev.personalCodeHash) || "",
+        updated_at: new Date().toISOString()
+      };
+      if (!prev) { local.push(merged); changed = true; }
+      else if (JSON.stringify(prev) !== JSON.stringify(merged)) { Object.assign(prev, merged); changed = true; }
+    });
+    if (changed) {
+      timGoogleSaveUsersLocal(local);
+      if (typeof ui !== "undefined" && ui && ui.activeView === "google-users" && typeof renderApp === "function") renderApp();
+    }
+    return changed;
+  }
+
+  // Student changes his OWN personal access code (for the old
+  // code-based entry). Only the SHA-256 hash is stored — never the
+  // code, never the hash shown in any UI.
+  async function timGoogleChangeMyCode(newCode, confirmCode) {
+    const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+    const em = timGoogleNormEmail(prof.googleEmail || "");
+    if (!em) return { ok: false, msg: "هذا الخيار متاح فقط بعد الدخول بإيميل Google." };
+    const a = String(newCode || "").trim(), b = String(confirmCode || "").trim();
+    if (a.length < 4) return { ok: false, msg: "الرمز الجديد قصير — أدخل 4 أحرف أو أرقام على الأقل." };
+    if (a !== b) return { ok: false, msg: "الرمزان غير متطابقين — أعد كتابة الرمز الجديد في الخانتين." };
+    const hash = await timGoogleSha256Hex(a);
+    if (!hash) return { ok: false, msg: "تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS)." };
+    const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+    await timGoogleSaveUser({ email: em, name: (prev && prev.name) || prof.studentName || "", role: (prev && prev.role) || "Student", subject: (prev && prev.subject) || "", linkedStudentId: (prev && prev.linkedStudentId) || prof.studentId || "", active: true, personalCodeHash: hash, codeChangedAt: new Date().toISOString() }, true);
+    return { ok: true, msg: "تم تغيير رمز حسابك بنجاح — استخدم رمزك الجديد عند الدخول بالرمز." };
+  }
+
+  // Validate a student's personal code for the old code-based entry.
+  // Server first (RPC tim_validate_student_code, see tim_student_codes.sql);
+  // local hash comparison only as fallback on the device where the code
+  // was set. Returns {email} on success, null otherwise.
+  async function timGooglePersonalCodeLogin(email, code) {
+    const em = timGoogleNormEmail(email);
+    const val = String(code || "").trim();
+    if (!em || !val) return null;
+    if (typeof timEnsureCodesClient === "function") {
+      try {
+        if (await timEnsureCodesClient()) {
+          const r = await timWithTimeout(supabaseClient.rpc("tim_validate_student_code", { p_email: em, p_code: val }), 7000);
+          if (r && !r.__timTimeout && !r.error) return r.data ? { email: em, via: "cloud" } : null;
+        }
+      } catch (e) { /* fall through to local hash check */ }
+    }
+    const hash = await timGoogleSha256Hex(val);
+    const entry = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+    if (hash && entry && entry.personalCodeHash && entry.personalCodeHash === hash) return { email: em, via: "local" };
+    return null;
   }
 
   async function timGoogleDeleteUser(email) {
@@ -11173,6 +11338,7 @@ create policy "Authenticated write vault"
       subject = entry.subject || "";
       name = entry.name || name;
     }
+    try { await timGoogleRecordSignIn(email, name); } catch (e) {}
     let prevSess = null;
     try { prevSess = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); } catch (e) {}
     try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString(), generic: !!(prevSess && prevSess.generic && timGoogleNormEmail(prevSess.email) === timGoogleNormEmail(email)) })); } catch (e) {}
@@ -11454,6 +11620,150 @@ create policy "Authenticated write vault"
         if (gate && !gate.classList.contains("hidden")) await timGoogleApplyRole(sess.email, sess.name || "");
       }
     } catch (e) {}
+  }
+
+
+  // ---- NEW PANEL: المستخدمون (Google) — under التعاميم (§Google-Users, 2026-12-07) ----
+  // Lists EVERYONE who signed in with Google (local list merged with
+  // the Supabase tim_google_users list when available). Visible to
+  // Super Admin and Admin only. From here the Super Admin — and an
+  // Admin, but ONLY to Representative — can raise a user's permission
+  // by typing their personal Google email OR picking them by name.
+  // The panel NEVER shows a code or a code hash — only the DATE a
+  // student changed his personal code ("غيّر رمزه").
+  function timGoogleUsersPanelHtml() {
+    const isSA = ui.role === "Super Admin";
+    const isAdmin = ui.role === "Admin";
+    if (!isSA && !isAdmin) {
+      return `
+        <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-6 max-w-lg mx-auto text-center space-y-3">
+          <div class="text-3xl">🔐</div>
+          <h2 class="text-base font-extrabold text-indigo-700">المستخدمون (Google) للسوبر أدمن والأدمن فقط</h2>
+          <p class="text-xs text-slate-600">قائمة الداخلين بإيميل Google ورفع الصلاحيات متاحة للسوبر أدمن والأدمن فقط.</p>
+        </div>
+      `;
+    }
+    const users = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
+    const roleLabel = { "Student": "طالب", "Doctor": "دكتور", "Admin": "أدمن", "Representative": "مندوب", "Super Admin": "سوبر أدمن" };
+    const now = Date.now();
+    const isNew = u => { try { const t = new Date(u.firstSeen || u.lastSeen || "").getTime(); return t && (now - t) < 7 * 24 * 3600 * 1000; } catch (e) { return false; } };
+    const newCount = users.filter(isNew).length;
+    const roleOptions = isSA
+      ? [["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"], ["Super Admin", "👑 سوبر أدمن"]]
+      : [["Representative", "🤝 مندوب"]];
+    const subjects = (state.subjects || []).map(x => x.name);
+    return `
+      <div class="space-y-4">
+        <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-extrabold text-[#5B63F6]">👥 المستخدمون — الداخلون بإيميل Google (${users.length})</h2>
+              <p class="text-xs text-slate-500 leading-relaxed">كل من دخل التطبيق بإيميل Google: إيميله، اسمه، رقم قيده، مجموعته، وأول دخول وآخر دخول. ${isSA ? "يمكنك رفع صلاحية أي مستخدم من هنا." : "يمكنك رفع صلاحية أي مستخدم إلى مندوب فقط — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده."}</p>
+              ${newCount ? `<p class="text-xs font-extrabold text-emerald-700 mt-1">🆕 ${newCount} دخلوا لأول مرة خلال آخر 7 أيام.</p>` : ""}
+            </div>
+            <button id="tim-gu-refresh" type="button" class="text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-2 rounded-xl">🔄 تحديث من السحابة</button>
+          </div>
+          <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">إيميل Google الشخصي</label>
+              <input id="tim-gu-email" type="email" dir="ltr" list="tim-gu-users-list" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+              <datalist id="tim-gu-users-list">${users.map(u => `<option value="${escapeHtml(u.email)}">${escapeHtml(u.name || u.email)}</option>`).join("")}</datalist>
+              <p class="text-[11px] text-slate-400 mt-1">اكتب الإيميل أو اختر الاسم من القائمة — تظهر الأسماء في القائمة المنسدلة.</p>
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">الاسم (يُملأ تلقائياً من القائمة)</label>
+              <input id="tim-gu-name" type="text" placeholder="اسم المستخدم" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">الصلاحية الجديدة</label>
+              <select id="tim-gu-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+                ${roleOptions.map(o => `<option value="${o[0]}">${o[1]}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">المادة (للدكتور فقط)</label>
+              <input id="tim-gu-subject" type="text" list="tim-gu-subject-list" placeholder="اختر المادة..." class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+              <datalist id="tim-gu-subject-list">${subjects.map(x => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>
+            </div>
+            <div class="sm:col-span-2 flex justify-end gap-2">
+              <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">⬆️ رفع الصلاحية</button>
+            </div>
+          </form>
+        </div>
+        <div class="space-y-2">
+          ${users.length ? users.map(u => {
+            const info = u.linkedStudentId ? timGoogleStudentInfoByRegId(u.linkedStudentId) : null;
+            const groupTxt = info ? [info.theoGroup, (info.group ? "عملي " + info.group : "")].filter(Boolean).join(" • ") : "—";
+            return `
+            <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div class="min-w-0">
+                <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
+                <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
+                <div class="text-slate-600 mt-0.5">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(u.linkedStudentId || "—"))}</span> • المجموعة: ${escapeHtml(groupTxt)}</div>
+                <div class="text-slate-500 mt-0.5">أول دخول: ${escapeHtml(timGoogleFmtDate(u.firstSeen))} • آخر دخول: ${escapeHtml(timGoogleFmtDate(u.lastSeen))}</div>
+                ${u.codeChangedAt ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button data-gu-fill="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">رفع صلاحيته</button>
+                ${isSA ? `<button data-gu-quick-rep="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">مندوب ✓</button>` : ""}
+              </div>
+            </div>`;
+          }).join("") : '<div class="tim-gloss-card rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs font-bold text-slate-400">لم يدخل أحد بإيميل Google بعد — أول طالب يدخل سيظهر هنا تلقائياً بإيميله ورقم قيده ومجموعته.</div>'}
+        </div>
+      </div>
+    `;
+  }
+
+  function bindTimGoogleUsersPanelEvents() {
+    if (typeof ui === "undefined" || !ui || ui.activeView !== "google-users") return;
+    // Best-effort cloud merge on open (never blocks the local list).
+    try { if (typeof timGoogleFetchCloudUsers === "function") timGoogleFetchCloudUsers(); } catch (e) {}
+    const refreshBtn = document.getElementById("tim-gu-refresh");
+    if (refreshBtn) refreshBtn.addEventListener("click", async () => {
+      await timGoogleFetchCloudUsers();
+      showToast("تم تحديث قائمة المستخدمين.", "success");
+    });
+    const fillName = () => {
+      const emEl = document.getElementById("tim-gu-email");
+      const nmEl = document.getElementById("tim-gu-name");
+      if (!emEl || !nmEl) return;
+      const u = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(emEl.value));
+      if (u && u.name) nmEl.value = u.name;
+    };
+    const emEl0 = document.getElementById("tim-gu-email");
+    if (emEl0) emEl0.addEventListener("change", fillName);
+    document.querySelectorAll("[data-gu-fill]").forEach(b => b.addEventListener("click", () => {
+      const em = b.getAttribute("data-gu-fill");
+      const emEl = document.getElementById("tim-gu-email");
+      if (emEl) { emEl.value = em; fillName(); emEl.focus(); }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }));
+    document.querySelectorAll("[data-gu-quick-rep]").forEach(b => b.addEventListener("click", async () => {
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") return;
+      const em = b.getAttribute("data-gu-quick-rep");
+      const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(em));
+      await timGoogleSaveUser({ email: em, name: (prev && prev.name) || "", role: "Representative", subject: "", active: true });
+      renderApp();
+      showToast("✓ تم رفع صلاحية " + em + " إلى مندوب.", "success");
+    }));
+    const form = document.getElementById("tim-gu-promote-form");
+    if (form) form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const isSA = ui.role === "Super Admin";
+      const email = timGoogleNormEmail(document.getElementById("tim-gu-email").value);
+      const name = (document.getElementById("tim-gu-name").value || "").trim();
+      const role = document.getElementById("tim-gu-role").value;
+      const subject = (document.getElementById("tim-gu-subject").value || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
+      if (!isSA && role !== "Representative") { showToast("الأدمن يرفع الصلاحية إلى مندوب فقط — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده.", "error"); return; }
+      if (role === "Doctor" && !subject) { showToast("حدّد المادة للدكتور قبل رفع الصلاحية.", "error"); return; }
+      if (role === "Super Admin" && !isSA) { showToast("رفع السوبر أدمن للسوبر أدمن وحده.", "error"); return; }
+      const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email);
+      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: role, subject: role === "Doctor" ? subject : (prev && prev.subject) || "", linkedStudentId: (prev && prev.linkedStudentId) || "", active: true });
+      renderApp();
+      const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Super Admin": "سوبر أدمن" }[role] || role;
+      showToast("✓ تم رفع صلاحية " + email + " إلى " + roleAr + (role === "Doctor" ? " لمادة " + subject : "") + ".", "success");
+    });
   }
 
   // ---- Super Admin panel: إدارة حسابات Google -------------------------
@@ -16286,6 +16596,42 @@ create policy "Authenticated write vault"
 
     return `
       <div class="space-y-4">
+        ${(() => {
+          const prof = extState.studentProfile;
+          if (!prof.studentId) return "";
+          const todayItems = collectStudentLectures(prof, "today");
+          const tomorrowItems = collectStudentLectures(prof, "tomorrow");
+          const withPdf = arr => arr.filter(it => it.pdfFileId).length;
+          const groupLine = timGooglePersonalGroupLine();
+          return `
+          <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 p-4 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || "")}</div>
+                <div class="text-xs text-slate-600 mt-1">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(prof.studentId))}</span>${groupLine ? " • " + escapeHtml(groupLine) : ""}</div>
+                ${groupLine ? "" : `<div class="text-xs font-bold text-amber-700 mt-1">⚠️ مجموعتك غير مسجلة — اطلب من المشرف العام تحديدها.</div>`}
+                <div class="text-xs text-slate-600 mt-1">📅 محاضرات اليوم: ${todayItems.length} (منها ${withPdf(todayItems)} بملف PDF) • 🌟 محاضرات غداً: ${tomorrowItems.length} (منها ${withPdf(tomorrowItems)} بملف PDF)</div>
+                ${todayItems.length === 0 && tomorrowItems.length === 0 ? `<div class="text-xs text-slate-500 mt-1">لا توجد محاضرات منشورة لمجموعتك اليوم أو غداً بعد — راجع «الأسبوع كامل» أو اسأل الدكتور.</div>` : ""}
+              </div>
+              <div class="flex flex-col items-stretch gap-1.5">
+                <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
+                ${prof.googleEmail ? `<button id="sp-change-code-btn" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl shadow-sm">🔑 تغيير رمز حسابي</button>` : ""}
+              </div>
+            </div>
+            ${prof.googleEmail ? `
+            <form id="sp-change-code-form" class="hidden border-t border-indigo-200 pt-3 space-y-2 text-xs">
+              <p class="text-slate-600 font-bold">غيّر رمزك الشخصي للدخول بالرمز — يُحفظ مشفّراً فقط، ولا يظهر لأحد.</p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input id="sp-new-code" type="password" autocomplete="new-password" placeholder="الرمز الجديد (4 أحرف فأكثر)" class="p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
+                <input id="sp-new-code2" type="password" autocomplete="new-password" placeholder="أعد كتابة الرمز الجديد" class="p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
+              </div>
+              <p id="sp-change-code-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
+              <div class="flex justify-end gap-2">
+                <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-5 py-2 rounded-xl shadow-sm">حفظ الرمز الجديد</button>
+              </div>
+            </form>` : ""}
+          </div>`;
+        })()}
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -16575,6 +16921,22 @@ create policy "Authenticated write vault"
         try { const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); const s0 = raw ? JSON.parse(raw) : {}; delete s0.generic; localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(s0)); } catch (e) {}
         timGooglePromptStudentId(em, nm);
       }
+    });
+    const spCodeBtn = document.getElementById("sp-change-code-btn");
+    if (spCodeBtn) spCodeBtn.addEventListener("click", () => {
+      const f = document.getElementById("sp-change-code-form");
+      if (f) { f.classList.toggle("hidden"); const inp = document.getElementById("sp-new-code"); if (inp && !f.classList.contains("hidden")) inp.focus(); }
+    });
+    const spCodeForm = document.getElementById("sp-change-code-form");
+    if (spCodeForm) spCodeForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const errEl = document.getElementById("sp-change-code-err");
+      const res = await timGoogleChangeMyCode(document.getElementById("sp-new-code").value, document.getElementById("sp-new-code2").value);
+      if (!res.ok) { if (errEl) { errEl.textContent = res.msg; errEl.classList.remove("hidden"); } return; }
+      if (errEl) errEl.classList.add("hidden");
+      spCodeForm.classList.add("hidden");
+      document.getElementById("sp-new-code").value = ""; document.getElementById("sp-new-code2").value = "";
+      showToast(res.msg, "success");
     });
     const spBatch = document.getElementById("sp-batch");
     if (spBatch) spBatch.addEventListener("change", e => { extState.studentProfile.batch = e.target.value; saveExtState(); renderApp(); });
@@ -23886,7 +24248,7 @@ async function timCodesPollCheck() {
     const locked = Boolean(extState.prodSecurity && extState.prodSecurity.lockedAndHidden);
     const allowedByRole = {
       "Super Admin": null,
-      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements"],
+      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users"],
       "Doctor": ["doctor-portal", "batch-vault", "library", "announcements"],
       "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements"],
       "Student": ["student-portal", "batch-vault", "library", "announcements"]
@@ -24117,6 +24479,32 @@ async function timCodesPollCheck() {
       }
       err.classList.remove("hidden");
       if (typeof timCodesOnGateFailure === "function") { try { timCodesOnGateFailure(); } catch (e) {} }
+    });
+
+    const pForm = document.getElementById("prod-gate-personal-form");
+    if (pForm) pForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const em = (document.getElementById("prod-gate-personal-email").value || "").trim();
+      const code = (document.getElementById("prod-gate-personal-code").value || "").trim();
+      const err = document.getElementById("prod-gate-personal-err");
+      if (err) err.classList.add("hidden");
+      const ok = await timGooglePersonalCodeLogin(em, code);
+      if (!ok) {
+        if (err) { err.textContent = "الإيميل أو الرمز الشخصي غير صحيح — تأكد منهما أو ادخل بإيميل Google."; err.classList.remove("hidden"); }
+        return;
+      }
+      try {
+        const entry = await timGoogleLookup(ok.email);
+        const linked = entry && entry.linkedStudentId ? String(entry.linkedStudentId).trim() : "";
+        if (linked) {
+          const info = timGoogleStudentInfoByRegId(linked);
+          timGoogleApplyLinkedStudent(ok.email, linked, (entry && entry.name) || (info && info.name) || "");
+        } else if (extState.studentProfile) { extState.studentProfile.googleEmail = ok.email; saveExtState(); }
+        localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: ok.email, role: "Student", name: (entry && entry.name) || "", at: new Date().toISOString(), generic: !linked }));
+      } catch (e2) {}
+      timGateSwitchPreEnter79(false);
+      timGateEnterSession("Student");
+      showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
     });
 
     // FIX2 fail-closed boot: the gate overlay is visible from first paint
@@ -24435,6 +24823,7 @@ async function timCodesPollCheck() {
     "all-schedules": "الجداول الشاملة والذكية",
     "library": "المكتبة الأكاديمية (PDF)",
     "announcements": "التعاميم",
+    "google-users": "المستخدمون (Google)",
     "students": "الطلاب والمجموعات A/B",
     "coordination": "مركز التنسيق والاعتماد",
     "reports": "التقارير والإحصائيات",
@@ -24468,6 +24857,7 @@ async function timCodesPollCheck() {
   // on the student/doctor portals.
   function timViewBlockedForRole(view) {
     if (view === "about") return ui.role !== "Super Admin";
+    if (view === "google-users") return ui.role !== "Super Admin" && ui.role !== "Admin";
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
     // VAULT_PRINT_RESTRICTIONS (owner instruction, 2026-12-01):
     // print-export («الطباعة وتصدير PDF/Excel») is likewise blocked
@@ -25580,6 +25970,7 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timAssistantPortalButtonHtml("doctor");
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "announcements") container.innerHTML = renderAnnouncementsView84();
+    else if (ui.activeView === "google-users") container.innerHTML = timGoogleUsersPanelHtml();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
 
     bindViewEvents();
@@ -25616,6 +26007,7 @@ async function timCodesPollCheck() {
     bindProdSecurityEvents();
     bindGithubSyncEvents();
     bindTimGoogleAccountsEvents();
+    bindTimGoogleUsersPanelEvents();
     if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
   }
 
