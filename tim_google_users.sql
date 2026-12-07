@@ -94,3 +94,17 @@ alter table public.tim_google_users add column if not exists last_seen timestamp
 -- DATE the student changed his code (code_changed_at).
 alter table public.tim_google_users add column if not exists personal_code_hash text;
 alter table public.tim_google_users add column if not exists code_changed_at timestamptz;
+
+-- ---- Upgrade 2026-12-07 (§Google-Doctor): doctor job numbers ----
+-- The Super Admin adds a doctor with a job number (رقم الوظيفة,
+-- required, unique) + a subject chosen by the admin + a type
+-- (doctor_type: 'theo' = دكتور نظري, 'prac' = دكتور عملي) + an
+-- optional practical group (prac_group). The doctor then signs in
+-- with his Google email (confirming his job number once) or with
+-- his job number alone, and lands in HIS SUBJECT ONLY.
+alter table public.tim_google_users add column if not exists job_number text;
+alter table public.tim_google_users add column if not exists doctor_type text
+  check (doctor_type is null or doctor_type in ('theo', 'prac'));
+alter table public.tim_google_users add column if not exists prac_group text;
+create unique index if not exists tim_google_users_job_number_idx
+  on public.tim_google_users (job_number) where job_number is not null;
