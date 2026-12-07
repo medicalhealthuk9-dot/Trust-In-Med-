@@ -12643,6 +12643,38 @@ create policy "Authenticated write vault"
     return ident;
   }
 
+  // DOCTOR DIRECT AUTO-ENTRY (2026-12-07, owner): proof that this
+  // doctor's job number was verified on this device for the CURRENT
+  // cloud job number. Returns the proving row, or null.
+  //  * When tim_doctor_job_email.sql HAS been run, the cloud row
+  //    itself carries job_verified_at — that flag alone suffices.
+  //  * Until then, the proof is two-sided: the LOCAL row (this device)
+  //    must carry jobVerifiedAt — set ONLY by
+  //    timGoogleMarkJobVerified after a real (email, job number) pair
+  //    check — AND the CLOUD row must still carry the SAME job number
+  //    (the number is owner-controlled). A local-only flag is NEVER
+  //    trusted: cloudEntry must come from the cloud (_fromLocal is
+  //    refused). If the owner changes the number, the doctor is
+  //    deleted/demoted, or the account has no job number, this returns
+  //    null and the doctor gets the job-number prompt instead.
+  //  * This widens nothing: the (email, job number) pair already opens
+  //    the portal through the gate form — the check only stops asking
+  //    a device that already proved the pair once from re-typing it.
+  function timGoogleDoctorVerifiedFor(cloudEntry, localRow) {
+    try {
+      if (!cloudEntry || cloudEntry._fromLocal) return null;
+      if (String(cloudEntry.role) !== "Doctor" || cloudEntry.active === false) return null;
+      const cloudJob = timGoogleNormJobNum(cloudEntry.jobNumber);
+      if (!cloudJob) return null;
+      if (cloudEntry.jobVerifiedAt) return localRow || cloudEntry;
+      if (!localRow) return null;
+      if (String(localRow.role) !== "Doctor" || localRow.active === false) return null;
+      if (timGoogleNormJobNum(localRow.jobNumber) !== cloudJob) return null;
+      if (!localRow.jobVerifiedAt) return null;
+      return localRow;
+    } catch (e) { return null; }
+  }
+
   // FIX 2026-12-07: getSession() and onAuthStateChange can both
   // fire for the same OAuth return — apply one email once per 15 s.
   let timGoogleLastApplied = { email: "", at: 0, role: "Student" };
@@ -12718,7 +12750,13 @@ create policy "Authenticated write vault"
         showToast("لم يُسجَّل لك رقم وظيفة بعد — اطلب من المشرف العام إضافة رقم وظيفتك.", "error");
         return role;
       }
-      if (entry && entry.jobVerifiedAt && !entry._fromLocal) {
+      // DOCTOR DIRECT AUTO-ENTRY (2026-12-07, owner): after the first
+      // verified sign-in the doctor re-enters directly — no job-number
+      // prompt, no email prompt. Proof is timGoogleDoctorVerifiedFor
+      // (cloud flag, or local verified flag + the same cloud job
+      // number). Anything else falls through to the prompt.
+      const _docLocal = (function () { try { const _l = timGoogleLoadUsers(); return _l.find(function (u) { return timGoogleNormEmail(u.email) === timGoogleNormEmail(email); }) || null; } catch (e) { return null; } })();
+      if (timGoogleDoctorVerifiedFor(entry, _docLocal)) {
         const bound = timGoogleBindDoctor(entry, name);
         subject = bound ? bound.subjects[0] : subject;
         // fall through to timGateEnterSession(role) below
@@ -13252,6 +13290,98 @@ create policy "Authenticated write vault"
     } catch (e) { return false; }
   }
 
+  // DOCTOR DIRECT AUTO-ENTRY ON APP OPEN (2026-12-07, owner): after
+  // the first verified sign-in (email + the owner's job number), the
+  // doctor opens the app and goes STRAIGHT to his subject page — no
+  // email prompt, no Google button tap. The doctor equivalent of the
+  // linked-student auto-entry (timGoogleAutoEnterStored).
+  // Proof required (fail closed):
+  //  * a remembered Google session for a Doctor on THIS device, and a
+  //    local users row whose job number was VERIFIED on this device
+  //    (jobVerifiedAt — set only after a real pair check); and
+  //  * ONLINE: a cloud-only lookup must return a Doctor row, active,
+  //    whose job_number is the SAME number that was verified. Deleted
+  //    / demoted / job-number-changed in the cloud => NO auto-entry,
+  //    the normal sign-in screen shows. (The cloud job_verified_at
+  //    column does not exist until tim_doctor_job_email.sql is run, so
+  //    until then the local verified flag + the cloud job-number match
+  //    together are the proof; a local-only flag is never trusted.)
+  //  * OFFLINE: the cloud cannot be reached, so auto-entry uses the
+  //    existing verified offline session (timOfflineEnterCore) and its
+  //    rules only — own page, personal code still required if set.
+  // Sign-out (timGoogleFullSignOut) wipes the remembered session, the
+  // local users list and the offline record, so auto-entry is fully
+  // disabled afterwards.
+  async function timGoogleAutoEnterDoctor() {
+    if (timGoogleSessionApplied) return false;
+    try {
+      try { const h = timGoogleReturnHash || ""; if (h.indexOf("access_token=") !== -1) return false; } catch (e) {}
+      const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+      if (!raw) return false;
+      let sess = null;
+      try { sess = JSON.parse(raw); } catch (e) { return false; }
+      if (!sess || !sess.email || sess.offline) return false;
+      if (String(sess.role || "") !== "Doctor") return false; // students/Admins have their own paths
+      const gate0 = document.getElementById("prod-access-gate");
+      if (gate0 && gate0.classList.contains("hidden")) { timGoogleSessionApplied = true; return true; }
+      const em = timGoogleNormEmail(sess.email);
+      const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
+      if (!local || String(local.role) !== "Doctor" || local.active === false) return false;
+      if (!timGoogleNormJobNum(local.jobNumber) || !local.jobVerifiedAt) return false; // never verified on this device
+      // Cloud re-confirmation (bounded; never stalls the boot).
+      try {
+        if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e2) {} }
+        if (supabaseClient && typeof timGoogleLookup === "function") {
+          const verified = await Promise.race([
+            timGoogleLookup(em, { cloudOnly: true }),
+            new Promise(resolve => setTimeout(() => resolve(null), 5000))
+          ]);
+          if (verified && !verified._fromLocal) {
+            if (String(verified.role) === "Doctor" && verified.active !== false && timGoogleNormJobNum(verified.jobNumber) === timGoogleNormJobNum(local.jobNumber)) {
+              // Cloud agrees: same doctor, same job number.
+              if (timGoogleSessionApplied) return true;
+              const gate2 = document.getElementById("prod-access-gate");
+              if (gate2 && gate2.classList.contains("hidden")) { timGoogleSessionApplied = true; return true; }
+              try { if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity(); } catch (e2) {}
+              const bound = timGoogleBindDoctor(verified, sess.name || local.name || "");
+              if (!bound) return false; // no subject assigned — nothing to open directly
+              timGateEnterSession("Doctor");
+              timGoogleSessionApplied = true;
+              return true;
+            }
+            // Cloud disagrees (deleted / demoted / number changed) —
+            // NO auto-entry; the normal sign-in screen shows. (The
+            // lookup already pruned the stale local row when the cloud
+            // answered "no row".)
+            return false;
+          }
+          // Cloud did not answer (timeout / offline / error): fall
+          // through to the offline-session rules below.
+        }
+      } catch (e2) {}
+      // OFFLINE: enter only through the verified offline session and
+      // its rules (own page only; personal code still required if
+      // set). timOfflineEnterCore refuses while actually online, so
+      // this cannot bypass a cloud disagreement above. The stored
+      // record is checked BEFORE entering: it must belong to THIS
+      // email (a stale record from another doctor on this device
+      // must never open that doctor's page).
+      try {
+        if (typeof timOfflineLoadSession === "function" && typeof timOfflineEnterAndOpen === "function") {
+          const _offRec = await timOfflineLoadSession();
+          if (_offRec && String(_offRec.role) === "Doctor" && timGoogleNormEmail(_offRec.email) === em) {
+            const res = await timOfflineEnterAndOpen("");
+            if (res && res.ok && res.identity && String(res.identity.role) === "Doctor" && timGoogleNormEmail(res.identity.email) === em) {
+              timGoogleSessionApplied = true;
+              return true;
+            }
+          }
+        }
+      } catch (e3) {}
+      return false;
+    } catch (e) { return false; }
+  }
+
   // STEP 2 — switch to the generic student portal for this visit only.
   function timGoogleShowGenericPortal() {
     timGoogleViewingGeneric = true;
@@ -13778,7 +13908,7 @@ create policy "Authenticated write vault"
         }
         try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "جارٍ التحقق من حسابك…"; st.classList.remove("hidden"); } } catch (e2) {}
         timGoogleLookup(em, { cloudOnly: true }).then(function (v) {
-          if (v && String(v.role) === "Doctor" && v.active !== false && v.jobVerifiedAt) {
+          if (timGoogleDoctorVerifiedFor(v, local)) {
             timGoogleBindDoctor(v, name);
             timGateEnterSession("Doctor");
             showToast("👨‍⚕️ أهلاً " + (name || v.name || "") + (v.subject ? " — مادة " + v.subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
@@ -13995,9 +14125,10 @@ create policy "Authenticated write vault"
       // straight to his personal page — no gate, no re-entry.
       try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {} // FIX 2026-12-07 (SA loop): clean stored Super Admin roles BEFORE auto-entry reads them
       try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {}
+      try { if (typeof timGoogleAutoEnterDoctor === "function") timGoogleAutoEnterDoctor(); } catch (e) {} // DOCTOR DIRECT AUTO-ENTRY 2026-12-07: verified doctor opens straight to his page
       setTimeout(() => timGoogleScheduleRestore(), 400);
     });
-    window.addEventListener("load", () => { try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {} try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {} timGoogleScheduleRestore(); });
+    window.addEventListener("load", () => { try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {} try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {} try { if (typeof timGoogleAutoEnterDoctor === "function") timGoogleAutoEnterDoctor(); } catch (e) {} timGoogleScheduleRestore(); });
   } catch (e) {}
   // STEP 2 — delegated buttons for the generic portal (work in every view).
   try {
