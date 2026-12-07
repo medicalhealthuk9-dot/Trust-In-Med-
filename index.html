@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b4c8afdf96b0" />
+  <meta name="tim-build" content="92579187e4e4" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -706,6 +706,7 @@
          is the returning one; the JS rewrites it on boot. -->
     <p id="tim-offline-hint" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 font-bold text-center leading-relaxed">🔑 عائد؟ أدخل إيميلك ورمزك الشخصي للدخول مباشرة — بدون الدخول بـ Google من جديد.</p>
     <button id="tim-app-update-btn" type="button" class="w-full text-[11px] font-bold text-slate-500 underline">🔄 تحديث التطبيق — إذا بقيت على نسخة قديمة اضغط هنا</button>
+    <button id="tim-update-banner" type="button" class="hidden w-full p-2.5 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-800 font-extrabold text-xs">🔄 يوجد نسخة جديدة من التطبيق — اضغط هنا للتحديث الآن</button>
     <!-- RETURNING-STUDENT 2026-12-08 (owner): the email + personal-code
          login is a FIRST-CLASS path on the login screen, not hidden
          inside the collapsed details — a student who signed out after
@@ -857,7 +858,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "b4c8afdf96b0";
+  const TIM_BUILD_ID = "92579187e4e4";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12856,6 +12857,27 @@ create policy "Authenticated write vault"
     try { if (typeof showToast === "function") showToast("⚠️ تعذّر التحقق من التحديث — أغلق التطبيق تماماً وأعد فتحه.", "warning"); } catch (e2) {}
     return { ok: false };
   }
+  // LOGIN-SCREEN-FIX 2026-12-08 (owner — stuck on old build): when a
+  // newer build is detected but the reload is deferred (the student
+  // is typing in the gate), the old code stayed SILENT — nothing on
+  // screen told him an update was waiting, so he kept using the old
+  // build for hours. Show an unmissable banner on the gate instead;
+  // tapping it forces the update check and reloads when the new
+  // build is confirmed.
+  function timShowUpdateBanner(newId) {
+    try {
+      const b = document.getElementById("tim-update-banner");
+      if (!b) return;
+      b.classList.remove("hidden");
+      if (!b.dataset.timUpdateBound) {
+        b.dataset.timUpdateBound = "1";
+        b.addEventListener("click", function () { try { if (typeof timForceAppUpdate === "function") timForceAppUpdate(); } catch (e) {} });
+      }
+    } catch (e) {}
+  }
+  function timHideUpdateBanner() {
+    try { const b = document.getElementById("tim-update-banner"); if (b) b.classList.add("hidden"); } catch (e) {}
+  }
   function timBindAppUpdateBtn() {
     try {
       const b = document.getElementById("tim-app-update-btn");
@@ -13138,9 +13160,42 @@ create policy "Authenticated write vault"
   // personal_code_hash; a code change is detected via code_changed_at
   // compared with the record's verifiedAt (the last time it was
   // verified/saved online).
-  async function timOfflineReverifyOnline(rec) {
+  async function timOfflineReverifyOnline(rec, code) {
     try {
       if (!rec || !rec.email) return { ok: false, reason: "cloud-unavailable" };
+      // LOGIN-SCREEN-FIX 2026-12-08 (owner — saved page said
+      // "تعذّر التحقق من حسابك في السحابة" while the internet worked):
+      // the old path below proves the account with timGoogleLookup,
+      // which is BLIND when signed out — tim_google_lookup_self needs
+      // a Google JWT and the table SELECT is authenticated-only, so
+      // RLS hides the row and the lookup answers "nothing" even for
+      // a real account. When the student already typed his code, use
+      // it: tim_google_link_for_code is a session-less server check
+      // that answers only when the code proves this email. A row
+      // returned is authoritative (role / active / link compared with
+      // the saved record); no row + the code matching the stored hash
+      // means the cloud link is genuinely gone (revoked); no row +
+      // the code NOT matching the stored hash means a wrong code.
+      // Only when the RPC itself cannot be reached do we fall through
+      // to the old lookup below.
+      try {
+        const _typedCode = String(code || "").trim();
+        if (_typedCode && typeof timGoogleLinkForCodeChecked === "function") {
+          const _lc = await timGoogleLinkForCodeChecked(rec.email, _typedCode);
+          if (_lc && _lc.ok) {
+            if (_lc.active === false) return { ok: false, reason: "revoked" };
+            if (String(_lc.role || "") !== String(rec.role || "")) return { ok: false, reason: "revoked" };
+            if (String(rec.role || "") === "Student" && String(_lc.linked || "").trim() !== String(rec.linkedStudentId || "").trim()) return { ok: false, reason: "revoked" };
+            return { ok: true };
+          }
+          if (_lc && _lc.reason === "no-row" && typeof timOfflineCheckCode === "function") {
+            const _hc = await timOfflineCheckCode(rec, _typedCode);
+            if (_hc && _hc.ok) return { ok: false, reason: "revoked" };
+            return { ok: false, reason: "code-wrong" };
+          }
+          // rpc-unavailable: fall through to the old lookup below.
+        }
+      } catch (e) { /* fall through to the old lookup below */ }
       const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(rec.email) : String(rec.email || "").trim().toLowerCase();
       if (!em || em.indexOf("@") === -1) return { ok: false, reason: "cloud-unavailable" };
       if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
@@ -13194,7 +13249,7 @@ create policy "Authenticated write vault"
       const rec = await timOfflineLoadSession();
       if (!rec) return { ok: false, reason: "no-session" };
       if (isOnline) {
-        const rv = await timOfflineReverifyOnline(rec);
+        const rv = await timOfflineReverifyOnline(rec, code);
         if (!rv || !rv.ok) return { ok: false, reason: (rv && rv.reason) || "cloud-unavailable" };
       }
       if (timOfflineNeedsCode(rec)) {
@@ -14292,8 +14347,30 @@ create policy "Authenticated write vault"
       if (!lr || lr.__timTimeout || lr.error || !lr.data) return null;
       const ld = Array.isArray(lr.data) ? lr.data[0] : lr.data;
       if (!ld) return null;
-      return { linked: String(ld.linked_student_id || "").trim(), name: String(ld.name || ""), answered: true };
+      return { linked: String(ld.linked_student_id || "").trim(), name: String(ld.name || ""), role: String(ld.role || ""), active: ld.active !== false, answered: true };
     } catch (e) { return null; }
+  }
+
+  // LOGIN-SCREEN-FIX 2026-12-08 (owner — saved page said
+  // "تعذّر التحقق من حسابك في السحابة" while the internet worked):
+  // timGoogleLinkForCode swallows the difference between "the RPC
+  // answered: no row" and "the RPC is not there / the network failed".
+  // This checked variant tells them apart: no-row means the code did
+  // NOT prove this email (wrong code, or the cloud link is gone);
+  // rpc-unavailable means the server could not be asked at all, so
+  // callers fall back to the old lookup instead of refusing.
+  async function timGoogleLinkForCodeChecked(email, code) {
+    const em = timGoogleNormEmail(email);
+    const val = String(code || "").trim();
+    if (!em || !val || !supabaseClient) return { ok: false, reason: "rpc-unavailable" };
+    try {
+      const lr = await timWithTimeout(supabaseClient.rpc("tim_google_link_for_code", { p_email: em, p_code: val }), 7000);
+      if (!lr || lr.__timTimeout) return { ok: false, reason: "rpc-unavailable" };
+      if (lr.error) return { ok: false, reason: "rpc-unavailable" };
+      const ld = Array.isArray(lr.data) ? lr.data[0] : lr.data;
+      if (!ld) return { ok: false, reason: "no-row" };
+      return { ok: true, linked: String(ld.linked_student_id || "").trim(), name: String(ld.name || ""), role: String(ld.role || ""), active: ld.active !== false };
+    } catch (e) { return { ok: false, reason: "rpc-unavailable" }; }
   }
 
   // ---- Doctor's own subject details card (§Google-Doctor, 2026-12-07) ----
@@ -33715,7 +33792,8 @@ async function timCodesPollCheck() {
       if (!res || !res.ok) return;
       const html = await res.text();
       const remoteId = timExtractBuildId(html);
-      if (remoteId && remoteId !== TIM_BUILD_ID) timMaybeAutoReload(remoteId);
+      if (remoteId && remoteId !== TIM_BUILD_ID) { try { if (typeof timShowUpdateBanner === "function") timShowUpdateBanner(remoteId); } catch (e) {} timMaybeAutoReload(remoteId); }
+      else if (remoteId && remoteId === TIM_BUILD_ID) { try { if (typeof timHideUpdateBanner === "function") timHideUpdateBanner(); } catch (e) {} }
       if (typeof timCodesPollCheck === "function") { try { timCodesPollCheck(); } catch (e) {} }
     } catch (e) { /* offline / transient: stay silent */ }
   }
