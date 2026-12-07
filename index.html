@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="2b8d41f7a3c9" />
+  <meta name="tim-build" content="e8cd2d80b2a4" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -792,7 +792,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "2b8d41f7a3c9";
+  const TIM_BUILD_ID = "e8cd2d80b2a4";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -7718,6 +7718,14 @@ create policy "Authenticated write vault"
           const val = id => { const el = document.getElementById(id); return el ? el.value : ""; };
           const docName = (extState.doctorProfile && extState.doctorProfile.doctorName)
             || (state.doctors[0] ? state.doctors[0].name : "دكتور المادة");
+          // PUBLISH-SCOPE 2026-12-07: the cloud mirror must refuse
+          // out-of-scope targets too — the local plan was already
+          // refused above, but a stale or tampered form must never
+          // mirror a file outside the doctor's scope.
+          if (typeof timDoctorPublishTargetAllowed === "function") {
+            const _sc = timDoctorPublishTargetAllowed(val("dp-group"), val("dp-type"));
+            if (!_sc.ok) { showToast(_sc.reason || "هذا الهدف خارج نطاقك.", "error"); return; }
+          }
           timLfDoctorUpload(file, {
             subject: val("dp-subject"),
             title: val("dp-topic"),
@@ -20922,6 +20930,53 @@ create policy "Authenticated write vault"
       });
     });
 
+    // PUBLISH-SCOPE 2026-12-07: theory-grid lectures
+    // (state.theoSchedule) were never collected here, so a theory
+    // doctor's own "My lectures" list missed his scheduled theory
+    // lectures entirely.
+    try {
+      if (state.theoSchedule && typeof state.theoSchedule === "object" && typeof timTheoGroupList === "function") {
+        timTheoGroupList().forEach(g => {
+          const T = state.theoSchedule[g.key] || {};
+          Object.keys(T).forEach(dv => {
+            if (targetDay && dv !== targetDay) return;
+            (Array.isArray(T[dv]) ? T[dv] : []).forEach((l, idx) => {
+              if (l && l.subject && l.doctor === doctorName) {
+                items.push({
+                  id: "theo_" + g.key + "_" + dv + "_" + idx,
+                  source: "الجدول النظري",
+                  batch: extState.settings.general.activeBatch,
+                  targetGroup: g.name,
+                  day: dv,
+                  subject: l.subject,
+                  startTime: l.startTime,
+                  endTime: l.endTime,
+                  location: [l.lab, l.floor].filter(Boolean).join(" – "),
+                  status: l.status,
+                  topic: l.title || ""
+                });
+              }
+            });
+          });
+        });
+      }
+    } catch (e) {}
+
+    // PUBLISH-SCOPE 2026-12-07: a bound doctor's own list never
+    // shows another division's lectures — drop items whose KNOWN
+    // division differs from his; items with no division signal
+    // stay, so legacy rows can never vanish from the list.
+    try {
+      const _b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      const _div = _b && (_b.division === "prac" || _b.division === "theo") ? _b.division : "";
+      if (_div && typeof timDivFromValue87 === "function") {
+        for (let i = items.length - 1; i >= 0; i--) {
+          const _d = timDivFromValue87(items[i].activityType) || timDivFromValue87(items[i].targetGroup);
+          if (_d && _d !== _div) items.splice(i, 1);
+        }
+      }
+    } catch (e) {}
+
     return items.sort((a, b) => (parseTimeToMinutes(a.startTime) || 0) - (parseTimeToMinutes(b.startTime) || 0));
   }
 
@@ -21226,10 +21281,7 @@ create policy "Authenticated write vault"
             <div>
               <label class="font-bold block mb-1">المجموعة المستهدفة</label>
               <select id="dp-group" required class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold">
-                <option value="All">جميع طلاب الدفعة</option>
-                <option value="Group A – البنات">Group A – البنات (نظري)</option>
-                <option value="Group B – العيال">Group B – العيال (نظري)</option>
-                ${Array.from({ length: 19 }, (_, i) => `<option value="Practical Group ${String(i + 1).padStart(2, "0")}">Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}
+                ${timDoctorPublishGroupOptionsHtml()}
               </select>
             </div>
             <div>
@@ -21241,7 +21293,7 @@ create policy "Authenticated write vault"
             <div>
               <label class="font-bold block mb-1">نوع النشاط</label>
               <select id="dp-type" class="w-full p-2 rounded-xl border border-slate-300 bg-white">
-                ${ACTIVITY_TYPES.map(t => `<option value="${t.id}">${t.ar}</option>`).join("")}
+                ${timDoctorPublishActivityTypes().map(t => `<option value="${t.id}">${t.ar}</option>`).join("")}
               </select>
             </div>
             <div>
@@ -21461,6 +21513,12 @@ create policy "Authenticated write vault"
       const prepNotes = document.getElementById("dp-prep").value.trim();
       const hasQuiz = document.getElementById("dp-quiz").checked;
       const needsCoat = document.getElementById("dp-coat").checked;
+
+      // PUBLISH-SCOPE 2026-12-07: refuse out-of-scope targets even
+      // if the form was tampered with — a bound doctor may only
+      // publish to his own assigned groups and his own division.
+      const _scopeCheck = (typeof timDoctorPublishTargetAllowed === "function") ? timDoctorPublishTargetAllowed(targetGroup, activityType) : { ok: true };
+      if (!_scopeCheck.ok) { showToast(_scopeCheck.reason || "هذا الهدف خارج نطاقك.", "error"); return; }
 
       let pdfFileId = "";
       const fileInp = document.getElementById("dp-pdf-file");
@@ -26460,6 +26518,96 @@ async function timCodesPollCheck() {
     if (!b) return true;
     if (b.division === "both") return true;
     return b.division === kind;
+  }
+
+  // PUBLISH-SCOPE 2026-12-07 (owner): the doctor publish form
+  // ("نشر محاضرة الغد") must be scoped to the BOUND doctor — a
+  // practical doctor may only publish to his OWN assigned practical
+  // groups, a theory doctor only to his OWN assigned theory groups
+  // (A/B); "All" is never offered to a scoped doctor. Unbound
+  // sessions and bound doctors with NO assignment yet keep the
+  // legacy free choice until the owner assigns them.
+  function timDoctorPublishScope() {
+    try {
+      let division = "";
+      let pracGroups = [];
+      let theoGroups = [];
+      const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (b) {
+        division = String(b.division || "");
+        pracGroups = Array.isArray(b.pracGroups) ? b.pracGroups.slice()
+          : ((typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(b.pracGroup || "") : []);
+        theoGroups = Array.isArray(b.theoGroups) ? b.theoGroups.slice()
+          : ((typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(b.theoGroups || "") : []);
+      } else if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+        // Google-doctor fallback: the owner's row by email — works
+        // even when the in-memory binding did not survive a cold
+        // reload (the attendance helpers use the same fallback).
+        let em = "";
+        try { em = (extState && extState.doctorProfile && extState.doctorProfile.googleEmail) ? String(extState.doctorProfile.googleEmail) : ""; } catch (e) {}
+        if (em && typeof timGoogleLoadUsers === "function" && typeof timGoogleNormEmail === "function") {
+          const row = timGoogleLoadUsers().find(u => u && timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
+          if (row && row.role === "Doctor") {
+            division = row.doctorType === "theo" ? "theo" : row.doctorType === "prac" ? "prac" : "both";
+            pracGroups = (typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(row.pracGroup || "") : [];
+            theoGroups = (typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(row.theoGroups || "") : [];
+          }
+        }
+      }
+      if (division !== "prac" && division !== "theo") return null;
+      if (division === "prac" && !pracGroups.length) return null; // no assignment yet → legacy free choice
+      if (division === "theo" && !theoGroups.length) return null; // no assignment yet → legacy free choice
+      const groupLabels = division === "prac"
+        ? pracGroups.map(g => "Practical Group " + String(g).padStart(2, "0"))
+        : theoGroups.map(g => g === "A" ? "Group A – البنات" : "Group B – العيال");
+      return { division: division, groupLabels: groupLabels };
+    } catch (e) { return null; }
+  }
+
+  // The target-group <option> list for the publish form — scoped
+  // when timDoctorPublishScope() applies, legacy (All + A + B +
+  // 19 practical groups) otherwise.
+  function timDoctorPublishGroupOptionsHtml() {
+    const scope = timDoctorPublishScope();
+    if (!scope) {
+      return '<option value="All">جميع طلاب الدفعة</option>'
+        + '<option value="Group A – البنات">Group A – البنات (نظري)</option>'
+        + '<option value="Group B – العيال">Group B – العيال (نظري)</option>'
+        + Array.from({ length: 19 }, (_, i) => '<option value="Practical Group ' + String(i + 1).padStart(2, "0") + '">Practical Group ' + String(i + 1).padStart(2, "0") + '</option>').join("");
+    }
+    return scope.groupLabels.map(l => '<option value="' + escapeHtml(l) + '">' + escapeHtml(l) + (scope.division === "theo" ? " (نظري)" : "") + '</option>').join("");
+  }
+
+  // Activity-type allow-list for the publish form: practical →
+  // practical lecture + clinical training; theory → theory lecture;
+  // the division-neutral types stay for both sides. Unscoped →
+  // the full list, exactly as before.
+  const TIM_DOCTOR_PUBLISH_PRAC_TYPES = ["Practical Lectures", "Clinical Training"];
+  const TIM_DOCTOR_PUBLISH_THEO_TYPES = ["Theoretical Lectures"];
+  const TIM_DOCTOR_PUBLISH_NEUTRAL_TYPES = ["Tutorials", "Seminars", "Workshops", "Revision Sessions", "Exams", "Other Academic Activities"];
+  function timDoctorPublishActivityTypes() {
+    const scope = timDoctorPublishScope();
+    if (!scope) return ACTIVITY_TYPES;
+    const keep = scope.division === "prac" ? TIM_DOCTOR_PUBLISH_PRAC_TYPES : TIM_DOCTOR_PUBLISH_THEO_TYPES;
+    return ACTIVITY_TYPES.filter(t => t && (keep.indexOf(t.id) !== -1 || TIM_DOCTOR_PUBLISH_NEUTRAL_TYPES.indexOf(t.id) !== -1));
+  }
+
+  // Defensive validation — {ok:true} or {ok:false, reason} — used
+  // by the publish submit handler AND the cloud-upload hook, so a
+  // tampered form can never publish outside the doctor's scope
+  // even if the scoped <select> options are bypassed.
+  function timDoctorPublishTargetAllowed(targetGroup, activityType) {
+    const scope = timDoctorPublishScope();
+    if (!scope) return { ok: true };
+    const tg = String(targetGroup || "");
+    if (scope.groupLabels.indexOf(tg) === -1) {
+      return { ok: false, reason: "المجموعة المستهدفة خارج نطاقك — يمكنك النشر لمجموعاتك المعينة فقط (" + scope.groupLabels.join("، ") + ")." };
+    }
+    const div = (typeof timDivFromValue87 === "function") ? timDivFromValue87(activityType) : "";
+    if (div && div !== scope.division) {
+      return { ok: false, reason: "نوع النشاط خارج نطاقك — أنت دكتور " + (scope.division === "prac" ? "عملي" : "نظري") + " ولا يمكنك نشر نشاط من القسم الآخر." };
+    }
+    return { ok: true };
   }
 
   // Applied by the §67 patch inside renderTimAttStaffSection: filter
