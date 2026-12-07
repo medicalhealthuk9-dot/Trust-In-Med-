@@ -1,5 +1,5 @@
-const CACHE_NAME = 'trustinmed-v9';
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE_NAME = 'trustinmed-v10';
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './pdf.min.js', './pdf.worker.min.js'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -31,6 +31,20 @@ self.addEventListener('fetch', e => {
     );
     return;
   }
-  // Cache-first for static assets, falling back to network.
-  e.respondWith(caches.match(req).then(r => r || fetch(req)));
+  // Cache-first for static assets, falling back to network — and store
+  // successful same-origin responses, so the app shell's local files
+  // accumulate on the device and the page can render offline.
+  // OFFLINE 2026-12-07: runtime caching for local assets.
+  e.respondWith(caches.match(req).then(function (r) {
+    if (r) return r;
+    return fetch(req).then(function (res) {
+      try {
+        if (req.method === "GET" && res && res.ok && new URL(req.url).origin === self.location.origin) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then(function (c) { c.put(req, copy); });
+        }
+      } catch (e) {}
+      return res;
+    });
+  }));
 });
