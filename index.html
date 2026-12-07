@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b7866e3327fe" />
+  <meta name="tim-build" content="b4c8afdf96b0" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -675,7 +675,7 @@
     <div id="tim-second-entry-box" class="hidden rounded-2xl border-2 border-[#5B63F6] bg-indigo-50/60 p-3 text-xs space-y-2">
       <p class="font-extrabold text-[#5B63F6] text-center">👋 أهلاً بعودتك<span id="tim-second-entry-name"></span></p>
       <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">حسابك محفوظ على هذا الجهاز — أدخل رمزك الشخصي فقط:</p>
-      <p id="tim-second-entry-email" class="font-en font-bold text-slate-700 text-center text-sm" dir="ltr"></p>
+      <p id="tim-second-entry-email" class="hidden font-en font-bold text-slate-700 text-center text-sm" dir="ltr"></p>
       <input id="tim-second-entry-code" type="password" autocomplete="off" placeholder="رمزك الشخصي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
       <p id="tim-second-entry-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
       <button id="tim-second-entry-btn" type="button" class="w-full bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول برمزي ←</button>
@@ -713,20 +713,21 @@
          with NO fresh Google sign-in. Same element IDs as before, so
          the existing submit handler keeps working unchanged. -->
     <form id="prod-gate-personal-form" class="rounded-2xl border-2 border-indigo-200 bg-indigo-50/60 p-3 text-xs space-y-2">
-      <p class="font-extrabold text-[#5B63F6] text-center">🔑 عائد؟ ادخل بإيميلك ورمزك الشخصي مباشرة</p>
-      <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">إن كنت قد دخلت بـ Google من قبل وغيّرت رمزك الشخصي، ادخل هنا مباشرة — بدون الدخول بـ Google من جديد.</p>
+      <p class="font-extrabold text-[#5B63F6] text-center">🔑 عائد؟ ادخل برمزك الشخصي مباشرة</p>
+      <p id="prod-gate-personal-sub" class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">إن كنت قد دخلت بـ Google من قبل وغيّرت رمزك الشخصي، ادخل هنا مباشرة — بدون الدخول بـ Google من جديد.</p>
       <div class="grid grid-cols-1 gap-2">
         <input id="prod-gate-personal-email" type="email" dir="ltr" placeholder="إيميل Google الخاص بك" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
         <input id="prod-gate-personal-code" type="password" autocomplete="off" placeholder="رمزك الشخصي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
       </div>
       <div id="prod-gate-personal-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
       <button type="submit" class="w-full bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول برمزي الشخصي ←</button>
+      <button id="prod-gate-personal-switch" type="button" class="hidden w-full text-[11px] font-bold text-slate-400 underline">دخول بحساب آخر</button>
     </form>
     <!-- FIX 2026-12-07 (owner): the general-portal entry button is removed — entry is by access code or Google only. -->
     <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
     <details id="prod-gate-code-details" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
       <summary class="cursor-pointer font-extrabold text-slate-600 text-center list-none">🔑 الدخول بالرمز المعروف / دخول الدكتور</summary>
-      <p class="text-[11px] text-slate-500 font-bold text-center mt-2 leading-relaxed">الرمز المعروف كما قبل — للإدارة والسوبر أدمن والدكاترة. أما الطلاب العائدون برمز شخصي فالدخول من النموذج أعلاه (إيميل + رمز شخصي)، بدون Google.</p>
+      <p class="text-[11px] text-slate-500 font-bold text-center mt-2 leading-relaxed">الرمز المعروف كما قبل — للإدارة والسوبر أدمن والدكاترة. أما الطلاب العائدون برمز شخصي فالدخول من النموذج أعلاه (رمز شخصي فقط — إيميلك محفوظ)، بدون Google.</p>
       <form id="prod-gate-form" class="space-y-3.5 text-xs mt-3">
         <div>
           <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">رمز الدخول السري المعروف</label>
@@ -780,14 +781,14 @@
         <input id="tim-google-regid" type="text" inputmode="numeric" autocomplete="off" dir="ltr" placeholder="مثال: 12345" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center focus:outline-none focus:border-rose-500" />
       </div>
       <p id="tim-google-regid-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
-      <button id="tim-google-regid-goto-code" type="button" class="w-full text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">🔑 لديّ رمز شخصي — الدخول بالإيميل + الرمز ←</button>
+      <button id="tim-google-regid-goto-code" type="button" class="w-full text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">🔑 لديّ رمز شخصي — الدخول برمزي فقط ←</button>
       <div id="tim-google-regid-pick" class="hidden space-y-2"></div>
       <button type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">تأكيد رقم القيد وفتح صفحتي ←</button>
     </form>
     <!-- FIX 2026-12-07 (owner): the general-portal entry button is removed — entry is by access code or Google + رقم القيد only. -->
     <button id="tim-google-regid-back" type="button" class="w-full text-[11px] font-bold text-slate-400 underline">→ رجوع لشاشة الدخول</button>
     <p class="text-[11px] text-slate-400 font-bold text-center leading-relaxed">إذا لم يظهر رقمك، تأكد من الرقم أو اطلب من المشرف العام — ويمكنك دائماً الدخول بالرمز المعروف من شاشة الدخول.</p>
-    <button id="tim-google-regid-goto-code2" type="button" class="w-full text-xs font-extrabold text-[#5B63F6] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-4 py-2.5 rounded-xl">🔑 الدخول برمزي الشخصي (إيميل + رمز) ←</button>
+    <button id="tim-google-regid-goto-code2" type="button" class="w-full text-xs font-extrabold text-[#5B63F6] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-4 py-2.5 rounded-xl">🔑 الدخول برمزي الشخصي فقط ←</button>
   </div>
 </div>
 
@@ -856,7 +857,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "b7866e3327fe";
+  const TIM_BUILD_ID = "b4c8afdf96b0";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12260,6 +12261,9 @@ create policy "Authenticated write vault"
   // the session is still wiped exactly as the security audit demands.
   const TIM_RETURNING_LINKS_KEY = "tim_returning_links_v1";
   const TIM_RETURN_HINT_RETURNING = "🔑 عائد؟ أدخل إيميلك ورمزك الشخصي للدخول مباشرة — بدون الدخول بـ Google من جديد.";
+  // NO-EMAIL 2026-12-08: shown when the stored account is selected
+  // (hidden) and only the code is typed — the address itself is never shown.
+  const TIM_RETURN_HINT_CODE_ONLY = "🔑 حسابك محفوظ على هذا الجهاز — أدخل رمزك الشخصي فقط للدخول مباشرة.";
   const TIM_RETURN_HINT_NEW = "💾 صفحتك محفوظة على هذا الجهاز: إن كنت جديداً ولم تدخل من قبل، ادخل أولاً بحساب Google (الزر الأعلى) وأنت متصل بالإنترنت، وبعدها تقدر تدخل صفحتك مع إنترنت أو بدون إنترنت.";
   function timReturningLinksLoad() {
     try {
@@ -12332,7 +12336,10 @@ create policy "Authenticated write vault"
     try {
       const hint = (typeof document !== "undefined") ? document.getElementById("tim-offline-hint") : null;
       if (hint) {
-        if (kind === "returning") hint.textContent = TIM_RETURN_HINT_RETURNING;
+        // NO-EMAIL 2026-12-08: when the stored email is selected
+        // (hidden), the student types ONLY his code — say so.
+        if (typeof timReturningSelectedEmail !== "undefined" && timReturningSelectedEmail) hint.textContent = TIM_RETURN_HINT_CODE_ONLY;
+        else if (kind === "returning") hint.textContent = TIM_RETURN_HINT_RETURNING;
         else if (kind === "new") hint.textContent = TIM_RETURN_HINT_NEW;
       }
     } catch (e) {}
@@ -12346,8 +12353,16 @@ create policy "Authenticated write vault"
     try { if (typeof timGoogleHideJobNumScreen === "function") timGoogleHideJobNumScreen(); } catch (e) {}
     try {
       const em = timGoogleNormEmail(email);
-      const emEl = document.getElementById("prod-gate-personal-email");
-      if (emEl && em) emEl.value = em;
+      // NO-EMAIL 2026-12-08 (owner): show the email as a HIDDEN
+      // stored account — never an input the student must type.
+      // Fall back to prefilling the input only if the silent
+      // selection cannot be shown.
+      if (em && typeof timReturningFormSelect === "function" && timReturningFormSelect(em)) {
+        // selected as the hidden stored account — the code field is focused by timReturningFormSelect
+      } else {
+        const emEl = document.getElementById("prod-gate-personal-email");
+        if (emEl && em) emEl.value = em;
+      }
       const form = document.getElementById("prod-gate-personal-form");
       if (form) {
         try { form.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e2) {}
@@ -12356,6 +12371,64 @@ create policy "Authenticated write vault"
       const codeEl = document.getElementById("prod-gate-personal-code");
       if (codeEl) codeEl.focus();
       if (em) timReturnHintUpdate(em);
+    } catch (e) {}
+  }
+
+  // NO-EMAIL 2026-12-08 (owner): the returning student must NOT type
+  // his email AND must NOT see it either. When THIS device remembers
+  // a linked account (the returning-links cache, rebuilt on boot by
+  // timSecondEntryRepairOnBoot), the email is stored and HIDDEN — the
+  // screen shows ONLY the code field. The stored email is never
+  // trusted as identity by itself: the code is still proven
+  // server-side and the link still resolves from the cloud
+  // (tim_google_link_for_code) before anything opens. "دخول بحساب
+  // آخر" restores the editable email input; a device with no stored
+  // account keeps the normal editable form.
+  var timReturningSelectedEmail = "";
+  function timReturningFormSelect(email) {
+    try {
+      const em = timGoogleNormEmail(email);
+      const emEl = document.getElementById("prod-gate-personal-email");
+      const swEl = document.getElementById("prod-gate-personal-switch");
+      const subEl = document.getElementById("prod-gate-personal-sub");
+      if (!em) return false;
+      timReturningSelectedEmail = em;
+      if (emEl) { emEl.value = em; emEl.classList.add("hidden"); }
+      if (swEl) swEl.classList.remove("hidden");
+      if (subEl) subEl.textContent = "حسابك محفوظ على هذا الجهاز — أدخل رمزك الشخصي فقط:";
+      try { if (typeof timReturnHintUpdate === "function") timReturnHintUpdate(em); } catch (e) {}
+      const codeEl = document.getElementById("prod-gate-personal-code");
+      if (codeEl) codeEl.focus();
+      return true;
+    } catch (e) { return false; }
+  }
+  function timReturningFormClearSelection() {
+    try {
+      timReturningSelectedEmail = "";
+      const emEl = document.getElementById("prod-gate-personal-email");
+      const swEl = document.getElementById("prod-gate-personal-switch");
+      const subEl = document.getElementById("prod-gate-personal-sub");
+      if (emEl) { emEl.value = ""; emEl.classList.remove("hidden"); }
+      if (swEl) swEl.classList.add("hidden");
+      if (subEl) subEl.textContent = "إن كنت قد دخلت بـ Google من قبل وغيّرت رمزك الشخصي، ادخل هنا مباشرة — بدون الدخول بـ Google من جديد.";
+      if (emEl) emEl.focus();
+      try { if (typeof timReturnHintUpdate === "function") timReturnHintUpdate(""); } catch (e) {}
+    } catch (e) {}
+  }
+  function timReturningFormBind() {
+    try {
+      const form = document.getElementById("prod-gate-personal-form");
+      if (!form) return;
+      const swEl = document.getElementById("prod-gate-personal-switch");
+      if (swEl && !swEl.dataset.timNoEmailBound) {
+        swEl.dataset.timNoEmailBound = "1";
+        swEl.addEventListener("click", function () { timReturningFormClearSelection(); });
+      }
+      if (timReturningSelectedEmail) return; // already selected
+      const list = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
+      if (!list || !list.length) return; // new device — keep the normal editable email input
+      const first = list[0];
+      if (first && first.email) timReturningFormSelect(first.email);
     } catch (e) {}
   }
 
@@ -12454,7 +12527,12 @@ create policy "Authenticated write vault"
           // a missing name must NEVER hide the box. Show email +
           // رقم القيد regardless, and fill the name from the roster
           // when it arrives (owner row name was saved empty).
-          if (emailEl) emailEl.textContent = who.email + (who.linked ? " • " + who.linked : "");
+          // NO-EMAIL 2026-12-08 (owner): the stored email is HIDDEN —
+          // never displayed as text and never an input. The identity
+          // stays in `who` only; the student types ONLY his code.
+          // (The name greeting above is display-only personalisation,
+          // not the email, and stays.)
+          if (emailEl) { emailEl.textContent = ""; emailEl.classList.add("hidden"); }
           if (!nm) { try { if (typeof timGoogleResolveStudentNameFast === "function") { timGoogleResolveStudentNameFast(who.email, who.linked, "").then(function (rn) { try { if (rn && rn.name && nameEl) nameEl.textContent = " يا " + rn.name; } catch (e3) {} }).catch(function () {}); } } catch (e2) {} }
           if (codeEl) codeEl.value = "";
           if (errEl) errEl.classList.add("hidden");
@@ -12639,6 +12717,9 @@ create policy "Authenticated write vault"
       }
       const box = document.getElementById("tim-second-entry-box");
       if (box) box.classList.add("hidden");
+      // NO-EMAIL 2026-12-08: "that's not me" must clear the form's
+      // hidden selection too, so the next person types their own email.
+      try { if (typeof timReturningFormClearSelection === "function") timReturningFormClearSelection(); } catch (e) {}
       try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {}
       try { if (typeof timReturnHintUpdate === "function") timReturnHintUpdate(""); } catch (e) {}
     } catch (e) {}
@@ -13419,7 +13500,9 @@ create policy "Authenticated write vault"
         btn.disabled = false; btn.classList.remove("opacity-50");
         if (err) { err.textContent = ""; err.classList.add("hidden"); }
         if (codeInp) { codeInp.value = ""; if (rec.personalCodeHash) codeInp.classList.remove("hidden"); else codeInp.classList.add("hidden"); }
-        if (who) { who.textContent = "الحساب المحفوظ على هذا الجهاز: " + (rec.name || rec.email) + " — " + (rec.role === "Doctor" ? "دكتور" : rec.role === "Admin" ? "أدمن" : "طالب"); who.classList.remove("hidden"); }
+        // NO-EMAIL 2026-12-08 (owner): never show the email address —
+        // name only (or just the role when the name is empty).
+        if (who) { who.textContent = "صفحتك المحفوظة على هذا الجهاز — " + (rec.role === "Doctor" ? "دكتور" : rec.role === "Admin" ? "أدمن" : "طالب") + (rec.name ? " (" + rec.name + ")" : ""); who.classList.remove("hidden"); }
       }).catch(function () { try { const h = document.getElementById("tim-offline-hint"); if (h) h.classList.remove("hidden"); } catch (e2) {} });
       if (!btn.dataset.timOfflineBound) {
         btn.dataset.timOfflineBound = "1";
@@ -32035,14 +32118,42 @@ async function timCodesPollCheck() {
     const pForm = document.getElementById("prod-gate-personal-form");
     if (pForm) pForm.addEventListener("submit", async e => {
       e.preventDefault();
-      const em = (document.getElementById("prod-gate-personal-email").value || "").trim();
       const code = (document.getElementById("prod-gate-personal-code").value || "").trim();
       const err = document.getElementById("prod-gate-personal-err");
       if (err) err.classList.add("hidden");
-      const res = await timGooglePersonalCodeLoginFlow(em, code);
+      // NO-EMAIL 2026-12-08 (owner): the email is stored on this
+      // device and HIDDEN — the student types ONLY his code. Try the
+      // stored accounts in order (most recent first): the code itself
+      // is the authentication, so the first stored email whose code
+      // proves AND whose link resolves wins. A typed email (after
+      // "دخول بحساب آخر") is tried alone. A "taken" binding conflict
+      // stops the loop.
+      let cands = [];
+      try {
+        const _typed = (document.getElementById("prod-gate-personal-email").value || "").trim();
+        if (timReturningSelectedEmail) {
+          cands = [timReturningSelectedEmail];
+          try {
+            const _cl = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
+            (_cl || []).slice(0, 5).forEach(function (r) { const _e = r && timGoogleNormEmail(r.email); if (_e && cands.indexOf(_e) === -1) cands.push(_e); });
+          } catch (e3) {}
+        } else if (_typed) cands = [_typed];
+        else {
+          const _cl2 = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
+          cands = (_cl2 || []).slice(0, 5).map(function (r) { return r && timGoogleNormEmail(r.email); }).filter(Boolean);
+        }
+      } catch (e2) {}
+      if (!cands.length) cands = [(document.getElementById("prod-gate-personal-email").value || "").trim()];
+      let res = null;
+      for (let _ci = 0; _ci < cands.length; _ci++) {
+        try { res = await timGooglePersonalCodeLoginFlow(cands[_ci], code); } catch (e2) { res = null; }
+        if (res && res.ok) break;
+        if (res && (res.reason === "taken")) break; // do not try another account on a binding conflict
+      }
+      if (!res) res = { ok: false, reason: "bad-code" };
       if (!res.ok) {
         if (err) {
-          err.textContent = res.reason === "no-link" ? "تم التحقق من رمزك الشخصي، لكن رقم قيدك غير محفوظ على هذا الجهاز بعد — ادخل مرة واحدة بإيميل Google لربط حسابك، وبعدها يكفي رمزك الشخصي." : res.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط." : "الإيميل أو الرمز الشخصي غير صحيح — تأكد منهما أو ادخل بإيميل Google.";
+          err.textContent = res.reason === "no-link" ? "تم التحقق من رمزك الشخصي، لكن رقم قيدك غير محفوظ على هذا الجهاز بعد — ادخل مرة واحدة بإيميل Google لربط حسابك، وبعدها يكفي رمزك الشخصي." : res.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط." : "الرمز الشخصي غير صحيح — تأكد منه وحاول مرة أخرى.";
           err.classList.remove("hidden");
         }
         return;
@@ -32090,8 +32201,9 @@ async function timCodesPollCheck() {
     try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
     try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {} // OFFLINE 2026-12-07
     try { if (typeof timSecondEntryBind === "function") timSecondEntryBind(); } catch (e) {} // SECOND-ENTRY 2026-12-08
+    try { if (typeof timReturningFormBind === "function") timReturningFormBind(); } catch (e) {} // NO-EMAIL 2026-12-08
     try { if (typeof timBindAppUpdateBtn === "function") timBindAppUpdateBtn(); } catch (e) {} // SECOND-ENTRY-FIX2 2026-12-08
-    try { if (typeof timSecondEntryRepairOnBoot === "function") timSecondEntryRepairOnBoot().then(function (r) { try { if (r && r.changed && typeof timSecondEntryBind === "function") timSecondEntryBind(); } catch (e2) {} }).catch(function () {}); } catch (e) {} // SECOND-ENTRY-FIX2 2026-12-08
+    try { if (typeof timSecondEntryRepairOnBoot === "function") timSecondEntryRepairOnBoot().then(function (r) { try { if (r && r.changed) { if (typeof timSecondEntryBind === "function") timSecondEntryBind(); if (typeof timReturningFormBind === "function") timReturningFormBind(); } } catch (e2) {} }).catch(function () {}); } catch (e) {} // SECOND-ENTRY-FIX2 2026-12-08
     // RETURNING-STUDENT 2026-12-08: the login hint follows the typed
     // email — a returning student (linked account) is told to enter
     // email + code directly; a new/unlinked student is told to sign
