@@ -1496,6 +1496,9 @@ create policy "Authenticated write vault"
     // SMART_BUNDLE (section 37): the published-progress selectors
     // default to the student's own saved groups («مجموعتي»).
     if (typeof timApplyMyGroupsToStudentUi === "function") timApplyMyGroupsToStudentUi();
+    // MY SUMMARY (2026-12-07): a LINKED student is pinned to his own
+    // groups — the selectors below become read-only labels.
+    const linkedGroups = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
     const L = ensureProgressLedger();
     // BATCH_BUNDLE (section 26): prefer the CLOUD-published report
     // (payload.report, fetched on portal render into
@@ -1524,9 +1527,7 @@ create policy "Authenticated write vault"
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h4 class="text-xs font-extrabold text-[#5B63F6]">📖 تقدم النظري (A / B)</h4>
             <div class="min-w-[170px]">
-              <select id="pl-student-theo-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
-                ${timLedgerTheoGroups().map(g => `<option value="${g.key}" ${g.key === tgk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
-              </select>
+              ${linkedGroups ? `<div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">${escapeHtml(linkedGroups.theo === "B" ? "Group B – العيال" : "Group A – البنات")}</div>` : `<select id="pl-student-theo-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${timLedgerTheoGroups().map(g => `<option value="${g.key}" ${g.key === tgk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}</select>`}
             </div>
           </div>
           ${subjects.map(n => {
@@ -1547,9 +1548,7 @@ create policy "Authenticated write vault"
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 تقدم المجموعات (منشور ${escapeHtml(new Date(pub.publishedAt).toLocaleDateString("ar"))})</h3>
           <div class="min-w-[170px]">
-            <select id="pl-student-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
-              ${state.groups.map(g => `<option value="${g.id}" ${String(g.id) === gk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
-            </select>
+            ${linkedGroups ? `<div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">المجموعة ${escapeHtml(String(linkedGroups.prac))}</div>` : `<select id="pl-student-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${state.groups.map(g => `<option value="${g.id}" ${String(g.id) === gk ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}</select>`}
           </div>
         </div>
         <div class="space-y-2">
@@ -2174,6 +2173,10 @@ create policy "Authenticated write vault"
   function timSchedPubBodyHtml() {
     const cache = state.publishedScheduleCache;
     const s = timSchedPubUi();
+    // MY SUMMARY (2026-12-07): a linked student is pinned to his own
+    // groups — the group picker never shows another group's schedule.
+    const linkedGroups = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+    if (linkedGroups) { s.pracGroup = linkedGroups.prac; s.theoGroup = linkedGroups.theo; }
     if (!cache || (!Array.isArray(cache.prac) && !cache.theo)) {
       return `<p class="text-xs text-slate-500 text-center py-2">لم يتم نشر الجدول بعد</p>`;
     }
@@ -2200,9 +2203,7 @@ create policy "Authenticated write vault"
         </div>
         <div class="flex-1 min-w-[150px]">
           <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة</label>
-          <select id="sched-pub-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
-            ${groupOptions}
-          </select>
+          ${linkedGroups ? `<div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">${escapeHtml(isTheo ? (linkedGroups.theo === "B" ? "Group B – العيال" : "Group A – البنات") : ("المجموعة " + linkedGroups.prac))}</div>` : `<select id="sched-pub-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${groupOptions}</select>`}
         </div>
       </div>
       <div class="space-y-3">${timSchedPubDaysHtml(cache, s)}</div>
@@ -3963,6 +3964,13 @@ create policy "Authenticated write vault"
   const TIM_MY_GROUPS_KEY = "tim_my_groups";
 
   function timLoadMyGroups() {
+    // MY SUMMARY (2026-12-07): a LINKED student's groups come from
+    // his cloud رقم القيد record — a stale device-saved group can
+    // never show him another group's lectures.
+    try {
+      const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+      if (lg && lg.prac) return { prac: String(lg.prac), theo: lg.theo === "B" ? "B" : "A" };
+    } catch (e) {}
     let prac = "", theo = "";
     try {
       const raw = window.localStorage.getItem(TIM_MY_GROUPS_KEY);
@@ -4016,6 +4024,23 @@ create policy "Authenticated write vault"
   }
 
   function renderStudentMyGroupsCard() {
+    // MY SUMMARY (2026-12-07): a linked student's groups are read-only
+    // — his own, from the cloud record. No selector, no other groups.
+    try {
+      const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+      if (li) return `
+      <div class="bg-white rounded-3xl border border-slate-200 shadow-xs p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="font-extrabold text-slate-800 text-sm">👥 مجموعتي</h3>
+          <span class="text-[10px] font-bold text-slate-400">من سجل الكلية — حسب رقم قيدك</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200"><div class="text-[11px] font-bold text-slate-500">مجموعتي العملية</div><div class="font-extrabold text-[#5B63F6] mt-0.5">المجموعة ${escapeHtml(String(li.prac || "—"))}</div></div>
+          <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200"><div class="text-[11px] font-bold text-slate-500">مجموعتي النظرية</div><div class="font-extrabold text-[#5B63F6] mt-0.5">${escapeHtml(li.theoLabel)}</div></div>
+        </div>
+        ${li.batch ? `<p class="text-[11px] text-slate-400 mt-2">الدفعة: ${escapeHtml(li.batch)}</p>` : ""}
+      </div>`;
+    } catch (e) {}
     const mg = timLoadMyGroups();
     const pracOptions = (state.groups || []).map(g =>
       `<option value="${g.id}" ${String(g.id) === mg.prac ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
@@ -7093,6 +7118,19 @@ create policy "Authenticated write vault"
     let items = timLfItems();
     const prof = (extState && extState.studentProfile) || {};
     if (prof.batch) items = items.filter(f => !f.batch || f.batch === prof.batch);
+    // MY SUMMARY (2026-12-07): a linked student sees only files for
+    // HIS groups (or "All" / legacy files with no target group).
+    try {
+      const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+      if (li) {
+        const pracLabel = "Practical Group " + String(li.prac).padStart(2, "0");
+        const own = [pracLabel, li.theoLabel, "All", ""];
+        items = items.filter(f => {
+          const tg = String((f && (f.target_group || f.targetGroup)) || "").trim();
+          return own.indexOf(tg) !== -1;
+        });
+      }
+    } catch (e) {}
     const tab = (typeof portalUi !== "undefined" && portalUi && portalUi.studentDayTab) || "tomorrow";
     let title = "";
     if (tab === "week") {
@@ -11513,6 +11551,34 @@ create policy "Authenticated write vault"
       if (prac) parts.push("المجموعة العملية: " + prac);
       return parts.join(" • ");
     } catch (e) { return ""; }
+  }
+
+  // MY SUMMARY (2026-12-07): the linked student's OWN identity, from
+  // his cloud رقم القيد record — the single source for "what is mine"
+  // on the personal page. Null when nobody is linked. The profile
+  // fields are the fallback when the cloud list has not synced to
+  // this device yet.
+  function timLinkedStudentInfo() {
+    try {
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      if (!prof.studentId) return null;
+      const info = (typeof timGoogleStudentInfoByRegId === "function") ? timGoogleStudentInfoByRegId(prof.studentId) : null;
+      const name = (info && info.name) || prof.studentName || "";
+      const prac = (info && info.group) || prof.studentGroup || prof.pracGroup || "";
+      const theoRaw = (info && info.theoGroup) || prof.theoGroup || "";
+      const theo = String(theoRaw).indexOf("Group B") !== -1 ? "B" : "A";
+      const theoLabel = theo === "B" ? "Group B – العيال" : "Group A – البنات";
+      const batch = (info && info.batch) || prof.batch || "";
+      const gender = (info && info.gender) || prof.studentGender || "";
+      return { regId: String(prof.studentId), name: name, prac: String(prac), theo: theo, theoLabel: theoLabel, batch: batch, gender: gender };
+    } catch (e) { return null; }
+  }
+
+  // Own groups in selector form: { prac: "17", theo: "B", batch: "Batch 11" }.
+  function timLinkedStudentGroups() {
+    const info = timLinkedStudentInfo();
+    if (!info) return null;
+    return { prac: info.prac, theo: info.theo, batch: info.batch };
   }
 
   // Fetch the cloud list (read-only) and merge it into the local list.
@@ -18771,6 +18837,51 @@ create policy "Authenticated write vault"
     return items.sort((a, b) => (parseTimeToMinutes(a.startTime) || 0) - (parseTimeToMinutes(b.startTime) || 0));
   }
 
+  // MY SUMMARY (2026-12-07): the identity picker on the personal page.
+  // A LINKED student sees his own batch/groups as read-only text —
+  // he can never switch to another group's lectures. Unlinked
+  // students keep the pickers (they have no cloud groups yet).
+  function timStudentIdentitySelectorHtml(prof) {
+    const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+    if (li) return `
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">الدفعة (Batch)</label>
+              <div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">${escapeHtml(li.batch || "—")}</div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة النظرية</label>
+              <div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">${escapeHtml(li.theoLabel)}</div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة العملية</label>
+              <div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">Practical Group ${escapeHtml(String(li.prac || "—"))}</div>
+            </div>
+          </div>`;
+    return `          <!-- Student Identity Selector -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">الدفعة (Batch)</label>
+              <select id="sp-batch" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
+                ${extState.batches.map(b => `<option value="${escapeHtml(b)}" ${prof.batch === b ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة النظرية</label>
+              <select id="sp-theo" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
+                <option value="Group A – البنات" ${prof.theoGroup === "Group A – البنات" ? "selected" : ""}>Group A – البنات</option>
+                <option value="Group B – العيال" ${prof.theoGroup === "Group B – العيال" ? "selected" : ""}>Group B – العيال</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة العملية (01–19)</label>
+              <select id="sp-prac" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
+                ${Array.from({ length: 19 }, (_, i) => `<option value="${i + 1}" ${Number(prof.pracGroup) === i + 1 ? "selected" : ""}>Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}
+              </select>
+            </div>
+          </div>`;
+  }
+
   // --- VIEW G: STUDENT DAILY PORTAL ("ماذا معي غداً؟") ---
   function renderStudentPortalView() {
     ensureV31State();
@@ -18860,29 +18971,7 @@ create policy "Authenticated write vault"
             <button id="sp-export-pdf-btn" type="button" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm">حفظ جدولي PDF للهاتف</button>
           </div>
 
-          <!-- Student Identity Selector -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
-            <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">الدفعة (Batch)</label>
-              <select id="sp-batch" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
-                ${extState.batches.map(b => `<option value="${escapeHtml(b)}" ${prof.batch === b ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
-              </select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة النظرية</label>
-              <select id="sp-theo" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
-                <option value="Group A – البنات" ${prof.theoGroup === "Group A – البنات" ? "selected" : ""}>Group A – البنات</option>
-                <option value="Group B – العيال" ${prof.theoGroup === "Group B – العيال" ? "selected" : ""}>Group B – العيال</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة العملية (01–19)</label>
-              <select id="sp-prac" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold text-[#5B63F6]">
-                ${Array.from({ length: 19 }, (_, i) => `<option value="${i + 1}" ${Number(prof.pracGroup) === i + 1 ? "selected" : ""}>Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}
-              </select>
-            </div>
-          </div>
-
+          ${timStudentIdentitySelectorHtml(prof)}
           <!-- Day Switcher: Tomorrow / Today / Full Week -->
           <div class="flex flex-wrap items-center gap-2 pt-1">
             <button data-sp-tab="tomorrow" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'tomorrow' ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'}">🌟 غداً (${tomorrowInfo.arDay})</button>
@@ -22045,7 +22134,166 @@ async function timCodesPollCheck() {
   function timAttRerenderSheetBoxSoft() { /* intentionally a no-op for focus safety */ }
 
   // ---------------- student: rendering --------------------------------------
+
+  // ---- "ملخص حضوري" — MY SUMMARY (2026-12-07) -------------------------
+  // The linked student's OWN attendance, fetched by his own رقم القيد
+  // from the narrow RPC tim_get_my_attendance (tim_my_attendance.sql
+  // — run it once in the Supabase SQL Editor). The server returns ONLY
+  // this student's marks + the held-sheet totals in his scope; the
+  // client never receives another student's keys. Memory only —
+  // never written to localStorage. Until the SQL is run the RPC
+  // feature-detects as "missing" and the card says so calmly.
+  const timMyAttState = { data: null, kind: "", error: "", loading: false, regId: "" };
+
+  async function timMyAttLoad(regId, force) {
+    if (!regId) return { ok: false, kind: "empty" };
+    if (timMyAttState.loading) return { ok: false, kind: "busy" };
+    if (!force && timMyAttState.data && timMyAttState.regId === String(regId)) return { ok: true, data: timMyAttState.data };
+    if (typeof supabaseClient === "undefined" || !supabaseClient) return { ok: false, kind: "offline", error: "تعذّر إنشاء اتصال بالسحابة." };
+    timMyAttState.loading = true;
+    timMyAttState.regId = String(regId);
+    try {
+      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId) }), 8000);
+      timMyAttState.loading = false;
+      if (!r || r.__timTimeout) { timMyAttState.kind = "offline"; timMyAttState.error = "انتهت مهلة الاتصال بالسحابة."; return { ok: false, kind: "offline", error: timMyAttState.error }; }
+      if (r.error) {
+        const probe = ((r.error.message || "") + " " + (r.error.code || ""));
+        const missing = /PGRST202|does not exist|Could not find the function/i.test(probe);
+        timMyAttState.kind = missing ? "missing" : "error";
+        timMyAttState.error = r.error.message || "خطأ غير معروف من الخادم";
+        return { ok: false, kind: timMyAttState.kind, error: timMyAttState.error };
+      }
+      const d = r.data;
+      if (!d || d.ok === false) {
+        timMyAttState.kind = (d && d.error === "student_not_found") ? "notfound" : "error";
+        timMyAttState.error = (d && d.error) || "خطأ غير معروف من الخادم";
+        return { ok: false, kind: timMyAttState.kind, error: timMyAttState.error };
+      }
+      timMyAttState.data = d;
+      timMyAttState.kind = "ok";
+      timMyAttState.error = "";
+      return { ok: true, data: d };
+    } catch (e) {
+      timMyAttState.loading = false;
+      timMyAttState.kind = "offline";
+      timMyAttState.error = String((e && e.message) || e);
+      return { ok: false, kind: "offline", error: timMyAttState.error };
+    }
+  }
+
+  function timMyAttSectionHtml() {
+    return `
+    <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+      <div>
+        <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">✅ ملخص حضوري</h3>
+        <p class="text-[11px] text-slate-500 mt-0.5">حضورك أنت فقط — هل حضرت اليوم؟ وكم محاضرة حضرت في كل مادة؟</p>
+      </div>
+      <div id="tim-myatt-box">${timMyAttSummaryHtml()}</div>
+    </div>`;
+  }
+
+  function timMyAttSummaryHtml() {
+    const esc = escapeHtml;
+    const st = timMyAttState;
+    if (st.loading || (!st.data && !st.kind)) return `<p class="text-[11px] text-slate-500 p-2.5 rounded-xl bg-slate-50 border border-slate-200">⏳ جارٍ جلب ملخص حضورك…</p>`;
+    if (st.kind === "missing") return `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة ملخص الحضور غير مفعّلة بعد على الخادم — ستظهر هنا فور تشغيل ملف tim_my_attendance.sql في Supabase.</p>`;
+    if (st.kind === "notfound") return `<p class="text-[11px] text-rose-600 font-bold p-2.5 rounded-xl bg-rose-50 border border-rose-200">لم يتم العثور على سجل حضور برقم قيدك — تواصل مع الإدارة.</p>`;
+    if (st.kind === "offline" || st.kind === "error") return `<p class="text-[11px] text-slate-500 p-2.5 rounded-xl bg-slate-50 border border-slate-200">تعذّر جلب ملخص حضورك الآن (${esc(st.error || "")}) — تحقق من الاتصال وأعد فتح الصفحة.</p>`;
+    const d = st.data;
+    if (!d) return `<p class="text-[11px] text-slate-400">لا يوجد سجل حضور محفوظ لك بعد — سيظهر هنا فور حفظ أول كشف يشملك.</p>`;
+    const entries = Array.isArray(d.entries) ? d.entries : [];
+    const held = (d.held && typeof d.held === "object") ? d.held : {};
+    const todaySubs = Array.isArray(d.today_subjects) ? d.today_subjects : [];
+    const todayBySubject = {};
+    entries.forEach(e => { if (e.session_date === d.today_date) todayBySubject[e.subject] = e.status; });
+    const todaySet = {};
+    todaySubs.forEach(s => { todaySet[s] = true; });
+    Object.keys(todayBySubject).forEach(s => { todaySet[s] = true; });
+    const todayList = Object.keys(todaySet);
+    const present = entries.filter(e => e.status === "P").length;
+    const absent = entries.length - present;
+    const days = {};
+    entries.forEach(e => { if (e.status === "P") days[e.session_date] = true; });
+    const bySubject = {};
+    entries.forEach(e => { (bySubject[e.subject] = bySubject[e.subject] || []).push(e); });
+    const subjList = Object.keys(bySubject);
+    Object.keys(held).forEach(s => { if (subjList.indexOf(s) === -1) subjList.push(s); });
+    const stu = d.student || {};
+    const groupBits = [];
+    if (stu.batch) groupBits.push(esc(stu.batch));
+    if (stu.theo_label) groupBits.push(esc(stu.theo_label));
+    if (stu.prac_group) groupBits.push("المجموعة العملية " + esc(stu.prac_group));
+    return `
+    <div class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+        <div>
+          <div class="text-sm font-extrabold text-[#5B63F6]">${esc(stu.name || "")}</div>
+          <div class="text-[11px] text-slate-500">${stu.reg_id ? 'رقم القيد: <span class="font-en">' + esc(stu.reg_id) + "</span>" : ""}${groupBits.length ? " • " + groupBits.join(" • ") : ""}</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200"><div class="text-base font-extrabold text-emerald-700">${present}</div><div class="text-[10px] font-bold text-emerald-800">محاضرة حضرتها</div></div>
+        <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200"><div class="text-base font-extrabold text-rose-700">${absent}</div><div class="text-[10px] font-bold text-rose-800">محاضرة غبتها</div></div>
+        <div class="p-2.5 rounded-xl bg-sky-50 border border-sky-200"><div class="text-base font-extrabold text-sky-700">${Object.keys(days).length}</div><div class="text-[10px] font-bold text-sky-800">يوم حضور</div></div>
+      </div>
+
+      <div>
+        <h4 class="text-xs font-extrabold text-slate-700 mb-1.5">حالتي اليوم (${esc(timAttDateLabel(d.today_date))})</h4>
+        ${todayList.length ? `
+        <div class="space-y-1.5">
+          ${todayList.map(subj => {
+            const stt = todayBySubject[subj];
+            return `<div class="flex items-center justify-between p-2.5 rounded-xl border ${stt === "P" ? "border-emerald-200 bg-emerald-50" : stt === "A" ? "border-rose-200 bg-rose-50" : "border-slate-200 bg-white"}">
+              <span class="text-xs font-bold text-slate-700">${esc(subj)}</span>
+              ${stt === "P" ? '<span class="text-xs font-extrabold text-emerald-700">حاضر ✓</span>' : stt === "A" ? '<span class="text-xs font-extrabold text-rose-700">غائب ✗</span>' : '<span class="text-xs font-bold text-slate-500">حُضّرت مجموعتك اليوم لكن لم تُسجَّل لك علامة بعد</span>'}
+            </div>`;
+          }).join("")}
+        </div>` : `<p class="text-[11px] text-slate-500 p-2.5 rounded-xl bg-slate-50 border border-slate-200">لم يُحضَّر اليوم بعد — لا توجد كشوفات محفوظة لهذا اليوم في نطاقك حتى الآن.</p>`}
+      </div>
+
+      ${subjList.length ? `
+      <div class="space-y-2.5">
+        <h4 class="text-xs font-extrabold text-slate-700">سجلي الكامل حسب المادة</h4>
+        ${subjList.map(subj => `
+          <div>
+            <div class="text-[11px] font-extrabold text-slate-500 mb-1">${esc(subj)} — حضرت ${(bySubject[subj] || []).filter(e => e.status === "P").length} من ${held[subj] || (bySubject[subj] || []).length}</div>
+            <div class="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+              ${(bySubject[subj] || []).map(e => `
+                <div class="flex items-center justify-between gap-2 p-2 bg-white">
+                  <div class="min-w-0">
+                    <div class="text-[11px] font-bold text-slate-700 truncate">${esc(e.lecture_title || ("المحاضرة " + String(e.lecture_key || "").replace("L", "")))} <span class="text-slate-400 font-normal">(${e.kind === "theo" ? "نظري " + esc(e.grp) : "عملي — مجموعة " + esc(e.grp)})</span></div>
+                    <div class="text-[10px] text-slate-400">${esc(timAttDateLabel(e.session_date))}</div>
+                  </div>
+                  ${e.status === "P" ? '<span class="text-[11px] font-extrabold text-emerald-700 shrink-0">حاضر ✓</span>' : '<span class="text-[11px] font-extrabold text-rose-700 shrink-0">غائب ✗</span>'}
+                </div>`).join("")}
+            </div>
+          </div>`).join("")}
+      </div>` : `<p class="text-[11px] text-slate-400">لا يوجد سجل حضور محفوظ لك بعد — سيظهر هنا فور حفظ أول كشف يشملك.</p>`}
+    </div>`;
+  }
+
+  async function timMyAttRefresh(force) {
+    const box = document.getElementById("tim-myatt-box");
+    if (!box) return;
+    let regId = "";
+    try { regId = (extState && extState.studentProfile && extState.studentProfile.studentId) || ""; } catch (e) {}
+    if (!regId) { box.innerHTML = `<p class="text-[11px] text-slate-400">اربط رقم القيد أولاً لعرض ملخص حضورك.</p>`; return; }
+    if (!timMyAttState.data && !timMyAttState.loading) { timMyAttState.loading = true; box.innerHTML = timMyAttSummaryHtml(); }
+    await timMyAttLoad(regId, force);
+    const box2 = document.getElementById("tim-myatt-box");
+    if (box2) box2.innerHTML = timMyAttSummaryHtml();
+  }
+
   function renderTimAttStudentSection() {
+    // MY SUMMARY (2026-12-07): a LINKED student never sees the
+    // name-search box (it lists other students) — he gets his own
+    // attendance summary, keyed by his own رقم القيد, straight away.
+    // Unlinked students keep the approved name lookup.
+    try {
+      const prof0 = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      if (prof0.studentId) return timMyAttSectionHtml();
+    } catch (e) {}
     const esc = escapeHtml;
     const groups = timAttGroups();
     if (!timAttUi.stuGrp && groups.length) timAttUi.stuGrp = String(groups[0]);
@@ -22274,6 +22522,7 @@ async function timCodesPollCheck() {
   function bindTimAttEvents() {
     if (["student-portal", "doctor-portal", "progress"].indexOf(ui.activeView) !== -1) {
       timAttRefresh(false);
+      if (ui.activeView === "student-portal" && typeof timMyAttRefresh === "function") timMyAttRefresh(false);
     }
     // ---- staff workspace ----
     const subjSel = document.getElementById("timatt-subject");
@@ -25789,6 +26038,20 @@ async function timCodesPollCheck() {
 
   function timAssistantAttendanceAnswer5(A) {
     const st = timAssistantFindStudentInQuestion5(A);
+    // MY SUMMARY (2026-12-07): a linked student may ask about HIS
+    // OWN record only — never another student's attendance.
+    if (st && A.role === "student") {
+      try {
+        const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+        const nz = v => String(v == null ? "" : v).trim().replace(/^0+/, "") || "0";
+        const myId = prof.studentId ? nz(prof.studentId) : "";
+        const stId = st.id ? nz(st.id) : "";
+        const myName = (typeof timAttNormName === "function") ? timAttNormName(prof.studentName || "") : "";
+        const stName = (typeof timAttNormName === "function") ? timAttNormName(st.name || "") : "";
+        const mine = (myId && stId && myId === stId) || (myName && stName && myName === stName);
+        if (prof.studentId && !mine) return "هذا سجل طالب آخر — أستطيع أن أخبرك عن سجلك أنت فقط. اسألني عن حضورك أنت، أو افتح «✅ ملخص حضوري» في صفحتك.";
+      } catch (e) {}
+    }
     const sheets = timAssistantAttSheets5();
     if (st) {
       if (!sheets.length) {
@@ -25809,7 +26072,7 @@ async function timCodesPollCheck() {
       return lines.join("\n");
     }
     if (A.role === "student") {
-      return "سجل حضورك تراه بنفسك من «كشف الحضور» في بوابة الطالب:\n١) افتح «كشف الحضور» واختر نطاقك (عملي: مجموعتك 1–19 / نظري: A بنات أو B عيال).\n٢) اكتب اسمك الرباعي كاملاً كما في كشف الكلية واضغط بحث.\n٣) سترى حالة اليوم، وسجلك لكل مادة، ومجموع أيام حضورك.\nولطباعة تقريرك الشخصي تحتاج رقم القيد الجامعي. وإن كتبت لي اسمك الرباعي هنا أعطيك ملخص سجلك مباشرة.";
+      return "سجل حضورك تراه بنفسك في صفحتك الشخصية من «✅ ملخص حضوري»: هل حضرت اليوم؟ وكم محاضرة حضرت في كل مادة؟ وعدد أيام حضورك.\nوإن كتبت لي اسمك الرباعي هنا أعطيك ملخص سجلك مباشرة.";
     }
     return "التحضير يتم من كشف كل مادة: المندوب أو الدكتور أو الإدارة يفتح كشف المادة والفئة (عملي مجموعة / نظري A أو B)، يعلّم ✓ للحاضر و✗ للغائب بجانب كل اسم، ثم «حفظ ورفع» — فيُحفظ في السحابة ويظهر للطالب فوراً في «كشف الحضور»، وتبقى الكشوف المحفوظة قابلة للمراجعة والتصحيح من الإدارة والمندوب.\nوإن سألتني باسم طالب رباعي أعطيك ملخص سجله (مثال: «كم غاب + الاسم الرباعي»).";
   }
