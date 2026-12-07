@@ -837,7 +837,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "5f140aaed11f";
+  const TIM_BUILD_ID = "ee12af413d1b";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -2175,6 +2175,185 @@ create policy "Authenticated write vault"
     return { prac: prac, theo: theo, publishedAt: new Date().toISOString() };
   }
 
+  // ---- Group-scoped schedule routing (the "middle cross") ---------
+  // SCOPED 2026-12-08: one cloud row per scope (sched-theo-A/B,
+  // sched-prac-1..19). A publish writes exactly ONE scope; the
+  // student view is filtered by the student's OWN groups from
+  // the cloud roster. Unknown group -> EMPTY. Fail closed, always.
+  // =====================================================================
+  // TRUST IN MED — Group-scoped schedule routing (the "middle cross")
+  // tim_schedule_scope.js — PURE module: no DOM, no network, no Supabase.
+  // Every function takes plain data and returns plain data, so it can be
+  // unit-tested in Node and pasted verbatim into index.html.
+  //
+  // DESIGN (2026-12-08, schedule-publish step):
+  //   * One cloud row per scope: 'sched-theo-A', 'sched-theo-B',
+  //     'sched-prac-1' ... 'sched-prac-19'. A publish writes exactly ONE
+  //     scope row, so publishing A can never overwrite B, and publishing
+  //     practical 5 can never touch practical 6.
+  //   * The student device keeps a per-scope cache: { scopes: {...} }.
+  //     Republish merges ONE scope; every other scope stays byte-identical.
+  //   * The student view is filtered by the student's OWN groups, taken
+  //     from the cloud roster record (reg_id). Unknown group -> EMPTY.
+  //     There is NO fallback to the first group, NO default group 1 / A.
+  //     Fail closed, always.
+  // =====================================================================
+
+  // ---- scope ids -------------------------------------------------------
+  function timScopeId(kind, group) {
+    if (kind === "theo") {
+      const g = timTheoLetterStrict(group);
+      return g ? ("sched-theo-" + g) : null;
+    }
+    if (kind === "prac") {
+      const n = parseInt(String(group == null ? "" : group), 10);
+      if (!isNaN(n) && n >= 1 && n <= 19 && String(n) === String(group).trim()) return "sched-prac-" + n;
+      // tolerate "5" as string/number only; "05" or "5x" are rejected
+      return null;
+    }
+    return null;
+  }
+
+  function timParseScope(scopeId) {
+    if (typeof scopeId !== "string") return null;
+    let m = scopeId.match(/^sched-theo-([AB])$/);
+    if (m) return { kind: "theo", group: m[1] };
+    m = scopeId.match(/^sched-prac-([1-9]|1[0-9])$/);
+    if (m) return { kind: "prac", group: parseInt(m[1], 10) };
+    return null;
+  }
+
+  // ---- theory letter: the single source of truth ----------------------
+  // Explicit letter/label wins; then gender; then practical-group number
+  // (roster convention: girls 1-9 -> A, boys 10-19 -> B). Unknown -> "".
+  // NEVER guesses: "" means "unknown", and the caller must fail closed.
+  function timTheoLetterStrict(v, pracGroup, gender) {
+    const t = String(v == null ? "" : v).trim();
+    if (t === "B" || /Group B/i.test(t) || /العيال/.test(t)) return "B";
+    if (t === "A" || /Group A/i.test(t) || /البنات/.test(t)) return "A";
+    if (gender === "ذكر") return "B";
+    if (gender === "أنثى") return "A";
+    const n = parseInt(String(pracGroup == null ? "" : pracGroup), 10);
+    if (!isNaN(n)) { if (n >= 1 && n <= 9) return "A"; if (n >= 10 && n <= 19) return "B"; }
+    return "";
+  }
+
+  // ---- resolve a student's own groups from a CLOUD roster record ------
+  // roster: { prac_group/group, theo_group, gender } from tim_students.
+  // Returns { prac: "5"|"", theo: "A"|"B"|"" }. "" = unknown (fail closed).
+  function timResolveStudentGroups(roster) {
+    if (!roster || typeof roster !== "object") return { prac: "", theo: "" };
+    const rawPrac = (roster.prac_group != null && String(roster.prac_group) !== "")
+      ? roster.prac_group : (roster.group != null ? roster.group : "");
+    const n = parseInt(String(rawPrac), 10);
+    const prac = (!isNaN(n) && n >= 1 && n <= 19) ? String(n) : "";
+    const theo = timTheoLetterStrict(roster.theo_group || "", prac, roster.gender || "");
+    return { prac: prac, theo: theo };
+  }
+
+  function timStudentHasGroup(student) {
+    if (!student || typeof student !== "object") return false;
+    // Prac must be a real group 1-19 — "99" is NOT a group (fail closed).
+    const n = parseInt(String(student.prac == null ? "" : student.prac), 10);
+    if (!isNaN(n) && n >= 1 && n <= 19 && String(n) === String(student.prac).trim()) return true;
+    return student.theo === "A" || student.theo === "B";
+  }
+
+  // ---- build ONE scope fragment from the admin's grids -----------------
+  // grids: { prac: [{id,name,day,lectures[]}], theo: {A:{day:[lec]}, B:{...}} }
+  // A prac fragment carries exactly ONE group; a theo fragment carries
+  // exactly ONE letter. Nothing else. publishedAt is stamped per scope.
+  function timBuildScopeFragment(kind, group, grids, publishedAt) {
+    const scope = timScopeId(kind, group);
+    if (!scope) return null;
+    const at = publishedAt || new Date().toISOString();
+    if (kind === "prac") {
+      const arr = Array.isArray(grids && grids.prac) ? grids.prac : [];
+      const g = arr.find(x => x && String(x.id) === String(group));
+      if (!g) return null;
+      return {
+        scope: scope, kind: "prac", group: parseInt(String(group), 10),
+        prac: [{ id: g.id, name: g.name || ("Group " + g.id), day: g.day || "",
+                 lectures: (Array.isArray(g.lectures) ? g.lectures : []).map(timSchedLecOut) }],
+        theo: {}, publishedAt: at
+      };
+    }
+    const letter = timTheoLetterStrict(group);
+    const days = (grids && grids.theo && grids.theo[letter]) || {};
+    const theo = {};
+    theo[letter] = {};
+    Object.keys(days).forEach(d => {
+      theo[letter][d] = (Array.isArray(days[d]) ? days[d] : []).map(timSchedLecOut);
+    });
+    return { scope: scope, kind: "theo", group: letter, prac: [], theo: theo, publishedAt: at };
+  }
+
+  // ---- per-scope cache merge (republish touches ONE scope only) --------
+  function timEmptyScopeCache() { return { scopes: {} }; }
+
+  function timMergeScopeIntoCache(cache, fragment) {
+    const out = { scopes: {} };
+    const prev = (cache && typeof cache === "object" && cache.scopes && typeof cache.scopes === "object") ? cache.scopes : {};
+    Object.keys(prev).forEach(k => { out.scopes[k] = prev[k]; });
+    if (fragment && typeof fragment === "object" && timParseScope(fragment.scope)) {
+      out.scopes[fragment.scope] = fragment; // ONLY this scope is replaced
+    }
+    return out;
+  }
+
+  // ---- strict student-side filter (the middle cross) -------------------
+  // cache: { scopes: { scopeId: fragment } } — may also hold legacy full
+  // payloads; legacy payloads are IGNORED (never trusted for routing).
+  // student: { prac: "5"|"", theo: "A"|"B"|"" } from the cloud roster.
+  // Returns ONLY the student's own groups. Unknown group -> empty arrays.
+  // NEVER falls back to the first group, NEVER defaults to 1 / A.
+  function timFilterScopesForStudent(cache, student) {
+    const out = { prac: [], theo: {}, publishedAt: null, empty: true };
+    if (!cache || typeof cache !== "object" || !timStudentHasGroup(student)) return out;
+    const scopes = (cache.scopes && typeof cache.scopes === "object") ? cache.scopes : {};
+    let latest = null;
+    if (student.prac) {
+      const frag = scopes["sched-prac-" + String(parseInt(student.prac, 10))];
+      if (frag && Array.isArray(frag.prac) && frag.prac.length === 1 &&
+          String(frag.prac[0].id) === String(student.prac)) {
+        out.prac = frag.prac;
+        if (frag.publishedAt) latest = frag.publishedAt;
+      }
+    }
+    if (student.theo === "A" || student.theo === "B") {
+      const frag = scopes["sched-theo-" + student.theo];
+      if (frag && frag.theo && frag.theo[student.theo] &&
+          typeof frag.theo[student.theo] === "object") {
+        out.theo = {};
+        out.theo[student.theo] = frag.theo[student.theo];
+        if (frag.publishedAt && (!latest || frag.publishedAt > latest)) latest = frag.publishedAt;
+      }
+    }
+    out.publishedAt = latest;
+    out.empty = out.prac.length === 0 && Object.keys(out.theo).length === 0;
+    return out;
+  }
+
+  // ---- scope validation for the publish path (server mirrors this) -----
+  // A fragment is publishable only if it carries exactly its own scope and
+  // exactly one group (one prac entry with matching id, or one theo key).
+  function timValidateScopeFragment(fragment) {
+    if (!fragment || typeof fragment !== "object") return { ok: false, error: "no fragment" };
+    const parsed = timParseScope(fragment.scope);
+    if (!parsed) return { ok: false, error: "bad scope" };
+    if (fragment.kind !== parsed.kind) return { ok: false, error: "kind mismatch" };
+    if (parsed.kind === "prac") {
+      if (!Array.isArray(fragment.prac) || fragment.prac.length !== 1) return { ok: false, error: "prac fragment must carry exactly one group" };
+      if (String(fragment.prac[0].id) !== String(parsed.group)) return { ok: false, error: "prac group mismatch" };
+      if (fragment.theo && Object.keys(fragment.theo).length) return { ok: false, error: "prac fragment must not carry theo" };
+    } else {
+      const keys = fragment.theo ? Object.keys(fragment.theo) : [];
+      if (keys.length !== 1 || keys[0] !== parsed.group) return { ok: false, error: "theo fragment must carry exactly its own letter" };
+      if (fragment.prac && fragment.prac.length) return { ok: false, error: "theo fragment must not carry prac" };
+    }
+    return { ok: true };
+  }
+
   async function timPublishScheduleRpc(code, payload) {
     if (!(await timEnsureCodesClient())) {
       throw new Error("النشر يتطلب اتصالاً بالإنترنت للوصول إلى السحابة. اتصل بالإنترنت ثم حاول مرة أخرى — لم يتم نشر أي شيء.");
@@ -2190,6 +2369,51 @@ create policy "Authenticated write vault"
       throw new Error((data && data.error) || "رمز النشر غير صحيح أو غير مخوّل — يلزم رمز الأدمن أو السوبر أدمن.");
     }
     return data;
+  }
+
+  // SCOPED 2026-12-08: publish exactly ONE scope (server validates
+  // the fragment carries only its own group; a smuggled second
+  // group is rejected and NOTHING is written).
+  async function timPublishScopeRpc(code, fragment) {
+    if (!(await timEnsureCodesClient())) {
+      throw new Error("النشر يتطلب اتصالاً بالإنترنت للوصول إلى السحابة. اتصل بالإنترنت ثم حاول مرة أخرى — لم يتم نشر أي شيء.");
+    }
+    const v = timValidateScopeFragment(fragment);
+    if (!v.ok) throw new Error("نطاق نشر غير صالح: " + (v.error || ""));
+    const r = await timWithTimeout(supabaseClient.rpc("tim_publish_schedule_scope", {
+      p_code: (code || "").trim(),
+      p_scope: fragment.scope,
+      p_payload: fragment
+    }), 12000);
+    if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
+    if (r.error) throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    const data = r.data;
+    if (!data || data.ok !== true) throw new Error((data && data.error) || "رمز النشر غير صحيح أو غير مخوّل.");
+    return data;
+  }
+
+  // SCOPED 2026-12-08: student fetch — the server resolves MY groups
+  // from the cloud roster and returns ONLY my scopes. Unknown student
+  // -> {scopes:{}, refused:true}: NOTHING, never another group's data.
+  async function timFetchMySchedule() {
+    if (!(await timEnsureCodesClient())) return undefined;
+    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+    const regId = prof.studentId ? String(prof.studentId) : "";
+    if (!code || !regId) return undefined;
+    const r = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me", { p_code: code, p_reg_id: regId }), 8000);
+    if (!r || r.__timTimeout || r.error) return undefined;
+    if (r.data && r.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
+    const d = r.data || {};
+    const scopes = {};
+    if (d.theo && typeof d.theo === "object") Object.keys(d.theo).forEach(k => {
+      if (k === "A" || k === "B") scopes["sched-theo-" + k] = { scope: "sched-theo-" + k, kind: "theo", group: k, prac: [], theo: { [k]: d.theo[k] }, publishedAt: d.publishedAt || null };
+    });
+    if (Array.isArray(d.prac) && d.prac.length === 1) {
+      const g = d.prac[0];
+      scopes["sched-prac-" + String(g.id)] = { scope: "sched-prac-" + String(g.id), kind: "prac", group: g.id, prac: d.prac, theo: {}, publishedAt: d.publishedAt || null };
+    }
+    return { scopes: scopes };
   }
 
   async function timFetchPublishedSchedule() {
@@ -2221,48 +2445,7 @@ create policy "Authenticated write vault"
     // report in a single RPC call, one code, one toast). The
     // schedule-only flow below remains only as a fallback.
     if (typeof openPublishAllModal === "function") { openPublishAllModal(); return; }
-    openModal("📣 نشر الجدول للطلاب", `
-      <div class="space-y-3">
-        <p class="text-xs text-slate-600 leading-relaxed">سيتم نشر الجدول الحالي كاملاً — <strong>العملي</strong> (المجموعات 1–19) و<strong>النظري</strong> (A/B) — ليصل فوراً إلى أجهزة جميع الطلاب. أدخل رمز الأدمن أو السوبر أدمن للتأكيد (يتحقق الخادم من الرمز قبل النشر).</p>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز النشر (أدمن / سوبر أدمن)</label>
-          <input id="sched-pub-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
-        </div>
-        <p id="sched-pub-err" class="hidden text-xs font-bold text-rose-600"></p>
-      </div>
-    `, (close) => {
-      const codeEl = document.getElementById("sched-pub-code");
-      const errEl = document.getElementById("sched-pub-err");
-      const code = codeEl ? codeEl.value : "";
-      const showErr = err => {
-        if (errEl) { errEl.textContent = (err && err.message) || "تعذر النشر."; errEl.classList.remove("hidden"); }
-        showToast((err && err.message) || "تعذر النشر.", "error");
-      };
-      // BATCH_BUNDLE (section 29): MERGE-PRESERVE — the cloud payload
-      // is a single row shared with the published REPORT (payload.
-      // report / payload.reportPublishedAt). Fetch the current
-      // payload first and merge the new schedule over it, so a
-      // schedule publish can never wipe a published report (and a
-      // failed fetch aborts the publish instead of publishing blind).
-      (async () => {
-        const current = await timFetchPublishedSchedule();
-        if (current === undefined) {
-          showErr(new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حتى لا يُفقد التقرير المنشور. تحقق من الاتصال ثم حاول مرة أخرى."));
-          return;
-        }
-        const payload = (typeof timMergePayloadPreserve === "function")
-          ? timMergePayloadPreserve(current, timBuildSchedulePayload())
-          : timBuildSchedulePayload();
-        try {
-          await timPublishScheduleRpc(code, payload);
-          state.publishedScheduleCache = payload;
-          saveState();
-          close();
-          showToast("تم نشر الجدول — يصل الطلاب الآن", "success");
-        } catch (err) { showErr(err); }
-      })();
-      return true; // keep the modal open until the RPC settles
-    }, "📣 نشر الآن", "bg-emerald-600 hover:bg-emerald-700");
+    showToast("تعذر فتح نافذة النشر.", "error");
   }
 
   // ---------------- Student portal: published schedule --------------------
@@ -2283,23 +2466,23 @@ create policy "Authenticated write vault"
   }
 
   function timSchedPubBodyHtml() {
-    const cache = state.publishedScheduleCache;
     const s = timSchedPubUi();
+    // SCOPED 2026-12-08: an unlinked student sees NO schedule and NO
+    // group picker — never another group's schedule.
+    const linkedGroups0 = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+    if (!linkedGroups0 || (!linkedGroups0.prac && linkedGroups0.theo !== "A" && linkedGroups0.theo !== "B")) {
+      return `<p class="text-xs text-slate-500 text-center py-2">لم يتم ربط رقم القيد بعد — اربط رقم قيدك من صفحتك الشخصية لعرض جدول مجموعتك.</p>`;
+    }
     // MY SUMMARY (2026-12-07): a linked student is pinned to his own
     // groups — the group picker never shows another group's schedule.
-    const linkedGroups = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+    const linkedGroups = linkedGroups0;
     if (linkedGroups) { s.pracGroup = linkedGroups.prac; s.theoGroup = linkedGroups.theo; }
-    if (!cache || (!Array.isArray(cache.prac) && !cache.theo)) {
+    const rawCache = state.publishedScheduleCache;
+    const cache = rawCache ? timFilterScopesForStudent(rawCache, linkedGroups) : null;
+    if (!cache || cache.empty) {
       return `<p class="text-xs text-slate-500 text-center py-2">لم يتم نشر الجدول بعد</p>`;
     }
     const isTheo = s.type === "theo";
-    let groupOptions = "";
-    if (isTheo) {
-      groupOptions = timTheoGroupList().map(g => `<option value="${g.key}" ${s.theoGroup === g.key ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
-    } else {
-      const pracArr = Array.isArray(cache.prac) ? cache.prac : [];
-      groupOptions = pracArr.map(g => `<option value="${escapeHtml(String(g.id))}" ${String(s.pracGroup) === String(g.id) ? "selected" : ""}>${escapeHtml(g.name || ("Group " + g.id))}</option>`).join("");
-    }
     const when = cache.publishedAt
       ? `<p class="text-[11px] font-bold text-emerald-700">آخر نشر: ${escapeHtml(new Date(cache.publishedAt).toLocaleString("ar"))}</p>`
       : "";
@@ -2315,7 +2498,7 @@ create policy "Authenticated write vault"
         </div>
         <div class="flex-1 min-w-[150px]">
           <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة</label>
-          ${linkedGroups ? `<div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">${escapeHtml(isTheo ? (linkedGroups.theo === "B" ? "Group B – العيال" : "Group A – البنات") : ("المجموعة " + linkedGroups.prac))}</div>` : `<select id="sched-pub-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${groupOptions}</select>`}
+          <div class="w-full text-xs p-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-[#5B63F6]">${escapeHtml(isTheo ? (linkedGroups.theo === "B" ? "Group B – العيال" : "Group A – البنات") : ("المجموعة " + linkedGroups.prac))}</div>
         </div>
       </div>
       <div class="space-y-3">${timSchedPubDaysHtml(cache, s)}</div>
@@ -2330,7 +2513,7 @@ create policy "Authenticated write vault"
       sections = DAYS.map(d => ({ day: d.label, lectures: Array.isArray(theo[d.value]) ? theo[d.value] : [] }));
     } else {
       const pracArr = Array.isArray(cache.prac) ? cache.prac : [];
-      const g = pracArr.find(x => String(x.id) === String(s.pracGroup)) || pracArr[0];
+      const g = pracArr.find(x => String(x.id) === String(s.pracGroup));
       if (!g) return `<p class="text-xs text-slate-500 text-center py-2">لا محاضرات منشورة لهذه المجموعة</p>`;
       const dObj = DAYS.find(d => d.value === g.day);
       sections = [{ day: dObj ? dObj.label : (g.day || ""), lectures: Array.isArray(g.lectures) ? g.lectures : [] }];
@@ -2385,21 +2568,29 @@ create policy "Authenticated write vault"
     if (!document.getElementById("sched-pub-body")) return;
     s.fetching = true;
     try {
-      const payload = await timFetchPublishedSchedule();
-      if (payload && typeof payload === "object") {
-        // CATALOG_SYNC (§64): the payload also carries the shared
-        // doctors/labs/subjects catalogs — apply them (newer-wins)
-        // so this device's lists match what the admin published.
-        if (typeof timApplyPublishedCatalogs === "function") timApplyPublishedCatalogs(payload);
+      // SCOPED 2026-12-08: drop any old-shape (whole-payload) cache —
+      // it is never trusted for routing. The scoped fetch below
+      // refills it with the student's own scopes only.
+      if (state.publishedScheduleCache && !state.publishedScheduleCache.scopes) {
+        state.publishedScheduleCache = timEmptyScopeCache();
+      }
+      // CATALOG_SYNC (§64): catalogs still ride the legacy 'official'
+      // row — apply them (newer-wins) so this device's lists match
+      // what the admin published. The SCHEDULE itself comes only
+      // from the scoped fetch below; the legacy payload's prac/theo
+      // are never read.
+      try {
+        const legacy = await timFetchPublishedSchedule();
+        if (legacy && typeof legacy === "object" && typeof timApplyPublishedCatalogs === "function") timApplyPublishedCatalogs(legacy);
+      } catch (e) { /* catalogs: offline — local lists stay */ }
+      const mine = await timFetchMySchedule(); // {scopes} or {scopes:{}, refused:true} or undefined
+      if (mine && typeof mine === "object") {
         const prev = state.publishedScheduleCache ? JSON.stringify(state.publishedScheduleCache) : "";
-        if (JSON.stringify(payload) !== prev) {
-          state.publishedScheduleCache = payload;
-          saveState(true); // local cache only — never push a student fetch back
-        }
+        if (JSON.stringify(mine) !== prev) { state.publishedScheduleCache = mine; saveState(true); }
         const body = document.getElementById("sched-pub-body");
         if (body) { body.innerHTML = timSchedPubBodyHtml(); timBindSchedPubSelects(); }
       }
-    } catch (e) { /* offline: the local cache (if any) stays on screen */ }
+    } catch (e) { /* offline: the local scoped cache (if any) stays on screen */ }
     s.fetching = false;
   }
 
@@ -4467,7 +4658,11 @@ create policy "Authenticated write vault"
   // schedule/report can never be wiped by a blind overwrite;
   // merge through timMergePayloadPreserve so any key this build
   // does not send survives untouched.
-  async function timPublishAllToCloud(code) {
+  // SCOPED 2026-12-08: publish is PER-SCOPE. One cloud row per
+  // group (sched-theo-A/B, sched-prac-1..19); publishing one scope
+  // never touches another. The 'official' row keeps ONLY the report
+  // + catalogs now (prac/theo/publishedAt are stripped from it).
+  async function timPublishAllToCloud(code, scope) {
     // CONSISTENCY_FIX (assemble section 45): occupy the shared
     // ledger cloud-publish slot (progress_ledger.js) for the whole
     // call, so a ledger save landing mid-publish sets `pending`
@@ -4475,62 +4670,44 @@ create policy "Authenticated write vault"
     // a concurrent duplicate.
     if (typeof timLedgerCloudPub === "object" && timLedgerCloudPub) timLedgerCloudPub.busy = true;
     try {
-      const current = await timFetchPublishedSchedule();
-      if (current === undefined) {
-        throw new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حمايةً للبيانات المنشورة. تحقق من الاتصال ثم حاول مرة أخرى.");
-      }
-      const sched = timBuildSchedulePayload();
+      const sel = (scope === "theo-A" || scope === "theo-B") ? { kind: "theo", group: scope.slice(-1) }
+        : (/^prac-\d+$/.test(scope || "") ? { kind: "prac", group: parseInt(scope.slice(5), 10) } : null);
+      const scopesToPublish = sel ? [sel]
+        : [{ kind: "theo", group: "A" }, { kind: "theo", group: "B" }]
+            .concat((state.groups || []).map(g => ({ kind: "prac", group: g.id })));
+      // Report + catalogs still ride the legacy 'official' row (unchanged).
       const report = timBuildReportPayload();
-      const additions = {
-        prac: sched.prac,
-        theo: sched.theo,
-        publishedAt: sched.publishedAt,
-        report: report,
-        reportPublishedAt: new Date().toISOString()
-      };
-      // CATALOG_SYNC (§64): the doctors/labs/subjects catalogs ride
-      // along in the same payload — the only cloud channel that
-      // reaches every device (the legacy whole-state workspace sync
-      // is refused by the database for the app's anonymous
-      // connection). The addition exists ONLY when this device
-      // holds a non-empty catalog; timMergePayloadPreserve then
-      // keeps the cloud's catalogs untouched on a fresh-device
-      // publish. Every live publish path ends in this funnel
-      // (timPublishReportToCloud and the ledger auto-publish
-      // delegate here; the report-only / schedule-only flows left
-      // in the older modules are fallbacks that run only when this
-      // function does not exist).
       const catsAdd64 = (typeof timBuildCatalogsAddition === "function") ? timBuildCatalogsAddition() : null;
-      if (catsAdd64) {
-        additions.catalogs = catsAdd64.catalogs;
-        additions.catalogsUpdatedAt = catsAdd64.catalogsUpdatedAt;
+      const current = await timFetchPublishedSchedule(); // legacy 'official' row (report/catalogs)
+      if (current === undefined) throw new Error("تعذر جلب البيانات المنشورة الحالية من السحابة — أُوقف النشر حمايةً للبيانات المنشورة.");
+      const merged = timMergePayloadPreserve(current, { report: report, reportPublishedAt: new Date().toISOString(),
+        ...(catsAdd64 ? { catalogs: catsAdd64.catalogs, catalogsUpdatedAt: catsAdd64.catalogsUpdatedAt } : {}) });
+      // The 'official' row is report-only from now on: strip any
+      // legacy schedule keys so the whole-schedule payload stops
+      // existing anywhere in the cloud.
+      delete merged.prac; delete merged.theo; delete merged.publishedAt;
+      await timPublishScheduleRpc(code, merged); // report row only — NO prac/theo keys anymore
+      // One RPC per scope; each scope is its own cloud row.
+      let cache = state.publishedScheduleCache && state.publishedScheduleCache.scopes ? state.publishedScheduleCache : timEmptyScopeCache();
+      const _snap59 = (typeof timStagePendingSnapshot === "function") ? timStagePendingSnapshot() : null;
+      const grids = { prac: _snap59 ? (_snap59.groups || []) : state.groups,
+                      theo: _snap59 ? (_snap59.theo || {}) : state.theoSchedule };
+      for (const s of scopesToPublish) {
+        const frag = timBuildScopeFragment(s.kind, s.group, grids);
+        if (!frag) continue;
+        await timPublishScopeRpc(code, frag);
+        cache = timMergeScopeIntoCache(cache, frag);
       }
-      const merged = timMergePayloadPreserve(current, additions);
-      await timPublishScheduleRpc(code, merged);
-      if (catsAdd64) {
-        // Record the published catalogs stamp locally (the save
-        // below persists it), so this device never re-applies its
-        // own — or an older — catalog set over itself.
-        if (!state.meta || typeof state.meta !== "object") state.meta = {};
-        state.meta.catalogsUpdatedAt = catsAdd64.catalogsUpdatedAt;
-      }
-      state.publishedScheduleCache = merged;
+      state.publishedScheduleCache = cache;
       state.publishedReportCache = { report: report, reportPublishedAt: merged.reportPublishedAt };
+      if (catsAdd64) { if (!state.meta || typeof state.meta !== "object") state.meta = {}; state.meta.catalogsUpdatedAt = catsAdd64.catalogsUpdatedAt; }
       saveState();
-      // SECURITY70 (§70, display fix H7): the Progress Ledger
-      // card's «آخر نشر للطلاب» stamp reads the ledger's own
-      // published snapshot — refresh it from this publish so the
-      // Settings/ledger timestamp moves the moment a publish
-      // completes.
       if (typeof timSec70NotePublish === "function") timSec70NotePublish(merged);
-      return merged;
+      return cache;
     } finally {
       if (typeof timLedgerCloudPub === "object" && timLedgerCloudPub) {
         timLedgerCloudPub.busy = false;
-        if (timLedgerCloudPub.pending) {
-          timLedgerCloudPub.pending = false;
-          if (typeof timLedgerCloudPublishKick === "function") timLedgerCloudPublishKick();
-        }
+        if (timLedgerCloudPub.pending) { timLedgerCloudPub.pending = false; if (typeof timLedgerCloudPublishKick === "function") timLedgerCloudPublishKick(); }
       }
     }
   }
@@ -4551,6 +4728,32 @@ create policy "Authenticated write vault"
         <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً، ويصل التحديث فوراً إلى أجهزة الطلاب والدكاترة. أدخل كود الإدارة أو المشرف العام للتأكيد.</p>
         <label class="block text-xs font-bold text-slate-600 mb-1">كود النشر (إدارة / مشرف عام)</label>
         <input id="all-pub-code" type="password" autocomplete="off" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[#5B63F6]" placeholder="••••••••" />
+        <label class="block text-xs font-bold text-slate-600 mb-1 mt-3">نطاق النشر</label>
+        <select id="all-pub-scope" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
+  <option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>
+  <option value="theo-A">📖 النظري — Group A (البنات) فقط</option>
+  <option value="theo-B">📖 النظري — Group B (العيال) فقط</option>
+  <option value="prac-1">🔬 العملي — المجموعة 1 فقط</option>
+  <option value="prac-2">🔬 العملي — المجموعة 2 فقط</option>
+  <option value="prac-3">🔬 العملي — المجموعة 3 فقط</option>
+  <option value="prac-4">🔬 العملي — المجموعة 4 فقط</option>
+  <option value="prac-5">🔬 العملي — المجموعة 5 فقط</option>
+  <option value="prac-6">🔬 العملي — المجموعة 6 فقط</option>
+  <option value="prac-7">🔬 العملي — المجموعة 7 فقط</option>
+  <option value="prac-8">🔬 العملي — المجموعة 8 فقط</option>
+  <option value="prac-9">🔬 العملي — المجموعة 9 فقط</option>
+  <option value="prac-10">🔬 العملي — المجموعة 10 فقط</option>
+  <option value="prac-11">🔬 العملي — المجموعة 11 فقط</option>
+  <option value="prac-12">🔬 العملي — المجموعة 12 فقط</option>
+  <option value="prac-13">🔬 العملي — المجموعة 13 فقط</option>
+  <option value="prac-14">🔬 العملي — المجموعة 14 فقط</option>
+  <option value="prac-15">🔬 العملي — المجموعة 15 فقط</option>
+  <option value="prac-16">🔬 العملي — المجموعة 16 فقط</option>
+  <option value="prac-17">🔬 العملي — المجموعة 17 فقط</option>
+  <option value="prac-18">🔬 العملي — المجموعة 18 فقط</option>
+  <option value="prac-19">🔬 العملي — المجموعة 19 فقط</option>
+        </select>
+        <p class="text-[11px] text-slate-400 mt-1">نشر مجموعة واحدة لا يمسّ أي مجموعة أخرى — كل مجموعة لها سجل نشر مستقل في السحابة.</p>
         <p id="all-pub-err" class="hidden text-xs font-bold text-rose-600 mt-2"></p>
         <div class="flex gap-2 mt-5">
           <button type="button" id="all-pub-confirm" class="flex-1 bg-[#5B63F6] hover:bg-[#4a51d9] text-white font-bold py-2.5 rounded-xl text-sm">📣 نشر الكل الآن</button>
@@ -4571,9 +4774,11 @@ create policy "Authenticated write vault"
     modal.querySelector("#all-pub-confirm").addEventListener("click", () => {
       const code = (codeInput ? codeInput.value : "").trim();
       if (!code) { showErr("أدخل كود النشر أولاً."); return; }
+      const scopeSel = document.getElementById("all-pub-scope");
+      const scope = scopeSel ? scopeSel.value : "all";
       (async () => {
         try {
-          await timPublishAllToCloud(code);
+          await timPublishAllToCloud(code, scope);
           close();
           showToast("تم النشر — الجدول والتقرير وصلا للطلاب والدكاترة", "success");
         } catch (err) { showErr(err && err.message ? err.message : String(err)); }
@@ -4616,16 +4821,18 @@ create policy "Authenticated write vault"
       if (!prac && prof && prof.pracGroup !== null && prof.pracGroup !== undefined && String(prof.pracGroup) !== "") prac = String(prof.pracGroup);
       if (!theo && prof && prof.theoGroup) theo = String(prof.theoGroup).indexOf("B") !== -1 ? "B" : "A";
     }
-    if (!prac) prac = "1";
-    if (theo !== "A" && theo !== "B") theo = "A";
-    // A saved practical group that no longer exists falls back to
-    // the first real group.
-    if (Array.isArray(state.groups) && state.groups.length && !state.groups.some(g => String(g.id) === prac)) prac = String(state.groups[0].id);
+    // SCOPED 2026-12-08: unknown groups stay unknown (""). No default
+    // group 1 / A — every consumer must fail closed (see timStudentHasGroup).
+    if (!prac) prac = "";
+    if (theo !== "A" && theo !== "B") theo = "";
+    // A saved practical group that no longer exists is unknown —
+    // never fall back to the first real group.
+    if (prac && Array.isArray(state.groups) && state.groups.length && !state.groups.some(g => String(g.id) === prac)) prac = "";
     return { prac: prac, theo: theo };
   }
 
   function timSaveMyGroups(prac, theo) {
-    const mg = { prac: String(prac || "1"), theo: theo === "B" ? "B" : "A" };
+    const mg = { prac: String(prac || ""), theo: theo === "B" ? "B" : (theo === "A" ? "A" : "") };
     try { window.localStorage.setItem(TIM_MY_GROUPS_KEY, JSON.stringify(mg)); } catch (e) { /* non-fatal */ }
     return mg;
   }
@@ -4740,11 +4947,21 @@ create policy "Authenticated write vault"
   function renderStudentTomorrowCard() {
     const mg = timLoadMyGroups();
     const cache = (state.publishedScheduleCache && typeof state.publishedScheduleCache === "object") ? state.publishedScheduleCache : null;
+    // SCOPED 2026-12-08: no linked groups -> no schedule at all.
+    const _lgT = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+    if (!_lgT || (!_lgT.prac && _lgT.theo !== "A" && _lgT.theo !== "B")) {
+      return `
+      <div class="bg-gradient-to-l from-indigo-50 to-white rounded-3xl border border-indigo-100 shadow-xs p-5">
+        <h3 class="font-extrabold text-slate-800 text-sm mb-2">📅 محاضرات غداً</h3>
+        <p class="text-xs font-bold text-slate-500">لم يتم ربط رقم قيدك بمجموعة بعد — اربط رقم قيدك من صفحتك الشخصية لعرض محاضرات مجموعتك.</p>
+      </div>`;
+    }
     const head = `
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h3 class="font-extrabold text-slate-800 text-sm">📅 محاضرات غداً</h3>
       </div>`;
-    if (!cache || (!Array.isArray(cache.prac) && !cache.theo)) {
+    const filteredCacheT = cache ? timFilterScopesForStudent(cache, _lgT) : null;
+    if (!cache || !filteredCacheT || filteredCacheT.empty) {
       return `
       <div class="bg-gradient-to-l from-indigo-50 to-white rounded-3xl border border-indigo-100 shadow-xs p-5">
         ${head}
@@ -4752,9 +4969,9 @@ create policy "Authenticated write vault"
       </div>`;
     }
     const target = timNextGridDay(new Date());
-    const found = timTomorrowLectures(cache, mg, target);
-    const pracGroupName = (() => { const g = (state.groups || []).find(x => String(x.id) === mg.prac); return g ? g.name : ("Group " + mg.prac); })();
-    const theoName = mg.theo === "B" ? "Group B – العيال" : "Group A – البنات";
+    const found = timTomorrowLectures(filteredCacheT, _lgT, target);
+    const pracGroupName = (() => { if (!_lgT.prac) return "—"; const g = (state.groups || []).find(x => String(x.id) === _lgT.prac); return g ? g.name : ("Group " + _lgT.prac); })();
+    const theoName = _lgT.theo === "B" ? "Group B – العيال" : (_lgT.theo === "A" ? "Group A – البنات" : "—");
     const rollNote = target && target.offset > 1
       ? `<p class="text-[11px] font-bold text-amber-600 mb-2">غداً لا توجد أيام دراسية في الجدول (الجمعة) — هذه محاضرات أقرب يوم دراسي.</p>` : "";
     const section = (title, rows) => `
@@ -4765,7 +4982,7 @@ create policy "Authenticated write vault"
     return `
       <div class="bg-gradient-to-l from-indigo-50 to-white rounded-3xl border border-indigo-100 shadow-xs p-5">
         ${head}
-        ${target ? `<p class="text-xs font-bold text-slate-600 mb-2">يوم <span class="text-[#5B63F6]">${escapeHtml(target.dayLabel)}</span> — حسب الجدول المنشور ${cache.publishedAt ? `(آخر نشر: ${escapeHtml(new Date(cache.publishedAt).toLocaleDateString("ar"))})` : ""}</p>` : ""}
+        ${target ? `<p class="text-xs font-bold text-slate-600 mb-2">يوم <span class="text-[#5B63F6]">${escapeHtml(target.dayLabel)}</span> — حسب الجدول المنشور ${filteredCacheT.publishedAt ? `(آخر نشر: ${escapeHtml(new Date(filteredCacheT.publishedAt).toLocaleDateString("ar"))})` : ""}</p>` : ""}
         ${rollNote}
         ${section("🔬 العملي — " + escapeHtml(pracGroupName), found.prac)}
         ${section("📖 النظري — " + escapeHtml(theoName), found.theo)}
@@ -5304,7 +5521,16 @@ create policy "Authenticated write vault"
   }
 
   function timMyGroupsIsSet() {
-    try { return !!window.localStorage.getItem(TIM_MY_GROUPS_KEY); } catch (e) { return false; }
+    // SCOPED 2026-12-08: groups are set only when the student has
+    // a REAL linked group — a stored {"prac":"","theo":""} is NOT set.
+    try {
+      const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+      if (lg) return !!(lg.prac || lg.theo === "A" || lg.theo === "B");
+      const raw = window.localStorage.getItem(TIM_MY_GROUPS_KEY);
+      if (!raw) return false;
+      const p = JSON.parse(raw);
+      return !!((p && p.prac) || p.theo === "A" || p.theo === "B");
+    } catch (e) { return false; }
   }
 
   function timAssistantLecLine(l) {
@@ -5358,12 +5584,19 @@ create policy "Authenticated write vault"
   function timPublishedLecturesForDay(cache, dayValue) {
     const prac = [], theo = [];
     if (!cache) return { prac, theo };
-    (cache.prac || []).forEach(entry => {
+    // SCOPED 2026-12-08: a per-scope cache {scopes:{...}} flattens
+    // to the legacy {prac,theo} view. The cache itself already
+    // holds only scopes this device may see, so flattening leaks
+    // nothing.
+    const view = (cache.scopes && typeof cache.scopes === "object")
+      ? (function () { const p = []; const t = {}; Object.keys(cache.scopes).forEach(k => { const f = cache.scopes[k]; if (!f) return; (f.prac || []).forEach(e => p.push(e)); Object.keys(f.theo || {}).forEach(l => { t[l] = f.theo[l]; }); }); return { prac: p, theo: t }; })()
+      : cache;
+    (view.prac || []).forEach(entry => {
       if (!entry || entry.day !== dayValue) return;
       (entry.lectures || []).forEach(l => { if (l && l.subject) prac.push({ kind: "prac", groupId: entry.id, groupName: entry.name || ("Group " + entry.id), lec: l }); });
     });
     ["A", "B"].forEach(k => {
-      const dayArr = (cache.theo && cache.theo[k] && cache.theo[k][dayValue]) || [];
+      const dayArr = (view.theo && view.theo[k] && view.theo[k][dayValue]) || [];
       dayArr.forEach(l => { if (l && l.subject) theo.push({ kind: "theo", groupKey: k, lec: l }); });
     });
     return { prac, theo };
@@ -5510,7 +5743,11 @@ create policy "Authenticated write vault"
     const cache = (state.publishedScheduleCache && typeof state.publishedScheduleCache === "object") ? state.publishedScheduleCache : null;
     const hasGroups = timMyGroupsIsSet();
     const mg = timLoadMyGroups();
-    const unsetNote = hasGroups ? "" : "ℹ️ لم تُعيّن «مجموعتي» بعد — الإجابة أدناه بالمجموعات الافتراضية (Group 1 / A). عيّن مجموعتيك من بطاقة «مجموعتي» في بوابتك لتخصيص كل الإجابات.\n";
+    // SCOPED 2026-12-08: the assistant only ever sees the student's
+    // OWN scopes (filtered view). Unknown group -> empty.
+    const cacheScoped = (typeof timFilterScopesForStudent === "function")
+      ? timFilterScopesForStudent(cache, { prac: mg.prac, theo: mg.theo }) : cache;
+    const unsetNote = hasGroups ? "" : "ℹ️ لم يتم ربط رقم قيدك بمجموعة بعد — لا يمكنني عرض جدول قبل الربط. اربط رقم قيدك من صفحتك الشخصية.\n";
 
     const subj = timAssistantFindSubjectFrom(qn, timPublishedSubjectNames(facade));
     if (subj && qn.indexOf("دكتور") !== -1 && !/(باقي|ناقص)/.test(qn)) {
@@ -5523,6 +5760,9 @@ create policy "Authenticated write vault"
     const isWeek = /(الاسبوع|جدولي)/.test(qn);
     const isRemaining = /(باقي|ناقص|متبقي|اخذت|أخذت|كم)/.test(qn);
     const isSummary = /(ملخص|وضعي|تقدمي|نظره)/.test(qn);
+    // SCOPED 2026-12-08: never answer schedule questions from a
+    // default group — without linked groups there is no schedule.
+    if (!hasGroups && (isTomorrow || isToday || isWeek)) return unsetNote.trim();
 
     // ASSISTANT_V32 (§61): a named weekday («ايش معي يوم
     // السبت؟», «محاضرات الخميس») — answered for THAT grid day
@@ -5542,7 +5782,7 @@ create policy "Authenticated write vault"
       }
       if (!cache && !plansAll.length) return "لم يتم نشر الجدول بعد — سأجيبك فور نشر الإدارة للجدول.";
       const target = { dayValue: namedDay, dayLabel: timAssistantWeekdayLabel(namedDay) };
-      const found = timTomorrowLectures(cache, mg, target);
+      const found = timTomorrowLectures(cacheScoped, mg, target);
       const plans = timAssistantPlansDedup(plansAll, found.prac.concat(found.theo));
       const lines = ["محاضرات يوم " + target.dayLabel + " (من الجدول المنشور):"];
       lines.push("🔬 العملي (" + timAssistantGroupName(mg.prac) + "):" + (found.prac.length ? "" : " لا توجد محاضرات"));
@@ -5578,7 +5818,7 @@ create policy "Authenticated write vault"
       const planInfo = (typeof getOffsetDayInfo === "function") ? getOffsetDayInfo(target.offset || 0) : null;
       const plansAll = timAssistantPlansForStudent(planInfo ? planInfo.isoDate : null, target.dayValue);
       if (!cache && !plansAll.length) return "لم يتم نشر الجدول بعد — سأجيبك فور نشر الإدارة للجدول.";
-      const found = timTomorrowLectures(cache, mg, target);
+      const found = timTomorrowLectures(cacheScoped, mg, target);
       const plans = timAssistantPlansDedup(plansAll, found.prac.concat(found.theo));
       const lines = [(isTomorrow ? "محاضرات غداً" : "محاضرات اليوم") + " — يوم " + target.dayLabel + ":"];
       lines.push("🔬 العملي (" + timAssistantGroupName(mg.prac) + "):" + (found.prac.length ? "" : " لا توجد محاضرات"));
@@ -5598,7 +5838,7 @@ create policy "Authenticated write vault"
       const lines = ["جدولك هذا الأسبوع (من الجدول المنشور):"];
       let any = false;
       DAYS.forEach(d => {
-        const found = timTomorrowLectures(cache, mg, { dayValue: d.value, dayLabel: d.label });
+        const found = timTomorrowLectures(cacheScoped, mg, { dayValue: d.value, dayLabel: d.label });
         const dayPlans = timAssistantPlansDedup(weekPlans.filter(p => p.day === d.value), found.prac.concat(found.theo));
         if (found.prac.length || found.theo.length || dayPlans.length) {
           any = true;
@@ -8918,7 +9158,7 @@ create policy "Authenticated write vault"
   function timStagePublishViaModal() {
     return new Promise(resolve => {
       if (typeof openPublishAllModal !== "function") { resolve(false); return; }
-      const before = (state.publishedScheduleCache && state.publishedScheduleCache.reportPublishedAt) || "";
+      const before = ((state.publishedReportCache && state.publishedReportCache.reportPublishedAt) || (state.publishedScheduleCache && state.publishedScheduleCache.reportPublishedAt)) || "";
       let opened = false, checks = 0, done = false;
       const finish = val => { if (!done) { done = true; resolve(val); } };
       try { openPublishAllModal(); } catch (e) { finish(false); return; }
@@ -8929,7 +9169,7 @@ create policy "Authenticated write vault"
         if (modal) { opened = true; return; }
         if (opened || checks >= 3) {
           clearInterval(iv);
-          const after = (state.publishedScheduleCache && state.publishedScheduleCache.reportPublishedAt) || "";
+          const after = ((state.publishedReportCache && state.publishedReportCache.reportPublishedAt) || (state.publishedScheduleCache && state.publishedScheduleCache.reportPublishedAt)) || "";
           finish(!!after && after !== before);
         }
       }, 700);
@@ -12881,6 +13121,9 @@ create policy "Authenticated write vault"
         if (typeof saveExtState === "function") saveExtState();
       }
     } catch (e) {}
+    // SCOPED 2026-12-08: the published schedule must not survive
+    // sign-out on a shared device.
+    try { if (typeof state !== "undefined" && state) { state.publishedScheduleCache = null; if (typeof saveState === "function") saveState(); } } catch (e) {}
     try { if (typeof timDoctorAcctState !== "undefined" && timDoctorAcctState) timDoctorAcctState.bound = null; } catch (e) {}
     try { window.__timBoundDoctor = null; } catch (e) {}
     try {
@@ -29999,7 +30242,7 @@ async function timCodesPollCheck() {
       let gridLecs = [];
       if (cache) {
         const mg = timLoadMyGroups();
-        const found = timTomorrowLectures(cache, mg, target);
+        const found = timTomorrowLectures(timFilterScopesForStudent(cache, mg), mg, target);
         out.prac = found.prac.map(l => ({ lec: l, label: "" }));
         out.theo = found.theo.map(l => ({ lec: l, label: "" }));
         gridLecs = found.prac.concat(found.theo);
