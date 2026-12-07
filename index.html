@@ -11344,6 +11344,44 @@ create policy "Authenticated write vault"
     return "Student"; // Representative / Super Admin / unknown -> Student
   }
 
+  // FIX 2026-12-07 (L1 WRONG PERSONAL PAGE — owner retest: a different
+  // Google email opened HIS page). ROOT CAUSE: extState.studentProfile
+  // is ONE device-global object, persisted by saveExtState(). Every
+  // Google entry path only ever overwrote googleEmail — the previous
+  // student's studentId / studentName / group survived — and
+  // timGoogleAutoEnterStored then trusted prof.studentId whenever
+  // prof.googleEmail matched the stored session email, auto-opening
+  // the OWNER's page for the next email with no prompt and no check.
+  // RULE from now on: the student identity in the profile belongs
+  // ONLY to the Google email + رقم القيد linked for THAT email.
+  // timGoogleEnsureProfileFor(email, linkedId) resets the profile
+  // unless it already IS this email's linked student (same email AND
+  // same linked رقم القيد — so a repeat sign-in keeps its lectures);
+  // any other combination drops the whole old identity first.
+  function timGoogleClearStudentIdentity() {
+    try {
+      if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
+      const p = extState.studentProfile;
+      delete p.studentId; delete p.studentName; delete p.studentGroup;
+      delete p.theoGroup; delete p.pracGroup; delete p.studentGender; delete p.studentKey;
+    } catch (e) {}
+  }
+  function timGoogleEnsureProfileFor(email, linkedStudentId) {
+    const em = timGoogleNormEmail(email);
+    const linked = String(linkedStudentId || "").trim();
+    try {
+      if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
+      const p = extState.studentProfile;
+      const sameEmail = timGoogleNormEmail(p.googleEmail || "") === em;
+      const sameId = linked ? (String(p.studentId || "").trim() === linked) : !p.studentId;
+      if (sameEmail && sameId) return false; // this student's own profile — keep it
+      timGoogleClearStudentIdentity();
+      p.googleEmail = em;
+      if (typeof saveExtState === "function") saveExtState();
+      return true;
+    } catch (e) { return false; }
+  }
+
   // Record a Google sign-in (first-seen / last sign-in). Silent cloud
   // save — a sign-in must never spam the user with a sync toast.
   async function timGoogleRecordSignIn(email, displayName) {
@@ -11380,7 +11418,7 @@ create policy "Authenticated write vault"
     try { localStorage.removeItem(TIM_VALIDATED_KEY); } catch (e) {}
     try { timGoogleSessionApplied = false; } catch (e) {}
     try { timGoogleLastApplied = { email: "", at: 0, role: "Student" }; } catch (e) {}
-    try { if (typeof extState !== "undefined" && extState && extState.studentProfile) { extState.studentProfile.googleEmail = ""; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
+    try { if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity(); if (typeof extState !== "undefined" && extState && extState.studentProfile) { extState.studentProfile.googleEmail = ""; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
     try { if (typeof supabaseClient !== "undefined" && supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.signOut === "function") { supabaseClient.auth.signOut().catch(function () {}); } } catch (e) {}
     try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {}
   }
@@ -11776,11 +11814,9 @@ create policy "Authenticated write vault"
       subject = bound ? bound.subjects[0] : subject;
     }
     if (role === "Student") {
-      try {
-        if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
-        extState.studentProfile.googleEmail = timGoogleNormEmail(email);
-        if (typeof saveExtState === "function") saveExtState();
-      } catch (e) {}
+      // FIX 2026-12-07 (L1): the profile must belong to THIS email's
+      // linked رقم القيد only — never carry the previous student's identity.
+      try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(email, (entry && entry.linkedStudentId) ? String(entry.linkedStudentId).trim() : ""); } catch (e) {}
     }
     if (role === "Student") {
       // Students need NO pre-added email and NO access code. After
@@ -12192,6 +12228,15 @@ create policy "Authenticated write vault"
   function timGoogleAutoEnterStored() {
     if (timGoogleSessionApplied) return true;
     try {
+      // FIX 2026-12-07 (L1 WRONG PERSONAL PAGE): NEVER trust the device
+      // profile (extState.studentProfile) as proof of a link. It is
+      // device-global and used to carry the previous student's رقم القيد
+      // into the next email's session, auto-opening the OWNER's page.
+      // A stored session only auto-enters when the users row for THAT
+      // email carries a linkedStudentId — the link is per-EMAIL, never
+      // per-device. An OAuth return in progress (access token in the
+      // hash) always wins: the restore path applies the returning email.
+      try { const h = timGoogleReturnHash || ""; if (h.indexOf("access_token=") !== -1) return false; } catch (e) {}
       const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
       if (!raw) return false;
       const sess = JSON.parse(raw);
@@ -12201,16 +12246,19 @@ create policy "Authenticated write vault"
       const em = timGoogleNormEmail(sess.email);
       const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
       const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
-      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
-      const profLinked = (prof.studentId && timGoogleNormEmail(prof.googleEmail || "") === em) ? String(prof.studentId).trim() : "";
-      if (!linked && !profLinked) return false; // unlinked: let the normal restore show the prompt
-      if (profLinked && !linked) {
-        timGoogleApplyLinkedStudent(em, profLinked, prof.studentName || sess.name || "", "");
-        timGateEnterSession("Student");
-        timGoogleSessionApplied = true;
-        return true;
+      if (!linked) {
+        // This email has no link: any student identity sitting in the
+        // device profile cannot belong to it — drop it now, so no later
+        // render can ever show another student's page.
+        try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e) {}
+        return false; // unlinked: let the normal restore show the رقم القيد prompt
       }
-      timGoogleEnterDirect(em, sess.name || "");
+      // The stored profile must agree with THIS email's link; if it
+      // still holds another student's identity, reset it to this link.
+      try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, linked); } catch (e) {}
+      timGoogleApplyLinkedStudent(em, linked, sess.name || (local && local.name) || "", (local && local.group) || "");
+      timGateEnterSession("Student");
+      timGoogleSessionApplied = true;
       return true;
     } catch (e) { return false; }
   }
@@ -12233,10 +12281,30 @@ create policy "Authenticated write vault"
     try {
       if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
       const p = extState.studentProfile;
+      // FIX 2026-12-07 (L1): if the profile still holds another
+      // student's رقم القيد, drop the whole old identity first — the
+      // name/group below must come from THIS link only.
+      if (p.studentId && String(p.studentId).trim() !== String(linkedId).trim()) {
+        if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity();
+      }
       p.googleEmail = timGoogleNormEmail(email);
       p.studentId = String(linkedId).trim();
       if (name) p.studentName = name;
       const gh = String(groupHint || "").trim();
+      if (!gh) {
+        // No group hint: resolve groups from the verified رقم القيد
+        // record itself (roster / local list / cached cloud list) so a
+        // re-linked student still gets his own lectures.
+        try {
+          const info = (typeof timGoogleStudentInfoByRegId === "function") ? timGoogleStudentInfoByRegId(linkedId) : null;
+          if (info) {
+            if (info.theoGroup) p.theoGroup = info.theoGroup;
+            if (info.group) { p.pracGroup = Number(info.group) || p.pracGroup; p.studentGroup = info.group; }
+            if (info.batch) p.batch = info.batch;
+            if (info.gender) p.studentGender = info.gender;
+          }
+        } catch (e) {}
+      }
       if (gh && !p.studentGroup && !p.theoGroup) {
         if (/Group A|البنات/.test(gh)) p.theoGroup = "Group A – البنات";
         else if (/Group B|العيال/.test(gh)) p.theoGroup = "Group B – العيال";
@@ -12252,6 +12320,9 @@ create policy "Authenticated write vault"
     try {
       if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
       const p = extState.studentProfile;
+      // FIX 2026-12-07 (L1): drop any previous student's identity
+      // before writing this verified رقم القيد record.
+      if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity();
       p.googleEmail = em;
       p.studentId = String(match.id);
       p.studentName = match.name || displayName || "";
@@ -12464,6 +12535,9 @@ create policy "Authenticated write vault"
     const entry = await timGoogleJobNumberLogin(jobNum);
     if (!entry) return null;
     timGoogleMarkJobConfirmed(entry.email);
+    // FIX 2026-12-07 (L4): a doctor session must not carry a stale
+    // student identity from a previous sign-in on this device.
+    try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
     const bound = timGoogleBindDoctor(entry, entry.name || "");
     try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
     try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
@@ -12505,7 +12579,12 @@ create policy "Authenticated write vault"
         // this code fix alone cannot fix the redirect.
         let redirectUrl = "";
         try { const u = new URL(window.location.href); u.hash = ""; u.search = ""; redirectUrl = u.origin + u.pathname; } catch (e) { redirectUrl = (window.location.origin || "") + (window.location.pathname || "/"); }
-        const res = await supabaseClient.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirectUrl } });
+        // FIX 2026-12-07 (L2): prompt=select_account forces Google to
+        // show the account chooser every time. Without it Google silently
+        // returns the account already signed in on this device (the
+        // owner's), so "testing with another email" never switched
+        // accounts and the app kept opening the owner's page.
+        const res = await supabaseClient.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirectUrl, queryParams: { prompt: "select_account" } } });
         if (res && !res.error) return true; // browser is leaving for Google
         if (res && res.error) {
           // FIX 2026-12-07 (dead button): a Supabase error used to fall
@@ -12662,11 +12741,8 @@ create policy "Authenticated write vault"
         return true;
       }
       if (role === "Student") {
-        try {
-          if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
-          extState.studentProfile.googleEmail = em;
-          if (typeof saveExtState === "function") saveExtState();
-        } catch (e) {}
+        // FIX 2026-12-07 (L1): same per-email reset as ApplyRole.
+        try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, linked); } catch (e) {}
         if (linked) {
           timGoogleApplyLinkedStudent(em, linked, name, (local && local.group) || "");
           timGateEnterSession("Student");
@@ -22011,7 +22087,20 @@ async function timCodesPollCheck() {
   function timAttStuResultsHtml() {
     const esc = escapeHtml;
     const sel = timAttUi.stuKey ? timAttFindStudentByKey(timAttUi.stuKey) : null;
-    if (sel) return timAttStuRecordHtml(sel);
+    if (sel) {
+      // FIX 2026-12-07 (L3 privacy): a student who already linked his
+      // own رقم القيد may open ONLY his own attendance record. Picking
+      // another student's name used to show that student's full record
+      // AND رقم القيد. Unlinked students keep the approved lookup.
+      try {
+        const myId = (typeof extState !== "undefined" && extState && extState.studentProfile && extState.studentProfile.studentId) ? String(extState.studentProfile.studentId).trim() : "";
+        if (myId && sel.id) {
+          const nz = v => String(v).trim().replace(/^0+/, "") || "0";
+          if (nz(sel.id) !== nz(myId)) return `<p class="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 font-bold">هذا السجل لطالب آخر — يمكنك عرض سجلك أنت فقط. اختر اسمك أنت من القائمة.</p>`;
+        }
+      } catch (e) {}
+      return timAttStuRecordHtml(sel);
+    }
     const q = timAttUi.stuQuery;
     if (!q || timAttNormName(q).length < 2) {
       return `<p class="text-[11px] text-slate-400">ابدأ بكتابة اسمك وستظهر الأسماء المشابهة — اختر اسمك لعرض كشف حضورك.</p>`;
@@ -26704,7 +26793,7 @@ async function timCodesPollCheck() {
         if (linked) {
           const info = timGoogleStudentInfoByRegId(linked);
           timGoogleApplyLinkedStudent(ok.email, linked, (entry && entry.name) || (info && info.name) || "");
-        } else if (extState.studentProfile) { extState.studentProfile.googleEmail = ok.email; saveExtState(); }
+        } else { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(ok.email, ""); } catch (e2) {} }
         localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: ok.email, role: "Student", name: (entry && entry.name) || "", at: new Date().toISOString(), generic: false })); // FIX 2026-12-07: never remember generic — the next Google sign-in must prompt for رقم القيد
       } catch (e2) {}
       timGateSwitchPreEnter79(false);
