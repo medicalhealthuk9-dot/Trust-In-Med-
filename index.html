@@ -12134,76 +12134,146 @@ create policy "Authenticated write vault"
 
   // Fetch the cloud list (read-only) and merge it into the local list.
   // Missing table/columns never break anything: fall back to local only.
-  async function timGoogleFetchCloudUsers() {
-    if (!supabaseClient) return false;
-    let rows = null;
-    // SECURITY AUDIT 2026-12-07 (C1/F2): the panel list is read
-    // through the server-side RPC tim_google_list_users (role-checked
-    // server-side, never returns personal_code_hash). Direct table
-    // SELECT stays only while the SQL is not run yet.
+  // USERS-HANG FIX 2026-12-07 — single-flight + cooldown guards for
+  // the cloud users fetch. One fetch at a time; an automatic fetch at
+  // most once per 30 s (a manual refresh always runs). Without this,
+  // every render fired a fetch and every fetch fired a render, so the
+  // page never settled.
+  let timGoogleUsersFetchInFlight = false;
+  let timGoogleUsersFetchLastAt = 0;
+  let timGoogleUsersFetchSeq = 0;
+
+  // USERS-HANG FIX 2026-12-07 — cloud status line inside the Users
+  // panel (element tim-gu-list-status, rendered by
+  // timGoogleUsersPanelHtml). Loading / error only; success hides it
+  // again — the local list is always shown immediately, never waited on.
+  function timGoogleUsersSetStatus(msg, kind) {
     try {
-      const code = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
-      const rpc = await timWithTimeout(supabaseClient.rpc("tim_google_list_users", { p_code: code }), 8000);
-      if (rpc && !rpc.__timTimeout && !rpc.error && Array.isArray(rpc.data)) {
-        rows = rpc.data;
-        try { if (typeof timGoogleCloudLinkedEmails === "object") { rows.forEach(function (r) { if (r && r.email && r.linked_student_id) timGoogleCloudLinkedEmails[timGoogleNormEmail(r.email)] = true; }); } } catch (e2) {}
-      }
+      if (typeof ui === "undefined" || !ui || ui.activeView !== "google-users") return;
+      const el = document.getElementById("tim-gu-list-status");
+      if (!el) return;
+      if (!msg) { el.classList.add("hidden"); el.textContent = ""; return; }
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      el.className = "text-xs font-bold p-2.5 rounded-xl border " + (kind === "error" ? "bg-rose-50 border-rose-200 text-rose-800" : "bg-indigo-50 border-indigo-200 text-indigo-800");
     } catch (e) {}
-    if (!rows) {
+  }
+
+  async function timGoogleFetchCloudUsers(opts) {
+    const manual = !!(opts && opts.manual);
+    if (timGoogleUsersFetchInFlight) return false;
+    if (!manual && Date.now() - timGoogleUsersFetchLastAt < 30000) return false;
+    timGoogleUsersFetchInFlight = true;
+    timGoogleUsersFetchLastAt = Date.now();
+    const mySeq = ++timGoogleUsersFetchSeq;
+    const t0 = Date.now();
+    try {
+      if (!supabaseClient) return false;
+      timGoogleUsersSetStatus("⏳ جارٍ تحديث قائمة المستخدمين من السحابة…", "loading");
+      let rows = null;
+      // SECURITY AUDIT 2026-12-07 (C1/F2): the panel list is read
+      // through the server-side RPC tim_google_list_users (role-checked
+      // server-side, never returns personal_code_hash). Direct table
+      // SELECT stays only while the SQL is not run yet.
       try {
-        let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").order("last_seen", { ascending: false }).limit(500);
-        if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").order("email").limit(500);
-        if (!res.error && Array.isArray(res.data)) rows = res.data;
-      } catch (e) { rows = null; }
+        const code = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+        const rpc = await timWithTimeout(supabaseClient.rpc("tim_google_list_users", { p_code: code }), 8000);
+        if (rpc && !rpc.__timTimeout && !rpc.error && Array.isArray(rpc.data)) {
+          rows = rpc.data;
+          try { if (typeof timGoogleCloudLinkedEmails === "object") { rows.forEach(function (r) { if (r && r.email && r.linked_student_id) timGoogleCloudLinkedEmails[timGoogleNormEmail(r.email)] = true; }); } } catch (e2) {}
+        }
+      } catch (e) {}
+      if (!rows) {
+        // USERS-HANG FIX 2026-12-07: the fallback SELECT used to run
+        // with NO timeout at all — a slow Supabase left the fetch
+        // hanging forever. Both attempts are now raced against a
+        // timer, and the second attempt is skipped once the overall
+        // budget (9 s) is spent, so the fetch always settles.
+        try {
+          let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").order("last_seen", { ascending: false }).limit(500), 6000);
+          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
+          if (res.error && Date.now() - t0 < 9000) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").order("email").limit(500), 6000);
+          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
+          if (!res.error && Array.isArray(res.data)) rows = res.data;
+        } catch (e) { rows = null; }
+      }
+      if (!rows) {
+        // Cloud did not answer: say so in the panel (instead of
+        // hanging or silently looping) and keep the local list.
+        timGoogleUsersSetStatus("⚠️ تعذّر الوصول إلى السحابة الآن — تُعرض القائمة المحفوظة على هذا الجهاز. جرّب «تحديث من السحابة» لاحقاً.", "error");
+        return false;
+      }
+      // WIPE 2026-12-07: the cloud is authoritative when this fetch
+      // succeeds. A local row that had signed in before (has a
+      // first/last sign-in) but is ABSENT from the cloud was deleted
+      // there (wipe / admin delete) — drop it locally too, so the panel
+      // stops listing a deleted account and no stale link survives on
+      // this device. Rows never synced to the cloud (pre-added, never
+      // signed in: no firstSeen/lastSeen) are kept — their absence
+      // proves nothing.
+      const cloudEmails = {};
+      rows.forEach(r => { const ce = timGoogleNormEmail(r.email); if (ce) cloudEmails[ce] = true; });
+      let local = timGoogleLoadUsers();
+      let changed = false;
+      const keptLocal = local.filter(u => {
+        if (cloudEmails[timGoogleNormEmail(u.email)]) return true;
+        if (u.lastSeen || u.firstSeen) return false; // synced before, now gone from cloud -> drop
+        return true; // never synced -> keep
+      });
+      if (keptLocal.length !== local.length) { local = keptLocal; changed = true; }
+      rows.forEach(r => {
+        const em = timGoogleNormEmail(r.email);
+        if (!em) return;
+        const prev = local.find(u => timGoogleNormEmail(u.email) === em);
+        const merged = {
+          email: em,
+          role: TIM_GOOGLE_ROLES.indexOf(r.role) !== -1 ? r.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), // FIX 2026-12-07 (SA loop): a cloud row that says Super Admin merges locally as Student, never as Super Admin.
+          subject: r.subject || (prev && prev.subject) || "",
+          name: r.name || (prev && prev.name) || "",
+          active: r.active !== false,
+          linkedStudentId: ("linked_student_id" in r) ? (r.linked_student_id || "") : ((prev && prev.linkedStudentId) || ""), // WIPE 2026-12-07: a cloud NULL means unlinked — it must clear the local link, not fall back to it. Only when the column was not selected at all (old table) is the local value kept.
+          firstSeen: r.first_seen || (prev && prev.firstSeen) || "",
+          lastSeen: r.last_seen || (prev && prev.lastSeen) || "",
+          codeChangedAt: r.code_changed_at || (prev && prev.codeChangedAt) || "",
+          personalCodeHash: (prev && prev.personalCodeHash) || "",
+          jobNumber: r.job_number || (prev && prev.jobNumber) || "",
+          jobVerifiedAt: ("job_verified_at" in r) ? (r.job_verified_at || "") : ((prev && prev.jobVerifiedAt) || ""),
+          doctorType: r.doctor_type || (prev && prev.doctorType) || "",
+          pracGroup: r.prac_group || (prev && prev.pracGroup) || ""
+        };
+        // USERS-HANG FIX 2026-12-07 — ROOT CAUSE: the old code stamped
+        // updated_at: new Date().toISOString() onto EVERY merged row
+        // and then compared whole objects with JSON.stringify. The
+        // fresh timestamp — plus the local-only `group` key, which a
+        // cloud row never carries, and key order — made the comparison
+        // differ on EVERY fetch, so every fetch re-rendered the page,
+        // and every re-render fired another fetch: an endless
+        // render/fetch loop that froze the Users page (and wiped any
+        // text being typed into its forms on each cycle). Compare only
+        // the stable cloud fields, field by field; stamp updated_at
+        // only when a stable field really changed.
+        const stableKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "firstSeen", "lastSeen", "codeChangedAt", "personalCodeHash", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup"];
+        if (!prev) { merged.updated_at = new Date().toISOString(); local.push(merged); changed = true; }
+        else {
+          const same = stableKeys.every(function (k) { return String(prev[k] == null ? "" : prev[k]) === String(merged[k] == null ? "" : merged[k]); });
+          if (!same) { Object.assign(prev, merged); prev.updated_at = new Date().toISOString(); changed = true; }
+        }
+      });
+      if (changed) {
+        timGoogleSaveUsersLocal(local);
+        // Re-render ONLY on a real change, only while still on this
+        // page, and only for the latest fetch — a stale fetch must
+        // never re-render after the user has moved on.
+        if (typeof ui !== "undefined" && ui && ui.activeView === "google-users" && mySeq === timGoogleUsersFetchSeq && typeof renderApp === "function") renderApp();
+      }
+      timGoogleUsersSetStatus("", "");
+      return true;
+    } catch (e) {
+      try { timGoogleUsersSetStatus("⚠️ تعذّر الوصول إلى السحابة الآن — تُعرض القائمة المحفوظة على هذا الجهاز. جرّب «تحديث من السحابة» لاحقاً.", "error"); } catch (e2) {}
+      return false;
+    } finally {
+      timGoogleUsersFetchInFlight = false;
     }
-    if (!rows) return false;
-    // WIPE 2026-12-07: the cloud is authoritative when this fetch
-    // succeeds. A local row that had signed in before (has a
-    // first/last sign-in) but is ABSENT from the cloud was deleted
-    // there (wipe / admin delete) — drop it locally too, so the panel
-    // stops listing a deleted account and no stale link survives on
-    // this device. Rows never synced to the cloud (pre-added, never
-    // signed in: no firstSeen/lastSeen) are kept — their absence
-    // proves nothing.
-    const cloudEmails = {};
-    rows.forEach(r => { const ce = timGoogleNormEmail(r.email); if (ce) cloudEmails[ce] = true; });
-    let local = timGoogleLoadUsers();
-    let changed = false;
-    const keptLocal = local.filter(u => {
-      if (cloudEmails[timGoogleNormEmail(u.email)]) return true;
-      if (u.lastSeen || u.firstSeen) return false; // synced before, now gone from cloud -> drop
-      return true; // never synced -> keep
-    });
-    if (keptLocal.length !== local.length) { local = keptLocal; changed = true; }
-    rows.forEach(r => {
-      const em = timGoogleNormEmail(r.email);
-      if (!em) return;
-      const prev = local.find(u => timGoogleNormEmail(u.email) === em);
-      const merged = {
-        email: em,
-        role: TIM_GOOGLE_ROLES.indexOf(r.role) !== -1 ? r.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), // FIX 2026-12-07 (SA loop): a cloud row that says Super Admin merges locally as Student, never as Super Admin.
-        subject: r.subject || (prev && prev.subject) || "",
-        name: r.name || (prev && prev.name) || "",
-        active: r.active !== false,
-        linkedStudentId: ("linked_student_id" in r) ? (r.linked_student_id || "") : ((prev && prev.linkedStudentId) || ""), // WIPE 2026-12-07: a cloud NULL means unlinked — it must clear the local link, not fall back to it. Only when the column was not selected at all (old table) is the local value kept.
-        firstSeen: r.first_seen || (prev && prev.firstSeen) || "",
-        lastSeen: r.last_seen || (prev && prev.lastSeen) || "",
-        codeChangedAt: r.code_changed_at || (prev && prev.codeChangedAt) || "",
-        personalCodeHash: (prev && prev.personalCodeHash) || "",
-        jobNumber: r.job_number || (prev && prev.jobNumber) || "",
-        jobVerifiedAt: ("job_verified_at" in r) ? (r.job_verified_at || "") : ((prev && prev.jobVerifiedAt) || ""),
-        doctorType: r.doctor_type || (prev && prev.doctorType) || "",
-        pracGroup: r.prac_group || (prev && prev.pracGroup) || "",
-        updated_at: new Date().toISOString()
-      };
-      if (!prev) { local.push(merged); changed = true; }
-      else if (JSON.stringify(prev) !== JSON.stringify(merged)) { Object.assign(prev, merged); changed = true; }
-    });
-    if (changed) {
-      timGoogleSaveUsersLocal(local);
-      if (typeof ui !== "undefined" && ui && ui.activeView === "google-users" && typeof renderApp === "function") renderApp();
-    }
-    return changed;
   }
 
   // Student changes his OWN personal access code (for the old
@@ -12426,6 +12496,12 @@ create policy "Authenticated write vault"
   function timGoogleResolveDoctor(entry) {
     const subj = String(entry.subject || "").trim();
     if (!subj) return { doctorName: entry.name || "", subject: "" };
+    // DOCTOR-EMAIL-LINK FIX 2026-12-07: the doctor's identity comes
+    // from HIS OWN email-linked row (entry.name) — never from the
+    // subject's default doctor, who may be a different person teaching
+    // the same subject. The default is only a fallback when the owner
+    // left the name blank.
+    if (entry.name) return { doctorName: entry.name, subject: subj };
     const so = (state.subjects || []).find(s => s.name === subj);
     if (so && so.defaultDoctorId) {
       const d = (state.doctors || []).find(x => x.id === so.defaultDoctorId);
@@ -14030,6 +14106,7 @@ create policy "Authenticated write vault"
             </div>
             <button id="tim-gu-refresh" type="button" class="text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-2 rounded-xl">🔄 تحديث من السحابة (يدوي)</button>
           </div>
+          <p id="tim-gu-list-status" class="hidden text-xs font-bold p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800"></p>
           <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
             <div class="sm:col-span-2">
               <h3 class="font-extrabold text-[#5B63F6]">✏️ إدارة حساب — تغيير الدور أو رقم القيد</h3>
@@ -14154,14 +14231,25 @@ create policy "Authenticated write vault"
   function bindTimGoogleUsersPanelEvents() {
     if (typeof ui === "undefined" || !ui || ui.activeView !== "google-users") return;
     // Best-effort cloud merge on open (never blocks the local list).
+    // USERS-HANG FIX 2026-12-07: single-flight + 30 s cooldown inside
+    // the fetch, so re-renders can never re-trigger a fetch storm.
     try { if (typeof timGoogleFetchCloudUsers === "function") timGoogleFetchCloudUsers(); } catch (e) {}
     const refreshBtn = document.getElementById("tim-gu-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", async () => {
-      await timGoogleFetchCloudUsers();
+      // USERS-HANG FIX 2026-12-07: the manual refresh always runs
+      // (bypasses the 30 s auto-fetch cooldown) and reports the real
+      // outcome — the old handler always claimed success, even when
+      // the cloud never answered, and could wait forever on a hanging
+      // fetch. The fetch itself is now bounded (see
+      // timGoogleFetchCloudUsers), so this always settles.
+      refreshBtn.disabled = true;
+      const okUsers = await timGoogleFetchCloudUsers({ manual: true });
       // Manual fallback (AUTO-SYNC 2026-12-07): also refresh the cloud
       // student list — the automatic refresh normally does this.
       try { await timGoogleFetchCloudStudentsList(); } catch (e) {}
-      showToast("تم تحديث قائمة المستخدمين والطلاب من السحابة.", "success");
+      refreshBtn.disabled = false;
+      if (okUsers) { showToast("تم تحديث قائمة المستخدمين والطلاب من السحابة.", "success"); }
+      else { showToast("تعذّر الوصول إلى السحابة — تُعرض القائمة المحفوظة على هذا الجهاز. تحقق من الإنترنت وحاول مرة أخرى.", "error"); }
     });
     const fillName = () => {
       const emEl = document.getElementById("tim-gu-email");
@@ -14264,6 +14352,12 @@ create policy "Authenticated write vault"
       let linkChanged = false;
       if (unlink) { linkChanged = !!newLink; newLink = ""; }
       else if (regId) { linkChanged = (regId !== newLink); newLink = regId; }
+      // DOCTOR-EMAIL-LINK FIX 2026-12-07: a Doctor is linked ONLY by
+      // his Google email — a رقم القيد link on a doctor row is never
+      // kept, even if the manager typed one (or the email belonged to
+      // a student before). Clearing it here also clears it in the
+      // cloud (timGoogleSaveUser sends linked_student_id: null).
+      if (finalRole === "Doctor" && newLink) { linkChanged = true; newLink = ""; }
       if (!newRole && !linkChanged && !unlink && name === ((prev && prev.name) || "")) { showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد ثم احفظ.", "warning"); return; }
       let linkWarn = "";
       if (linkChanged && newLink) {
@@ -14292,7 +14386,14 @@ create policy "Authenticated write vault"
         const _dup = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) !== email && timGoogleNormJobNum(x.jobNumber) === _newJobNum);
         if (_dup) { showToast("رقم الوظيفة هذا مسجَّل لدكتور آخر — أدخل رقماً مختلفاً.", "error"); return; }
       }
-      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: finalRole === "Doctor" ? ((prev && prev.doctorType) || "") : "", pracGroup: finalRole === "Doctor" ? ((prev && prev.pracGroup) || "") : "" });
+      // DOCTOR-EMAIL-LINK FIX 2026-12-07: a Doctor without a job
+      // number is refused at his first sign-in ("no job number on
+      // record"), so creating/promoting one without a number is
+      // refused here instead of silently saving an unusable row.
+      // (_newJobNum already falls back to the stored number, so this
+      // only fires when the doctor has no number at all.)
+      if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
+      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: finalRole === "Doctor" ? ((prev && prev.doctorType) || "theo") : "", pracGroup: finalRole === "Doctor" ? ((prev && prev.pracGroup) || "") : "" });
       renderApp();
       const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Student": "طالب", "Super Admin": "سوبر أدمن" }[finalRole] || finalRole;
       showToast("✓ تم حفظ التعديلات على " + email + " — الدور: " + roleAr + (finalRole === "Doctor" && subject ? " لمادة " + subject : "") + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + "." + linkWarn, linkWarn ? "warning" : "success");
@@ -14463,13 +14564,26 @@ create policy "Authenticated write vault"
         const dup = timGoogleLoadUsers().find(x => timGoogleNormJobNum(x.jobNumber) === jobNumber && timGoogleNormEmail(x.email) !== email);
         if (dup) { showToast("رقم الوظيفة هذا مسجّل لدكتور آخر (" + dup.email + ") — أدخل رقماً مختلفاً.", "error"); return; }
       }
-      await timGoogleSaveUser({ email: email, name: name, role: role, subject: subject, jobNumber: role === "Doctor" ? jobNumber : "", doctorType: role === "Doctor" ? doctorType : "", pracGroup: (role === "Doctor" && doctorType === "prac") ? pracGroup : "", active: true });
+      // DOCTOR-EMAIL-LINK FIX 2026-12-07: the doctor row is keyed
+      // ONLY by the Google email entered above. Name / subject / job
+      // number are attributes, never link keys — and a doctor never
+      // carries a رقم القيد link (an email re-used from an old student
+      // row must not keep that student's link). Passing
+      // linkedStudentId: "" clears any previous link locally and in
+      // the cloud.
+      const _addEntry = { email: email, name: name, role: role, subject: subject, jobNumber: role === "Doctor" ? jobNumber : "", doctorType: role === "Doctor" ? doctorType : "", pracGroup: (role === "Doctor" && doctorType === "prac") ? pracGroup : "", active: true };
+      if (role === "Doctor") _addEntry.linkedStudentId = "";
+      await timGoogleSaveUser(_addEntry);
       // Mirror the doctor into the ONE doctors list (state.doctors), so
       // the subject's default-doctor resolution and the doctors view
       // know him — no third list is created.
       if (role === "Doctor") {
         try {
-          let cat = (state.doctors || []).find(d => d && (timGoogleNormEmail(d.googleEmail || "") === email || (name && d.name === name)));
+          // DOCTOR-EMAIL-LINK FIX 2026-12-07: mirror by Google email
+          // ONLY. Matching by name could merge this doctor into a
+          // different same-name doctor's record and steal his subject
+          // and job number; a new email always creates a new record.
+          let cat = (state.doctors || []).find(d => d && timGoogleNormEmail(d.googleEmail || "") === email);
           if (!cat) { cat = { id: "doc_" + Date.now(), name: name || email, subjects: [subject], division: doctorType, jobNumber: jobNumber, googleEmail: email }; state.doctors.push(cat); }
           else { cat.name = name || cat.name; cat.subjects = [subject]; cat.division = doctorType; cat.jobNumber = jobNumber; cat.googleEmail = email; }
           const so = (state.subjects || []).find(s => s.name === subject);
