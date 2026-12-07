@@ -792,7 +792,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "e8cd2d80b2a4";
+  const TIM_BUILD_ID = "4d3e5e432b91";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -11955,6 +11955,21 @@ create policy "Authenticated write vault"
     const _jnNew = timGoogleNormJobNum(entry.jobNumber);
     const _jnChanged = (_jnNew !== _jnPrev); // AUDIT2 2026-12-07 (F-10): ANY change — incl. clearing the number — voids the old verification.
     if (_jnChanged) clean.jobVerifiedAt = "";
+    // REGID-BINDING 2026-12-07 (last line of defence): a NEW or
+    // CHANGED رقم القيد link is refused here — before anything is
+    // written locally or in the cloud — when another email already
+    // owns it, or when the cloud cannot be checked (fail closed).
+    // Re-saving the SAME link the row already holds skips the check.
+    // Returns false so callers can report the refusal.
+    if (clean.linkedStudentId && clean.linkedStudentId !== ((prev && prev.linkedStudentId) || "")) {
+      try {
+        const _claim = await timGoogleClaimRegId(em, clean.linkedStudentId);
+        if (!_claim.ok) {
+          if (!silentCloud) showToast(_claim.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error");
+          return false;
+        }
+      } catch (e) { if (!silentCloud) showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return false; }
+    }
     // NOTE: group is local-only — tim_google_users has no group column,
     // so it is deliberately NOT sent in the cloud upsert below. The
     // رقم القيد link itself (linked_student_id) does sync to Supabase,
@@ -13409,6 +13424,48 @@ create policy "Authenticated write vault"
 
   function timGoogleNormRegId(v) { return String(v == null ? "" : v).trim().replace(/[\s\-]/g, ""); }
 
+  // REGID-BINDING 2026-12-07 (owner: one رقم القيد = one Google
+  // account, forever). Who owns this رقم القيد? Returns:
+  //   { status: "free" }            — no other email owns it
+  //   { status: "taken", owner }    — another email already owns it
+  //   { status: "unknown" }         — the cloud could not be checked
+  // The cloud is authoritative: a successful cloud read decides.
+  // A local row is only a backstop when the cloud cannot be reached,
+  // and "unknown" always fails closed (see timGoogleClaimRegId).
+  async function timGoogleRegIdOwner(regId, email) {
+    const rid = timGoogleNormRegId(regId);
+    const em = timGoogleNormEmail(email);
+    if (!rid) return { status: "unknown" };
+    if (supabaseClient) {
+      try {
+        const res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,linked_student_id").eq("linked_student_id", rid).limit(5), 6000);
+        if (res && !res.__timTimeout && !res.error) {
+          const rows = Array.isArray(res.data) ? res.data : [];
+          const other = rows.find(r => r && r.linked_student_id && timGoogleNormEmail(r.email) !== em);
+          if (other) return { status: "taken", owner: timGoogleNormEmail(other.email), source: "cloud" };
+          return { status: "free" };
+        }
+      } catch (e) {}
+    }
+    try {
+      const local = timGoogleLoadUsers().find(u => String(u.linkedStudentId || "").trim() === rid && timGoogleNormEmail(u.email) !== em);
+      if (local) return { status: "taken", owner: timGoogleNormEmail(local.email), source: "local" };
+    } catch (e) {}
+    return { status: "unknown" };
+  }
+
+  // Claim a رقم القيد for one email. Refuses when another email owns
+  // it, and FAILS CLOSED when the cloud cannot be checked — a link
+  // is only ever written after the cloud proves the number is free.
+  async function timGoogleClaimRegId(email, regId) {
+    const rid = timGoogleNormRegId(regId);
+    if (!rid) return { ok: false, reason: "empty" };
+    const owner = await timGoogleRegIdOwner(rid, email);
+    if (owner.status === "taken") return { ok: false, reason: "taken", owner: owner.owner };
+    if (owner.status === "unknown") return { ok: false, reason: "unknown" };
+    return { ok: true };
+  }
+
   function timGoogleFindStudentsByRegId(regId) {
     const norm = timGoogleNormRegId(regId);
     const normNoZero = norm.replace(/^0+/, "") || "0";
@@ -13796,6 +13853,15 @@ create policy "Authenticated write vault"
   // personal-code entry. "unknown" fails closed to the prompt too.
   async function timGoogleEnterLinkedOrPrompt(em, linked, name, group, opts) {
     const _allowPrompt2 = !(opts && opts.allowPrompt === false);
+    // REGID-BINDING 2026-12-07: if this رقم القيد is ALSO linked to
+    // another email (a legacy duplicate created before the binding),
+    // NEVER open the page — send the student to the prompt instead.
+    // "unknown" (cloud unreachable) proceeds: this email's own cloud
+    // row is itself the proof of the link.
+    try {
+      const _own = await timGoogleRegIdOwner(linked, em);
+      if (_own.status === "taken") { showToast("رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط.", "error"); if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
+    } catch (e) {}
     try {
       const hpc = await timGoogleStudentHasPersonalCode(em, linked);
       if (hpc === true || hpc === "unknown") { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
@@ -13884,6 +13950,12 @@ create policy "Authenticated write vault"
         const _hpc0 = await timGoogleStudentHasPersonalCode(em, linked);
         if (_hpc0 === true || _hpc0 === "unknown") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
       } catch (e2) { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e3) {} return false; }
+      // REGID-BINDING 2026-12-07: never auto-enter a رقم القيد
+      // that another email also holds (legacy duplicate).
+      try {
+        const _ownS = await timGoogleRegIdOwner(linked, em);
+        if (_ownS.status === "taken") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
+      } catch (e2) {}
       timGoogleApplyLinkedStudent(em, linked, sess.name || (local && local.name) || "", (local && local.group) || "");
       timGateEnterSession("Student");
       timGoogleSessionApplied = true;
@@ -14037,6 +14109,17 @@ create policy "Authenticated write vault"
 
   async function timGoogleLinkStudent(email, match, displayName) {
     const em = timGoogleNormEmail(email);
+    // REGID-BINDING 2026-12-07: one رقم القيد = one Google account.
+    // Check FIRST — before any identity is written — that no other
+    // email owns this رقم القيد. Refuses (returns false) when taken
+    // or when the cloud cannot be checked.
+    try {
+      const _claim = await timGoogleClaimRegId(em, match.id);
+      if (!_claim.ok) {
+        try { showToast(_claim.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); } catch (e) {}
+        return false;
+      }
+    } catch (e) { try { showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); } catch (e2) {} return false; }
     try {
       if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
       const p = extState.studentProfile;
@@ -14075,14 +14158,18 @@ create policy "Authenticated write vault"
     // Persist the link (local + Supabase) so later sign-ins skip the prompt.
     try {
       const entry = await timGoogleLookup(em);
-      await timGoogleSaveUser({ email: em, name: match.name || displayName || (entry && entry.name) || "", role: "Student", subject: "", linkedStudentId: String(match.id), active: true });
-    } catch (e) {}
+      const _saved = await timGoogleSaveUser({ email: em, name: match.name || displayName || (entry && entry.name) || "", role: "Student", subject: "", linkedStudentId: String(match.id), active: true });
+      if (!_saved) return false; // backstop refused (e.g. race) — do not enter
+    } catch (e) { return false; }
+    return true;
   }
 
   async function timGoogleEnterPersonalStudent(email, match, displayName) {
-    await timGoogleLinkStudent(email, match, displayName);
+    const _linked = await timGoogleLinkStudent(email, match, displayName);
+    if (!_linked) return false;
     timGateEnterSession("Student");
     showToast("🎓 أهلاً بك في بوابة الطلاب — " + (match.name || displayName || ""), "success");
+    return true;
   }
 
   function timGoogleHideRegIdScreen() {
@@ -14152,8 +14239,8 @@ create policy "Authenticated write vault"
           return;
         }
         if (found.matches.length === 1) {
-          timGoogleHideRegIdScreen();
-          timGoogleEnterPersonalStudent(timGooglePendingId.email, found.matches[0], timGooglePendingId.name);
+          const _ok1 = await timGoogleEnterPersonalStudent(timGooglePendingId.email, found.matches[0], timGooglePendingId.name);
+          if (_ok1) timGoogleHideRegIdScreen(); else timGoogleShowRegIdScreen();
           return;
         }
         // Duplicate university IDs exist in the college roster: let
@@ -14166,8 +14253,8 @@ create policy "Authenticated write vault"
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
             try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول."); return; } } catch (e) {}
-            timGoogleHideRegIdScreen();
-            timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
+            const _ok2 = await timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
+            if (_ok2) timGoogleHideRegIdScreen(); else timGoogleShowRegIdScreen();
           }));
         }
       });
@@ -15117,6 +15204,9 @@ create policy "Authenticated write vault"
       const regIdEl = document.getElementById("tim-gu-regid");
       const regId = regIdEl ? timGoogleNormRegId(regIdEl.value) : "";
       const unlink = !!((document.getElementById("tim-gu-unlink") || {}).checked);
+      // REGID-BINDING 2026-12-07: unlinking is Super Admin / Admin
+      // only — a مندوب may edit a student's رقم القيد but never unlinks it.
+      if (unlink && actor !== "Super Admin" && actor !== "Admin") { showToast("إلغاء ربط رقم القيد للسوبر أدمن والأدمن فقط.", "error"); return; }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
       const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email);
       if (prev) {
@@ -15186,6 +15276,15 @@ create policy "Authenticated write vault"
           if (_hpcL === "unknown") { showToast("تعذّر التحقق من الرمز الشخصي لرقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
         } catch (e2) { showToast("تعذّر التحقق من الرمز الشخصي لرقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
       }
+      // REGID-BINDING 2026-12-07: a رقم القيد already linked to
+      // another Google email can never be re-linked here — refuse,
+      // and fail closed when the cloud cannot be checked.
+      if (linkChanged && newLink) {
+        try {
+          const _claimP = await timGoogleClaimRegId(email, newLink);
+          if (!_claimP.ok) { showToast(_claimP.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
+        } catch (e2) { showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
+      }
       // AUDIT2 2026-12-07 (F-10): the owner can change the doctor's job
       // number here now (input tim-gu-jobnum). A duplicate number is
       // refused — two doctors must never share one number.
@@ -15202,7 +15301,11 @@ create policy "Authenticated write vault"
       // (_newJobNum already falls back to the stored number, so this
       // only fires when the doctor has no number at all.)
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
-      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "" });
+      const _savedP = await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "" });
+      if (!_savedP) { showToast("تعذّر حفظ التعديلات — لم يُربط رقم القيد.", "error"); return; }
+      // REGID-BINDING 2026-12-07: an unlink is logged (who, which
+      // email, which رقم القيد) so it can always be traced.
+      if (unlink && linkChanged) { try { if (typeof logAudit === "function") logAudit("إلغاء ربط رقم القيد", email + " — كان مرتبطاً برقم القيد " + ((prev && prev.linkedStudentId) || "") + " — بواسطة " + actor); } catch (e) {} }
       // Mirror a type change into the local doctor catalog (as the
       // add form does), so the portal division follows immediately.
       if (finalRole === "Doctor" && _dtChanged) { try { const _cat = (state.doctors || []).find(d => timGoogleNormEmail(d.googleEmail || "") === email); if (_cat) _cat.division = _dtNew; } catch (e) {} }
@@ -15237,7 +15340,14 @@ create policy "Authenticated write vault"
         if (_hpcA === true) { showToast("رقم القيد هذا محمي برمز شخصي — لا يمكن ربطه لحساب آخر إلا بإثبات الرمز.", "error"); return; }
         if (_hpcA === "unknown") { showToast("تعذّر التحقق من الرمز الشخصي لرقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
       } catch (e2) { showToast("تعذّر التحقق من الرمز الشخصي لرقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
-      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
+      // REGID-BINDING 2026-12-07: refuse a رقم القيد already linked
+      // to another Google email; fail closed when uncheckable.
+      try {
+        const _claimA = await timGoogleClaimRegId(email, regId);
+        if (!_claimA.ok) { showToast(_claimA.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
+      } catch (e2) { showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
+      const _savedA = await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
+      if (!_savedA) { showToast("تعذّر حفظ الطالب — لم يُربط رقم القيد.", "error"); return; }
       // Pre-added students have NOT signed in yet — keep first/last
       // sign-in blank (timGoogleSaveUser defaults them to now).
       try { const lst = timGoogleLoadUsers(); const it = lst.find(x => timGoogleNormEmail(x.email) === email); if (it) { it.firstSeen = ""; it.lastSeen = ""; timGoogleSaveUsersLocal(lst); } } catch (e2) {}
@@ -29928,6 +30038,13 @@ async function timCodesPollCheck() {
         const entry = await timGoogleLookup(ok.email);
         const linked = entry && entry.linkedStudentId ? String(entry.linkedStudentId).trim() : "";
         if (linked) {
+          // REGID-BINDING 2026-12-07: a proven personal code opens
+          // only the code-owner's OWN link — never a رقم القيد that
+          // another email also holds (legacy duplicate).
+          try {
+            const _ownC = await timGoogleRegIdOwner(linked, ok.email);
+            if (_ownC.status === "taken") { if (err) { err.textContent = "رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط."; err.classList.remove("hidden"); } return; }
+          } catch (e3) {}
           const info = timGoogleStudentInfoByRegId(linked);
           timGoogleApplyLinkedStudent(ok.email, linked, (entry && entry.name) || (info && info.name) || "");
         } else { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(ok.email, ""); } catch (e2) {} }
