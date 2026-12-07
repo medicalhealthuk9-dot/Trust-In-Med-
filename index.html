@@ -11600,6 +11600,10 @@ create policy "Authenticated write vault"
   let timGoogleLastApplied = { email: "", at: 0, role: "Student" };
   let timGoogleAuthListenerBound = false;
   async function timGoogleApplyRole(email, displayName) {
+    // AUTO-SYNC 2026-12-07: refresh the cloud student list on every
+    // Google sign-in, so رقم القيد verification uses fresh cloud data.
+    // Fire-and-forget, never awaited — sign-in never waits on it.
+    try { if (typeof timGoogleRefreshCloudStudents === "function") timGoogleRefreshCloudStudents(); } catch (e) {}
     // FIX 2026-12-07 (رقم القيد bug — owner reported "رقم القيد is not
     // working"): a student with NO linked رقم القيد MUST see the prompt
     // on EVERY Google sign-in. The old code stored a remembered
@@ -11716,6 +11720,20 @@ create policy "Authenticated write vault"
       localCount = list.length;
       list.forEach(s2 => { if (s2 && s2.active !== false && eq(s2.studentCode)) { const k = "l|" + (s2.id || s2.studentCode); if (!seen[k]) { seen[k] = 1; out.push({ source: "local", name: s2.name, id: String(s2.studentCode), theoGroup: s2.theoGroup, pracGroup: s2.pracGroup, batch: s2.batch, extId: s2.id }); } } });
     } catch (e) {}
+    // AUTO-SYNC 2026-12-07: the cached cloud list (last successful
+    // auto-download) — so رقم القيد still verifies from fresh cloud
+    // data when Supabase is unreachable at this moment.
+    let cachedCount = 0;
+    try {
+      const cached = timGoogleLoadCachedCloudStudents();
+      cachedCount = cached.length;
+      cached.forEach(r => {
+        if (r && eq(r.reg_id)) {
+          const k = "c|" + timGoogleNormRegId(r.reg_id);
+          if (!seen[k]) { seen[k] = 1; out.push({ source: "cloud", name: r.name || "", id: String(r.reg_id), group: r.group_name || "", theoGroup: r.theo_group || "", pracGroup: (r.prac_group != null && String(r.prac_group) !== "") ? Number(r.prac_group) : null, batch: r.batch || "", gender: r.gender || "" }); }
+        }
+      });
+    } catch (e) {}
     // Same student in both sources (roster + local list): keep one.
     const dedup = {};
     const res = [];
@@ -11723,7 +11741,7 @@ create policy "Authenticated write vault"
     // totalStudents: how many student records exist on THIS device at
     // all. When it is 0 the caller must say the LIST is unavailable,
     // not that the number is wrong.
-    return { matches: res, rosterLoaded: rosterLoaded, totalStudents: rosterCount + localCount };
+    return { matches: res, rosterLoaded: rosterLoaded, totalStudents: rosterCount + localCount + cachedCount };
   }
 
 
@@ -11846,6 +11864,201 @@ create policy "Authenticated write vault"
       if (!res || res.__timTimeout || res.error) return { ok: false, msg: "تعذّر الحفظ في السحابة — تأكد أن ملف tim_students_cloud.sql شُغّل في Supabase. (" + ((res && res.error && res.error.message) || "خطأ غير معروف") + ")" };
       return { ok: true, msg: "✓ تمت إضافة الطالب إلى قائمة الطلاب السحابية." };
     } catch (e) { return { ok: false, msg: "تعذّر الحفظ في السحابة — " + (e && e.message ? e.message : "خطأ غير معروف") }; }
+  }
+
+  // ---- AUTO-SYNC STUDENT LIST (tim_students) — 2026-12-07 ----
+  // The student list now syncs AUTOMATICALLY — no manual
+  // "تحديث من السحابة" click needed any more:
+  //  (1) AUTO-UPLOAD: any change to extState.students on a Super
+  //      Admin / Admin device (add / edit / delete / import / group
+  //      change) is upserted to Supabase tim_students in the
+  //      background, debounced 5s, via the existing
+  //      timGoogleSyncStudentsToCloud(). Silent — no toast; one
+  //      quiet status line in the panel only. On failure it retries
+  //      once after 30s; if that also fails it shows a small
+  //      "تعذّرت المزامنة التلقائية" note in the panel only.
+  //  (2) AUTO-DOWNLOAD: the full tim_students list is fetched on
+  //      app boot, on every Google sign-in, and whenever the
+  //      رقم القيد prompt opens (6s timeout per page), cached in
+  //      localStorage, and merged into the local student list — so
+  //      رقم القيد verification always uses fresh cloud data.
+  //  (3) PERIODIC REFRESH: the cloud list is re-fetched every
+  //      10 minutes while the app is open (silent, no toast, no
+  //      re-render — the user is never kicked out of his screen).
+  // The manual button stays as a fallback, relabelled
+  // "تحديث من السحابة (يدوي)".
+  const TIM_CLOUD_STUDENTS_KEY = "trust_in_med_cloud_students_v1";
+  let timAutoSyncUploadTimer = null;
+  let timAutoSyncRetryTimer = null;
+  let timAutoSyncRetryPending = false;
+  let timAutoSyncUploadRunning = false;
+  let timAutoSyncDownloadRunning = false;
+  let timAutoSyncApplyingCloud = false; // guard: cloud-download merge must not trigger an upload
+  let timAutoSyncLastStudentsSig = null; // fingerprint of extState.students (baseline at first save)
+  let timAutoSyncPeriodicTimer = null;
+
+  // Quiet status line in the Google-users panel ONLY (never a toast,
+  // never a blocking error). No-op when the panel is not open.
+  function timAutoSyncNote(msg, isErr) {
+    try {
+      const st = document.getElementById("tim-gu-cloud-status");
+      if (!st) return;
+      st.textContent = msg;
+      st.classList.remove("hidden");
+      st.className = "text-xs font-bold p-2.5 rounded-xl border " + (isErr ? "bg-rose-50 border-rose-200 text-rose-800" : "bg-emerald-50 border-emerald-200 text-emerald-800");
+    } catch (e) {}
+  }
+
+  // Fingerprint of the student list fields that live in the cloud.
+  function timAutoSyncStudentsSig() {
+    try {
+      const list = (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) ? extState.students : [];
+      return JSON.stringify(list.map(s => [s && s.studentCode, s && s.name, s && s.theoGroup, s && s.pracGroup, s && s.batch, s && s.active !== false ? 1 : 0]));
+    } catch (e) { return ""; }
+  }
+
+  // Called from saveExtState() (the funnel every student change goes
+  // through: add / edit / delete / import / group change). Detects a
+  // real change to the student list and schedules the debounced
+  // auto-upload. First call only records the baseline — nothing
+  // changed since boot.
+  function timAutoSyncOnLocalSave() {
+    if (timAutoSyncApplyingCloud) return;
+    const sig = timAutoSyncStudentsSig();
+    if (timAutoSyncLastStudentsSig === null) { timAutoSyncLastStudentsSig = sig; return; }
+    if (sig === timAutoSyncLastStudentsSig) return;
+    timAutoSyncLastStudentsSig = sig;
+    timAutoSyncScheduleUpload();
+  }
+
+  // Debounced 5s auto-upload — Super Admin / Admin devices only.
+  function timAutoSyncScheduleUpload() {
+    try {
+      const role = (typeof ui !== "undefined" && ui) ? ui.role : "";
+      if (role !== "Super Admin" && role !== "Admin") return;
+    } catch (e) { return; }
+    if (timAutoSyncUploadTimer) { clearTimeout(timAutoSyncUploadTimer); timAutoSyncUploadTimer = null; }
+    timAutoSyncUploadTimer = setTimeout(() => { timAutoSyncUploadTimer = null; timAutoSyncRunUpload(false); }, 5000);
+  }
+
+  async function timAutoSyncRunUpload(isRetry) {
+    if (timAutoSyncUploadRunning) return;
+    timAutoSyncUploadRunning = true;
+    try {
+      const res = await timGoogleSyncStudentsToCloud();
+      if (res && res.ok) {
+        timAutoSyncRetryPending = false;
+        try { timAutoSyncNote("✓ آخر مزامنة تلقائية لقائمة الطلاب: " + new Date().toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" }) + " (" + (res.count || 0) + " طالب).", false); } catch (e2) {}
+      } else if (!isRetry && !timAutoSyncRetryPending) {
+        timAutoSyncRetryPending = true;
+        timAutoSyncRetryTimer = setTimeout(() => { timAutoSyncRetryTimer = null; timAutoSyncRunUpload(true); }, 30000);
+      } else {
+        timAutoSyncRetryPending = false;
+        timAutoSyncNote("⚠️ تعذّرت المزامنة التلقائية لقائمة الطلاب — تحقق من الإنترنت، وستُعاد المحاولة عند التغيير التالي.", true);
+      }
+    } catch (e) {
+      if (!isRetry && !timAutoSyncRetryPending) {
+        timAutoSyncRetryPending = true;
+        timAutoSyncRetryTimer = setTimeout(() => { timAutoSyncRetryTimer = null; timAutoSyncRunUpload(true); }, 30000);
+      } else {
+        timAutoSyncRetryPending = false;
+        timAutoSyncNote("⚠️ تعذّرت المزامنة التلقائية لقائمة الطلاب — تحقق من الإنترنت، وستُعاد المحاولة عند التغيير التالي.", true);
+      }
+    } finally { timAutoSyncUploadRunning = false; }
+  }
+
+  // Cached cloud rows (last successful auto-download), for the local
+  // رقم القيد fallback when Supabase is unreachable at that moment.
+  function timGoogleLoadCachedCloudStudents() {
+    try {
+      const raw = localStorage.getItem(TIM_CLOUD_STUDENTS_KEY);
+      if (!raw) return [];
+      const o = JSON.parse(raw);
+      return (o && Array.isArray(o.rows)) ? o.rows : [];
+    } catch (e) { return []; }
+  }
+
+  // Merge cloud rows into the local student list: cloud wins for
+  // matched rows (name / groups), missing rows are added, local-only
+  // rows are kept. Guarded so the save does NOT trigger an upload.
+  function timAutoSyncMergeCloudStudents(rows) {
+    if (!Array.isArray(rows) || !rows.length) return 0;
+    if (typeof extState === "undefined" || !extState || !Array.isArray(extState.students)) return 0;
+    const byCode = {};
+    extState.students.forEach(s => { const id = timGoogleNormRegId(s && s.studentCode); if (id && !byCode[id]) byCode[id] = s; });
+    let changed = 0;
+    rows.forEach(r => {
+      if (!r) return;
+      const id = timGoogleNormRegId(r.reg_id);
+      if (!id) return;
+      const name = String(r.name || "").trim();
+      let theo = String(r.theo_group || "").trim();
+      if (!theo) {
+        if (r.gender === "أنثى" || /Group A|البنات/.test(String(r.group_name || ""))) theo = "Group A – البنات";
+        else if (r.gender === "ذكر" || /Group B|العيال/.test(String(r.group_name || ""))) theo = "Group B – العيال";
+      }
+      let prac = null;
+      if (r.prac_group != null && String(r.prac_group).trim() !== "") { const n = Number(r.prac_group); if (isFinite(n) && n > 0) prac = n; }
+      if (prac == null && /^\d{1,2}$/.test(String(r.group_name || "").trim())) prac = Number(r.group_name);
+      const batch = String(r.batch || "").trim();
+      const cur = byCode[id];
+      if (cur) {
+        if (name && cur.name !== name) { cur.name = name; changed++; }
+        if (theo && cur.theoGroup !== theo) { cur.theoGroup = theo; changed++; }
+        if (prac != null && cur.pracGroup !== prac) { cur.pracGroup = prac; changed++; }
+        if (batch && cur.batch !== batch) { cur.batch = batch; changed++; }
+      } else {
+        extState.students.push({ id: "stu_cloud_" + id, name: name || id, studentCode: id, theoGroup: theo || "", pracGroup: prac != null ? prac : 1, batch: batch, active: true });
+        byCode[id] = extState.students[extState.students.length - 1];
+        changed++;
+      }
+    });
+    if (!changed) return 0;
+    timAutoSyncApplyingCloud = true;
+    try { if (typeof saveExtState === "function") saveExtState(); } catch (e) {}
+    timAutoSyncApplyingCloud = false;
+    try { timAutoSyncLastStudentsSig = timAutoSyncStudentsSig(); } catch (e) {}
+    return changed;
+  }
+
+  // AUTO-DOWNLOAD: fetch the whole tim_students list (paged, 6s
+  // timeout per page), cache it locally, and merge it into the local
+  // student list. Silent on failure — the per-number cloud lookup and
+  // the local cache stay as fallbacks. No renderApp(): the user is
+  // never kicked out of his screen.
+  async function timGoogleFetchCloudStudentsList() {
+    if (timAutoSyncDownloadRunning) return { ok: false, msg: "running" };
+    timAutoSyncDownloadRunning = true;
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, msg: "no-supabase" };
+      let rows = [];
+      for (let from = 0; from < 5000; from += 1000) {
+        const res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender").order("reg_id").range(from, from + 999), 6000);
+        if (!res || res.__timTimeout || res.error) return { ok: false, msg: "cloud-error" };
+        const page = res.data || [];
+        rows = rows.concat(page);
+        if (page.length < 1000) break;
+      }
+      try { localStorage.setItem(TIM_CLOUD_STUDENTS_KEY, JSON.stringify({ at: new Date().toISOString(), rows: rows })); } catch (e) {}
+      try { timAutoSyncMergeCloudStudents(rows); } catch (e) {}
+      return { ok: true, count: rows.length };
+    } catch (e) { return { ok: false, msg: "error" }; }
+    finally { timAutoSyncDownloadRunning = false; }
+  }
+
+  // Fire-and-forget wrapper for boot / sign-in / prompt-open / timer.
+  function timGoogleRefreshCloudStudents() {
+    try {
+      const p = timGoogleFetchCloudStudentsList();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch (e) {}
+  }
+
+  // PERIODIC REFRESH: every 10 minutes while the app is open.
+  function timAutoSyncStartPeriodic() {
+    if (timAutoSyncPeriodicTimer) return;
+    try { timAutoSyncPeriodicTimer = setInterval(() => { timGoogleRefreshCloudStudents(); }, 10 * 60 * 1000); } catch (e) {}
   }
 
   // STEP 2 — auto-entry: a linked student (or doctor/admin) who already
@@ -11976,6 +12189,10 @@ create policy "Authenticated write vault"
     // Fire-and-forget: NEVER awaited here — a stalled roster fetch
     // used to hold ApplyRole (and the whole restore) hostage.
     try { if (typeof timRosterFetch94 === "function") timRosterFetch94(true); } catch (e) {}
+    // AUTO-SYNC 2026-12-07: refresh the cloud student list whenever
+    // the رقم القيد prompt opens, so verification uses fresh cloud
+    // data without any manual click. Fire-and-forget, never awaited.
+    try { if (typeof timGoogleRefreshCloudStudents === "function") timGoogleRefreshCloudStudents(); } catch (e) {}
     timGoogleShowRegIdScreen();
     const form = document.getElementById("tim-google-regid-form");
     if (form && !form.dataset.timRegIdBound) {
@@ -12319,6 +12536,9 @@ create policy "Authenticated write vault"
       try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: em, role: role, subject: subject, name: name, at: new Date().toISOString(), generic: false })); } catch (e) {}
       // Background only: record the sign-in / cloud lookup. Never awaited, never gates entry.
       try { if (typeof timGoogleRecordSignIn === "function") timGoogleRecordSignIn(em, name).catch(() => {}); } catch (e) {}
+      // AUTO-SYNC 2026-12-07: refresh the cloud student list on every
+      // Google sign-in (direct-entry path). Fire-and-forget.
+      try { if (typeof timGoogleRefreshCloudStudents === "function") timGoogleRefreshCloudStudents(); } catch (e) {}
       if (role === "Doctor") {
         const jobNum = (local && local.jobNumber) ? String(local.jobNumber).trim() : "";
         if (jobNum && !timGoogleJobConfirmed(em)) { timGooglePromptJobNumber(em, name, local); return true; }
@@ -12557,7 +12777,7 @@ create policy "Authenticated write vault"
               <p class="text-xs text-slate-500 leading-relaxed">كل من دخل التطبيق بإيميل Google: إيميله، اسمه، رقم قيده، مجموعته، وأول دخول وآخر دخول. ${isSA ? "يمكنك رفع صلاحية أي مستخدم من هنا." : "يمكنك رفع صلاحية أي مستخدم إلى مندوب فقط — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده."}</p>
               ${newCount ? `<p class="text-xs font-extrabold text-emerald-700 mt-1">🆕 ${newCount} دخلوا لأول مرة خلال آخر 7 أيام.</p>` : ""}
             </div>
-            <button id="tim-gu-refresh" type="button" class="text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-2 rounded-xl">🔄 تحديث من السحابة</button>
+            <button id="tim-gu-refresh" type="button" class="text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-2 rounded-xl">🔄 تحديث من السحابة (يدوي)</button>
           </div>
           <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
             <div>
@@ -12670,7 +12890,10 @@ create policy "Authenticated write vault"
     const refreshBtn = document.getElementById("tim-gu-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", async () => {
       await timGoogleFetchCloudUsers();
-      showToast("تم تحديث قائمة المستخدمين.", "success");
+      // Manual fallback (AUTO-SYNC 2026-12-07): also refresh the cloud
+      // student list — the automatic refresh normally does this.
+      try { await timGoogleFetchCloudStudentsList(); } catch (e) {}
+      showToast("تم تحديث قائمة المستخدمين والطلاب من السحابة.", "success");
     });
     const fillName = () => {
       const emEl = document.getElementById("tim-gu-email");
@@ -14857,6 +15080,11 @@ create policy "Authenticated write vault"
     } catch (e) {
       extState.errorLog.unshift({ at: new Date().toISOString(), msg: "تعذر الحفظ في localStorage: " + (e.message || e) });
     }
+    // AUTO-SYNC 2026-12-07: a change to the student list schedules a
+    // debounced background upload to Supabase (Super Admin / Admin
+    // devices only; silent). Detects the change by fingerprint, so
+    // unrelated saves cost nothing.
+    try { if (typeof timAutoSyncOnLocalSave === "function") timAutoSyncOnLocalSave(); } catch (e) {}
   }
 
   function logAudit(action, details) {
@@ -27182,7 +27410,7 @@ async function timCodesPollCheck() {
       // failure and the gate check never ran, while the codes RPCs
       // (granted to anon) would have worked. The gate now uses its own
       // client path: timBootGate(), called from initProdGate() above.
-      initSupabase(true).then(() => { if (typeof timGoogleRestoreSession === "function") timGoogleRestoreSession(); }).catch(() => {});
+      initSupabase(true).then(() => { if (typeof timGoogleRestoreSession === "function") timGoogleRestoreSession(); try { if (typeof timGoogleRefreshCloudStudents === "function") timGoogleRefreshCloudStudents(); } catch (e) {} try { if (typeof timAutoSyncStartPeriodic === "function") timAutoSyncStartPeriodic(); } catch (e) {} }).catch(() => {});
     }
   });
 })();
