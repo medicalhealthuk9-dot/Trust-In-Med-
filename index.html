@@ -11317,6 +11317,33 @@ create policy "Authenticated write vault"
     } catch (e) { return null; }
   }
 
+  // FIX 2026-12-07 (مندوب loophole — owner retest: a different Google
+  // email still opened Representative permissions). ROOT CAUSE: commit
+  // 9c3b1aa0 clamped ONLY "Super Admin" -> Student in the two Google
+  // entry paths (timGoogleEnterDirect / timGoogleApplyRole). A stored
+  // cloud/local row that says "Representative" — set by the panel's
+  // one-click "مندوب ✓" raise, or by the old raise form that defaulted
+  // to مندوب — was trusted verbatim, and both paths fell through to
+  // timGateEnterSession("Representative") with NO رقم القيد prompt.
+  // timGoogleSaveUser / timGoogleRecordSignIn then preserved and
+  // re-upserted that role on every sign-in, so it never healed.
+  // RULE from now on: on Google sign-in the ONLY honored elevated roles
+  // are Doctor (pre-linked by job number) and Admin (pre-linked by
+  // Super Admin in the panel). Representative and Super Admin NEVER
+  // come from Google entry — a مندوب enters with the Representative
+  // access code. Every Google sign-in therefore opens the رقم القيد
+  // prompt first (unless already linked) and lands ONLY on the
+  // student's own personal page.
+  function timGoogleClampEntryRole(role, entry) {
+    if (role === "Doctor") {
+      const jn = entry && entry.jobNumber ? String(entry.jobNumber).trim() : "";
+      if (jn) return "Doctor"; // pre-linked doctor by job number
+      return "Student";
+    }
+    if (role === "Admin") return "Admin"; // pre-linked by Super Admin only
+    return "Student"; // Representative / Super Admin / unknown -> Student
+  }
+
   // Record a Google sign-in (first-seen / last sign-in). Silent cloud
   // save — a sign-in must never spam the user with a sync toast.
   async function timGoogleRecordSignIn(email, displayName) {
@@ -11724,12 +11751,11 @@ create policy "Authenticated write vault"
       subject = entry.subject || "";
       name = entry.name || name;
     }
-    // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE — same as
-    // timGoogleEnterDirect): a Google sign-in NEVER yields Super Admin.
-    // A cloud/local row that still says Super Admin (poisoned by the
-    // old panel, which offered it) drops to Student; Super Admin comes
-    // only from a validated access-code session in this page lifetime.
-    if (role === "Super Admin") role = "Student";
+    // FIX 2026-12-07 (مندوب loophole — same as timGoogleEnterDirect):
+    // clamp EVERY stored role, not just Super Admin. A row that says
+    // Representative drops to Student here, so the student gets the
+    // رقم القيد prompt and lands only on his own personal page.
+    role = timGoogleClampEntryRole(role, entry);
     try { timGoogleLastApplied.role = role; } catch (e) {}
     try { await timGoogleRecordSignIn(email, name); } catch (e) {}
     // FIX 2026-12-07: never carry a remembered "generic" choice
@@ -12612,13 +12638,13 @@ create policy "Authenticated write vault"
     timGoogleDiag("دخول مباشر بالإيميل: " + em);
     try {
       const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
-      // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE): a Google sign-in can
-      // NEVER be Super Admin — Super Admin is a code session only
-      // (prodSession.saValidated, this page lifetime). A stored row that
-      // still says Super Admin drops to Student here, so a refresh can
-      // never restore Super Admin from the remembered session.
-      let role = (local && local.active !== false && local.role) ? local.role : "Student";
-      if (role === "Super Admin") role = "Student";
+      // FIX 2026-12-07 (مندوب loophole — same as timGoogleApplyRole):
+      // clamp EVERY stored role, not just Super Admin. A local row that
+      // says "Representative" (merged from the cloud, or set by the old
+      // panel) must NEVER enter the Representative portal on Google
+      // sign-in — it drops to Student, so the رقم القيد prompt opens
+      // and the student lands only on his own personal page.
+      let role = timGoogleClampEntryRole((local && local.active !== false && local.role) ? local.role : "Student", local);
       const subject = (local && local.subject) || "";
       const name = (local && local.name) || displayName || "";
       const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
@@ -15565,7 +15591,7 @@ create policy "Authenticated write vault"
 
     // Settings
     document.querySelectorAll("[data-action='set-role']").forEach(btn => {
-      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
+      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (btn.dataset.role !== "Student" && btn.dataset.role !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
     });
 
     const sbForm = document.getElementById("supabase-cfg-form");
@@ -17758,6 +17784,12 @@ create policy "Authenticated write vault"
       if (extState.securityLock && extState.securityLock.superAdminLocked && !isSuperAdminAuthorized()) { showAccessGate(b.getAttribute("data-switch-role5")); return; }
       // FIX 2026-12-07 (SA loop): switching TO Super Admin by click needs a validated SA code session — no code-free Super Admin, even when the lock is not set up.
       if (b.getAttribute("data-switch-role5") === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { showAccessGate("Super Admin"); return; }
+      // FIX 2026-12-07 (مندوب loophole): clicking a role button must
+      // NEVER grant Representative/Admin/Doctor for free — the target
+      // role's access code is required (§79 code gate). Switching DOWN
+      // to Student stays free; switching to the role already held is
+      // a no-op.
+      if (b.getAttribute("data-switch-role5") !== "Student" && b.getAttribute("data-switch-role5") !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showAccessGate(b.getAttribute("data-switch-role5")); } return; }
       ui.role = b.getAttribute("data-switch-role5");
       logAudit("SWITCH_ROLE", "التبديل إلى الدور: " + ui.role);
       renderApp();
@@ -17772,7 +17804,7 @@ create policy "Authenticated write vault"
     });
     document.querySelectorAll("[data-acc-impersonate]").forEach(b => b.addEventListener("click", () => {
       const acc = extState.accounts.find(a => a.id === b.getAttribute("data-acc-impersonate"));
-      if (acc) { if (acc.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); return; } extState.activeAccountId = acc.id; ui.role = acc.role; saveExtState(); renderApp(); showToast("تم الدخول بحساب: " + acc.name + " (" + acc.role + ")", "success"); } // FIX 2026-12-07 (SA loop): impersonating the seeded founder Super Admin account needs a validated SA code session — no code-free Super Admin.
+      if (acc) { if (acc.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); return; } if (acc.role !== "Student") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else if (typeof showAccessGate === "function") { showAccessGate(acc.role); } return; } extState.activeAccountId = acc.id; ui.role = acc.role; saveExtState(); renderApp(); showToast("تم الدخول بحساب: " + acc.name + " (" + acc.role + ")", "success"); } // FIX 2026-12-07 (مندوب loophole): impersonating ANY elevated account (Representative/Admin/Doctor — e.g. the seeded "مندوب الدفعة 11") needs that role's access code first — no code-free Representative, same as Super Admin.
     }));
     document.querySelectorAll("[data-acc-toggle]").forEach(b => b.addEventListener("click", () => {
       const acc = extState.accounts.find(a => a.id === b.getAttribute("data-acc-toggle"));
