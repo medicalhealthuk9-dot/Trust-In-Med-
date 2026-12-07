@@ -3984,6 +3984,11 @@ create policy "Authenticated write vault"
     name = (name === null || name === undefined) ? "" : String(name).trim();
     if (!name) { showToast("اسم المادة مطلوب.", "error"); return null; }
     if ((state.subjects || []).some(s => s && s.name === name)) { showToast("توجد مادة بهذا الاسم مسبقاً.", "error"); return null; }
+    // ADD-FLOW 2026-12-08 (owner): a subject is always taught by a
+    // doctor the owner picks by name — no subject without its doctor.
+    if (!defaultDoctorId) { showToast("اختر الدكتور الذي يدرّس هذه المادة.", "error"); return null; }
+    const _dd = (state.doctors || []).find(x => x && String(x.id) === String(defaultDoctorId));
+    if (!_dd) { showToast("الدكتور المختار غير موجود — أعد الاختيار.", "error"); return null; }
     kind = (kind === "theo" || kind === "prac") ? kind : "both";
     const s = { id: "sub_" + Date.now(), name: name, kind: kind, defaultLabId: defaultLabId || "", defaultDoctorId: defaultDoctorId || "" };
     if (!Array.isArray(state.subjects)) state.subjects = [];
@@ -4004,25 +4009,78 @@ create policy "Authenticated write vault"
     return s;
   }
 
-  function timAddHubAddDoctor(name, kind, subjectNames, notes, code, active) {
+  // ADD-FLOW 2026-12-08 (owner): the doctor form is just his NAME,
+  // his Google EMAIL and his JOB NUMBER — nothing else. No subject
+  // picker and no schedule section here: the subject is added next,
+  // from the «إضافة مادة» card, by choosing this doctor by name.
+  // The same email always updates the same doctor (no duplicate row).
+  function timAddHubAddDoctor(name, kind, email, jobNumber, notes, active) {
     if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return null; }
     name = (name === null || name === undefined) ? "" : String(name).trim();
     if (!name) { showToast("اسم الدكتور مطلوب.", "error"); return null; }
-    const subs = (Array.isArray(subjectNames) ? subjectNames : []).map(x => String(x === null || x === undefined ? "" : x).trim()).filter(Boolean);
-    if (!subs.length) { showToast("اختر مادة واحدة على الأقل للدكتور.", "error"); return null; }
+    email = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email || "") : String(email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً للدكتور.", "error"); return null; }
+    jobNumber = (typeof timGoogleNormJobNum === "function") ? timGoogleNormJobNum(jobNumber || "") : String(jobNumber || "").trim();
+    if (!jobNumber) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return null; }
     kind = (kind === "theo") ? "theo" : "prac";
-    const d = { id: "doc_" + Date.now(), name: name, subjects: subs, notes: (notes === null || notes === undefined) ? "" : String(notes).trim(), division: kind, active: active !== false };
-    if (!Array.isArray(state.doctors)) state.doctors = [];
-    state.doctors.push(d);
-    // Link: a subject with no default doctor yet gets this doctor.
-    subs.forEach(sn => {
-      const s = (state.subjects || []).find(x => x && x.name === sn);
-      if (s && !s.defaultDoctorId) s.defaultDoctorId = d.id;
-    });
-    if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(d, code || ""); // §67: mirror the account (+ private code) to the cloud
+    // Job number is unique across doctors (same rule as the Google
+    // accounts form): one number, one doctor.
+    const _users = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers() : [];
+    const _dupJob = _users.find(x => x && timGoogleNormJobNum(x.jobNumber) === jobNumber && timGoogleNormEmail(x.email) !== email);
+    if (_dupJob) { showToast("رقم الوظيفة هذا مسجّل لدكتور آخر (" + _dupJob.email + ") — أدخل رقماً مختلفاً.", "error"); return null; }
+    const _dupJobCat = (state.doctors || []).find(x => x && String(x.jobNumber || "").trim() === jobNumber && timGoogleNormEmail(x.googleEmail || "") !== email);
+    if (_dupJobCat) { showToast("رقم الوظيفة هذا مسجّل لدكتور آخر — أدخل رقماً مختلفاً.", "error"); return null; }
+    let d = (state.doctors || []).find(x => x && timGoogleNormEmail(x.googleEmail || "") === email);
+    if (d) {
+      d.name = name; d.division = kind; d.jobNumber = jobNumber;
+      d.notes = (notes === null || notes === undefined) ? "" : String(notes).trim();
+      if (active !== undefined) d.active = active !== false;
+      if (!Array.isArray(d.subjects)) d.subjects = [];
+    } else {
+      d = { id: "doc_" + Date.now(), name: name, subjects: [], notes: (notes === null || notes === undefined) ? "" : String(notes).trim(), division: kind, googleEmail: email, jobNumber: jobNumber, active: active !== false };
+      if (!Array.isArray(state.doctors)) state.doctors = [];
+      state.doctors.push(d);
+    }
+    if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(d, ""); // §67: mirror name/division (no private code in the hub anymore)
     saveState();
     if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
     return d;
+  }
+
+  // ADD-FLOW 2026-12-08 (owner): the hub doctor form now carries the
+  // doctor's Google email + job number, so the Google account row is
+  // created here — the doctor enters by email straight to his page.
+  // Refuses only a Super Admin email or an email already linked to a
+  // student's رقم القيد; the row's existing subject is preserved.
+  async function timAddHubDoctorGoogleSync(d) {
+    if (!d || !d.googleEmail) return false;
+    try {
+      if (typeof timGoogleLoadUsers !== "function" || typeof timGoogleSaveUser !== "function") return false;
+      const em = timGoogleNormEmail(d.googleEmail);
+      const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
+      if (prev && prev.role === "Super Admin") { showToast("هذا الإيميل مسجّل كسوبر أدمن — لا يمكن تحويله إلى دكتور.", "error"); return false; }
+      if (prev && prev.linkedStudentId) { showToast("هذا الإيميل مرتبط برقم قيد طالب — استخدم إيميلاً آخر للدكتور.", "error"); return false; }
+      const ok = await timGoogleSaveUser({ email: em, name: d.name || "", role: "Doctor", subject: (prev && prev.subject) || "", jobNumber: d.jobNumber || "", doctorType: d.division || "", pracGroup: (prev && prev.pracGroup) || "", theoGroups: (prev && prev.theoGroups) || "", linkedStudentId: "", active: d.active !== false }, true);
+      if (!ok) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — أُضيف في القوائم فقط، أعد المحاولة لاحقاً.", "warning"); return false; }
+      return true;
+    } catch (e) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — أُضيف في القوائم فقط.", "warning"); return false; }
+  }
+
+  // ADD-FLOW 2026-12-08 (owner): assigning a subject to a doctor also
+  // writes the subject onto the doctor's Google row, so his page opens
+  // on that subject alone the moment he signs in by email.
+  async function timAddHubSubjectDoctorSync(subjectName, doctorId) {
+    try {
+      if (!subjectName || !doctorId) return false;
+      if (typeof timGoogleLoadUsers !== "function" || typeof timGoogleSaveUser !== "function") return false;
+      const d = (state.doctors || []).find(x => x && String(x.id) === String(doctorId));
+      if (!d || !d.googleEmail) return false;
+      const em = timGoogleNormEmail(d.googleEmail);
+      const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
+      if (!prev || prev.role !== "Doctor") return false;
+      await timGoogleSaveUser({ email: em, name: prev.name || d.name || "", role: "Doctor", subject: subjectName, jobNumber: prev.jobNumber || d.jobNumber || "", doctorType: prev.doctorType || d.division || "", pracGroup: prev.pracGroup || "", theoGroups: prev.theoGroups || "", active: true }, true);
+      return true;
+    } catch (e) { return false; }
   }
 
   // Put the new entry into the matching schedule grid so it shows in
@@ -4097,8 +4155,11 @@ create policy "Authenticated write vault"
       </div>`;
   }
 
+  // ADD-FLOW 2026-12-08 (owner): the doctor form is just name + Google
+  // email + job number. No subject picker, no schedule section here —
+  // the subject is added next, from the «إضافة مادة» card, by choosing
+  // this doctor by name.
   function timAddHubDoctorFormHtml(kind) {
-    const subs = timSubjectsByKind(kind);
     const kl = kind === "theo" ? "نظري" : "عملي";
     const ki = kind === "theo" ? "📖" : "🔬";
     return `
@@ -4114,25 +4175,21 @@ create policy "Authenticated write vault"
           <input id="tim-addhub-doc-name" type="text" required placeholder="مثال: د. ..." class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
         </div>
         <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">إيميل Google الخاص بالدكتور *</label>
+          <input id="tim-addhub-doc-email" type="email" dir="ltr" required placeholder="name@gmail.com" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">رقم الوظيفة *</label>
+          <input id="tim-addhub-doc-jobnum" type="text" inputmode="numeric" dir="ltr" required placeholder="مثال: 1024" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en" />
+          <p class="text-[10px] text-slate-400 mt-1">به يدخل الدكتور إلى مادته — إيميله + رقم وظيفته معاً في أول دخول، ثم بإيميله مباشرة.</p>
+        </div>
+        <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">ملاحظات (اختياري)</label>
           <input id="tim-addhub-doc-notes" type="text" placeholder="تخصص أو ملاحظة" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
         </div>
       </div>
-      <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">المادة — تظهر فقط مواد ${kl} *</label>
-        ${subs.length ? `<div class="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
-          ${subs.map(s => `<label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer hover:bg-slate-50"><input type="checkbox" name="tim-addhub-doc-sub" value="${escapeHtml(s.name)}" /><span>${escapeHtml(s.name)}</span></label>`).join("")}
-        </div>` : `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">لا توجد مواد ${kl} بعد — أضف مادة ${kl} أولاً من بطاقة «إضافة مادة ${kl}» أعلاه.</p>`}
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">الرمز الخاص للدكتور (اختياري)</label>
-          <input id="tim-addhub-doc-code" type="text" dir="ltr" placeholder="مثال: رقمه الوظيفي" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
-          <p class="text-[10px] text-slate-400 mt-1">برمزه الخاص يدخل الدكتور إلى حسابه المقيد بمواده وقسمه فقط. يُحفظ مشفّراً في السحابة ولا يظهر لأحد بعد الحفظ.</p>
-        </div>
-        <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer pt-6"><input id="tim-addhub-doc-active" type="checkbox" checked class="w-4 h-4 accent-[#5B63F6]" /><span>الحساب مفعّل</span></label>
-      </div>
-      ${timAddHubPlaceFormHtml(kind)}
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input id="tim-addhub-doc-active" type="checkbox" checked class="w-4 h-4 accent-[#5B63F6]" /><span>الحساب مفعّل</span></label>
+      <p class="text-[11px] text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-xl p-3 leading-relaxed">بعد الإضافة: أضف مادته من بطاقة «إضافة مادة ${kl}» واختر اسمه — ثم يدخل الدكتور بإيميله + رقم وظيفته إلى صفحته الخاصة بمادته مباشرة.</p>
       <div class="flex flex-wrap items-center gap-2">
         <button type="submit" class="bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs py-2.5 px-5 rounded-xl">+ إضافة الدكتور</button>
         <button type="button" data-tim-addhub-cancel class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 px-4 rounded-xl">إلغاء</button>
@@ -4158,13 +4215,15 @@ create policy "Authenticated write vault"
           <input id="tim-addhub-sub-name" type="text" required placeholder="مثال: Anatomy" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">الدكتور الافتراضي (اختياري — فقط دكاترة ${kl})</label>
-          <select id="tim-addhub-sub-doc" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
-            <option value="">— بدون —</option>
+          <label class="block text-xs font-bold text-slate-700 mb-1">الدكتور الذي يدرّس هذه المادة * — اختره بالاسم (فقط دكاترة ${kl})</label>
+          ${docs.length ? `<select id="tim-addhub-sub-doc" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— اختر الدكتور —</option>
             ${docs.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join("")}
-          </select>
+          </select>` : `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">لا يوجد دكاترة ${kl} بعد — أضف دكتوراً ${kl} أولاً من البطاقة أعلاه، ثم عُد هنا واختر اسمه.</p><select id="tim-addhub-sub-doc" disabled class="hidden"><option value=""></option></select>`}
+          <p class="text-[10px] text-slate-400 mt-1">تُربط المادة بالدكتور المختار — وتظهر في صفحته الخاصة بمادته فور دخوله بإيميله.</p>
         </div>
       </div>
+      <p class="text-[11px] text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-xl p-3 leading-relaxed">بعد الإضافة تُنشر المادة والدكتور فوراً للطلاب — وتظهر المادة في صفحة الدكتور الخاصة بمادته.</p>
       ${kind === "prac" ? `
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1">المعمل الافتراضي (اختياري)</label>
@@ -4195,17 +4254,17 @@ create policy "Authenticated write vault"
     const docUsage = {};
     (state.groups || []).forEach(g => (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => { if (l && l.doctor) docUsage[l.doctor] = (docUsage[l.doctor] || 0) + 1; }));
     const cards = [
-      { id: "doc-prac", icon: "🩺", title: "إضافة دكتور عملي", desc: "دكتور عملي — يختار من مواد العملي فقط ويُربط بها" },
-      { id: "doc-theo", icon: "📖", title: "إضافة دكتور نظري", desc: "دكتور نظري — يختار من مواد النظري فقط ويُربط بها" },
-      { id: "sub-prac", icon: "🔬", title: "إضافة مادة عملية", desc: "مادة عملية جديدة تظهر في قوائم العملي والجدول" },
-      { id: "sub-theo", icon: "📖", title: "إضافة مادة نظرية", desc: "مادة نظرية جديدة تظهر في قوائم النظري والجدول" }
+      { id: "doc-prac", icon: "🩺", title: "إضافة دكتور عملي", desc: "اكتب اسمه وإيميله ورقم وظيفته فقط — ثم أضف مادته واختر اسمه" },
+      { id: "doc-theo", icon: "📖", title: "إضافة دكتور نظري", desc: "اكتب اسمه وإيميله ورقم وظيفته فقط — ثم أضف مادته واختر اسمه" },
+      { id: "sub-prac", icon: "🔬", title: "إضافة مادة عملية", desc: "اكتب اسم المادة واختر الدكتور الذي يدرّسها — ثم انشرها" },
+      { id: "sub-theo", icon: "📖", title: "إضافة مادة نظرية", desc: "اكتب اسم المادة واختر الدكتور الذي يدرّسها — ثم انشرها" }
     ];
     const placed = timAddHubUi.lastPlaced;
     return `
       <div class="space-y-4">
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
           <h2 class="text-base font-extrabold text-[#5B63F6]">➕ مركز الإضافة</h2>
-          <p class="text-xs text-slate-500">أضف دكتوراً أو مادة (عملي / نظري) — النوع مثبّت من البطاقة التي تختارها، وقوائم المواد تُصفّى حسب النوع، والإضافة تُرتَّب في الجدول وتُزامَن مع السحابة فوراً. للأدمن والسوبر أدمن فقط.</p>
+          <p class="text-xs text-slate-500">خطوتان فقط: (1) أضف الدكتور باسمه وإيميله ورقم وظيفته. (2) أضف المادة واختر الدكتور الذي يدرّسها. يدخل الدكتور بإيميله مباشرة إلى صفحته الخاصة بمادته. للأدمن والسوبر أدمن فقط.</p>
         </div>
 
         ${placed ? `
@@ -4244,7 +4303,7 @@ create policy "Authenticated write vault"
                 const dvLabel = dv === "theo" ? "📖 نظري" : dv === "prac" ? "🔬 عملي" : "🔬📖 عملي + نظري";
                 return `
                 <tr class="hover:bg-slate-50">
-                  <td class="p-2.5 font-bold text-[#5B63F6]">${escapeHtml(d.name)}</td>
+                  <td class="p-2.5 font-bold text-[#5B63F6]">${escapeHtml(d.name)}${d.googleEmail ? `<span class="block text-[10px] text-slate-400 font-en font-semibold" dir="ltr">${escapeHtml(d.googleEmail)}</span>` : ""}${d.jobNumber ? `<span class="block text-[10px] text-slate-400 font-semibold">رقم الوظيفة: <span class="font-en" dir="ltr">${escapeHtml(String(d.jobNumber))}</span></span>` : ""}</td>
                   <td class="p-2.5"><span class="inline-block bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded-full text-[10px]">${dvLabel}</span></td>
                   <td class="p-2.5">${(Array.isArray(d.subjects) ? d.subjects : []).map(s => `<span class="inline-block bg-[#EBF4FB] text-[#7C83FD] font-bold px-2 py-0.5 rounded-full text-[11px] ml-1">${escapeHtml(s)}</span>`).join("")}</td>
                   <td class="p-2.5 text-center font-bold font-en">${docUsage[d.name] || 0}</td>
@@ -4317,30 +4376,30 @@ create policy "Authenticated write vault"
       if (f) f.classList.toggle("hidden", !placeCb.checked);
     });
     const docForm = document.getElementById("tim-addhub-doc-form");
-    if (docForm) docForm.addEventListener("submit", e => {
+    if (docForm) docForm.addEventListener("submit", async e => {
       e.preventDefault();
       if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return; }
       const kind = (document.getElementById("tim-addhub-doc-kind") || {}).value || "prac";
       const name = (document.getElementById("tim-addhub-doc-name") || {}).value || "";
-      const subs = Array.from(document.querySelectorAll("input[name='tim-addhub-doc-sub']:checked")).map(cb => cb.value);
-      const d = timAddHubAddDoctor(name, kind, subs, (document.getElementById("tim-addhub-doc-notes") || {}).value || "", (document.getElementById("tim-addhub-doc-code") || {}).value || "", !document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked);
+      const email = (document.getElementById("tim-addhub-doc-email") || {}).value || "";
+      const jobNumber = (document.getElementById("tim-addhub-doc-jobnum") || {}).value || "";
+      const d = timAddHubAddDoctor(name, kind, email, jobNumber, (document.getElementById("tim-addhub-doc-notes") || {}).value || "", !document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked);
       if (!d) return;
-      let placed = null;
-      const placeEl = document.getElementById("tim-addhub-place");
-      if (placeEl && placeEl.checked) placed = timAddHubPlaceInSchedule(kind, subs[0], d.name, timAddHubPlaceOpts(kind));
-      timAddHubUi.lastPlaced = placed;
+      await timAddHubDoctorGoogleSync(d);
+      timAddHubUi.lastPlaced = null;
       timAddHubUi.action = null;
       renderApp();
-      showToast(placed ? "تمت إضافة الدكتور وترتيبه في الجدول." : "تمت إضافة الدكتور.", "success");
+      showToast("تمت إضافة الدكتور — الآن أضف مادته من بطاقة «إضافة مادة» واختر اسمه.", "success");
     });
     const subForm = document.getElementById("tim-addhub-sub-form");
-    if (subForm) subForm.addEventListener("submit", e => {
+    if (subForm) subForm.addEventListener("submit", async e => {
       e.preventDefault();
       if (!timCanManageCatalog()) { showToast("إدارة المواد للأدمن والسوبر أدمن فقط.", "error"); return; }
       const kind = (document.getElementById("tim-addhub-sub-kind") || {}).value || "prac";
       const name = (document.getElementById("tim-addhub-sub-name") || {}).value || "";
       const s = timAddHubAddSubject(name, kind, (document.getElementById("tim-addhub-sub-doc") || {}).value || "", (document.getElementById("tim-addhub-sub-lab") || {}).value || "");
       if (!s) return;
+      await timAddHubSubjectDoctorSync(s.name, s.defaultDoctorId);
       let placed = null;
       const placeEl = document.getElementById("tim-addhub-place");
       if (placeEl && placeEl.checked) {
@@ -4350,7 +4409,7 @@ create policy "Authenticated write vault"
       timAddHubUi.lastPlaced = placed;
       timAddHubUi.action = null;
       renderApp();
-      showToast(placed ? "تمت إضافة المادة وترتيبها في الجدول." : "تمت إضافة المادة.", "success");
+      showToast(placed ? "تمت إضافة المادة وربطها بالدكتور وترتيبها في الجدول." : "تمت إضافة المادة وربطها بالدكتور — ونُشرت للطلاب.", "success");
     });
     document.querySelectorAll("[data-action='tim-addhub-del-doc']").forEach(btn => {
       btn.addEventListener("click", () => timAddHubDeleteDoctor(btn.getAttribute("data-id")));
