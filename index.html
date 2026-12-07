@@ -624,7 +624,7 @@
     <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
     <p id="tim-google-status" class="hidden p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-center text-[11px]"></p>
     <button id="tim-google-retry-btn" type="button" class="hidden w-full text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 rounded-xl py-2.5 transition shadow-sm">🔄 إعادة المحاولة — إكمال الدخول بـ Google</button>
-    <button id="tim-google-gate-generic-btn" type="button" class="w-full text-xs font-bold text-[#5B63F6] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl py-2.5 transition">🎓 الدخول كبوابة طلاب عامة (بدون رقم قيد)</button>
+    <!-- FIX 2026-12-07 (owner): the general-portal entry button is removed — entry is by access code or Google only. -->
     <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
     <details id="prod-gate-code-details" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
       <summary class="cursor-pointer font-extrabold text-slate-600 text-center list-none">🔑 الخيار الأول: الدخول بالرمز المعروف</summary>
@@ -684,9 +684,9 @@
       <div id="tim-google-regid-pick" class="hidden space-y-2"></div>
       <button type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">تأكيد رقم القيد وفتح صفحتي ←</button>
     </form>
-    <button id="tim-google-generic-btn" type="button" class="w-full text-xs font-bold text-[#5B63F6] underline">الدخول كبوابة طلاب عامة (بدون رقم قيد)</button>
+    <!-- FIX 2026-12-07 (owner): the general-portal entry button is removed — entry is by access code or Google + رقم القيد only. -->
     <button id="tim-google-regid-back" type="button" class="w-full text-[11px] font-bold text-slate-400 underline">→ رجوع لشاشة الدخول</button>
-    <p class="text-[11px] text-slate-400 font-bold text-center leading-relaxed">إذا لم يظهر رقمك، تأكد من الرقم أو اطلب من المشرف العام — ويمكنك دائماً الدخول كبوابة عامة أو بالرمز المعروف.</p>
+    <p class="text-[11px] text-slate-400 font-bold text-center leading-relaxed">إذا لم يظهر رقمك، تأكد من الرقم أو اطلب من المشرف العام — ويمكنك دائماً الدخول بالرمز المعروف من شاشة الدخول.</p>
   </div>
 </div>
 
@@ -11199,8 +11199,11 @@ create policy "Authenticated write vault"
       window.__timGoogleDiag = window.__timGoogleDiag || [];
       window.__timGoogleDiag.push(new Date().toISOString().slice(11, 19) + " " + step);
       if (window.__timGoogleDiag.length > 12) window.__timGoogleDiag.shift();
-      const el = document.getElementById("tim-google-status");
-      if (el) { el.textContent = "تشخيص الدخول: " + window.__timGoogleDiag.join(" | "); el.classList.remove("hidden"); }
+      // FIX 2026-12-07 (owner — remove the yellow diagnostic box): the
+      // "تشخيص الدخول" box is gone from the login page. Diagnostics live
+      // in the console only now (window.__timGoogleDiag) — the
+      // #tim-google-status box stays for real error notes via note().
+      try { if (typeof console !== "undefined" && console.log) console.log("[Trust in Med — دخول Google]", window.__timGoogleDiag[window.__timGoogleDiag.length - 1]); } catch (e2) {}
     } catch (e) {}
   }
   function timGoogleDecodeJwtEmail(token) {
@@ -11266,7 +11269,7 @@ create policy "Authenticated write vault"
     if (!em) return false;
     const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
     const pick = (k, fb) => (k in entry && entry[k] !== undefined && entry[k] !== null && entry[k] !== "") ? entry[k] : ((prev && prev[k]) || fb);
-    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 || entry.role === "Super Admin") ? entry.role : ((prev && prev.role) || "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), updated_at: new Date().toISOString() };
+    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), /* FIX 2026-12-07 (SA loop): a Google-users row can never be Super Admin — coerced to Student, so a poisoned row self-heals on the next save/sign-in. */ subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), updated_at: new Date().toISOString() };
     // NOTE: group is local-only — tim_google_users has no group column,
     // so it is deliberately NOT sent in the cloud upsert below. The
     // رقم القيد link itself (linked_student_id) does sync to Supabase,
@@ -11328,6 +11331,88 @@ create policy "Authenticated write vault"
     }
   }
 
+  // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE — owner report): a Google
+  // sign-in must NEVER come back as Super Admin after a refresh/logout.
+  // Root cause, found in this file: the role lived in places logout
+  // never cleared — (1) localStorage trust_in_med_google_session_v1
+  // (the remembered Google session, INCLUDING its role — never removed
+  // anywhere), (2) the Supabase Auth session (signOut() was never
+  // called), (3) a tim_google_users row whose role was once set to
+  // "Super Admin" (the panel's raise form offered it) — and every boot
+  // / restore path re-applied that stored role with no re-check, while
+  // timGateEnterSession() even set prodSession.saValidated from it.
+  // Super Admin is a CODE session only (prodSession.saValidated, this
+  // page lifetime); a Google email can never BE Super Admin. So:
+  // Google entry clamps Super Admin -> Student (timGoogleEnterDirect /
+  // timGoogleApplyRole), the panel no longer offers Super Admin for a
+  // Google email, saves/merges can no longer store it, logout wipes
+  // every persisted role/session flag, and timGoogleSaSelfCheck()
+  // repairs stored data on boot.
+  function timGoogleFullSignOut() {
+    try { localStorage.removeItem(TIM_GOOGLE_SESSION_KEY); } catch (e) {}
+    try { localStorage.removeItem(TIM_VALIDATED_KEY); } catch (e) {}
+    try { timGoogleSessionApplied = false; } catch (e) {}
+    try { timGoogleLastApplied = { email: "", at: 0, role: "Student" }; } catch (e) {}
+    try { if (typeof extState !== "undefined" && extState && extState.studentProfile) { extState.studentProfile.googleEmail = ""; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
+    try { if (typeof supabaseClient !== "undefined" && supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.signOut === "function") { supabaseClient.auth.signOut().catch(function () {}); } } catch (e) {}
+    try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {}
+  }
+
+  // Boot self-check (same fix): if stored data still claims Super
+  // Admin for a Google email — remembered session, local list, or both
+  // — and there is NO live Super Admin code session in this page
+  // lifetime, drop it to Student everywhere (stored session, local
+  // list, and best-effort cloud upsert for those emails only).
+  // A live code session is proven by the retained session code
+  // (window.__timSessionCode, set only by timValidateCode for an
+  // Admin/Super Admin code) — a Google entry never sets it, so a
+  // Google Super Admin can never pass as a live code session.
+  function timGoogleSaSelfCheck() {
+    try {
+      const saLive = (typeof ui !== "undefined" && ui && ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated && typeof window !== "undefined" && window.__timSessionCode);
+      if (saLive) return "sa-live";
+      let fixed = 0;
+      const saEmails = [];
+      try {
+        const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+        if (raw) {
+          const s = JSON.parse(raw);
+          if (s && s.role === "Super Admin") {
+            s.role = "Student";
+            try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(s)); } catch (e2) {}
+            if (s.email) saEmails.push(s.email);
+            fixed++;
+          }
+        }
+      } catch (e) {}
+      try {
+        const list = timGoogleLoadUsers();
+        let changed = false;
+        list.forEach(function (u) {
+          if (u && u.role === "Super Admin") {
+            if (u.email) saEmails.push(u.email);
+            u.role = "Student";
+            changed = true;
+            fixed++;
+          }
+        });
+        if (changed) timGoogleSaveUsersLocal(list);
+      } catch (e) {}
+      if (saEmails.length) {
+        try {
+          const uniq = saEmails.filter(function (v, i, a) { return a.indexOf(v) === i; });
+          uniq.forEach(function (em) {
+            try {
+              const prev = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === timGoogleNormEmail(em); });
+              if (typeof timGoogleSaveUser === "function") timGoogleSaveUser({ email: em, name: (prev && prev.name) || "", role: "Student", subject: (prev && prev.subject) || "", linkedStudentId: (prev && prev.linkedStudentId) || "", active: true }, true).catch(function () {});
+            } catch (e2) {}
+          });
+        } catch (e) {}
+      }
+      return fixed ? ("fixed:" + fixed) : "clean";
+    } catch (e) { return "error"; }
+  }
+
   // Student record for one رقم القيد, from the EXISTING records only
   // (roster id / extState.students studentCode). Returns null when the
   // number is not in any record — no group is ever invented.
@@ -11384,7 +11469,7 @@ create policy "Authenticated write vault"
       const prev = local.find(u => timGoogleNormEmail(u.email) === em);
       const merged = {
         email: em,
-        role: TIM_GOOGLE_ROLES.indexOf(r.role) !== -1 || r.role === "Super Admin" ? r.role : ((prev && prev.role) || "Student"),
+        role: TIM_GOOGLE_ROLES.indexOf(r.role) !== -1 ? r.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), // FIX 2026-12-07 (SA loop): a cloud row that says Super Admin merges locally as Student, never as Super Admin.
         subject: r.subject || (prev && prev.subject) || "",
         name: r.name || (prev && prev.name) || "",
         active: r.active !== false,
@@ -11639,6 +11724,12 @@ create policy "Authenticated write vault"
       subject = entry.subject || "";
       name = entry.name || name;
     }
+    // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE — same as
+    // timGoogleEnterDirect): a Google sign-in NEVER yields Super Admin.
+    // A cloud/local row that still says Super Admin (poisoned by the
+    // old panel, which offered it) drops to Student; Super Admin comes
+    // only from a validated access-code session in this page lifetime.
+    if (role === "Super Admin") role = "Student";
     try { timGoogleLastApplied.role = role; } catch (e) {}
     try { await timGoogleRecordSignIn(email, name); } catch (e) {}
     // FIX 2026-12-07: never carry a remembered "generic" choice
@@ -11698,7 +11789,7 @@ create policy "Authenticated write vault"
   // NOTE: the roster is fetched from Supabase behind a session code
   // (§94), so for a Google-only session it is usually still empty
   // here — verification then uses the app's student list, and the
-  // generic-portal fallback stays available in every case.
+  // (no generic-portal fallback any more — removed 2026-12-07; an unlinked student gets the رقم القيد prompt).
   let timGooglePendingId = { email: "", name: "" };
 
   function timGoogleNormRegId(v) { return String(v == null ? "" : v).trim().replace(/[\s\-]/g, ""); }
@@ -12231,7 +12322,7 @@ create policy "Authenticated write vault"
           // number is truly absent, say so. Only when the cloud was
           // unreachable AND the local list is empty is the LIST missing.
           if (found.cloudError && !found.totalStudents) {
-            showErr("قائمة الطلاب غير متوفرة على هذا الجهاز بعد — ادخل كبوابة طلاب عامة، أو اطلب من المشرف العام مزامنة قائمة الطلاب إلى السحابة");
+            showErr("قائمة الطلاب غير متوفرة على هذا الجهاز بعد — اطلب من المشرف العام مزامنة قائمة الطلاب إلى السحابة");
           } else if (found.cloudChecked) {
             showErr("رقم القيد غير موجود في سجلات الكلية السحابية — تأكد من الرقم أو اطلب من المشرف العام");
           } else {
@@ -12260,18 +12351,8 @@ create policy "Authenticated write vault"
         }
       });
     }
-    const genBtn = document.getElementById("tim-google-generic-btn");
-    if (genBtn && !genBtn.dataset.timRegIdBound) {
-      genBtn.dataset.timRegIdBound = "1";
-      genBtn.addEventListener("click", () => {
-        // FIX 2026-12-07: generic portal is for THIS visit only — do
-        // NOT store generic:true. The next Google sign-in must show
-        // the رقم القيد prompt again until the student links his ID.
-        timGoogleHideRegIdScreen();
-        timGateEnterSession("Student");
-        showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
-      });
-    }
+    // FIX 2026-12-07 (owner): the general-portal entry button on the
+    // رقم القيد screen is removed — no code-free, no-رقم-القيد entry.
     const backBtn = document.getElementById("tim-google-regid-back");
     if (backBtn && !backBtn.dataset.timRegIdBound) {
       backBtn.dataset.timRegIdBound = "1";
@@ -12405,7 +12486,7 @@ create policy "Authenticated write vault"
           // through silently to the GIS path and then to a misleading
           // "not enabled" note. Show the real error on the gate.
           const em = (res.error && (res.error.message || res.error.error_description)) || "";
-          note("تعذّر فتح Google" + (em ? ": " + em : " — حاول مرة أخرى، أو ادخل كبوابة طلاب عامة.") );
+          note("تعذّر فتح Google" + (em ? ": " + em : " — حاول مرة أخرى، أو ادخل بالرمز المعروف.") );
           showToast("تعذّر فتح Google — حاول مرة أخرى.", "error");
           return false;
         }
@@ -12448,8 +12529,8 @@ create policy "Authenticated write vault"
   // button has NO handler at all: clicks do nothing. This binder runs
   // at BOOT (before renderApp) and in initProdGate, and adds a
   // document-level delegated listener, so the button works even if the
-  // render bind chain fails. It also binds the generic-portal button
-  // on the login screen itself.
+  // render bind chain fails. (It used to also bind the generic-portal
+  // button on the login screen; that button was removed 2026-12-07.)
   let timGoogleGateBound = false;
   function timGoogleBindGateButtons() {
     const gBtn = document.getElementById("tim-google-signin-btn");
@@ -12465,13 +12546,7 @@ create policy "Authenticated write vault"
         timGoogleScheduleRestore(true);
       });
     }
-    const genBtn = document.getElementById("tim-google-gate-generic-btn");
-    if (genBtn && !genBtn.dataset.timGoogleBound) {
-      genBtn.dataset.timGoogleBound = "1";
-      genBtn.addEventListener("click", () => {
-        try { timGateEnterSession("Student"); showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e) {}
-      });
-    }
+    // FIX 2026-12-07 (owner): the general-portal entry button on the login page is removed — entry is by access code or Google only.
     if (!timGoogleGateBound) {
       timGoogleGateBound = true;
       document.addEventListener("click", function(ev) {
@@ -12483,8 +12558,6 @@ create policy "Authenticated write vault"
           if (t && !t.dataset.timGoogleBound) { ev.preventDefault(); timGoogleSignIn(); return; }
           const rb = ev.target && ev.target.closest ? ev.target.closest("#tim-google-retry-btn") : null;
           if (rb && !rb.dataset.timGoogleBound) { ev.preventDefault(); rb.classList.add("hidden"); timGoogleRestoreTries = 0; timGoogleRetryShown = false; timGoogleScheduleRestore(true); return; }
-          const g = ev.target && ev.target.closest ? ev.target.closest("#tim-google-gate-generic-btn") : null;
-          if (g && !g.dataset.timGoogleBound) { ev.preventDefault(); timGateEnterSession("Student"); showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); }
         } catch (e) {}
       });
     }
@@ -12504,10 +12577,13 @@ create policy "Authenticated write vault"
   // timGoogleScheduleRestore below), forces auth.initialize() before
   // getSession(), rebuilds the session from the hash captured at
   // parse time via setSession(), and NEVER strands a known session —
-  // a failed role lookup falls back to the generic student portal.
+  // a failed role lookup falls back to the رقم القيد prompt for that
+  // email (FIX 2026-12-07, owner: the general portal is removed —
+  // no code-free, no-رقم-القيد entry anywhere). The name is kept so
+  // existing callers need no change.
   function timGoogleEnterGenericAfterGoogle(email) {
     try { timGoogleSessionApplied = true; } catch (e) {}
-    try { timGateEnterSession("Student"); showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e) {}
+    try { if (typeof timGooglePromptStudentId === "function") timGooglePromptStudentId(email || "", ""); else showToast("أكمل الدخول برقم القيد أو بالرمز المعروف.", "error"); } catch (e) {}
   }
   function timGoogleUserDisplayName(sessUser) {
     try { return (sessUser && sessUser.user_metadata && (sessUser.user_metadata.full_name || sessUser.user_metadata.name)) || ""; } catch (e) { return ""; }
@@ -12527,7 +12603,7 @@ create policy "Authenticated write vault"
   // Supabase. Role comes from the LOCAL list only (synchronous
   // localStorage); cloud lookup/recording runs best-effort in the
   // background and can never gate or stall entry. Any error inside
-  // falls back to the generic student portal, never to the gate.
+  // falls back to the رقم القيد prompt, never to the gate.
   function timGoogleEnterDirect(email, displayName) {
     if (timGoogleSessionApplied) return true;
     const em = timGoogleNormEmail(email);
@@ -12536,7 +12612,13 @@ create policy "Authenticated write vault"
     timGoogleDiag("دخول مباشر بالإيميل: " + em);
     try {
       const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
-      const role = (local && local.active !== false && local.role) ? local.role : "Student";
+      // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE): a Google sign-in can
+      // NEVER be Super Admin — Super Admin is a code session only
+      // (prodSession.saValidated, this page lifetime). A stored row that
+      // still says Super Admin drops to Student here, so a refresh can
+      // never restore Super Admin from the remembered session.
+      let role = (local && local.active !== false && local.role) ? local.role : "Student";
+      if (role === "Super Admin") role = "Student";
       const subject = (local && local.subject) || "";
       const name = (local && local.name) || displayName || "";
       const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
@@ -12683,7 +12765,7 @@ create policy "Authenticated write vault"
           }
         }
       } catch (e) {}
-      timGoogleDiag("لا جلسة بعد — جرّب «إعادة المحاولة» أو ادخل كبوابة عامة");
+      timGoogleDiag("لا جلسة بعد — جرّب «إعادة المحاولة» أو ادخل بالرمز المعروف");
       return false;
     } finally {
       clearTimeout(watchdog);
@@ -12700,7 +12782,7 @@ create policy "Authenticated write vault"
     if (timGoogleRetryShown || timGoogleSessionApplied) return;
     timGoogleRetryShown = true;
     const statusEl = document.getElementById("tim-google-status");
-    timGoogleDiag("وصلت من Google لكن لم يُكمل الدخول بعد — اضغط «إعادة المحاولة» بالأسفل. إذا تكررت المشكلة، ادخل كبوابة طلاب عامة.");
+    timGoogleDiag("وصلت من Google لكن لم يُكمل الدخول بعد — اضغط «إعادة المحاولة» بالأسفل. إذا تكررت المشكلة، ادخل بالرمز المعروف من شاشة الدخول.");
     const rb = document.getElementById("tim-google-retry-btn");
     if (rb) rb.classList.remove("hidden");
     try { showToast("لم يُكمل الدخول بعد — اضغط «إعادة المحاولة».", "warning"); } catch (e) {}
@@ -12729,10 +12811,11 @@ create policy "Authenticated write vault"
       try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
       // STEP 2 auto-entry: a linked student taps the app and goes
       // straight to his personal page — no gate, no re-entry.
+      try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {} // FIX 2026-12-07 (SA loop): clean stored Super Admin roles BEFORE auto-entry reads them
       try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {}
       setTimeout(() => timGoogleScheduleRestore(), 400);
     });
-    window.addEventListener("load", () => { try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {} timGoogleScheduleRestore(); });
+    window.addEventListener("load", () => { try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {} try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {} timGoogleScheduleRestore(); });
   } catch (e) {}
   // STEP 2 — delegated buttons for the generic portal (work in every view).
   try {
@@ -12770,8 +12853,12 @@ create policy "Authenticated write vault"
     const now = Date.now();
     const isNew = u => { try { const t = new Date(u.firstSeen || u.lastSeen || "").getTime(); return t && (now - t) < 7 * 24 * 3600 * 1000; } catch (e) { return false; } };
     const newCount = users.filter(isNew).length;
+    // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE): Super Admin is NEVER
+    // offered for a Google email — it is a code session only. The old
+    // list let an admin grant Super Admin to an email, and every
+    // refresh then restored Super Admin without any code.
     const roleOptions = isSA
-      ? [["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"], ["Super Admin", "👑 سوبر أدمن"]]
+      ? [["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"]]
       : [["Representative", "🤝 مندوب"]];
     const subjects = (state.subjects || []).map(x => x.name);
     const groupOptions = [...((extState.settings && extState.settings.groups && extState.settings.groups.theoretical) || []).filter(g => g.enabled).map(g => g.name), ...Array.from({ length: 19 }, (_, i) => "Practical Group " + String(i + 1).padStart(2, "0"))];
@@ -15478,7 +15565,7 @@ create policy "Authenticated write vault"
 
     // Settings
     document.querySelectorAll("[data-action='set-role']").forEach(btn => {
-      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
+      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
     });
 
     const sbForm = document.getElementById("supabase-cfg-form");
@@ -17669,6 +17756,8 @@ create policy "Authenticated write vault"
     // Accounts & 5-Roles events
     document.querySelectorAll("[data-switch-role5]").forEach(b => b.addEventListener("click", () => {
       if (extState.securityLock && extState.securityLock.superAdminLocked && !isSuperAdminAuthorized()) { showAccessGate(b.getAttribute("data-switch-role5")); return; }
+      // FIX 2026-12-07 (SA loop): switching TO Super Admin by click needs a validated SA code session — no code-free Super Admin, even when the lock is not set up.
+      if (b.getAttribute("data-switch-role5") === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { showAccessGate("Super Admin"); return; }
       ui.role = b.getAttribute("data-switch-role5");
       logAudit("SWITCH_ROLE", "التبديل إلى الدور: " + ui.role);
       renderApp();
@@ -17683,7 +17772,7 @@ create policy "Authenticated write vault"
     });
     document.querySelectorAll("[data-acc-impersonate]").forEach(b => b.addEventListener("click", () => {
       const acc = extState.accounts.find(a => a.id === b.getAttribute("data-acc-impersonate"));
-      if (acc) { extState.activeAccountId = acc.id; ui.role = acc.role; saveExtState(); renderApp(); showToast("تم الدخول بحساب: " + acc.name + " (" + acc.role + ")", "success"); }
+      if (acc) { if (acc.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); return; } extState.activeAccountId = acc.id; ui.role = acc.role; saveExtState(); renderApp(); showToast("تم الدخول بحساب: " + acc.name + " (" + acc.role + ")", "success"); } // FIX 2026-12-07 (SA loop): impersonating the seeded founder Super Admin account needs a validated SA code session — no code-free Super Admin.
     }));
     document.querySelectorAll("[data-acc-toggle]").forEach(b => b.addEventListener("click", () => {
       const acc = extState.accounts.find(a => a.id === b.getAttribute("data-acc-toggle"));
@@ -26120,6 +26209,11 @@ async function timCodesPollCheck() {
   function timRoleSwitchLock76() {
     timRoleSwitchClearSession76(false);
     try { window.__timSessionCode = null; window.__timDoctorCode = null; window.__timStudentCode = null; } catch (e) {}
+    // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE): logout must clear
+    // EVERYTHING — the remembered Google session, the Supabase Auth
+    // session, the once-validated flag and the linked Google email —
+    // or the next refresh restores the old role with no sign-in.
+    try { if (typeof timGoogleFullSignOut === "function") timGoogleFullSignOut(); } catch (e) {}
     try {
       prodSession.unlocked = false;
       prodSession.sessionValidated = false;
@@ -26489,7 +26583,7 @@ async function timCodesPollCheck() {
     });
 
     const lockBtn = document.getElementById("prod-lock-screen-btn");
-    if (lockBtn) lockBtn.addEventListener("click", () => { prodSession.unlocked = false; openProdGate(); });
+    if (lockBtn) lockBtn.addEventListener("click", () => { if (typeof timRoleSwitchLock76 === "function") timRoleSwitchLock76(); else { prodSession.unlocked = false; openProdGate(); } }); // FIX 2026-12-07 (SA loop): the lock button used to only hide the app — the old role/session survived a refresh. It now runs the full logout (Google session + Auth session + stored role cleared).
 
     const reBtn = document.getElementById("prod-reedit-btn");
     if (reBtn) reBtn.addEventListener("click", () => { prodSession.reEditMode = true; renderApp(); });
