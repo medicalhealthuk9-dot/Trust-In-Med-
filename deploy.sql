@@ -1,0 +1,65 @@
+-- =====================================================================
+-- Trust in Med — AUDIT2 2026-12-07 (D-1): ONE ordered deploy script
+-- =====================================================================
+-- WHY: many tim_*.sql files CREATE OR REPLACE the same functions
+-- (tim_save_attendance, tim_get_attendance, tim_get_my_attendance,
+-- tim_google_lookup_self, tim_google_list_users, lecture readers...).
+-- Re-running ANY earlier file after a later one SILENTLY DROPS the
+-- later security gate (e.g. re-running tim_my_attendance.sql after
+-- Stage 1 drops the caller binding; re-running tim_security70.sql
+-- after §94 resurrects no-code readers). There was no ordered list.
+--
+-- HOW TO USE: run the files below IN THIS ORDER, each ONCE, in the
+-- Supabase SQL Editor (paste one file, Run, next file). NEVER re-run
+-- an individual file out of order afterwards — put any later change
+-- in a NEW file appended at the end of this list.
+--
+-- Files already run (do NOT re-run — listed only so the order is
+-- complete and auditable): tim_access_codes.sql, tim_google_users.sql,
+-- tim_students_cloud.sql, tim_student_codes.sql, tim_student_results.sql,
+-- tim_student_results_subjects.sql, tim_my_attendance.sql (ORIGINAL —
+-- see warning below), tim_security70.sql, tim_wipe_google_users.sql
+-- (DESTRUCTIVE — never re-run), roster_insert_fixed.sql.
+--
+--   1. tim_security_audit_fix.sql            (Stage 1 — RUN 2026-12-07 15:12)
+--   2. tim_doctor_job_email.sql              (NOT RUN YET — run next)
+--   3. tim_drop_orphan_job_rpc.sql           (AUDIT2 — NEW, not run)
+--   4. tim_set_personal_code_fix.sql         (AUDIT2 — NEW, not run)
+--   5. tim_results_hardening.sql             (AUDIT2 — NEW, not run)
+--   6. tim_attendance_register_scope.sql     (AUDIT2 — NEW, not run)
+--   7. tim_rate_limit.sql                    (AUDIT2 — NEW, not run; MUST
+--                                             run AFTER #2 — it redefines
+--                                             tim_doctor_verify_job_email
+--                                             with the limit)
+--   8. tim_admin_write_rpc.sql               (AUDIT2 — NEW, not run)
+--   9. (CLIENT MIGRATION — push the new index.html first, verify the
+--      panels use the RPCs, and ONLY then...)
+--  10. tim_security_audit_stage2.sql          (DO NOT RUN YET — as shipped
+--                                             every operative line is
+--                                             commented out; it must be
+--                                             REWRITTEN to revoke the
+--                                             direct policies once the
+--                                             client migration in #9 is
+--                                             live. Running it today
+--                                             does nothing.)
+--
+-- WARNING — tim_my_attendance.sql: the ORIGINAL file defines the
+-- UN-GATED tim_get_my_attendance(p_reg_id). It ran 2026-12-07 06:29,
+-- BEFORE Stage 1 replaced it with the caller-bound version. NEVER
+-- re-run tim_my_attendance.sql — it would silently drop the auth gate.
+--
+-- POST-DEPLOY PROBES (run from any client with the anon key; all must
+-- hold after every deploy):
+--   * anon SELECT on tim_student_results      -> 42501 permission denied
+--   * anon SELECT on tim_attendance_sheets    -> 42501 permission denied
+--   * anon SELECT on tim_doctor_accounts      -> 42501 permission denied
+--   * tim_get_my_attendance('27120034') bare  -> {"ok":false,"error":"auth_required"}
+--   * tim_get_roster94 with no code           -> error (code required)
+--   * tim_doctor_verify_job_email(dummy pair) -> [] (empty set, HTTP 200)
+--   * tim_doctor_verify_job (any arg)         -> 404 PGRST202 (dropped)
+--   * tim_get_attendance(student code)        -> [] (empty set, no register)
+--   * tim_validate_code('00000000') x6        -> NULL (locked after 5 fails)
+--
+-- (This file contains no executable statements by design — it is the
+-- run-order record. The probes above are comments, not SQL to run.)
+-- =====================================================================
