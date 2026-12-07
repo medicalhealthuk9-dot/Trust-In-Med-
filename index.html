@@ -13263,7 +13263,23 @@ create policy "Authenticated write vault"
   // fire for the same OAuth return — apply one email once per 15 s.
   let timGoogleLastApplied = { email: "", at: 0, role: "Student" };
   let timGoogleAuthListenerBound = false;
-  async function timGoogleApplyRole(email, displayName) {
+  // AUTOSWITCH FIX 2026-12-07: the login page must NEVER advance on
+  // its own. A remembered Google session (the localStorage session key,
+  // or a live GoTrue session) is NOT a fresh sign-in: boot restore used
+  // to drive it through timGoogleApplyRole, which showed the رقم القيد /
+  // job-number prompt ~20 s after load with no click at all. A prompt
+  // may only appear after an explicit user action — tapping the Google
+  // button, which returns with a fresh OAuth token in the URL hash
+  // (or the retry button after such a return). True only then.
+  function timGoogleIsFreshOAuthReturn() {
+    try { return new RegExp("access" + "_token=").test(timGoogleReturnHash || ""); } catch (e) { return false; }
+  }
+
+  async function timGoogleApplyRole(email, displayName, opts) {
+    // AUTOSWITCH FIX: during boot restore (remembered session / live
+    // GoTrue session, no fresh OAuth return) the prompt screens must
+    // never open on their own — stay on the login gate instead.
+    const _allowPrompt = !(opts && opts.allowPrompt === false);
     // AUTO-SYNC 2026-12-07: refresh the cloud student list on every
     // Google sign-in, so رقم القيد verification uses fresh cloud data.
     // Fire-and-forget, never awaited — sign-in never waits on it.
@@ -13345,7 +13361,7 @@ create policy "Authenticated write vault"
         subject = bound ? bound.subjects[0] : subject;
         // fall through to timGateEnterSession(role) below
       } else {
-        timGooglePromptJobNumber(email, name, entry);
+        if (_allowPrompt) timGooglePromptJobNumber(email, name, entry);
         return role;
       }
     }
@@ -13365,12 +13381,12 @@ create policy "Authenticated write vault"
       const linked = (entry && entry.linkedStudentId) ? String(entry.linkedStudentId).trim() : "";
       // SECURITY AUDIT 2026-12-07 (F6 — fail closed): a link from the
       // LOCAL list only (cloud lookup failed) never opens a page.
-      if (linked && entry && entry._fromLocal) { timGooglePromptStudentId(email, name); return role; }
+      if (linked && entry && entry._fromLocal) { if (_allowPrompt) timGooglePromptStudentId(email, name); return role; }
       if (linked) { // repeat / pre-linked sign-in: skip the ID prompt, open his page
-        await timGoogleEnterLinkedOrPrompt(email, linked, name, (entry && entry.group) || "");
+        await timGoogleEnterLinkedOrPrompt(email, linked, name, (entry && entry.group) || "", { allowPrompt: _allowPrompt });
         return role;
       }
-      timGooglePromptStudentId(email, name); // first time: ask for رقم القيد
+      if (_allowPrompt) timGooglePromptStudentId(email, name); // first time: ask for رقم القيد
       return role;
     }
     timGateEnterSession(role);
@@ -13778,11 +13794,12 @@ create policy "Authenticated write vault"
   // anyone else. Route to the رقم القيد prompt, which refuses entry for
   // code-protected students and points them to the Google-email +
   // personal-code entry. "unknown" fails closed to the prompt too.
-  async function timGoogleEnterLinkedOrPrompt(em, linked, name, group) {
+  async function timGoogleEnterLinkedOrPrompt(em, linked, name, group, opts) {
+    const _allowPrompt2 = !(opts && opts.allowPrompt === false);
     try {
       const hpc = await timGoogleStudentHasPersonalCode(em, linked);
-      if (hpc === true || hpc === "unknown") { timGooglePromptStudentId(em, name); return; }
-    } catch (e) { timGooglePromptStudentId(em, name); return; }
+      if (hpc === true || hpc === "unknown") { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
+    } catch (e) { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
     timGoogleApplyLinkedStudent(em, linked, name, group || "");
     timGateEnterSession("Student");
     showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
@@ -14609,8 +14626,8 @@ create policy "Authenticated write vault"
               if (timGoogleSessionApplied) return;
               const gate = document.getElementById("prod-access-gate");
               if (gate && !gate.classList.contains("hidden")) {
-                try { await timGoogleApplyRole(session.user.email, timGoogleUserDisplayName(session.user)); timGoogleSessionApplied = true; }
-                catch (e) { timGoogleEnterGenericAfterGoogle(session.user.email); }
+                try { await timGoogleApplyRole(session.user.email, timGoogleUserDisplayName(session.user), { allowPrompt: timGoogleIsFreshOAuthReturn() }); timGoogleSessionApplied = true; }
+                catch (e) { if (timGoogleIsFreshOAuthReturn()) timGoogleEnterGenericAfterGoogle(session.user.email); }
               }
             }
           });
@@ -14625,8 +14642,8 @@ create policy "Authenticated write vault"
           const gate = document.getElementById("prod-access-gate");
           const gateOpen = gate && !gate.classList.contains("hidden");
           if (!gateOpen) { timGoogleSessionApplied = true; return true; }
-          try { await timGoogleApplyRole(user.email, timGoogleUserDisplayName(user)); timGoogleSessionApplied = true; return true; }
-          catch (e) { timGoogleDiag("ApplyRole خطأ: " + (e && e.message ? e.message : "؟")); timGoogleEnterGenericAfterGoogle(user.email); return true; }
+          try { await timGoogleApplyRole(user.email, timGoogleUserDisplayName(user), { allowPrompt: timGoogleIsFreshOAuthReturn() }); timGoogleSessionApplied = true; return true; }
+          catch (e) { timGoogleDiag("ApplyRole خطأ: " + (e && e.message ? e.message : "؟")); if (timGoogleIsFreshOAuthReturn()) timGoogleEnterGenericAfterGoogle(user.email); return true; }
         }
       } catch (e) { timGoogleDiag("getSession خطأ: " + (e && e.message ? e.message : "؟")); }
       // PATH 3 — rebuild the session from the captured hash (GoTrue setSession).
@@ -14656,7 +14673,7 @@ create policy "Authenticated write vault"
             const gate = document.getElementById("prod-access-gate");
             if (gate && !gate.classList.contains("hidden")) {
               timGoogleDiag("جلسة محفوظة: " + sess.email);
-              try { await timGoogleApplyRole(sess.email, sess.name || ""); timGoogleSessionApplied = true; return true; } catch (e) { timGoogleDiag("ApplyRole (محفوظة) خطأ: " + (e && e.message ? e.message : "؟")); }
+              try { await timGoogleApplyRole(sess.email, sess.name || "", { allowPrompt: timGoogleIsFreshOAuthReturn() }); timGoogleSessionApplied = true; return true; } catch (e) { timGoogleDiag("ApplyRole (محفوظة) خطأ: " + (e && e.message ? e.message : "؟")); }
             }
           }
         }
