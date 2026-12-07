@@ -648,12 +648,13 @@
         <button type="submit" class="w-full bg-white hover:bg-slate-50 text-[#5B63F6] border-2 border-[#5B63F6] font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول برمزي الشخصي ←</button>
       </form>
       <form id="prod-gate-jobnum-form" class="space-y-3 text-xs mt-3 border-t border-slate-100 pt-3">
-        <p class="font-extrabold text-[#5B63F6] text-center">👨‍⚕️ أو الدخول برقم الوظيفة (للدكاترة)</p>
-        <div>
+        <p class="font-extrabold text-[#5B63F6] text-center">👨‍⚕️ أو دخول الدكتور بالإيميل + رقم الوظيفة</p>
+        <div class="grid grid-cols-1 gap-2">
+          <input id="prod-gate-jobemail" type="email" dir="ltr" placeholder="إيميل Google الخاص بالدكتور" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
           <input id="prod-gate-jobnum" type="text" inputmode="numeric" autocomplete="off" dir="ltr" placeholder="رقم الوظيفة" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
         </div>
         <div id="prod-gate-jobnum-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
-        <button type="submit" class="w-full bg-white hover:bg-slate-50 text-[#5B63F6] border-2 border-[#5B63F6] font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول برقم الوظيفة ←</button>
+        <button type="submit" class="w-full bg-white hover:bg-slate-50 text-[#5B63F6] border-2 border-[#5B63F6] font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول بالإيميل + رقم الوظيفة ←</button>
       </form>
     </details>
     <div id="prod-gate-switch-ctl79" class="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -699,7 +700,7 @@
     <div class="text-center space-y-1.5">
       <div class="text-4xl">👨‍⚕️</div>
       <h2 class="text-lg font-extrabold text-[#5B63F6]">رقم الوظيفة الخاص بك</h2>
-      <p class="text-xs text-slate-500 leading-relaxed">أهلاً بك يا دكتور! للتأكد من هويتك أدخل <strong>رقم الوظيفة</strong> المسجل لك — مرة واحدة فقط، وسنتذكر تأكيده على هذا الجهاز، ثم تفتح لك <strong>مادتك وحدها</strong>.</p>
+      <p class="text-xs text-slate-500 leading-relaxed">أهلاً بك يا دكتور! للتأكد من هويتك أدخل <strong>رقم الوظيفة</strong> المسجل لك — يُطلب منك في أول دخول فقط — بعدها تدخل بإيميلك مباشرة، ثم تفتح لك <strong>مادتك وحدها</strong>.</p>
     </div>
     <form id="tim-google-jobnum-form" class="space-y-3 text-xs">
       <div>
@@ -11217,7 +11218,6 @@ create policy "Authenticated write vault"
   let timGoogleRestoreRunning = false;
   let timGoogleRetryShown = false;
   let timGoogleRestoreTries = 0;
-  const TIM_GOOGLE_JOB_CONFIRMED_KEY = "trust_in_med_google_job_confirmed_v1";
   const TIM_GOOGLE_CFG_KEY = "trust_in_med_google_cfg_v1";
   const TIM_GOOGLE_ROLES = ["Student", "Doctor", "Admin", "Representative"];
 
@@ -11321,7 +11321,7 @@ create policy "Authenticated write vault"
     const cloudOnly = !!(opts && opts.cloudOnly);
     const mapRow = function (d) {
       if (!d) return null;
-      const row = { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "" };
+      const row = { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "" };
       if (row.linkedStudentId) { try { timGoogleCloudLinkedEmails[em] = row.linkedStudentId; } catch (e) {} }
       return row;
     };
@@ -11338,7 +11338,7 @@ create policy "Authenticated write vault"
         }
       } catch (e) {}
       try {
-        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").eq("email", em).maybeSingle(), 6000);
+        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,job_verified_at,doctor_type,prac_group").eq("email", em).maybeSingle(), 6000);
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(), 6000); // columns not added yet
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(), 6000); // column not added yet
         if (!res || res.__timTimeout) res = { error: { message: "timeout" }, data: null };
@@ -11354,7 +11354,7 @@ create policy "Authenticated write vault"
             const kept = lst.filter(u => timGoogleNormEmail(u.email) !== em);
             if (kept.length !== lst.length) timGoogleSaveUsersLocal(kept);
           } catch (e2) {}
-          return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", doctorType: "", pracGroup: "" };
+          return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", jobVerifiedAt: "", doctorType: "", pracGroup: "" };
         }
         /* res.error — fall through to local: cloud table may not exist yet / offline */
       } catch (e) { /* offline / table missing — fall through to local, unless cloudOnly */ }
@@ -11377,7 +11377,15 @@ create policy "Authenticated write vault"
     if (!em) return false;
     const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
     const pick = (k, fb) => (k in entry && entry[k] !== undefined && entry[k] !== null && entry[k] !== "") ? entry[k] : ((prev && prev[k]) || fb);
-    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), /* FIX 2026-12-07 (SA loop): a Google-users row can never be Super Admin — coerced to Student, so a poisoned row self-heals on the next save/sign-in. */ subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), updated_at: new Date().toISOString() };
+    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), /* FIX 2026-12-07 (SA loop): a Google-users row can never be Super Admin — coerced to Student, so a poisoned row self-heals on the next save/sign-in. */ subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), jobVerifiedAt: pick("jobVerifiedAt", ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), updated_at: new Date().toISOString() };
+    // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
+    // if the owner CHANGES the doctor's job number, the old
+    // first-time verification is void — the doctor must verify the
+    // NEW number on his next sign-in.
+    const _jnPrev = prev ? timGoogleNormJobNum(prev.jobNumber) : "";
+    const _jnNew = timGoogleNormJobNum(entry.jobNumber);
+    const _jnChanged = !!(_jnNew && _jnPrev && _jnNew !== _jnPrev);
+    if (_jnChanged) clean.jobVerifiedAt = "";
     // NOTE: group is local-only — tim_google_users has no group column,
     // so it is deliberately NOT sent in the cloud upsert below. The
     // رقم القيد link itself (linked_student_id) does sync to Supabase,
@@ -11404,6 +11412,8 @@ create policy "Authenticated write vault"
         if (clean.jobNumber) payload.job_number = clean.jobNumber;
         if (clean.doctorType) payload.doctor_type = clean.doctorType;
         if (clean.pracGroup) payload.prac_group = String(clean.pracGroup);
+        if (clean.jobVerifiedAt) payload.job_verified_at = clean.jobVerifiedAt;
+        else if (_jnChanged) payload.job_verified_at = null;
         let res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(payload), 6000);
         if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         if (res.error && !payload.personal_code_hash) { // new columns not added in Supabase yet — retry without them
@@ -11411,12 +11421,12 @@ create policy "Authenticated write vault"
           // personal-code hash, NEVER retry without it — a "successful"
           // save that silently dropped the hash used to report success
           // while the code existed only on this device.
-          const p2 = Object.assign({}, payload); delete p2.first_seen; delete p2.last_seen; delete p2.code_changed_at; delete p2.job_number; delete p2.doctor_type; delete p2.prac_group;
+          const p2 = Object.assign({}, payload); delete p2.first_seen; delete p2.last_seen; delete p2.code_changed_at; delete p2.job_number; delete p2.doctor_type; delete p2.prac_group; delete p2.job_verified_at;
           res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p2), 6000);
           if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         }
         if (res.error && clean.linkedStudentId && !payload.personal_code_hash) {
-          const p3 = Object.assign({}, payload); delete p3.linked_student_id; delete p3.first_seen; delete p3.last_seen; delete p3.code_changed_at; delete p3.job_number; delete p3.doctor_type; delete p3.prac_group;
+          const p3 = Object.assign({}, payload); delete p3.linked_student_id; delete p3.first_seen; delete p3.last_seen; delete p3.code_changed_at; delete p3.job_number; delete p3.doctor_type; delete p3.prac_group; delete p3.job_verified_at;
           res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p3), 6000);
           if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         }
@@ -11459,11 +11469,10 @@ create policy "Authenticated write vault"
   // prompt first (unless already linked) and lands ONLY on the
   // student's own personal page.
   function timGoogleClampEntryRole(role, entry) {
-    if (role === "Doctor") {
-      const jn = entry && entry.jobNumber ? String(entry.jobNumber).trim() : "";
-      if (jn) return "Doctor"; // pre-linked doctor by job number
-      return "Student";
-    }
+    if (role === "Doctor") return "Doctor"; // the doctor branch itself
+    // refuses entry when no job number is on record and re-verifies
+    // the job number on EVERY sign-in — a Doctor row never silently
+    // drops to the student flow any more (2026-12-07, owner).
     if (role === "Admin") return "Admin"; // pre-linked by Super Admin only
     return "Student"; // Representative / Super Admin / unknown -> Student
   }
@@ -11558,7 +11567,7 @@ create policy "Authenticated write vault"
     // app's own data key trust_in_med_v3_platform_state is NOT
     // touched — that is the college's content, not a session.)
     try {
-      [TIM_GOOGLE_USERS_KEY, TIM_CLOUD_STUDENTS_KEY, TIM_GOOGLE_JOB_CONFIRMED_KEY, "trust_in_med_student_results_v1", "trust_in_med_github_cfg_v1", "tim_codes_version_seen"].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+      [TIM_GOOGLE_USERS_KEY, TIM_CLOUD_STUDENTS_KEY, "trust_in_med_student_results_v1", "trust_in_med_github_cfg_v1", "tim_codes_version_seen"].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
       try { sessionStorage.removeItem("trust_in_med_github_cfg_v1"); sessionStorage.removeItem("tim_jobnum_fails"); } catch (e) {}
       try { timGoogleCloudLinkedEmails = {}; } catch (e) {}
     } catch (e) {}
@@ -11773,6 +11782,7 @@ create policy "Authenticated write vault"
         codeChangedAt: r.code_changed_at || (prev && prev.codeChangedAt) || "",
         personalCodeHash: (prev && prev.personalCodeHash) || "",
         jobNumber: r.job_number || (prev && prev.jobNumber) || "",
+        jobVerifiedAt: ("job_verified_at" in r) ? (r.job_verified_at || "") : ((prev && prev.jobVerifiedAt) || ""),
         doctorType: r.doctor_type || (prev && prev.doctorType) || "",
         pracGroup: r.prac_group || (prev && prev.pracGroup) || "",
         updated_at: new Date().toISOString()
@@ -11914,6 +11924,39 @@ create policy "Authenticated write vault"
     `;
   }
 
+  // Doctor changes his OWN personal code (§Doctor-Code, 2026-12-07,
+  // owner): the same flow as students (timGoogleChangeMyCode — min 8
+  // chars, current-code proof, server-verified save, hash only, the
+  // code value itself never shown anywhere). The users panel shows
+  // only "غيّر رمزه + date" and only to the Super Admin.
+  function timGoogleDoctorCodeCardHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return "";
+    const prof = (typeof extState !== "undefined" && extState && extState.doctorProfile) ? extState.doctorProfile : {};
+    if (!prof.googleEmail) return "";
+    return `
+      <div class="tim-gloss-card rounded-2xl border-2 border-indigo-200 p-5 space-y-3 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-extrabold text-sm text-[#5B63F6]">🔑 رمز حسابي</h3>
+            <p class="text-slate-500">غيّر رمزك الشخصي للدخول بالرمز — يُحفظ مشفّراً فقط، ولا يظهر لأحد (حتى المشرف العام يرى فقط أنك غيّرته ومتى).</p>
+          </div>
+          <button id="dr-change-code-btn" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl shadow-sm">🔑 تغيير رمز حسابي</button>
+        </div>
+        <form id="dr-change-code-form" class="hidden border-t border-indigo-200 pt-3 space-y-2 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="dr-new-code" type="password" autocomplete="new-password" placeholder="الرمز الجديد (8 أحرف فأكثر)" class="p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
+            <input id="dr-new-code2" type="password" autocomplete="new-password" placeholder="أعد كتابة الرمز الجديد" class="p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
+          </div>
+          <input id="dr-cur-code" type="password" autocomplete="current-password" placeholder="رمزك الحالي (فارغ إن لم تكن قد حدّدت رمزاً بعد)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
+          <p id="dr-change-code-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
+          <div class="flex justify-end gap-2">
+            <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-5 py-2 rounded-xl shadow-sm">حفظ الرمز الجديد</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
   async function timGoogleSaveMySubject() {
     const prof = (typeof extState !== "undefined" && extState && extState.doctorProfile) ? extState.doctorProfile : {};
     const oldName = String(prof.googleSubject || "").trim();
@@ -11986,17 +12029,95 @@ create policy "Authenticated write vault"
   // bound (generic doctor portal, as before §Google-Doctor).
   function timGoogleNormJobNum(v) { return String(v == null ? "" : v).trim().replace(/[\s\-]/g, ""); }
 
-  // SECURITY AUDIT 2026-12-07 (M2): a job-number confirmation used
-  // to persist forever in localStorage — re-sign-in skipped the check
-  // on any device that ever confirmed it. It now lives in SESSION
-  // MEMORY only (this page lifetime); a fresh visit re-confirms.
-  var timGoogleJobConfirmedMem = {};
-  function timGoogleJobConfirmed(email) {
-    try { return !!(timGoogleJobConfirmedMem && timGoogleJobConfirmedMem[timGoogleNormEmail(email)]); } catch (e) { return false; }
+  // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
+  // the first Google sign-in asks for the exact job number the owner
+  // added for the doctor's email. Once verified, the verification is
+  // recorded in the CLOUD row (job_verified_at) and every later
+  // sign-in enters directly by email — no prompt, no "confirmed"
+  // memory on the device (a local-only flag never counts).
+  // Verification itself is server-side where possible:
+  // the RPC tim_doctor_verify_job_email(p_email, p_job_number)
+  // returns the doctor row ONLY when email + job number match. Until
+  // that SQL is run, the fallback is a CLOUD-ONLY lookup of the
+  // email's row (never the local list) — and when the cloud cannot be
+  // reached the check FAILS CLOSED ("unknown"), it never opens the
+  // portal. Brute force is throttled: 5 wrong tries per 10 minutes
+  // on this device (shared with the gate form), then refused.
+  function timJobNumThrottleCheck() {
+    try {
+      const fails = JSON.parse(sessionStorage.getItem("tim_jobnum_fails") || "[]").filter(function (t) { return Date.now() - t < 600000; });
+      return fails.length < 5;
+    } catch (e) { return true; }
+  }
+  function timJobNumRecordFail() {
+    try { const f = JSON.parse(sessionStorage.getItem("tim_jobnum_fails") || "[]"); f.push(Date.now()); sessionStorage.setItem("tim_jobnum_fails", JSON.stringify(f)); } catch (e) {}
+  }
+  // Returns { ok: true, entry } | { ok: false } (wrong pair) |
+  // { ok: "unknown" } (cloud unreachable — fail closed) |
+  // { ok: "throttled" } (too many wrong tries on this device).
+  async function timGoogleVerifyDoctorPair(email, jobNum) {
+    const em = timGoogleNormEmail(email);
+    const norm = timGoogleNormJobNum(jobNum);
+    if (!em || !norm) return { ok: false };
+    if (!timJobNumThrottleCheck()) return { ok: "throttled" };
+    if (supabaseClient) {
+      try {
+        const rr = await timWithTimeout(supabaseClient.rpc("tim_doctor_verify_job_email", { p_email: em, p_job_number: norm }), 6000);
+        if (rr && !rr.__timTimeout && !rr.error) {
+          // PostgREST returns a table RPC as an ARRAY of rows (a
+          // single object is also accepted, defensively).
+          const rows = Array.isArray(rr.data) ? rr.data : (rr.data ? [rr.data] : []);
+          const d = rows[0];
+          if (d && String(d.role) === "Doctor" && d.active !== false) {
+            return { ok: true, entry: { email: d.email, role: "Doctor", subject: d.subject || "", name: d.name || "", active: true, jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", linkedStudentId: d.linked_student_id || "" } };
+          }
+          timJobNumRecordFail();
+          return { ok: false };
+        }
+        if (rr && rr.error && !/PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) return { ok: "unknown" };
+        // PGRST202: the pair RPC is not installed yet — fall through
+        // to the cloud-only email lookup below.
+      } catch (e) { return { ok: "unknown" }; }
+      try {
+        const v = await timGoogleLookup(em, { cloudOnly: true });
+        if (!v || v._fromLocal) return { ok: "unknown" };
+        if (String(v.role) === "Doctor" && v.active !== false && timGoogleNormJobNum(v.jobNumber) === norm) return { ok: true, entry: v };
+        timJobNumRecordFail();
+        return { ok: false };
+      } catch (e2) { return { ok: "unknown" }; }
+    }
+    return { ok: "unknown" };
   }
 
-  function timGoogleMarkJobConfirmed(email) {
-    try { timGoogleJobConfirmedMem[timGoogleNormEmail(email)] = new Date().toISOString(); } catch (e) {}
+  // Record a first-time job-number verification in the CLOUD row
+  // (job_verified_at) so later sign-ins skip the prompt — and verify
+  // it actually landed there. Local first (same-device re-sign-in),
+  // then the cloud upsert (works with a Google session: the
+  // authenticated write policy on tim_google_users). Returns true
+  // only when a cloud-only re-read shows the flag; the caller still
+  // enters (the pair was proven this time) — a failed write simply
+  // means the next sign-in prompts again (fail closed).
+  async function timGoogleMarkJobVerified(email, entry) {
+    const em = timGoogleNormEmail(email);
+    if (!em) return false;
+    const at = new Date().toISOString();
+    try {
+      const lst = timGoogleLoadUsers();
+      const it = lst.find(u => timGoogleNormEmail(u.email) === em);
+      if (it) { it.jobVerifiedAt = at; timGoogleSaveUsersLocal(lst); }
+    } catch (e) {}
+    try {
+      const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+      await timGoogleSaveUser({ email: em, name: (prev && prev.name) || (entry && entry.name) || "", role: "Doctor", subject: (entry && entry.subject) || (prev && prev.subject) || "", jobNumber: (entry && entry.jobNumber) || (entry && entry.job_number) || (prev && prev.jobNumber) || "", doctorType: (entry && entry.doctorType) || (entry && entry.doctor_type) || (prev && prev.doctorType) || "", pracGroup: (entry && entry.pracGroup) || (entry && entry.prac_group) || (prev && prev.pracGroup) || "", active: true, jobVerifiedAt: at }, true);
+    } catch (e) {}
+    try {
+      const v = await Promise.race([
+        timGoogleLookup(em, { cloudOnly: true }),
+        new Promise(resolve => setTimeout(() => resolve(null), 4000))
+      ]);
+      if (v && v.jobVerifiedAt) return true;
+    } catch (e2) {}
+    return false;
   }
 
   function timGoogleBindDoctor(entry, name) {
@@ -12079,19 +12200,29 @@ create policy "Authenticated write vault"
     // the رقم القيد prompt for an unlinked student.
     try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString(), generic: false })); } catch (e) {}
     if (role === "Doctor") {
-      // §Google-Doctor: a doctor added with a job number confirms it
-      // ONCE on this device (remembered in localStorage) — then his
-      // subject portal opens bound to his subject + division. A doctor
-      // with no job number on record enters directly (legacy entries).
+      // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
+      // the first Google sign-in asks for the exact job number the
+      // owner added for this email. Once verified, the verification
+      // is recorded in the CLOUD row (job_verified_at) and every
+      // later sign-in enters directly by email. A local-only flag
+      // never counts — the row must come from the cloud.
       const jobNum = (entry && entry.jobNumber) ? String(entry.jobNumber).trim() : "";
-      // SECURITY AUDIT 2026-12-07 (H5): a job number from a LOCAL-only
-      // row is never trusted — always re-confirm it.
-      if (jobNum && (!timGoogleJobConfirmed(email) || (entry && entry._fromLocal))) {
+      if (!jobNum) {
+        // A doctor row with no job number on record cannot enter as a
+        // doctor — and must NOT silently drop to the student flow.
+        // The owner must add a job number for him first.
+        try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "لم يُسجَّل لك رقم وظيفة بعد — اطلب من المشرف العام إضافة رقم وظيفتك."; st.classList.remove("hidden"); } } catch (e2) {}
+        showToast("لم يُسجَّل لك رقم وظيفة بعد — اطلب من المشرف العام إضافة رقم وظيفتك.", "error");
+        return role;
+      }
+      if (entry && entry.jobVerifiedAt && !entry._fromLocal) {
+        const bound = timGoogleBindDoctor(entry, name);
+        subject = bound ? bound.subjects[0] : subject;
+        // fall through to timGateEnterSession(role) below
+      } else {
         timGooglePromptJobNumber(email, name, entry);
         return role;
       }
-      const bound = timGoogleBindDoctor(entry, name);
-      subject = bound ? bound.subjects[0] : subject;
     }
     if (role === "Student") {
       // FIX 2026-12-07 (L1): the profile must belong to THIS email's
@@ -12808,10 +12939,11 @@ create policy "Authenticated write vault"
   }
 
   // ---- Doctor job-number confirmation (§Google-Doctor, 2026-12-07) ----
-  // A Google-signed-in doctor whose record has a job number confirms
-  // it ONCE on this device; afterwards the prompt is skipped (the
-  // confirmation is remembered in localStorage, like the student
-  // رقم القيد link). A wrong number never opens the portal.
+  // A Google-signed-in doctor confirms his job number on his FIRST
+  // sign-in — the (email, job number) pair is verified server-side
+  // by timGoogleVerifyDoctorPair, then the verification is recorded
+  // in the cloud (timGoogleMarkJobVerified) so later sign-ins enter
+  // directly by email. A wrong number never opens the portal.
   let timGooglePendingJob = { email: "", name: "", entry: null };
 
   function timGoogleHideJobNumScreen() {
@@ -12832,20 +12964,27 @@ create policy "Authenticated write vault"
     const form = document.getElementById("tim-google-jobnum-form");
     if (form && !form.dataset.timJobBound) {
       form.dataset.timJobBound = "1";
-      form.addEventListener("submit", e => {
+      form.addEventListener("submit", async e => {
         e.preventDefault();
         const el = document.getElementById("tim-google-jobnum");
         const errEl = document.getElementById("tim-google-jobnum-err");
         const val = el ? String(el.value || "").trim() : "";
         const showErr = msg => { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } };
         if (!val) { showErr("أدخل رقم الوظيفة أولاً."); return; }
-        const want = timGoogleNormJobNum(timGooglePendingJob.entry && timGooglePendingJob.entry.jobNumber);
-        if (!want || timGoogleNormJobNum(val) !== want) { showErr("رقم الوظيفة غير صحيح — تأكد من الرقم أو اطلب من المشرف العام."); return; }
+        // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY: verify the
+        // (email, job number) pair server-side; never compare against
+        // a locally stored number. On success, record the verification
+        // in the cloud so later sign-ins enter directly by email.
+        const v = await timGoogleVerifyDoctorPair(timGooglePendingJob.email, val);
+        if (!v || v.ok === "throttled") { showErr("محاولات كثيرة — انتظر 10 دقائق وحاول مرة أخرى."); return; }
+        if (v.ok === "unknown") { showErr("تعذّر التحقق من رقم الوظيفة — تحقق من الإنترنت وحاول مرة أخرى."); return; }
+        if (!v.ok || !v.entry) { showErr("رقم الوظيفة غير صحيح — تأكد من الرقم أو اطلب من المشرف العام."); return; }
+        const entry = v.entry;
         timGoogleHideJobNumScreen();
-        timGoogleMarkJobConfirmed(timGooglePendingJob.email);
-        const bound = timGoogleBindDoctor(timGooglePendingJob.entry, timGooglePendingJob.name);
+        try { await timGoogleMarkJobVerified(timGooglePendingJob.email, entry); } catch (e) {}
+        const bound = timGoogleBindDoctor(entry, timGooglePendingJob.name);
         timGateEnterSession("Doctor");
-        showToast("👨‍⚕️ أهلاً " + (timGooglePendingJob.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || (timGooglePendingJob.entry && timGooglePendingJob.entry.subject) || "") + ".", "success");
+        showToast("👨‍⚕️ أهلاً " + (timGooglePendingJob.name || entry.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || entry.subject || "") + ".", "success");
       });
     }
     const backBtn = document.getElementById("tim-google-jobnum-back");
@@ -12857,56 +12996,22 @@ create policy "Authenticated write vault"
     if (inp) { inp.value = ""; inp.focus(); }
   }
 
-  // Gate login by job number alone (no Google needed): cloud first
-  // (best-effort — the column may not exist in Supabase yet), then
-  // the local list. Returns the doctor entry or null.
-  async function timGoogleJobNumberLogin(jobNum) {
-    const norm = timGoogleNormJobNum(jobNum);
-    if (!norm) return null;
-    // SECURITY AUDIT 2026-12-07 (C2 — brute-force throttle): 5 failed
-    // job-number tries per 10 minutes on this device, then refuse.
-    try {
-      const fails = JSON.parse(sessionStorage.getItem("tim_jobnum_fails") || "[]").filter(t => Date.now() - t < 600000);
-      if (fails.length >= 5) return null;
-    } catch (e) {}
-    const recordFail = function () { try { const f = JSON.parse(sessionStorage.getItem("tim_jobnum_fails") || "[]"); f.push(Date.now()); sessionStorage.setItem("tim_jobnum_fails", JSON.stringify(f)); } catch (e) {} };
-    if (supabaseClient) {
-      // SECURITY AUDIT 2026-12-07 (C2): job numbers are NEVER dumped
-      // from the table any more — verification goes through the
-      // server-side RPC tim_doctor_verify_job (one row or nothing).
-      // Direct SELECT stays only while the SQL is not run yet.
-      try {
-        const rr = await timWithTimeout(supabaseClient.rpc("tim_doctor_verify_job", { p_job_number: norm }), 6000);
-        if (rr && !rr.__timTimeout && !rr.error) {
-          if (rr.data && String(rr.data.role) === "Doctor" && rr.data.active !== false) {
-            return { email: rr.data.email, role: "Doctor", subject: rr.data.subject || "", name: rr.data.name || "", active: true, jobNumber: rr.data.job_number || "", doctorType: rr.data.doctor_type || "", pracGroup: rr.data.prac_group || "", linkedStudentId: rr.data.linked_student_id || "" };
-          }
-          recordFail();
-          return null;
-        }
-        if (rr && rr.error && !/PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) { recordFail(); return null; }
-      } catch (e) {}
-      try {
-        // FINAL FIX 2026-12-07: 6s timeout — this was the LAST untimed
-        // Supabase call in the Google flow; a stalled request used to
-        // hang the job-number login silently with no feedback.
-        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,job_number,doctor_type,prac_group,linked_student_id").eq("job_number", norm).maybeSingle(), 6000);
-        if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
-        if (!res.error && res.data && String(res.data.role) === "Doctor" && res.data.active !== false) {
-          return { email: res.data.email, role: "Doctor", subject: res.data.subject || "", name: res.data.name || "", active: true, jobNumber: res.data.job_number || "", doctorType: res.data.doctor_type || "", pracGroup: res.data.prac_group || "", linkedStudentId: res.data.linked_student_id || "" };
-        }
-        if (!res.error) recordFail();
-      } catch (e) { /* fall through to local */ }
-    }
-    const local = timGoogleLoadUsers().find(u => u && String(u.role) === "Doctor" && u.active !== false && timGoogleNormJobNum(u.jobNumber) === norm);
-    if (!local) recordFail();
-    return local || null;
-  }
-
-  async function timGoogleEnterDoctorByJobNumber(jobNum) {
-    const entry = await timGoogleJobNumberLogin(jobNum);
-    if (!entry) return null;
-    timGoogleMarkJobConfirmed(entry.email);
+  // Gate login by Google email + job number (no Google sign-in
+  // needed): the pair is verified server-side (RPC
+  // tim_doctor_verify_job_email, cloud-only lookup fallback). A job
+  // number alone NEVER opens a doctor portal any more (2026-12-07,
+  // owner). Returns the doctor entry, null (wrong pair), or
+  // { error: "unknown" | "throttled" }.
+  async function timGoogleEnterDoctorByJobNumber(email, jobNum) {
+    const v = await timGoogleVerifyDoctorPair(email, jobNum);
+    if (!v || v.ok === "throttled") return { error: "throttled" };
+    if (v.ok === "unknown") return { error: "unknown" };
+    if (!v.ok || !v.entry) return null;
+    const entry = v.entry;
+    // First-time verification recorded (locally here — without a
+    // Google session the cloud upsert cannot run; the doctor's first
+    // Google sign-in still asks once, then it is cloud-recorded).
+    try { await timGoogleMarkJobVerified(entry.email, entry); } catch (e) {}
     // FIX 2026-12-07 (L4): a doctor session must not carry a stale
     // student identity from a previous sign-in on this device.
     try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
@@ -13143,10 +13248,32 @@ create policy "Authenticated write vault"
       // Google sign-in (direct-entry path). Fire-and-forget.
       try { if (typeof timGoogleRefreshCloudStudents === "function") timGoogleRefreshCloudStudents(); } catch (e) {}
       if (role === "Doctor") {
+        // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
+        // a local flag alone never enters. Confirm the verification
+        // against the CLOUD row first; if it is there, enter directly
+        // by email; otherwise show the job-number prompt. A doctor
+        // row with no job number is refused (the owner must add one
+        // first) — and the restore flag is cleared so a later
+        // sign-in can retry.
         const jobNum = (local && local.jobNumber) ? String(local.jobNumber).trim() : "";
-        if (jobNum && !timGoogleJobConfirmed(em)) { timGooglePromptJobNumber(em, name, local); return true; }
-        timGoogleBindDoctor(local, name);
-        timGateEnterSession("Doctor");
+        if (!jobNum) {
+          try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "لم يُسجَّل لك رقم وظيفة بعد — اطلب من المشرف العام إضافة رقم وظيفتك."; st.classList.remove("hidden"); } } catch (e2) {}
+          showToast("لم يُسجَّل لك رقم وظيفة بعد — اطلب من المشرف العام إضافة رقم وظيفتك.", "error");
+          try { timGoogleSessionApplied = false; } catch (e3) {}
+          return true;
+        }
+        try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "جارٍ التحقق من حسابك…"; st.classList.remove("hidden"); } } catch (e2) {}
+        timGoogleLookup(em, { cloudOnly: true }).then(function (v) {
+          if (v && String(v.role) === "Doctor" && v.active !== false && v.jobVerifiedAt) {
+            timGoogleBindDoctor(v, name);
+            timGateEnterSession("Doctor");
+            showToast("👨‍⚕️ أهلاً " + (name || v.name || "") + (v.subject ? " — مادة " + v.subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
+          } else if (v && v.jobNumber) {
+            timGooglePromptJobNumber(em, name, v);
+          } else {
+            timGooglePromptJobNumber(em, name, local);
+          }
+        }).catch(function () { try { timGooglePromptJobNumber(em, name, local); } catch (e3) {} });
         return true;
       }
       if (role === "Student") {
@@ -13557,7 +13684,7 @@ create policy "Authenticated write vault"
                 <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • المجموعة العملية " + escapeHtml(String(u.pracGroup)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
                 <div class="text-slate-600 mt-0.5">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(u.linkedStudentId || "—"))}</span> • المجموعة: ${escapeHtml(groupTxt)}</div>
                 <div class="text-slate-500 mt-0.5">أول دخول: ${escapeHtml(timGoogleFmtDate(u.firstSeen))} • آخر دخول: ${escapeHtml(timGoogleFmtDate(u.lastSeen))}</div>
-                ${u.codeChangedAt ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
+                ${u.codeChangedAt && isSA ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
                 ${timGoogleManagePermission(ui.role, u).ok ? `<button data-gu-fill="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">✏️ إدارة</button><button data-gu-del="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold">🗑️ حذف</button>` : ""}
@@ -13762,7 +13889,7 @@ create policy "Authenticated write vault"
       <form id="tim-google-add-form" class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-4 text-xs">
         <div>
           <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 إدارة حسابات Google (للدكاترة والمشرفين فقط)</h2>
-          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. بعد دخول الطالب بإيميل Google يُطلب منه رقم القيد مرة واحدة لربط حسابه بصفحته الشخصية. لإضافة طالب مسبقاً بإيميله ورقم قيده استخدم لوحة «المستخدمون (Google)» تحت التعاميم — فيدخل صفحته الشخصية مباشرة دون أن يُطلب منه رقم القيد. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله. وللدكتور أدخل <strong>رقم وظيفته</strong> واختر نوعه (<strong>دكتور نظري</strong> أو <strong>دكتور عملي</strong>) — برقم الوظيفة يدخل إلى مادته فقط، بإيميله أو برقم وظيفته وحده.</p>
+          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. بعد دخول الطالب بإيميل Google يُطلب منه رقم القيد مرة واحدة لربط حسابه بصفحته الشخصية. لإضافة طالب مسبقاً بإيميله ورقم قيده استخدم لوحة «المستخدمون (Google)» تحت التعاميم — فيدخل صفحته الشخصية مباشرة دون أن يُطلب منه رقم القيد. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله. وللدكتور أدخل <strong>رقم وظيفته</strong> واختر نوعه (<strong>دكتور نظري</strong> أو <strong>دكتور عملي</strong>) — برقم الوظيفة يدخل إلى مادته فقط، بإيميله + رقم وظيفته معاً — ولا يكفي أحدهما وحده.</p>
           <p class="text-[11px] text-indigo-600 font-semibold">يُحفظ الإيميل محلياً، ويُزامَن مع جدول tim_google_users في Supabase عند توفر الاتصال. تفعيل مزوّد Google نفسه يتم من لوحة Supabase — انظر GOOGLE_SIGNIN_SETUP_AR.md.</p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -19624,6 +19751,8 @@ create policy "Authenticated write vault"
 
         ${timGoogleDoctorSubjectCardHtml()}
 
+        ${timGoogleDoctorCodeCardHtml()}
+
         <!-- Doctor's Teaching Load -->
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-2.5">
           <h3 class="font-extrabold text-sm text-[#5B63F6]">📋 المحاضرات المجدولة عليك (${items.length})</h3>
@@ -19847,6 +19976,25 @@ create policy "Authenticated write vault"
       e.preventDefault();
       const ok = await timGoogleSaveMySubject();
       if (ok) { renderApp(); showToast("تم حفظ بيانات مادتك.", "success"); }
+    });
+
+    // §Doctor-Code: the doctor changes his own personal code (same
+    // flow as students — timGoogleChangeMyCode).
+    const drCodeBtn = document.getElementById("dr-change-code-btn");
+    if (drCodeBtn) drCodeBtn.addEventListener("click", () => {
+      const f = document.getElementById("dr-change-code-form");
+      if (f) { f.classList.toggle("hidden"); const inp = document.getElementById("dr-new-code"); if (inp && !f.classList.contains("hidden")) inp.focus(); }
+    });
+    const drCodeForm = document.getElementById("dr-change-code-form");
+    if (drCodeForm) drCodeForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const errEl = document.getElementById("dr-change-code-err");
+      const res = await timGoogleChangeMyCode(document.getElementById("dr-new-code").value, document.getElementById("dr-new-code2").value, document.getElementById("dr-cur-code") ? document.getElementById("dr-cur-code").value : "");
+      if (!res.ok) { if (errEl) { errEl.textContent = res.msg; errEl.classList.remove("hidden"); } return; }
+      if (errEl) errEl.classList.add("hidden");
+      drCodeForm.classList.add("hidden");
+      document.getElementById("dr-new-code").value = ""; document.getElementById("dr-new-code2").value = ""; if (document.getElementById("dr-cur-code")) document.getElementById("dr-cur-code").value = "";
+      showToast(res.msg, "success");
     });
 
     const dpAddBatch = document.getElementById("dp-add-batch-btn");
@@ -27667,18 +27815,24 @@ async function timCodesPollCheck() {
       showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
     });
 
-    // §Google-Doctor: doctor sign-in by job number alone (no Google
-    // needed) — verifies against the stored doctor record and opens
-    // HIS subject portal only.
+    // DOCTOR GATE FORM (2026-12-07, owner): the gate form needs
+    // the doctor's Google email AND his job number together — a job
+    // number alone never opens a doctor portal. (A Google sign-in
+    // asks for the job number only the first time; the gate form has
+    // no session, so it verifies the pair on every use.)
     const jForm = document.getElementById("prod-gate-jobnum-form");
     if (jForm) jForm.addEventListener("submit", async e => {
       e.preventDefault();
+      const em = timGoogleNormEmail((document.getElementById("prod-gate-jobemail") || {}).value || "");
       const val = (document.getElementById("prod-gate-jobnum").value || "").trim();
       const err = document.getElementById("prod-gate-jobnum-err");
       if (err) err.classList.add("hidden");
+      if (!em) { if (err) { err.textContent = "أدخل إيميل Google الخاص بالدكتور أولاً."; err.classList.remove("hidden"); } return; }
       if (!val) { if (err) { err.textContent = "أدخل رقم الوظيفة أولاً."; err.classList.remove("hidden"); } return; }
-      const entry = await timGoogleEnterDoctorByJobNumber(val);
-      if (!entry) { if (err) { err.textContent = "رقم الوظيفة غير موجود — تأكد من الرقم أو اطلب من المشرف العام."; err.classList.remove("hidden"); } return; }
+      const res = await timGoogleEnterDoctorByJobNumber(em, val);
+      if (res && res.error === "throttled") { if (err) { err.textContent = "محاولات كثيرة — انتظر 10 دقائق وحاول مرة أخرى."; err.classList.remove("hidden"); } return; }
+      if (res && res.error === "unknown") { if (err) { err.textContent = "تعذّر التحقق — تحقق من الإنترنت وحاول مرة أخرى."; err.classList.remove("hidden"); } return; }
+      if (!res) { if (err) { err.textContent = "الإيميل أو رقم الوظيفة غير صحيح — تأكد منهما أو اطلب من المشرف العام."; err.classList.remove("hidden"); } return; }
     });
 
     try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
