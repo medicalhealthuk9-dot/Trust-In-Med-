@@ -11164,6 +11164,7 @@ create policy "Authenticated write vault"
   let timGoogleReturnHash = "";
   try { timGoogleReturnHash = window.location.hash || ""; } catch (e) {}
   let timGoogleSessionApplied = false;
+  let timGoogleViewingGeneric = false; // in-memory only, this visit — never persisted
   let timGoogleRestoreRunning = false;
   let timGoogleRetryShown = false;
   let timGoogleRestoreTries = 0;
@@ -11725,6 +11726,166 @@ create policy "Authenticated write vault"
     return { matches: res, rosterLoaded: rosterLoaded, totalStudents: rosterCount + localCount };
   }
 
+
+  // ---- CLOUD ROSTER (tim_students) — 2026-12-07 ----
+  // رقم القيد verification MUST come from Supabase (table tim_students),
+  // NOT from the device's local student list — the local list is empty
+  // on a fresh device, which is why valid numbers said "not found".
+  // The local list is only a fallback when Supabase is unreachable.
+  async function timGoogleCloudStudentByRegId(regId) {
+    const norm = timGoogleNormRegId(regId);
+    if (!norm) return { match: null, cloudError: true };
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { match: null, cloudError: true };
+      const variants = [norm];
+      const noZero = norm.replace(/^0+/, "") || "0";
+      if (noZero !== norm) variants.push(noZero);
+      for (const v of variants) {
+        let res = null;
+        try { res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender").eq("reg_id", v).maybeSingle(), 6000); } catch (e) { res = null; }
+        if (!res || res.__timTimeout) return { match: null, cloudError: true };
+        if (res.error) return { match: null, cloudError: true }; // table missing / RLS — treat as unreachable
+        if (res.data) {
+          const d = res.data;
+          return { match: { source: "cloud", name: d.name || "", id: String(d.reg_id), group: d.group_name || "", theoGroup: d.theo_group || "", pracGroup: d.prac_group || "", batch: d.batch || "", gender: d.gender || "" }, cloudError: false };
+        }
+      }
+      return { match: null, cloudError: false }; // cloud reachable, number truly not there
+    } catch (e) { return { match: null, cloudError: true }; }
+  }
+
+  // Cloud-first رقم القيد lookup. {matches, totalStudents, cloudUsed, cloudError, cloudChecked}.
+  async function timGoogleFindStudentsByRegIdCloud(regId) {
+    const c = await timGoogleCloudStudentByRegId(regId);
+    if (!c.cloudError) {
+      return { matches: c.match ? [c.match] : [], totalStudents: c.match ? 1 : 0, cloudUsed: true, cloudError: false, cloudChecked: true };
+    }
+    const local = timGoogleFindStudentsByRegId(regId);
+    return { matches: local.matches, totalStudents: local.totalStudents, rosterLoaded: local.rosterLoaded, cloudUsed: false, cloudError: true, cloudChecked: false };
+  }
+
+  // STEP 2 helper: does this student already have a personal code?
+  // Checks the signed-in email AND any account linked to this رقم القيد,
+  // locally and in the cloud (tim_google_users.personal_code_hash).
+  // If yes, رقم القيد must NOT open his page any more.
+  async function timGoogleStudentHasPersonalCode(email, regId) {
+    const em = timGoogleNormEmail(email);
+    const normId = timGoogleNormRegId(regId);
+    try {
+      const list = timGoogleLoadUsers();
+      if (em) {
+        const byEmail = list.find(u => timGoogleNormEmail(u.email) === em);
+        if (byEmail && byEmail.personalCodeHash) return true;
+      }
+      if (normId) {
+        const byId = list.find(u => u && u.linkedStudentId && timGoogleNormRegId(u.linkedStudentId) === normId && u.personalCodeHash);
+        if (byId) return true;
+      }
+    } catch (e) {}
+    if (supabaseClient) {
+      try {
+        if (em) {
+          const r = await timWithTimeout(supabaseClient.from("tim_google_users").select("personal_code_hash").eq("email", em).maybeSingle(), 6000);
+          if (r && !r.__timTimeout && !r.error && r.data && r.data.personal_code_hash) return true;
+        }
+        if (normId) {
+          const r2 = await timWithTimeout(supabaseClient.from("tim_google_users").select("personal_code_hash").eq("linked_student_id", normId).maybeSingle(), 6000);
+          if (r2 && !r2.__timTimeout && !r2.error && r2.data && r2.data.personal_code_hash) return true;
+        }
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  // ---- CLOUD ROSTER SYNC (Super Admin panel) ----
+  async function timGoogleSyncStudentsToCloud() {
+    if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+    if (!supabaseClient) return { ok: false, msg: "تعذّر الاتصال بـ Supabase — تحقق من الإنترنت وحاول مرة أخرى." };
+    const byId = {};
+    try {
+      const list = (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) ? extState.students : [];
+      list.forEach(s2 => {
+        if (!s2 || s2.active === false) return;
+        const id = timGoogleNormRegId(s2.studentCode);
+        if (!id) return;
+        byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.pracGroup || s2.studentGroup || ""), theo_group: String(s2.theoGroup || ""), prac_group: (s2.pracGroup != null && String(s2.pracGroup) !== "") ? String(s2.pracGroup) : null, batch: String(s2.batch || ""), gender: null };
+      });
+    } catch (e) {}
+    try {
+      if (typeof timAttRoster === "function") {
+        const r = timAttRoster();
+        if (r && Array.isArray(r.students)) r.students.forEach(s2 => {
+          const id = timGoogleNormRegId(s2 && s2.id);
+          if (!id || byId[id]) return;
+          byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.group || ""), theo_group: (s2.gender === "أنثى" ? "Group A – البنات" : (s2.gender ? "Group B – العيال" : "")), prac_group: String(s2.group || ""), batch: "", gender: String(s2.gender || "") || null };
+        });
+      }
+    } catch (e) {}
+    const rows = Object.keys(byId).map(k => byId[k]);
+    if (!rows.length) return { ok: false, msg: "لا توجد قائمة طلاب على هذا الجهاز لمزامنتها — افتح التطبيق من الجهاز الذي فيه قائمة الطلاب." };
+    try {
+      for (let i = 0; i < rows.length; i += 100) {
+        const chunk = rows.slice(i, i + 100);
+        const res = await timWithTimeout(supabaseClient.from("tim_students").upsert(chunk, { onConflict: "reg_id" }), 10000);
+        if (!res || res.__timTimeout || res.error) return { ok: false, msg: "تعذّرت المزامنة السحابية — تأكد أن ملف tim_students_cloud.sql شُغّل في Supabase. (" + ((res && res.error && res.error.message) || "خطأ غير معروف") + ")" };
+      }
+      return { ok: true, count: rows.length, msg: "✓ تمت مزامنة " + rows.length + " طالب إلى السحابة." };
+    } catch (e) { return { ok: false, msg: "تعذّرت المزامنة السحابية — " + (e && e.message ? e.message : "خطأ غير معروف") }; }
+  }
+
+  async function timGoogleCloudAddStudent(regId, name, group) {
+    const id = timGoogleNormRegId(regId);
+    if (!id) return { ok: false, msg: "أدخل رقم القيد." };
+    if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+    if (!supabaseClient) return { ok: false, msg: "تعذّر الاتصال بـ Supabase — تحقق من الإنترنت وحاول مرة أخرى." };
+    const g = String(group || "");
+    const row = { reg_id: id, name: String(name || ""), group_name: g, theo_group: (/Group A|البنات/.test(g)) ? "Group A – البنات" : (/Group B|العيال/.test(g)) ? "Group B – العيال" : "", prac_group: (/^\\d{1,2}$/.test(g.trim())) ? g.trim() : null, batch: "", gender: (/البنات/.test(g)) ? "أنثى" : (/العيال/.test(g)) ? "ذكر" : null };
+    try {
+      const res = await timWithTimeout(supabaseClient.from("tim_students").upsert(row, { onConflict: "reg_id" }), 10000);
+      if (!res || res.__timTimeout || res.error) return { ok: false, msg: "تعذّر الحفظ في السحابة — تأكد أن ملف tim_students_cloud.sql شُغّل في Supabase. (" + ((res && res.error && res.error.message) || "خطأ غير معروف") + ")" };
+      return { ok: true, msg: "✓ تمت إضافة الطالب إلى قائمة الطلاب السحابية." };
+    } catch (e) { return { ok: false, msg: "تعذّر الحفظ في السحابة — " + (e && e.message ? e.message : "خطأ غير معروف") }; }
+  }
+
+  // STEP 2 — auto-entry: a linked student (or doctor/admin) who already
+  // signed in on THIS device opens his own page immediately when he taps
+  // the app again — no gate, no re-entry, even if the Google session
+  // expired. Uses only the stored link (localStorage), no network.
+  function timGoogleAutoEnterStored() {
+    if (timGoogleSessionApplied) return true;
+    try {
+      const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+      if (!raw) return false;
+      const sess = JSON.parse(raw);
+      if (!sess || !sess.email) return false;
+      const gate = document.getElementById("prod-access-gate");
+      if (gate && gate.classList.contains("hidden")) { timGoogleSessionApplied = true; return true; }
+      const em = timGoogleNormEmail(sess.email);
+      const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+      const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      const profLinked = (prof.studentId && timGoogleNormEmail(prof.googleEmail || "") === em) ? String(prof.studentId).trim() : "";
+      if (!linked && !profLinked) return false; // unlinked: let the normal restore show the prompt
+      if (profLinked && !linked) {
+        timGoogleApplyLinkedStudent(em, profLinked, prof.studentName || sess.name || "", "");
+        timGateEnterSession("Student");
+        timGoogleSessionApplied = true;
+        return true;
+      }
+      timGoogleEnterDirect(em, sess.name || "");
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // STEP 2 — switch to the generic student portal for this visit only.
+  function timGoogleShowGenericPortal() {
+    timGoogleViewingGeneric = true;
+    try { timGateEnterSession("Student"); } catch (e) {}
+    try { renderApp(); } catch (e) {}
+    try { showToast("🌐 أنت الآن في البوابة العامة للطلاب.", "success"); } catch (e) {}
+  }
+
   // Apply a verified link to the student's personal profile so the
   // student portal (batch / theory / practical selectors + personal
   // banner) shows HIS OWN page.
@@ -11763,6 +11924,15 @@ create policy "Authenticated write vault"
         p.theoGroup = match.gender === "أنثى" ? "Group A – البنات" : "Group B – العيال";
         p.studentGender = match.gender;
         p.studentKey = match.key;
+      } else if (match.source === "cloud") {
+        // CLOUD ROSTER: group = practical group, theo from theo_group/gender.
+        p.studentGroup = match.group;
+        p.pracGroup = Number(match.group) || p.pracGroup;
+        if (match.theoGroup) p.theoGroup = match.theoGroup;
+        else if (match.gender) p.theoGroup = match.gender === "أنثى" ? "Group A – البنات" : "Group B – العيال";
+        if (match.batch) p.batch = match.batch;
+        p.studentGender = match.gender;
+        p.studentKey = "cloud:" + String(match.id);
       } else {
         if (match.theoGroup) p.theoGroup = match.theoGroup;
         if (match.pracGroup) p.pracGroup = Number(match.pracGroup) || p.pracGroup;
@@ -11810,7 +11980,7 @@ create policy "Authenticated write vault"
     const form = document.getElementById("tim-google-regid-form");
     if (form && !form.dataset.timRegIdBound) {
       form.dataset.timRegIdBound = "1";
-      form.addEventListener("submit", e => {
+      form.addEventListener("submit", async e => {
         e.preventDefault();
         const el = document.getElementById("tim-google-regid");
         const errEl = document.getElementById("tim-google-regid-err");
@@ -11818,14 +11988,28 @@ create policy "Authenticated write vault"
         const val = el ? String(el.value || "").trim() : "";
         const showErr = msg => { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } if (pickEl) pickEl.classList.add("hidden"); };
         if (!val) { showErr("أدخل رقم القيد أولاً."); return; }
-        const found = timGoogleFindStudentsByRegId(val);
+        // CLOUD-FIRST 2026-12-07: رقم القيد is verified against Supabase
+        // tim_students first (6s timeout); local list only if the cloud
+        // is unreachable. Never "not found" for a number that may live
+        // in the cloud when the local list is the only source and empty.
+        const found = await timGoogleFindStudentsByRegIdCloud(val);
+        // STEP 2 — personal code REPLACES رقم القيد as a credential:
+        // once this student has a personal code, رقم القيد alone must
+        // never open his page — not for him, not for anyone else.
+        try {
+          if (await timGoogleStudentHasPersonalCode(timGooglePendingId.email, val)) {
+            showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.");
+            return;
+          }
+        } catch (e) {}
         if (!found.matches.length) {
-          // FIX 2026-12-07: on a fresh/Google-only device BOTH lists are
-          // usually empty (roster needs a session code, local list is
-          // per-device) — the number is not "wrong", the LIST is missing.
-          // Say so, and point at the generic portal instead.
-          if (!found.totalStudents) {
-            showErr("قائمة الطلاب غير متوفرة على هذا الجهاز بعد — ادخل كبوابة طلاب عامة، أو اطلب من المشرف العام مزامنة قائمة الطلاب");
+          // CLOUD-FIRST 2026-12-07: when the cloud was checked and the
+          // number is truly absent, say so. Only when the cloud was
+          // unreachable AND the local list is empty is the LIST missing.
+          if (found.cloudError && !found.totalStudents) {
+            showErr("قائمة الطلاب غير متوفرة على هذا الجهاز بعد — ادخل كبوابة طلاب عامة، أو اطلب من المشرف العام مزامنة قائمة الطلاب إلى السحابة");
+          } else if (found.cloudChecked) {
+            showErr("رقم القيد غير موجود في سجلات الكلية السحابية — تأكد من الرقم أو اطلب من المشرف العام");
           } else {
             showErr("رقم القيد غير موجود — تأكد من الرقم أو اطلب من المشرف العام");
           }
@@ -11842,9 +12026,10 @@ create policy "Authenticated write vault"
         if (pickEl) {
           pickEl.classList.remove("hidden");
           pickEl.innerHTML = "<p class=\"text-xs font-bold text-slate-700\">هذا الرقم مسجّل لأكثر من طالب — اختر اسمك:</p>" + found.matches.map((m, i) => `<button type="button" data-tim-regpick="${i}" class="w-full text-right p-2.5 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50 text-xs font-bold text-[#5B63F6]">${escapeHtml(m.name)} — المجموعة العملية ${escapeHtml(String(m.group || m.pracGroup || "—"))}${m.gender ? " • " + escapeHtml(m.gender) : ""}</button>`).join("");
-          pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", () => {
+          pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", async () => {
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
+            try { if (await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id)) { showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول."); return; } } catch (e) {}
             timGoogleHideRegIdScreen();
             timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
           }));
@@ -12315,9 +12500,21 @@ create policy "Authenticated write vault"
   try {
     document.addEventListener("DOMContentLoaded", () => {
       try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
+      // STEP 2 auto-entry: a linked student taps the app and goes
+      // straight to his personal page — no gate, no re-entry.
+      try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {}
       setTimeout(() => timGoogleScheduleRestore(), 400);
     });
-    window.addEventListener("load", () => { timGoogleScheduleRestore(); });
+    window.addEventListener("load", () => { try { if (typeof timGoogleAutoEnterStored === "function") timGoogleAutoEnterStored(); } catch (e) {} timGoogleScheduleRestore(); });
+  } catch (e) {}
+  // STEP 2 — delegated buttons for the generic portal (work in every view).
+  try {
+    document.addEventListener("click", e => {
+      const t = e.target && e.target.closest ? e.target.closest(".tim-general-portal-btn") : null;
+      if (t) { e.preventDefault(); timGoogleShowGenericPortal(); return; }
+      const r = e.target && e.target.closest ? e.target.closest(".tim-my-page-btn") : null;
+      if (r) { e.preventDefault(); timGoogleViewingGeneric = false; try { renderApp(); } catch (e2) {} try { showToast("🎓 رجعت إلى صفحتك الشخصية", "success"); } catch (e3) {} }
+    });
   } catch (e) {}
 
 
@@ -12415,6 +12612,33 @@ create policy "Authenticated write vault"
             </div>
           </form>
         </div>
+        <div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-extrabold text-[#5B63F6]">☁️ قائمة الطلاب السحابية (Supabase)</h3>
+              <p class="text-xs text-slate-500 leading-relaxed">يتحقق التطبيق من رقم القيد من السحابة أولاً — على أي جهاز. زامِن قائمة الطلاب من هذا الجهاز، أو أضف طالباً إلى السحابة مباشرة.</p>
+            </div>
+            <button id="tim-gu-sync-cloud" type="button" class="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl shadow-sm">☁️ استيراد / مزامنة قائمة الطلاب إلى السحابة</button>
+          </div>
+          <p id="tim-gu-cloud-status" class="hidden text-xs font-bold p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800"></p>
+          <form id="tim-gu-cloud-add-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs border-t border-slate-100 pt-3">
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">رقم القيد *</label>
+              <input id="tim-gu-cloud-regid" type="text" inputmode="numeric" dir="ltr" required placeholder="مثال: 12345" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">اسم الطالب *</label>
+              <input id="tim-gu-cloud-name" type="text" required placeholder="اسم الطالب" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعة (اختياري)</label>
+              <input id="tim-gu-cloud-group" type="text" list="tim-gu-add-group-list" placeholder="مثال: Practical Group 01" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+            </div>
+            <div class="sm:col-span-3 flex justify-end gap-2">
+              <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">☁️ إضافة الطالب إلى السحابة</button>
+            </div>
+          </form>
+        </div>
         <div class="space-y-2">
           ${users.length ? users.map(u => {
             const info = u.linkedStudentId ? timGoogleStudentInfoByRegId(u.linkedStudentId) : null;
@@ -12501,7 +12725,7 @@ create policy "Authenticated write vault"
       const group = (document.getElementById("tim-gu-add-group").value || "").trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً للطالب.", "error"); return; }
       if (!regId) { showToast("أدخل رقم القيد للطالب.", "error"); return; }
-      const found = timGoogleFindStudentsByRegId(regId);
+      const found = await timGoogleFindStudentsByRegIdCloud(regId);
       const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email);
       await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
       // Pre-added students have NOT signed in yet — keep first/last
@@ -12509,6 +12733,26 @@ create policy "Authenticated write vault"
       try { const lst = timGoogleLoadUsers(); const it = lst.find(x => timGoogleNormEmail(x.email) === email); if (it) { it.firstSeen = ""; it.lastSeen = ""; timGoogleSaveUsersLocal(lst); } } catch (e2) {}
       renderApp();
       showToast("✓ تمت إضافة الطالب " + email + " وربط رقم قيده " + regId + " — سيدخل صفحته الشخصية مباشرة عند دخوله بإيميل Google." + (found.matches.length ? "" : " (تنبيه: رقم القيد غير موجود في سجلات الطلاب — تأكد من الرقم.)"), found.matches.length ? "success" : "warning");
+    });
+    // CLOUD ROSTER 2026-12-07: sync the on-device student list to
+    // Supabase tim_students, and add one student directly to the cloud.
+    const syncBtn = document.getElementById("tim-gu-sync-cloud");
+    if (syncBtn) syncBtn.addEventListener("click", async () => {
+      syncBtn.disabled = true;
+      const st = document.getElementById("tim-gu-cloud-status");
+      const res = await timGoogleSyncStudentsToCloud();
+      syncBtn.disabled = false;
+      if (st) { st.textContent = res.msg; st.classList.remove("hidden"); }
+      showToast(res.msg, res.ok ? "success" : "error");
+    });
+    const cloudForm = document.getElementById("tim-gu-cloud-add-form");
+    if (cloudForm) cloudForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const res = await timGoogleCloudAddStudent(document.getElementById("tim-gu-cloud-regid").value, document.getElementById("tim-gu-cloud-name").value, document.getElementById("tim-gu-cloud-group").value);
+      const st = document.getElementById("tim-gu-cloud-status");
+      if (st) { st.textContent = res.msg; st.classList.remove("hidden"); }
+      showToast(res.msg, res.ok ? "success" : "error");
+      if (res.ok) cloudForm.reset();
     });
   }
 
@@ -15122,6 +15366,7 @@ create policy "Authenticated write vault"
             <div class="text-xs text-slate-600 mt-1">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(prof.studentId))}</span>${prof.studentGroup ? " • المجموعة العملية " + escapeHtml(String(prof.studentGroup)) : ""}${prof.theoGroup ? " • " + escapeHtml(prof.theoGroup) : ""}</div>
           </div>
           <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
+          <button type="button" class="tim-general-portal-btn text-[11px] font-bold text-slate-600 underline">🌐 البوابة العامة</button>
         </div>` : (prof.googleEmail ? `
         <div class="tim-gloss-card rounded-2xl border-2 border-amber-300 bg-amber-50/60 p-4 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -17409,6 +17654,18 @@ create policy "Authenticated write vault"
           const tomorrowItems = collectStudentLectures(prof, "tomorrow");
           const withPdf = arr => arr.filter(it => it.pdfFileId).length;
           const groupLine = timGooglePersonalGroupLine();
+          // STEP 2 — generic view: show the general portal notice instead
+          // of the personal banner, with a way back to my own page.
+          if (typeof timGoogleViewingGeneric !== "undefined" && timGoogleViewingGeneric) {
+            return `
+          <div class="tim-gloss-card rounded-2xl border-2 border-slate-300 bg-slate-50 p-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-sm font-extrabold text-[#5B63F6]">🌐 البوابة العامة</div>
+              <div class="text-xs text-slate-600 mt-1">أنت تشاهد البوابة العامة للطلاب — بدون صفحتك الشخصية.</div>
+            </div>
+            <button type="button" class="tim-my-page-btn text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">↩ العودة لصفحتي الشخصية</button>
+          </div>`;
+          }
           return `
           <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 p-4 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -17422,6 +17679,7 @@ create policy "Authenticated write vault"
               <div class="flex flex-col items-stretch gap-1.5">
                 <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
                 ${prof.googleEmail ? `<button id="sp-change-code-btn" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl shadow-sm">🔑 تغيير رمز حسابي</button>` : ""}
+                <button type="button" class="tim-general-portal-btn text-[11px] font-bold text-white bg-slate-600 hover:bg-slate-700 px-3 py-1.5 rounded-xl shadow-sm">🌐 البوابة العامة</button>
               </div>
             </div>
             ${prof.googleEmail ? `
@@ -17720,6 +17978,12 @@ create policy "Authenticated write vault"
     if (spUnlink) spUnlink.addEventListener("click", () => {
       const em = (extState.studentProfile && extState.studentProfile.googleEmail) || "";
       const nm = (extState.studentProfile && extState.studentProfile.studentName) || "";
+      // STEP 2: once the student has a personal code, رقم القيد is no
+      // longer a credential — unlinking/changing it by رقم القيد is blocked.
+      try {
+        const _emN = timGoogleNormEmail(em);
+        if (_emN && timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === _emN && u.personalCodeHash)) { showToast("رقم القيد لم يعد يفتح صفحتك بعد أن غيّرت رمزك — رمزك الشخصي هو مفتاح الدخول.", "warning"); return; }
+      } catch (e) {}
       try {
         if (extState.studentProfile) { delete extState.studentProfile.studentId; delete extState.studentProfile.studentName; delete extState.studentProfile.studentGroup; delete extState.studentProfile.studentGender; delete extState.studentProfile.studentKey; saveExtState(); }
       } catch (e) {}
@@ -17736,6 +18000,10 @@ create policy "Authenticated write vault"
     if (spRegId) spRegId.addEventListener("click", () => {
       const em = (extState.studentProfile && extState.studentProfile.googleEmail) || "";
       const nm = (extState.studentProfile && extState.studentProfile.studentName) || "";
+      try {
+        const _emN2 = timGoogleNormEmail(em);
+        if (_emN2 && timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === _emN2 && u.personalCodeHash)) { showToast("لديك رمز شخصي — ادخل برمزك الشخصي من شاشة الدخول، رقم القيد لم يعد يفتح الصفحة.", "warning"); return; }
+      } catch (e) {}
       if (em) timGooglePromptStudentId(em, nm);
       else showToast("ادخل بإيميل Google أولاً لربط رقم القيد.", "warning");
     });
