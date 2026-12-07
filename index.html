@@ -12879,6 +12879,7 @@ create policy "Authenticated write vault"
             </div>`;
           }).join("") : '<div class="tim-gloss-card rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs font-bold text-slate-400">لم يدخل أحد بإيميل Google بعد — أول طالب يدخل سيظهر هنا تلقائياً بإيميله ورقم قيده ومجموعته.</div>'}
         </div>
+        ${timExamResultsCardHtml()}
       </div>
     `;
   }
@@ -12977,6 +12978,9 @@ create policy "Authenticated write vault"
       showToast(res.msg, res.ok ? "success" : "error");
       if (res.ok) cloudForm.reset();
     });
+    // Exam-results upload card lives in this panel now (Admin + Super
+    // Admin only) — bind its parse/save buttons on every render.
+    bindTimExamResultsEvents();
   }
 
   // ---- Super Admin panel: إدارة حسابات Google -------------------------
@@ -13060,7 +13064,6 @@ create policy "Authenticated write vault"
           `).join("") : '<div class="text-xs text-slate-500">لا توجد حسابات مضافة بعد — أضف أول إيميل أعلاه.</div>'}
         </div>
       </form>
-      ${timExamResultsCardHtml()}
     `;
   }
 
@@ -13123,7 +13126,8 @@ create policy "Authenticated write vault"
     bindTimExamResultsEvents();
   }
 
-  // ---- EXAM RESULTS PDF UPLOAD (Super Admin) + "نتيجتي" (student) — 2026-12-07 ----
+  // ---- EXAM RESULTS UPLOAD (Admin + Super Admin, inside the
+  // "المستخدمون (Google)" panel under التعاميم) + "نتيجتي" (student) — 2026-12-07 ----
   // Super Admin uploads ONE file (PDF, Excel .xlsx/.xls, or CSV)
   // with many students' results, PER SUBJECT. The PDF
   // text is parsed in the browser with the app's EXISTING PDF.js
@@ -13629,7 +13633,9 @@ create policy "Authenticated write vault"
   }
 
   function timExamResultsCardHtml() {
-    if (ui.role !== "Super Admin") return "";
+    // Visible ONLY to Super Admin and Admin (inside the "المستخدمون
+    // (Google)" panel, which is itself gated to SA + Admin).
+    if (ui.role !== "Super Admin" && ui.role !== "Admin") return "";
     const p = timExamResultsPending;
     return `
       <div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3 text-xs">
@@ -13674,7 +13680,7 @@ create policy "Authenticated write vault"
       statusEl.className = "text-xs font-bold p-2.5 rounded-xl border " + (kind === "error" ? "bg-rose-50 border-rose-200 text-rose-800" : kind === "ok" ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-sky-50 border-sky-200 text-sky-800");
     };
     parseBtn.addEventListener("click", async () => {
-      if (ui.role !== "Super Admin") { showToast("رفع النتائج للسوبر أدمن فقط.", "error"); return; }
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("رفع النتائج للسوبر أدمن والأدمن فقط.", "error"); return; }
       const examName = (examInp && examInp.value ? examInp.value : "").trim();
       if (!examName) { showToast("أدخل اسم الاختبار أولاً.", "error"); if (examInp) examInp.focus(); return; }
       const file = fileInp && fileInp.files && fileInp.files[0];
@@ -13733,7 +13739,7 @@ create policy "Authenticated write vault"
 
   async function timResultsSavePending() {
     if (!timExamResultsPending || !timExamResultsPending.matched.length) { showToast("لا توجد نتائج مطابقة للحفظ.", "warning"); return; }
-    if (ui.role !== "Super Admin") { showToast("رفع النتائج للسوبر أدمن فقط.", "error"); return; }
+    if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("رفع النتائج للسوبر أدمن والأدمن فقط.", "error"); return; }
     if (timExamResultsSaving) return;
     timExamResultsSaving = true;
     const examName = timExamResultsPending.examName;
