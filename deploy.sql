@@ -60,6 +60,14 @@
 --   * tim_get_attendance(student code)        -> [] (empty set, no register)
 --   * tim_validate_code('00000000') x6        -> NULL (locked after 5 fails)
 --
+--  11. tim_code_login_link.sql               (SCREENSHOT-FIX 2026-12-08 —
+--                                             NEW, run any time: adds ONLY
+--                                             tim_google_link_for_code
+--                                             (email+code -> link); safe
+--                                             to run before or after #2-#8;
+--                                             the app falls back to the
+--                                             device cache until it runs.)
+--
 -- (This file contains no executable statements by design — it is the
 -- run-order record. The probes above are comments, not SQL to run.)
 -- =====================================================================

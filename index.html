@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="0ccc9fb2188b" />
+  <meta name="tim-build" content="b7866e3327fe" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -705,6 +705,7 @@
          Google-first text (TIM_RETURN_HINT_NEW). Default text below
          is the returning one; the JS rewrites it on boot. -->
     <p id="tim-offline-hint" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 font-bold text-center leading-relaxed">🔑 عائد؟ أدخل إيميلك ورمزك الشخصي للدخول مباشرة — بدون الدخول بـ Google من جديد.</p>
+    <button id="tim-app-update-btn" type="button" class="w-full text-[11px] font-bold text-slate-500 underline">🔄 تحديث التطبيق — إذا بقيت على نسخة قديمة اضغط هنا</button>
     <!-- RETURNING-STUDENT 2026-12-08 (owner): the email + personal-code
          login is a FIRST-CLASS path on the login screen, not hidden
          inside the collapsed details — a student who signed out after
@@ -779,7 +780,7 @@
         <input id="tim-google-regid" type="text" inputmode="numeric" autocomplete="off" dir="ltr" placeholder="مثال: 12345" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center focus:outline-none focus:border-rose-500" />
       </div>
       <p id="tim-google-regid-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
-      <button id="tim-google-regid-goto-code" type="button" class="hidden w-full text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">🔑 لديّ رمز شخصي — الدخول بالإيميل + الرمز ←</button>
+      <button id="tim-google-regid-goto-code" type="button" class="w-full text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">🔑 لديّ رمز شخصي — الدخول بالإيميل + الرمز ←</button>
       <div id="tim-google-regid-pick" class="hidden space-y-2"></div>
       <button type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">تأكيد رقم القيد وفتح صفحتي ←</button>
     </form>
@@ -855,7 +856,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "4645d32b9829";
+  const TIM_BUILD_ID = "b7866e3327fe";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12402,10 +12403,14 @@ create policy "Authenticated write vault"
         const rawS = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
         if (rawS) {
           const sess = JSON.parse(rawS);
-          if (sess && sess.email && String(sess.role || "Student") === "Student") {
+          // SECOND-ENTRY-FIX2 2026-12-08 (owner is Super Admin AND a
+          // student): the session role is NOT the authority here —
+          // the local row is. The box only asks for the code, and
+          // submit still enters as Student after server proof.
+          if (sess && sess.email) {
             const em = timGoogleNormEmail(sess.email);
             const local = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; });
-            if (local && String(local.linkedStudentId || "").trim() && local.personalCodeHash) {
+            if (local && String(local.linkedStudentId || "").trim() && (local.personalCodeHash || local.hasPersonalCode === true)) {
               return { email: em, linked: String(local.linkedStudentId).trim(), name: String(local.name || sess.name || ""), via: "session" };
             }
           }
@@ -12445,7 +12450,12 @@ create policy "Authenticated write vault"
           let nm = String(who.name || "");
           if (!nm) { try { const _rl = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(who.email) : null; if (_rl && _rl.name) nm = String(_rl.name); } catch (e2) {} }
           if (nameEl) nameEl.textContent = nm ? " يا " + nm : "";
-          if (emailEl) emailEl.textContent = who.email;
+          // SECOND-ENTRY-FIX2 2026-12-08: the name is display-only —
+          // a missing name must NEVER hide the box. Show email +
+          // رقم القيد regardless, and fill the name from the roster
+          // when it arrives (owner row name was saved empty).
+          if (emailEl) emailEl.textContent = who.email + (who.linked ? " • " + who.linked : "");
+          if (!nm) { try { if (typeof timGoogleResolveStudentNameFast === "function") { timGoogleResolveStudentNameFast(who.email, who.linked, "").then(function (rn) { try { if (rn && rn.name && nameEl) nameEl.textContent = " يا " + rn.name; } catch (e3) {} }).catch(function () {}); } } catch (e2) {} }
           if (codeEl) codeEl.value = "";
           if (errEl) errEl.classList.add("hidden");
           box.classList.remove("hidden");
@@ -12465,8 +12475,15 @@ create policy "Authenticated write vault"
       };
       const who = timSecondEntryResolve();
       if (who) { show(who); return; }
-      // No sync source — the saved session may still arrive.
-      timSecondEntryResolveOffline().then(function (off) { if (off) show(off); else box.classList.add("hidden"); }).catch(function () { box.classList.add("hidden"); });
+      // No sync source — the saved session may still arrive, then
+      // the returning cache confirmed by the cloud (already-
+      // registered students whose markers predate this build).
+      timSecondEntryResolveOffline().then(function (off) {
+        if (off) { show(off); return; }
+        try {
+          timSecondEntryResolveReturning().then(function (ret) { if (ret) show(ret); else box.classList.add("hidden"); }).catch(function () { box.classList.add("hidden"); });
+        } catch (e2) { box.classList.add("hidden"); }
+      }).catch(function () { box.classList.add("hidden"); });
     } catch (e) {}
   }
   // Top-level mirror of the gate's email + code flow (which lives
@@ -12490,7 +12507,23 @@ create policy "Authenticated write vault"
       name = entry.name || "";
       cloudAnswered = !entry._fromLocal;
     }
-    if (!linked && !cloudAnswered) {
+    // SCREENSHOT-FIX 2026-12-08 (owner — code proven, link missing):
+    // ask the CLOUD by email+code (no Google session needed). A row
+    // returned is authoritative — it wins over ANY stale local link:
+    // when the lookup did NOT answer from the cloud (signed-out
+    // device), the local link may be stale (account unlinked in the
+    // cloud), so the RPC is consulted even when a local link exists,
+    // and an empty link there means "genuinely no link" (the device
+    // cache is NOT consulted then). Only when the RPC is unavailable
+    // (SQL not run yet) do we fall back to the local row / cache.
+    let _rpcAnswered = false;
+    if (!cloudAnswered) {
+      try {
+        const _lr = await timGoogleLinkForCode(ok.email, code);
+        if (_lr) { _rpcAnswered = true; linked = _lr.linked; name = name || _lr.name; }
+      } catch (e) {}
+    }
+    if (!linked && !cloudAnswered && !_rpcAnswered) {
       try {
         const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
         if (ret && ret.linkedStudentId) { linked = String(ret.linkedStudentId).trim(); name = name || ret.name || ""; }
@@ -12537,7 +12570,18 @@ create policy "Authenticated write vault"
     const errEl = document.getElementById("tim-second-entry-err");
     const btn = document.getElementById("tim-second-entry-btn");
     const showErr = function (msg) { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } };
-    const who = timSecondEntryResolve();
+    // SECOND-ENTRY-FIX2 2026-12-08 (apply round — e2e found it): the
+    // box can be shown by the ASYNC returning source (already-
+    // registered students with no session marker), but submit only
+    // consulted the SYNC resolve (trust + session) and answered
+    // "no-account" even while the box was showing. Fall back to the
+    // cloud-confirmed returning source before giving up; after a
+    // deliberate sign-out both markers are gone, so it still returns
+    // null there and the box hides as before.
+    let who = timSecondEntryResolve();
+    if (!who && typeof timSecondEntryResolveReturning === "function") {
+      try { who = await timSecondEntryResolveReturning(); } catch (e2) {}
+    }
     if (!who) {
       if (box) box.classList.add("hidden");
       return { ok: false, reason: "no-account" };
@@ -12600,6 +12644,146 @@ create policy "Authenticated write vault"
     } catch (e) {}
   }
 
+  // SECOND-ENTRY-FIX2 2026-12-08 (owner + already-registered
+  // students): a FOURTH identity source for the code-only box — the
+  // returning-links cache CONFIRMED by the cloud. Students who linked
+  // and set their code BEFORE the session markers existed (or whose
+  // markers were rebuilt without the code hash) had NO source at all.
+  // The cache alone grants nothing: the session-less boolean RPC
+  // tim_student_has_personal_code must confirm a code exists for
+  // this email+link (no Google session needed — it is SECURITY
+  // DEFINER, granted to anon). The code itself is still proven
+  // server-side in timSecondEntrySubmit before anything opens, and
+  // the flow then resolves the link from the cloud by email+code
+  // (tim_google_link_for_code), so a stale box is harmless. This
+  // source only fires when a session marker OR a local row exists
+  // for the email (close/reopen) — after a deliberate sign-out both
+  // are wiped, so the box stays hidden then and the typed email +
+  // code form is the path. SCREENSHOT correction: do NOT confirm the
+  // link via timGoogleLookup here — it needs a Google JWT (RPC) or
+  // an authenticated session (table SELECT), so a signed-out device
+  // gets nothing from it.
+  async function timSecondEntryResolveReturning() {
+    try {
+      const list = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
+      if (!list || !list.length) return null;
+      for (let ci = 0; ci < list.length; ci++) {
+        const cand = list[ci];
+        if (!cand || !cand.email || !String(cand.linkedStudentId || "").trim()) continue;
+        const em = timGoogleNormEmail(cand.email);
+        const rid = String(cand.linkedStudentId).trim();
+        let hasMarker = false;
+        try { const rawS = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); if (rawS) { const s = JSON.parse(rawS); if (s && timGoogleNormEmail(s.email) === em) hasMarker = true; } } catch (e) {}
+        if (!hasMarker) { try { const lr = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (lr) hasMarker = true; } catch (e) {} }
+        if (!hasMarker) continue;
+        let hasCode = false;
+        try { const lr2 = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (lr2 && (lr2.personalCodeHash || lr2.hasPersonalCode === true)) hasCode = true; } catch (e) {}
+        if (!hasCode) {
+          try { const hc = await timGoogleStudentHasPersonalCode(em, rid); if (hc === true) hasCode = true; else continue; } catch (e) { continue; }
+        }
+        return { email: em, linked: rid, name: String(cand.name || ""), via: "returning" };
+      }
+      return null;
+    } catch (e) { return null; }
+  }
+
+  // SECOND-ENTRY-FIX2 2026-12-08: one-time-per-boot repair for
+  // already-registered students whose stored link predates this
+  // build. Over the union of returning-cache entries and local rows
+  // with a link: when the cloud (session-less boolean RPC) confirms
+  // a code exists but the local row has no hash/marker, set
+  // hasPersonalCode=true, rebuild a missing returning-cache entry,
+  // and fill an empty cached name from the roster. Idempotent and
+  // best-effort — it never blocks the gate and never overwrites a
+  // good name with an empty one. A session row with no cache entry
+  // is rebuilt the same way. Returns {ok, changed}; the gate
+  // re-binds the box when changed is true.
+  async function timSecondEntryRepairOnBoot() {
+    let changed = false;
+    try {
+      try { if ((typeof supabaseClient === "undefined" || !supabaseClient) && typeof initSupabase === "function") { await Promise.race([initSupabase(true), new Promise(function (res) { setTimeout(function () { res(false); }, 4000); })]); } } catch (e) {}
+      const cands = {};
+      try {
+        const cl = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
+        (cl || []).forEach(function (r) { if (r && r.email && String(r.linkedStudentId || "").trim()) cands[timGoogleNormEmail(r.email)] = String(r.linkedStudentId).trim(); });
+      } catch (e) {}
+      try {
+        timGoogleLoadUsers().forEach(function (u) { if (u && u.email && String(u.linkedStudentId || "").trim()) { const em = timGoogleNormEmail(u.email); if (!cands[em]) cands[em] = String(u.linkedStudentId).trim(); } });
+      } catch (e) {}
+      try {
+        const rawS = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+        if (rawS) { const s = JSON.parse(rawS); if (s && s.email) { const em2 = timGoogleNormEmail(s.email); if (!cands[em2]) { const lr = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em2; }); if (lr && String(lr.linkedStudentId || "").trim()) cands[em2] = String(lr.linkedStudentId).trim(); } } }
+      } catch (e) {}
+      const emails = Object.keys(cands).slice(0, 5);
+      for (let i = 0; i < emails.length; i++) {
+        const em = emails[i];
+        const rid = cands[em];
+        let row = null;
+        try { row = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; }) || null; } catch (e) {}
+        const needsHash = !(row && (row.personalCodeHash || row.hasPersonalCode === true));
+        let cacheEntry = null;
+        try { cacheEntry = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(em) : null; } catch (e) {}
+        const needsCache = !cacheEntry;
+        const needsName = !!(cacheEntry && !String(cacheEntry.name || "").trim());
+        if (!needsHash && !needsCache && !needsName) continue;
+        let hc = "unknown";
+        try { hc = await timGoogleStudentHasPersonalCode(em, rid); } catch (e) {}
+        if (hc !== true) continue;
+        if (needsHash) {
+          try {
+            const rows = timGoogleLoadUsers();
+            const it = rows.find(function (u) { return timGoogleNormEmail(u.email) === em; });
+            if (it) { it.hasPersonalCode = true; timGoogleSaveUsersLocal(rows); changed = true; }
+            else {
+              rows.unshift({ email: em, role: "Student", subject: "", name: (cacheEntry && cacheEntry.name) || "", active: true, linkedStudentId: rid, hasPersonalCode: true, personalCodeHash: "", codeChangedAt: "" });
+              timGoogleSaveUsersLocal(rows); changed = true;
+            }
+          } catch (e) {}
+        }
+        if (needsCache || needsName) {
+          try {
+            let nm = (row && row.name) || (cacheEntry && cacheEntry.name) || "";
+            if (!nm) { const rn = await timGoogleResolveStudentNameFast(em, rid, ""); if (rn && rn.name) nm = rn.name; }
+            if (typeof timReturningLinksSave === "function") { timReturningLinksSave(em, rid, nm); changed = true; }
+          } catch (e) {}
+        }
+      }
+      return { ok: true, changed: changed };
+    } catch (e) { return { ok: false, changed: changed }; }
+  }
+
+  // SECOND-ENTRY-FIX2 2026-12-08 (owner — stuck on old build): a
+  // manual escape hatch. Forces a service-worker update check, then
+  // a cache-busted fetch of the live page to learn the real build,
+  // then reloads when it differs. The button lives on the login
+  // gate; a failed check reports honestly instead of reloading.
+  async function timForceAppUpdate() {
+    try { if (typeof showToast === "function") showToast("🔄 جارٍ التحقق من وجود تحديث…", "info"); } catch (e) {}
+    try {
+      if (typeof navigator !== "undefined" && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistration === "function") {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg && typeof reg.update === "function") { try { await reg.update(); } catch (e2) {} }
+      }
+    } catch (e) {}
+    try {
+      const res = await fetch("/?tim-au-check=" + Date.now(), { cache: "no-store" });
+      const txt = await res.text();
+      const remote = timExtractBuildId(txt);
+      if (remote && remote !== TIM_BUILD_ID) { location.reload(); return { ok: true, reloaded: true }; }
+      if (remote && remote === TIM_BUILD_ID) { try { if (typeof showToast === "function") showToast("✅ التطبيق محدّث — هذه أحدث نسخة.", "success"); } catch (e2) {} return { ok: true, reloaded: false }; }
+    } catch (e) {}
+    try { if (typeof showToast === "function") showToast("⚠️ تعذّر التحقق من التحديث — أغلق التطبيق تماماً وأعد فتحه.", "warning"); } catch (e2) {}
+    return { ok: false };
+  }
+  function timBindAppUpdateBtn() {
+    try {
+      const b = document.getElementById("tim-app-update-btn");
+      if (!b || b.dataset.timAuBound) return;
+      b.dataset.timAuBound = "1";
+      b.addEventListener("click", function () { try { timForceAppUpdate(); } catch (e) {} });
+    } catch (e) {}
+  }
+
   // Lookup by email: Supabase first (tim_google_users), local list as
   // fallback (covers entries added before the SQL was run / offline).
   // WIPE 2026-12-07: the cloud is AUTHORITATIVE when it answers. If
@@ -12639,17 +12823,34 @@ create policy "Authenticated write vault"
         if (!res || res.__timTimeout) res = { error: { message: "timeout" }, data: null };
         if (!res.error && res.data) return mapRow(res.data);
         if (!res.error && !res.data) {
-          // Cloud answered: this email has NO row. Drop any stale
-          // local row (old link, old personal-code hash) so nothing
-          // local can restore the deleted account, and report the
-          // account as brand-new — the next sign-in shows the رقم القيد
-          // prompt first, and the personal page only after re-linking.
+          // SCREENSHOT-FIX 2026-12-08: an empty anon read is NOT
+          // proof of "no row" — with no GoTrue session the RLS policy
+          // (authenticated-only) hides every row, so "no data" is
+          // indistinguishable from "row hidden". Only when a session
+          // EXISTS is the empty read authoritative. Without one, fall
+          // through to the local row (flagged _fromLocal) instead of
+          // deleting it and reporting a brand-new account.
+          let _hasSession = false;
           try {
-            const lst = timGoogleLoadUsers();
-            const kept = lst.filter(u => timGoogleNormEmail(u.email) !== em);
-            if (kept.length !== lst.length) timGoogleSaveUsersLocal(kept);
+            if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.getSession === "function") {
+              const _gs = await timWithTimeout(supabaseClient.auth.getSession(), 3000);
+              _hasSession = !!(_gs && _gs.data && _gs.data.session && _gs.data.session.user);
+            }
           } catch (e2) {}
-          return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", jobVerifiedAt: "", doctorType: "", pracGroup: "" };
+          if (_hasSession) {
+            // Cloud answered: this email has NO row. Drop any stale
+            // local row (old link, old personal-code hash) so nothing
+            // local can restore the deleted account, and report the
+            // account as brand-new — the next sign-in shows the رقم القيد
+            // prompt first, and the personal page only after re-linking.
+            try {
+              const lst = timGoogleLoadUsers();
+              const kept = lst.filter(u => timGoogleNormEmail(u.email) !== em);
+              if (kept.length !== lst.length) timGoogleSaveUsersLocal(kept);
+            } catch (e2) {}
+            return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", jobVerifiedAt: "", doctorType: "", pracGroup: "" };
+          }
+          /* No session — fall through to the local row below. */
         }
         /* res.error — fall through to local: cloud table may not exist yet / offline */
       } catch (e) { /* offline / table missing — fall through to local, unless cloudOnly */ }
@@ -12672,7 +12873,7 @@ create policy "Authenticated write vault"
     if (!em) return false;
     const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
     const pick = (k, fb) => (k in entry && entry[k] !== undefined && entry[k] !== null && entry[k] !== "") ? entry[k] : ((prev && prev[k]) || fb);
-    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), /* FIX 2026-12-07 (SA loop): a Google-users row can never be Super Admin — coerced to Student, so a poisoned row self-heals on the next save/sign-in. */ subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), jobVerifiedAt: pick("jobVerifiedAt", ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), theoGroups: pick("theoGroups", ""), updated_at: new Date().toISOString() };
+    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), /* FIX 2026-12-07 (SA loop): a Google-users row can never be Super Admin — coerced to Student, so a poisoned row self-heals on the next save/sign-in. */ subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), hasPersonalCode: (("hasPersonalCode" in entry) ? !!entry.hasPersonalCode : !!((prev && prev.hasPersonalCode))), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), jobVerifiedAt: pick("jobVerifiedAt", ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), theoGroups: pick("theoGroups", ""), updated_at: new Date().toISOString() };
     // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
     // if the owner CHANGES the doctor's job number, the old
     // first-time verification is void — the doctor must verify the
@@ -13811,7 +14012,7 @@ create policy "Authenticated write vault"
         // text being typed into its forms on each cycle). Compare only
         // the stable cloud fields, field by field; stamp updated_at
         // only when a stable field really changed.
-        const stableKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "firstSeen", "lastSeen", "codeChangedAt", "personalCodeHash", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup", "theoGroups"];
+        const stableKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "firstSeen", "lastSeen", "codeChangedAt", "personalCodeHash", "hasPersonalCode", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup", "theoGroups"];
         // USERS-HANG FIX 2 2026-12-07 — firstSeen/lastSeen are
         // VOLATILE: every student sign-in rewrites last_seen in the
         // cloud, so counting them as a "change" rebuilt the whole
@@ -13985,6 +14186,31 @@ create policy "Authenticated write vault"
       }
     } catch (e) { return null; }
     return null;
+  }
+
+  // SCREENSHOT-FIX 2026-12-08 (owner — code proven, link missing):
+  // resolve (email + proven code) -> رقم القيد from the CLOUD, with
+  // NO Google session. tim_google_lookup_self answers only a Google
+  // JWT and the table SELECT is authenticated-only, so a signed-out
+  // device cannot read its own link any other way — the server knows
+  // the link, so ask the server. The RPC (tim_code_login_link.sql)
+  // returns the row ONLY when the code proves the email, so the code
+  // itself is the authentication; no hash is ever returned. Returns
+  // {linked, name, answered} or null. A row returned is AUTHORITATIVE
+  // (its link wins; an empty link means "genuinely no link"). A
+  // missing RPC (SQL not run yet — PGRST202) returns null so callers
+  // fall back to the device cache.
+  async function timGoogleLinkForCode(email, code) {
+    const em = timGoogleNormEmail(email);
+    const val = String(code || "").trim();
+    if (!em || !val || !supabaseClient) return null;
+    try {
+      const lr = await timWithTimeout(supabaseClient.rpc("tim_google_link_for_code", { p_email: em, p_code: val }), 7000);
+      if (!lr || lr.__timTimeout || lr.error || !lr.data) return null;
+      const ld = Array.isArray(lr.data) ? lr.data[0] : lr.data;
+      if (!ld) return null;
+      return { linked: String(ld.linked_student_id || "").trim(), name: String(ld.name || ""), answered: true };
+    } catch (e) { return null; }
   }
 
   // ---- Doctor's own subject details card (§Google-Doctor, 2026-12-07) ----
@@ -14668,10 +14894,10 @@ create policy "Authenticated write vault"
       const list = timGoogleLoadUsers();
       if (em) {
         const byEmail = list.find(u => timGoogleNormEmail(u.email) === em);
-        if (byEmail && byEmail.personalCodeHash) return true;
+        if (byEmail && (byEmail.personalCodeHash || byEmail.hasPersonalCode === true)) return true;
       }
       if (normId) {
-        const byId = list.find(u => u && u.linkedStudentId && timGoogleNormRegId(u.linkedStudentId) === normId && u.personalCodeHash);
+        const byId = list.find(u => u && u.linkedStudentId && timGoogleNormRegId(u.linkedStudentId) === normId && (u.personalCodeHash || u.hasPersonalCode === true));
         if (byId) return true;
       }
     } catch (e) {}
@@ -15392,6 +15618,12 @@ create policy "Authenticated write vault"
         // code on THIS phone — trust this device from now on, so the
         // next Google sign-in on this phone enters directly.
         try { if (typeof timDeviceTrustRecord === "function") await timDeviceTrustRecord(em, rid, a); } catch (e3) {}
+        // SECOND-ENTRY-FIX2 2026-12-08: remember the returning link
+        // HERE — this handler previously saved only trust + the local
+        // hash, so a student who set his code at first link had NO
+        // returning-cache entry and the code-only paths could not find
+        // him after sign-out.
+        try { if (typeof timReturningLinksSave === "function") timReturningLinksSave(em, rid, (typeof timGooglePendingCodeSetup !== "undefined" && timGooglePendingCodeSetup && timGooglePendingCodeSetup.name) || ""); } catch (e3) {}
         // Best-effort: mirror the new hash into the local users row so
         // later checks on this device see the code without a round-trip.
         // (The server RPC is the authority; this is only a local mirror.)
@@ -31464,6 +31696,7 @@ async function timCodesPollCheck() {
     try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {}
     // SECOND-ENTRY 2026-12-08: re-fill the code-only box on every gate re-open (lock / sign-out).
     try { if (typeof timSecondEntryBind === "function") timSecondEntryBind(); } catch (e) {}
+    try { if (typeof timBindAppUpdateBtn === "function") timBindAppUpdateBtn(); } catch (e) {} // SECOND-ENTRY-FIX2 2026-12-08
   }
 
   function closeProdGate() {
@@ -31764,7 +31997,23 @@ async function timCodesPollCheck() {
         name = entry.name || "";
         cloudAnswered = !entry._fromLocal;
       }
-      if (!linked && !cloudAnswered) {
+      // SCREENSHOT-FIX 2026-12-08 (owner — code proven, link missing):
+      // ask the CLOUD by email+code (no Google session needed). A row
+      // returned is authoritative — it wins over ANY stale local link:
+      // when the lookup did NOT answer from the cloud (signed-out
+      // device), the local link may be stale (account unlinked in the
+      // cloud), so the RPC is consulted even when a local link exists,
+      // and an empty link there means "genuinely no link" (the device
+      // cache is NOT consulted then). Only when the RPC is unavailable
+      // (SQL not run yet) do we fall back to the local row / cache.
+      let _rpcAnswered = false;
+      if (!cloudAnswered) {
+        try {
+          const _lr = await timGoogleLinkForCode(ok.email, code);
+          if (_lr) { _rpcAnswered = true; linked = _lr.linked; name = name || _lr.name; }
+        } catch (e) {}
+      }
+      if (!linked && !cloudAnswered && !_rpcAnswered) {
         try {
           const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
           if (ret && ret.linkedStudentId) { linked = String(ret.linkedStudentId).trim(); name = name || ret.name || ""; }
@@ -31841,6 +32090,8 @@ async function timCodesPollCheck() {
     try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
     try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {} // OFFLINE 2026-12-07
     try { if (typeof timSecondEntryBind === "function") timSecondEntryBind(); } catch (e) {} // SECOND-ENTRY 2026-12-08
+    try { if (typeof timBindAppUpdateBtn === "function") timBindAppUpdateBtn(); } catch (e) {} // SECOND-ENTRY-FIX2 2026-12-08
+    try { if (typeof timSecondEntryRepairOnBoot === "function") timSecondEntryRepairOnBoot().then(function (r) { try { if (r && r.changed && typeof timSecondEntryBind === "function") timSecondEntryBind(); } catch (e2) {} }).catch(function () {}); } catch (e) {} // SECOND-ENTRY-FIX2 2026-12-08
     // RETURNING-STUDENT 2026-12-08: the login hint follows the typed
     // email — a returning student (linked account) is told to enter
     // email + code directly; a new/unlinked student is told to sign
@@ -33151,7 +33402,22 @@ async function timCodesPollCheck() {
 
   function timAutoUpdateBusy() {
     const gate = document.getElementById("prod-access-gate");
-    if (gate && !gate.classList.contains("hidden")) return true;
+    if (gate && !gate.classList.contains("hidden")) {
+      // SECOND-ENTRY-FIX2 2026-12-08 (owner — stuck on old build):
+      // the gate being open used to block EVERY auto-reload, so a
+      // phone sitting on the login screen NEVER picked up a new
+      // build — the owner kept the old build (no code-only box) while
+      // the gate stayed open forever. An IDLE gate (no focused input
+      // and nothing typed in any gate field) is safe to reload: there
+      // is no half-typed code to lose. Only a focused input or typed
+      // text still defers the reload.
+      try {
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return true;
+        const inputs = gate.querySelectorAll("input, textarea, select");
+        for (let i = 0; i < inputs.length; i++) { if (inputs[i] && String(inputs[i].value || "").trim() !== "") return true; }
+      } catch (e) { return true; }
+    }
     const modal = document.getElementById("modal-backdrop");
     if (modal && !modal.classList.contains("hidden")) return true;
     const drawer = document.getElementById("editor-drawer-backdrop");
@@ -33219,8 +33485,31 @@ async function timCodesPollCheck() {
       const target = timAuLsGet("tim-au-target");
       const from = timAuLsGet("tim-au-from");
       if (target && from && TIM_BUILD_ID === from && target !== from) {
-        try { timAuLsSet("tim-au-blocked-" + target, String(Date.now())); } catch (e) {}
-        timAuDisableForHours(24, "⚠️ جهازك يعمل على نسخة قديمة ولم يصل التحديث — أغلق التطبيق تماماً وأعد فتحه، وإذا بقيت النسخة قديمة امسح بيانات الموقع مرة واحدة.");
+        // SECOND-ENTRY-FIX2 2026-12-08 (owner — stuck on old build):
+        // the old code disabled auto-update for 24 h AND kept the
+        // "one reload per target build, ever" marker, so a phone that
+        // reloaded once against a stale service-worker cache NEVER
+        // tried again for that build. Now the done-marker is cleared
+        // so the next poll can retry, and auto-update is only switched
+        // off for 24 h after 3 failed landing attempts for a target
+        // inside one 24 h window (self-contained counter
+        // "tim-au-land-fails-<target>" = count:firstFailAt; a new
+        // window restarts the budget, so the phone is never
+        // soft-locked on an old build).
+        let _fails = 0; let _firstAt = 0;
+        try { const _parts = String(localStorage.getItem("tim-au-land-fails-" + target) || "").split(":"); _fails = Number(_parts[0]) || 0; _firstAt = Number(_parts[1]) || 0; } catch (e2) {}
+        if (_firstAt && (Date.now() - _firstAt) > 24 * 60 * 60 * 1000) { _fails = 0; _firstAt = 0; }
+        if (!_firstAt) _firstAt = Date.now();
+        _fails += 1;
+        try { localStorage.setItem("tim-au-land-fails-" + target, _fails + ":" + _firstAt); } catch (e2) {}
+        try { localStorage.removeItem("tim-au-done-" + target); } catch (e2) {}
+        try { sessionStorage.removeItem("tim-au-target"); sessionStorage.removeItem("tim-au-reloaded"); } catch (e2) {}
+        if (_fails >= 3) {
+          try { timAuLsSet("tim-au-blocked-" + target, String(Date.now())); } catch (e2) {}
+          timAuDisableForHours(24, "⚠️ جهازك يعمل على نسخة قديمة ولم يصل التحديث — أغلق التطبيق تماماً وأعد فتحه، وإذا بقيت النسخة قديمة امسح بيانات الموقع مرة واحدة.");
+          return;
+        }
+        try { if (typeof showToast === "function") showToast("⚠️ التحديث لم يصل بعد — ستتم إعادة المحاولة تلقائياً، أو اضغط «تحديث التطبيق» في شاشة الدخول.", "warning"); } catch (e2) {}
         return;
       }
       if (target && TIM_BUILD_ID !== from) {
