@@ -10,8 +10,7 @@
 --    reintroduce the PR #1 public-write vulnerability.
 --  * All access goes through three narrow SECURITY DEFINER functions:
 --      - tim_validate_code(code)  -> returns the role for a code, or null
---      - tim_get_code_hashes()    -> returns {version, hashes} for the
---                                    offline cache on each device
+--      - (tim_get_code_hashes REMOVED 2026-12-07 — see below)
 --      - tim_set_codes(...)       -> changes codes, but ONLY if the
 --                                    caller proves the CURRENT super
 --                                    admin code. Returns new version.
@@ -65,29 +64,11 @@ begin
 end;
 $$;
 
--- Hashes + version for the on-device offline cache (hashes only, never plaintext).
-create or replace function public.tim_get_code_hashes()
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  r public.tim_access_codes%rowtype;
-begin
-  select * into r from public.tim_access_codes where id = 'official';
-  if not found then return jsonb_build_object('version', 0, 'hashes', null); end if;
-  return jsonb_build_object(
-    'version', r.codes_version,
-    'hashes', jsonb_build_object(
-      'student', r.student_hash,
-      'doctor',  r.doctor_hash,
-      'admin',   r.admin_hash,
-      'super',   r.super_hash
-    )
-  );
-end;
-$$;
+-- SECURITY AUDIT 2026-12-07 (H3/E4): tim_get_code_hashes was
+-- DELETED — it handed all four code hashes to anyone with the
+-- anon key (offline brute-force oracle). The offline cache now
+-- stores only the code VERSION, never hashes. The function is
+-- also dropped live by tim_security_audit_fix.sql.
 
 -- Change all codes. Caller must prove the CURRENT super admin code.
 -- Empty string for a role keeps its current code; pass a value to change it.
@@ -127,7 +108,6 @@ end;
 $$;
 
 grant execute on function public.tim_validate_code(text)      to anon, authenticated;
-grant execute on function public.tim_get_code_hashes()        to anon, authenticated;
 grant execute on function public.tim_set_codes(text,text,text,text,text) to anon, authenticated;
 
 -- =====================================================================

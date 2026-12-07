@@ -1,0 +1,75 @@
+-- =====================================================================
+-- TRUST IN MED — SECURITY AUDIT FIX, STAGE 2 (2026-12-07)
+-- ⛔ DO NOT RUN THIS FILE YET ⛔
+--
+-- Why: this stage drops the permissive `authenticated using (true)`
+-- policies on tim_google_users, tim_students, tim_workspace_state
+-- and tim_vault_files. The current client still performs ADMIN
+-- WRITES through direct table upserts (panel add/manage/delete,
+-- roster sync, workspace saves). If this file is run before the
+-- follow-up client migration (admin-write RPCs: tim_google_admin_
+-- upsert / tim_google_admin_delete / tim_students_sync / workspace
+-- save RPCs, all SA/Admin-code-checked server-side), the Super
+-- Admin and Admins will be LOCKED OUT of their own panels.
+--
+-- Run order (future):
+--   1. Build + deploy the client admin-write RPC migration.
+--   2. Create the RPCs listed in §2 below (separate file).
+--   3. Only then run THIS file.
+--   4. Verify: SA panel add/delete works; a plain Gmail JWT can no
+--      longer INSERT/UPDATE/DELETE tim_google_users, tim_students,
+--      tim_workspace_state or tim_vault_files (42501).
+--
+-- §1 — tim_google_users: any Gmail holder can currently read/write/
+--        delete every row (E2). Target: SELECT own row only, plus
+--        SA/Admin list via tim_google_list_users; writes via RPCs only.
+-- =====================================================================
+-- drop policy if exists "tim_google_users_select_auth" on public.tim_google_users;
+-- drop policy if exists "tim_google_users_write_auth" on public.tim_google_users;
+-- create policy "tim_google_users_select_own" on public.tim_google_users
+--   for select to authenticated
+--   using (lower(email) = lower(nullif(auth.jwt() ->> 'email', '')));
+-- -- No insert/update/delete policies at all: direct writes are denied;
+-- -- admin writes go through tim_google_admin_upsert / tim_google_admin_delete.
+--
+-- §2 — RPCs still to be built (follow-up task, NOT in this file):
+--   tim_google_admin_upsert(p_code text, p_row jsonb)  — SA/Admin code;
+--     inserts/updates ONE user row (role changes obey the same matrix
+--     as timGoogleRoleChangeAllowed); never accepts personal_code_hash
+--     from the caller.
+--   tim_google_admin_delete(p_code text, p_email text)  — SA/Admin code.
+--   tim_google_record_signin(p_email text, p_name text) — JWT-bound to
+--     the caller's own row (replaces the direct upsert in
+--     timGoogleRecordSignIn); preserves role/link/hash server-side.
+--   tim_students_sync(p_code text, p_rows jsonb)        — SA/Admin code;
+--     upserts roster rows (replaces the direct upsert in the auto-sync).
+--   tim_workspace_save(p_code text, p_state jsonb)      — SA/Admin code.
+--
+-- §3 — tim_students: authenticated currently has full write access
+--        (E3). Target: keep the anon SELECT (students verify رقم القيد
+--        before any session exists); drop the authenticated write
+--        policy; writes go through tim_students_sync only.
+-- =====================================================================
+-- drop policy if exists "tim_students_write_auth" on public.tim_students;
+-- -- (policy name to be confirmed against the live project before running;
+-- --  tim_students_cloud.sql defines the policies — verify names there.)
+--
+-- §4 — tim_workspace_state / tim_vault_files: any Gmail holder can
+--        currently read/write them (E5). Target: restrict to the Super
+--        Admin's Supabase Auth UID. The UID is NOT invented here —
+--        find it in Supabase Dashboard > Authentication > Users after
+--        the Super Admin signs in with Google once, then substitute.
+-- =====================================================================
+-- -- drop policy if exists "tim_workspace_state_auth" on public.tim_workspace_state;
+-- -- create policy "tim_workspace_state_sa" on public.tim_workspace_state
+-- --   for all to authenticated
+-- --   using (auth.uid() = '<SUPER_ADMIN_AUTH_UID>')
+-- --   with check (auth.uid() = '<SUPER_ADMIN_AUTH_UID>');
+-- -- (same pattern for tim_vault_files; confirm live policy names first.)
+--
+-- §5 — deploy-order landmine (E10): re-running older SQL files after
+--        §70/§94 resurrects no-code readers and the hash oracle.
+--        After Stage 2, keep ONE ordered deploy script and never
+--        re-run tim_access_codes.sql, tim_privacy94.sql or
+--        tim_security70.sql individually.
+-- =====================================================================

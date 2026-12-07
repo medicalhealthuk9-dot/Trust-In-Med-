@@ -75,17 +75,12 @@ alter table public.tim_student_results enable row level security;
 -- (see "نتيجتي" — timResultsLoadMine). The anon SELECT below only
 -- lets the app run that filtered query; it does not list results in
 -- the UI. Tighten with the UID template above once Auth UIDs exist.
+-- SECURITY AUDIT 2026-12-07 (F1/E1): the permissive anon policies
+-- (using(true)) were REMOVED — the anon key could read, overwrite
+-- and delete EVERY student's results. Reads/writes now go through
+-- the SECURITY DEFINER RPCs tim_get_my_results / tim_save_results
+-- in tim_security_audit_fix.sql (run that file once). No direct
+-- table access is granted to anon or authenticated any more.
 drop policy if exists "tim_student_results_select_anon" on public.tim_student_results;
-create policy "tim_student_results_select_anon"
-  on public.tim_student_results
-  for select to anon
-  using (true);
-
--- Write: gated in the app to the Super Admin only (see note above).
--- Tighten with the UID template above once Auth UIDs exist.
 drop policy if exists "tim_student_results_write_anon" on public.tim_student_results;
-create policy "tim_student_results_write_anon"
-  on public.tim_student_results
-  for all to anon
-  using (true)
-  with check (true);
+revoke all on public.tim_student_results from anon, authenticated;

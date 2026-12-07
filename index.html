@@ -11271,6 +11271,26 @@ create policy "Authenticated write vault"
     return "";
   }
 
+  // SECURITY AUDIT 2026-12-07 (C3 — fake-JWT impersonation): the email
+  // decoded from the URL hash is an UNVERIFIED claim — anyone can
+  // craft #access_token=<fake JWT with any email>. Entry from the hash
+  // is allowed ONLY when the Supabase GoTrue session is verified
+  // server-side AND its user email matches the hash email. Returns
+  // the verified email, or "" when it cannot be verified.
+  var timGoogleCloudLinkedEmails = {};
+  async function timGoogleVerifiedHashEmail() {
+    try {
+      const em = timGoogleEmailFromReturnHash();
+      if (!em) return "";
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient || !supabaseClient.auth || typeof supabaseClient.auth.getSession !== "function") return "";
+      const res = await timWithTimeout(supabaseClient.auth.getSession(), 8000);
+      const user = res && res.data && res.data.session && res.data.session.user;
+      if (user && user.email && timGoogleNormEmail(user.email) === timGoogleNormEmail(em)) return timGoogleNormEmail(em);
+      return "";
+    } catch (e) { return ""; }
+  }
+
   function timGoogleNormEmail(email) { return String(email || "").trim().toLowerCase(); }
 
   function timGoogleLoadUsers() {
@@ -11295,16 +11315,34 @@ create policy "Authenticated write vault"
   // So a successful empty answer prunes the stale local row and the
   // account is reported as brand-new (Student, no link). Only a cloud
   // ERROR / timeout / offline falls through to the local list.
-  async function timGoogleLookup(email) {
+  async function timGoogleLookup(email, opts) {
     const em = timGoogleNormEmail(email);
     if (!em) return null;
+    const cloudOnly = !!(opts && opts.cloudOnly);
+    const mapRow = function (d) {
+      if (!d) return null;
+      const row = { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "" };
+      if (row.linkedStudentId) { try { timGoogleCloudLinkedEmails[em] = row.linkedStudentId; } catch (e) {} }
+      return row;
+    };
     if (supabaseClient) {
+      // SECURITY AUDIT 2026-12-07 (C1/F2): read the row through the
+      // server-side RPC first (tim_google_lookup_self — returns ONLY
+      // the caller's own row, never personal_code_hash). Direct table
+      // SELECT stays only as a fallback while the SQL is not run yet.
+      try {
+        const rpc = await timWithTimeout(supabaseClient.rpc("tim_google_lookup_self", {}), 6000);
+        if (rpc && !rpc.__timTimeout && !rpc.error && rpc.data && timGoogleNormEmail(rpc.data.email) === em) {
+          const mapped = mapRow(rpc.data);
+          if (mapped) return mapped;
+        }
+      } catch (e) {}
       try {
         let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").eq("email", em).maybeSingle(), 6000);
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(), 6000); // columns not added yet
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(), 6000); // column not added yet
         if (!res || res.__timTimeout) res = { error: { message: "timeout" }, data: null };
-        if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false, linkedStudentId: res.data.linked_student_id || "", firstSeen: res.data.first_seen || "", lastSeen: res.data.last_seen || "", codeChangedAt: res.data.code_changed_at || "", jobNumber: res.data.job_number || "", doctorType: res.data.doctor_type || "", pracGroup: res.data.prac_group || "" };
+        if (!res.error && res.data) return mapRow(res.data);
         if (!res.error && !res.data) {
           // Cloud answered: this email has NO row. Drop any stale
           // local row (old link, old personal-code hash) so nothing
@@ -11319,10 +11357,17 @@ create policy "Authenticated write vault"
           return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", doctorType: "", pracGroup: "" };
         }
         /* res.error — fall through to local: cloud table may not exist yet / offline */
-      } catch (e) { /* offline / table missing — fall through to local */ }
+      } catch (e) { /* offline / table missing — fall through to local, unless cloudOnly */ }
     }
+    if (cloudOnly) return null;
     const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
-    return local || null;
+    if (!local) return null;
+    // SECURITY AUDIT 2026-12-07 (H5/F6): a row that comes ONLY from
+    // the local list is flagged — callers must never grant an elevated
+    // role or open a personal page from it (fail closed).
+    const copy = Object.assign({}, local);
+    copy._fromLocal = true;
+    return copy;
   }
 
   // Save one entry locally AND to Supabase when possible. A cloud
@@ -11361,18 +11406,26 @@ create policy "Authenticated write vault"
         if (clean.pracGroup) payload.prac_group = String(clean.pracGroup);
         let res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(payload), 6000);
         if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
-        if (res.error) { // new columns not added in Supabase yet — retry without them
-          const p2 = Object.assign({}, payload); delete p2.first_seen; delete p2.last_seen; delete p2.code_changed_at; delete p2.personal_code_hash; delete p2.job_number; delete p2.doctor_type; delete p2.prac_group;
+        if (res.error && !payload.personal_code_hash) { // new columns not added in Supabase yet — retry without them
+          // SECURITY AUDIT 2026-12-07 (F4): when the payload carries a
+          // personal-code hash, NEVER retry without it — a "successful"
+          // save that silently dropped the hash used to report success
+          // while the code existed only on this device.
+          const p2 = Object.assign({}, payload); delete p2.first_seen; delete p2.last_seen; delete p2.code_changed_at; delete p2.job_number; delete p2.doctor_type; delete p2.prac_group;
           res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p2), 6000);
           if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         }
-        if (res.error && clean.linkedStudentId) {
-          const p3 = Object.assign({}, payload); delete p3.linked_student_id; delete p3.first_seen; delete p3.last_seen; delete p3.code_changed_at; delete p3.personal_code_hash; delete p3.job_number; delete p3.doctor_type; delete p3.prac_group;
+        if (res.error && clean.linkedStudentId && !payload.personal_code_hash) {
+          const p3 = Object.assign({}, payload); delete p3.linked_student_id; delete p3.first_seen; delete p3.last_seen; delete p3.code_changed_at; delete p3.job_number; delete p3.doctor_type; delete p3.prac_group;
           res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p3), 6000);
           if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         }
         if (res.error && !silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning");
-      } catch (e) { if (!silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); }
+        // SECURITY AUDIT 2026-12-07 (F4): a personal-code save that
+        // did not reach the cloud FAILS — the caller (change-code)
+        // must report it, never claim success.
+        if (res.error && clean.personalCodeHash) return false;
+      } catch (e) { if (!silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); if (clean.personalCodeHash) return false; }
     }
     return true;
   }
@@ -11497,6 +11550,19 @@ create policy "Authenticated write vault"
   function timGoogleFullSignOut() {
     try { localStorage.removeItem(TIM_GOOGLE_SESSION_KEY); } catch (e) {}
     try { localStorage.removeItem(TIM_VALIDATED_KEY); } catch (e) {}
+    // SECURITY AUDIT 2026-12-07 (M2 — logout must really log out):
+    // wipe the cached users list (roles, personal-code hashes, job
+    // numbers, links), the cached roster, the cached results, the
+    // job-confirmation map and the GitHub config — a shared device
+    // must hand the next user NOTHING of the previous session. (The
+    // app's own data key trust_in_med_v3_platform_state is NOT
+    // touched — that is the college's content, not a session.)
+    try {
+      [TIM_GOOGLE_USERS_KEY, TIM_CLOUD_STUDENTS_KEY, TIM_GOOGLE_JOB_CONFIRMED_KEY, "trust_in_med_student_results_v1", "trust_in_med_github_cfg_v1", "tim_codes_version_seen"].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+      try { sessionStorage.removeItem("trust_in_med_github_cfg_v1"); sessionStorage.removeItem("tim_jobnum_fails"); } catch (e) {}
+      try { timGoogleCloudLinkedEmails = {}; } catch (e) {}
+    } catch (e) {}
+    try { window.__timSessionCode = ""; window.__timDoctorCode = ""; window.__timStudentCode = ""; window.__timStudentPersonalCode = ""; } catch (e) {}
     try { timGoogleSessionApplied = false; } catch (e) {}
     try { timGoogleLastApplied = { email: "", at: 0, role: "Student" }; } catch (e) {}
     try { if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity(); if (typeof extState !== "undefined" && extState && extState.studentProfile) { extState.studentProfile.googleEmail = ""; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
@@ -11653,11 +11719,25 @@ create policy "Authenticated write vault"
   async function timGoogleFetchCloudUsers() {
     if (!supabaseClient) return false;
     let rows = null;
+    // SECURITY AUDIT 2026-12-07 (C1/F2): the panel list is read
+    // through the server-side RPC tim_google_list_users (role-checked
+    // server-side, never returns personal_code_hash). Direct table
+    // SELECT stays only while the SQL is not run yet.
     try {
-      let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").order("last_seen", { ascending: false }).limit(500);
-      if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").order("email").limit(500);
-      if (!res.error && Array.isArray(res.data)) rows = res.data;
-    } catch (e) { rows = null; }
+      const code = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+      const rpc = await timWithTimeout(supabaseClient.rpc("tim_google_list_users", { p_code: code }), 8000);
+      if (rpc && !rpc.__timTimeout && !rpc.error && Array.isArray(rpc.data)) {
+        rows = rpc.data;
+        try { if (typeof timGoogleCloudLinkedEmails === "object") { rows.forEach(function (r) { if (r && r.email && r.linked_student_id) timGoogleCloudLinkedEmails[timGoogleNormEmail(r.email)] = true; }); } } catch (e2) {}
+      }
+    } catch (e) {}
+    if (!rows) {
+      try {
+        let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").order("last_seen", { ascending: false }).limit(500);
+        if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").order("email").limit(500);
+        if (!res.error && Array.isArray(res.data)) rows = res.data;
+      } catch (e) { rows = null; }
+    }
     if (!rows) return false;
     // WIPE 2026-12-07: the cloud is authoritative when this fetch
     // succeeds. A local row that had signed in before (has a
@@ -11710,17 +11790,53 @@ create policy "Authenticated write vault"
   // Student changes his OWN personal access code (for the old
   // code-based entry). Only the SHA-256 hash is stored — never the
   // code, never the hash shown in any UI.
-  async function timGoogleChangeMyCode(newCode, confirmCode) {
+  async function timGoogleChangeMyCode(newCode, confirmCode, currentCode) {
     const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
     const em = timGoogleNormEmail(prof.googleEmail || "");
     if (!em) return { ok: false, msg: "هذا الخيار متاح فقط بعد الدخول بإيميل Google." };
-    const a = String(newCode || "").trim(), b = String(confirmCode || "").trim();
-    if (a.length < 4) return { ok: false, msg: "الرمز الجديد قصير — أدخل 4 أحرف أو أرقام على الأقل." };
+    const a = String(newCode || "").trim(), b = String(confirmCode || "").trim(), cur = String(currentCode || "").trim();
+    // SECURITY AUDIT 2026-12-07 (F4/F3): minimum 8 characters (was 4
+    // — a 4-char code falls to offline brute force in seconds).
+    if (a.length < 8) return { ok: false, msg: "الرمز الجديد قصير — أدخل 8 أحرف أو أرقام على الأقل." };
     if (a !== b) return { ok: false, msg: "الرمزان غير متطابقين — أعد كتابة الرمز الجديد في الخانتين." };
+    // SECURITY AUDIT 2026-12-07 (F4): changing the code requires
+    // proving the CURRENT code first (server-side RPC) — anyone with
+    // an unlocked page/session must not be able to lock the owner
+    // out. First-time setup (no code yet) skips this proof.
+    try {
+      const hasCode = await timGoogleStudentHasPersonalCode(em, (prof.studentId || ""));
+      if (hasCode === "unknown") return { ok: false, msg: "تعذّر التحقق — تحقق من الإنترنت وحاول مرة أخرى." };
+      if (hasCode) {
+        if (!supabaseClient && typeof timEnsureCodesClient === "function") { try { await timEnsureCodesClient(); } catch (e) {} }
+        if (!supabaseClient) return { ok: false, msg: "تعذّر التحقق من رمزك الحالي — تحقق من الإنترنت وحاول مرة أخرى." };
+        const vr = await timWithTimeout(supabaseClient.rpc("tim_validate_student_code", { p_email: em, p_code: cur }), 7000);
+        if (!vr || vr.__timTimeout || vr.error || !vr.data) return { ok: false, msg: "الرمز الحالي غير صحيح — أدخل رمزك الحالي أولاً." };
+      }
+    } catch (e) { return { ok: false, msg: "تعذّر التحقق من رمزك الحالي — تحقق من الإنترنت وحاول مرة أخرى." }; }
     const hash = await timGoogleSha256Hex(a);
     if (!hash) return { ok: false, msg: "تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS)." };
-    const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
-    await timGoogleSaveUser({ email: em, name: (prev && prev.name) || prof.studentName || "", role: (prev && prev.role) || "Student", subject: (prev && prev.subject) || "", linkedStudentId: (prev && prev.linkedStudentId) || prof.studentId || "", active: true, personalCodeHash: hash, codeChangedAt: new Date().toISOString() }, true);
+    // Save via the server-side RPC first (tim_google_set_personal_code
+    // — JWT-bound to the caller's own row); direct upsert only while
+    // the SQL is not run yet. A cloud failure FAILS loudly here.
+    let saved = false;
+    try {
+      if (supabaseClient) {
+        const sr = await timWithTimeout(supabaseClient.rpc("tim_google_set_personal_code", { p_new_hash: hash, p_email: em, p_code: cur }), 7000);
+        if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) saved = true;
+      }
+    } catch (e) {}
+    if (!saved) {
+      const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+      const okSave = await timGoogleSaveUser({ email: em, name: (prev && prev.name) || prof.studentName || "", role: (prev && prev.role) || "Student", subject: (prev && prev.subject) || "", linkedStudentId: (prev && prev.linkedStudentId) || prof.studentId || "", active: true, personalCodeHash: hash, codeChangedAt: new Date().toISOString() }, true);
+      if (!okSave) return { ok: false, msg: "تعذّرت مزامنة الرمز الجديد مع السحابة — لم يُحفظ. تحقق من الإنترنت وحاول مرة أخرى." };
+    }
+    // Verify the new code actually works server-side, so a silent
+    // local-only save can never report success.
+    try {
+      if (!supabaseClient) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
+      const chk = await timWithTimeout(supabaseClient.rpc("tim_validate_student_code", { p_email: em, p_code: a }), 7000);
+      if (!chk || chk.__timTimeout || chk.error || !chk.data) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
+    } catch (e) { return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." }; }
     return { ok: true, msg: "تم تغيير رمز حسابك بنجاح — استخدم رمزك الجديد عند الدخول بالرمز." };
   }
 
@@ -11732,17 +11848,25 @@ create policy "Authenticated write vault"
     const em = timGoogleNormEmail(email);
     const val = String(code || "").trim();
     if (!em || !val) return null;
-    if (typeof timEnsureCodesClient === "function") {
-      try {
+    // SECURITY AUDIT 2026-12-07 (H6 — fail closed): the local-hash
+    // fallback is REMOVED. A code is proven ONLY by the server-side
+    // RPC; an offline/error answer is a failure, never a local pass.
+    // On success the code is kept in MEMORY for this session only
+    // (window.__timStudentPersonalCode) so the attendance/results
+    // RPCs can prove the same identity server-side without Google
+    // sign-in. Never written to storage; cleared on lock/sign-out.
+    try {
+      if (typeof timEnsureCodesClient === "function") {
         if (await timEnsureCodesClient()) {
           const r = await timWithTimeout(supabaseClient.rpc("tim_validate_student_code", { p_email: em, p_code: val }), 7000);
-          if (r && !r.__timTimeout && !r.error) return r.data ? { email: em, via: "cloud" } : null;
+          if (r && !r.__timTimeout && !r.error && r.data) {
+            try { window.__timStudentPersonalCode = val; } catch (e) {}
+            return { email: em, via: "cloud" };
+          }
+          return null;
         }
-      } catch (e) { /* fall through to local hash check */ }
-    }
-    const hash = await timGoogleSha256Hex(val);
-    const entry = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
-    if (hash && entry && entry.personalCodeHash && entry.personalCodeHash === hash) return { email: em, via: "local" };
+      }
+    } catch (e) { return null; }
     return null;
   }
 
@@ -11862,12 +11986,17 @@ create policy "Authenticated write vault"
   // bound (generic doctor portal, as before §Google-Doctor).
   function timGoogleNormJobNum(v) { return String(v == null ? "" : v).trim().replace(/[\s\-]/g, ""); }
 
+  // SECURITY AUDIT 2026-12-07 (M2): a job-number confirmation used
+  // to persist forever in localStorage — re-sign-in skipped the check
+  // on any device that ever confirmed it. It now lives in SESSION
+  // MEMORY only (this page lifetime); a fresh visit re-confirms.
+  var timGoogleJobConfirmedMem = {};
   function timGoogleJobConfirmed(email) {
-    try { const raw = localStorage.getItem(TIM_GOOGLE_JOB_CONFIRMED_KEY); const o = raw ? JSON.parse(raw) : {}; return !!(o && o[timGoogleNormEmail(email)]); } catch (e) { return false; }
+    try { return !!(timGoogleJobConfirmedMem && timGoogleJobConfirmedMem[timGoogleNormEmail(email)]); } catch (e) { return false; }
   }
 
   function timGoogleMarkJobConfirmed(email) {
-    try { const raw = localStorage.getItem(TIM_GOOGLE_JOB_CONFIRMED_KEY); const o = raw ? JSON.parse(raw) : {}; o[timGoogleNormEmail(email)] = new Date().toISOString(); localStorage.setItem(TIM_GOOGLE_JOB_CONFIRMED_KEY, JSON.stringify(o)); } catch (e) {}
+    try { timGoogleJobConfirmedMem[timGoogleNormEmail(email)] = new Date().toISOString(); } catch (e) {}
   }
 
   function timGoogleBindDoctor(entry, name) {
@@ -11955,7 +12084,9 @@ create policy "Authenticated write vault"
       // subject portal opens bound to his subject + division. A doctor
       // with no job number on record enters directly (legacy entries).
       const jobNum = (entry && entry.jobNumber) ? String(entry.jobNumber).trim() : "";
-      if (jobNum && !timGoogleJobConfirmed(email)) {
+      // SECURITY AUDIT 2026-12-07 (H5): a job number from a LOCAL-only
+      // row is never trusted — always re-confirm it.
+      if (jobNum && (!timGoogleJobConfirmed(email) || (entry && entry._fromLocal))) {
         timGooglePromptJobNumber(email, name, entry);
         return role;
       }
@@ -11976,6 +12107,9 @@ create policy "Authenticated write vault"
       // this function). A pre-linked student (added by an admin, or
       // linked on an earlier sign-in) skips the prompt by design.
       const linked = (entry && entry.linkedStudentId) ? String(entry.linkedStudentId).trim() : "";
+      // SECURITY AUDIT 2026-12-07 (F6 — fail closed): a link from the
+      // LOCAL list only (cloud lookup failed) never opens a page.
+      if (linked && entry && entry._fromLocal) { timGooglePromptStudentId(email, name); return role; }
       if (linked) { // repeat / pre-linked sign-in: skip the ID prompt, open his page
         timGoogleApplyLinkedStudent(email, linked, name, (entry && entry.group) || "");
         timGateEnterSession(role);
@@ -12099,6 +12233,12 @@ create policy "Authenticated write vault"
   async function timGoogleStudentHasPersonalCode(email, regId) {
     const em = timGoogleNormEmail(email);
     const normId = timGoogleNormRegId(regId);
+    // SECURITY AUDIT 2026-12-07 (F5 fail-closed + F3 hash exposure):
+    // returns true / false / "unknown". "unknown" means the status
+    // could NOT be verified (offline / timeout / denied) — callers
+    // must REFUSE رقم القيد entry then, never enter. The check runs
+    // through the boolean-only RPC tim_student_has_personal_code, so
+    // no personal_code_hash is ever selected from the client again.
     try {
       const list = timGoogleLoadUsers();
       if (em) {
@@ -12112,17 +12252,30 @@ create policy "Authenticated write vault"
     } catch (e) {}
     if (supabaseClient) {
       try {
+        const rr = await timWithTimeout(supabaseClient.rpc("tim_student_has_personal_code", { p_email: em || null, p_reg_id: normId || null }), 6000);
+        if (rr && !rr.__timTimeout && !rr.error && typeof rr.data === "boolean") return rr.data;
+        if (rr && rr.error && /PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) {
+          // RPC not deployed yet — fall through to the direct check
+          // below (pre-SQL window only).
+        } else if (rr && (rr.__timTimeout || rr.error)) {
+          return "unknown";
+        }
+      } catch (e) { return "unknown"; }
+      try {
         if (em) {
           const r = await timWithTimeout(supabaseClient.from("tim_google_users").select("personal_code_hash").eq("email", em).maybeSingle(), 6000);
           if (r && !r.__timTimeout && !r.error && r.data && r.data.personal_code_hash) return true;
+          if (r && (r.__timTimeout || r.error)) return "unknown";
         }
         if (normId) {
           const r2 = await timWithTimeout(supabaseClient.from("tim_google_users").select("personal_code_hash").eq("linked_student_id", normId).maybeSingle(), 6000);
           if (r2 && !r2.__timTimeout && !r2.error && r2.data && r2.data.personal_code_hash) return true;
+          if (r2 && (r2.__timTimeout || r2.error)) return "unknown";
         }
-      } catch (e) {}
+      } catch (e) { return "unknown"; }
+      return false;
     }
-    return false;
+    return "unknown";
   }
 
   // ---- CLOUD ROSTER SYNC (Super Admin panel) ----
@@ -12429,8 +12582,14 @@ create policy "Authenticated write vault"
             }
             linked = vLinked;
           }
-          // Timeout (null), or the lookup fell back to the local list
-          // (offline): keep the stored link — entry proceeds as before.
+          // SECURITY AUDIT 2026-12-07 (F6 — fail closed): a timeout,
+          // or a lookup that fell back to the LOCAL list (offline),
+          // must NOT auto-enter a personal page. Drop the stale
+          // identity and let the restore flow show the رقم القيد prompt.
+          if (!verified || verified._fromLocal) {
+            try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {}
+            return false;
+          }
         }
       } catch (e2) {}
       // The restore flow may have applied a session while the check
@@ -12596,7 +12755,9 @@ create policy "Authenticated write vault"
         // once this student has a personal code, رقم القيد alone must
         // never open his page — not for him, not for anyone else.
         try {
-          if (await timGoogleStudentHasPersonalCode(timGooglePendingId.email, val)) {
+          const _hasCode = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, val);
+          if (_hasCode === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; }
+          if (_hasCode) {
             showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.");
             return;
           }
@@ -12628,7 +12789,7 @@ create policy "Authenticated write vault"
           pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", async () => {
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
-            try { if (await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id)) { showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول."); return; } } catch (e) {}
+            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول."); return; } } catch (e) {}
             timGoogleHideRegIdScreen();
             timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
           }));
@@ -12702,7 +12863,29 @@ create policy "Authenticated write vault"
   async function timGoogleJobNumberLogin(jobNum) {
     const norm = timGoogleNormJobNum(jobNum);
     if (!norm) return null;
+    // SECURITY AUDIT 2026-12-07 (C2 — brute-force throttle): 5 failed
+    // job-number tries per 10 minutes on this device, then refuse.
+    try {
+      const fails = JSON.parse(sessionStorage.getItem("tim_jobnum_fails") || "[]").filter(t => Date.now() - t < 600000);
+      if (fails.length >= 5) return null;
+    } catch (e) {}
+    const recordFail = function () { try { const f = JSON.parse(sessionStorage.getItem("tim_jobnum_fails") || "[]"); f.push(Date.now()); sessionStorage.setItem("tim_jobnum_fails", JSON.stringify(f)); } catch (e) {} };
     if (supabaseClient) {
+      // SECURITY AUDIT 2026-12-07 (C2): job numbers are NEVER dumped
+      // from the table any more — verification goes through the
+      // server-side RPC tim_doctor_verify_job (one row or nothing).
+      // Direct SELECT stays only while the SQL is not run yet.
+      try {
+        const rr = await timWithTimeout(supabaseClient.rpc("tim_doctor_verify_job", { p_job_number: norm }), 6000);
+        if (rr && !rr.__timTimeout && !rr.error) {
+          if (rr.data && String(rr.data.role) === "Doctor" && rr.data.active !== false) {
+            return { email: rr.data.email, role: "Doctor", subject: rr.data.subject || "", name: rr.data.name || "", active: true, jobNumber: rr.data.job_number || "", doctorType: rr.data.doctor_type || "", pracGroup: rr.data.prac_group || "", linkedStudentId: rr.data.linked_student_id || "" };
+          }
+          recordFail();
+          return null;
+        }
+        if (rr && rr.error && !/PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) { recordFail(); return null; }
+      } catch (e) {}
       try {
         // FINAL FIX 2026-12-07: 6s timeout — this was the LAST untimed
         // Supabase call in the Google flow; a stalled request used to
@@ -12712,9 +12895,11 @@ create policy "Authenticated write vault"
         if (!res.error && res.data && String(res.data.role) === "Doctor" && res.data.active !== false) {
           return { email: res.data.email, role: "Doctor", subject: res.data.subject || "", name: res.data.name || "", active: true, jobNumber: res.data.job_number || "", doctorType: res.data.doctor_type || "", pracGroup: res.data.prac_group || "", linkedStudentId: res.data.linked_student_id || "" };
         }
+        if (!res.error) recordFail();
       } catch (e) { /* fall through to local */ }
     }
     const local = timGoogleLoadUsers().find(u => u && String(u.role) === "Doctor" && u.active !== false && timGoogleNormJobNum(u.jobNumber) === norm);
+    if (!local) recordFail();
     return local || null;
   }
 
@@ -12968,6 +13153,26 @@ create policy "Authenticated write vault"
         // FIX 2026-12-07 (L1): same per-email reset as ApplyRole.
         try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, linked); } catch (e) {}
         if (linked) {
+          // SECURITY AUDIT 2026-12-07 (F6 — fail closed): a link that
+          // was never confirmed against the cloud in THIS session must
+          // not open a personal page from local data alone (a forged
+          // local row could open a victim's page offline). Verify
+          // first; on success enter, otherwise show the رقم القيد prompt.
+          if (!timGoogleCloudLinkedEmails[em]) {
+            try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "جارٍ التحقق من حسابك…"; st.classList.remove("hidden"); } } catch (e2) {}
+            timGoogleLookup(em, { cloudOnly: true }).then(function (v) {
+              const vLinked = (v && v.linkedStudentId) ? String(v.linkedStudentId).trim() : "";
+              if (v && vLinked === linked) {
+                timGoogleCloudLinkedEmails[em] = true;
+                timGoogleApplyLinkedStudent(em, linked, name, (local && local.group) || "");
+                timGateEnterSession("Student");
+                showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
+              } else {
+                timGooglePromptStudentId(em, name);
+              }
+            }).catch(function () { try { timGooglePromptStudentId(em, name); } catch (e) {} });
+            return true;
+          }
           timGoogleApplyLinkedStudent(em, linked, name, (local && local.group) || "");
           timGateEnterSession("Student");
           showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
@@ -12992,7 +13197,7 @@ create policy "Authenticated write vault"
     // A stuck flag from a hung earlier attempt must never block entry
     // when we already hold a valid, unexpired token email in the hash.
     try {
-      const emDirect = timGoogleEmailFromReturnHash();
+      const emDirect = await timGoogleVerifiedHashEmail();
       if (emDirect && !timGoogleSessionApplied) { timGoogleEnterDirect(emDirect, ""); return true; }
     } catch (e) {}
     if (timGoogleRestoreRunning) { timGoogleDiag("الاستعادة تعمل بالفعل — انتظار"); return false; }
@@ -13005,7 +13210,7 @@ create policy "Authenticated write vault"
       if (timGoogleRestoreRunning) {
         timGoogleRestoreRunning = false;
         timGoogleDiag("انتهت مهلة الاستعادة (15 ثانية) — دخول مباشر بالإيميل");
-        try { const emW = timGoogleEmailFromReturnHash(); if (emW && !timGoogleSessionApplied) timGoogleEnterDirect(emW, ""); } catch (e) {}
+        try { timGoogleVerifiedHashEmail().then(function (emW) { if (emW && !timGoogleSessionApplied) timGoogleEnterDirect(emW, ""); }).catch(function () {}); } catch (e) {}
         try { if (!timGoogleSessionApplied) setTimeout(() => timGoogleScheduleRestore(true), 500); } catch (e) {}
       }
     }, 15000);
@@ -13014,12 +13219,12 @@ create policy "Authenticated write vault"
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) { timGoogleDiag("initSupabase خطأ: " + (e && e.message ? e.message : "؟")); } }
       timGoogleDiag("العميل: " + (supabaseClient ? "جاهز" : "غير جاهز") + " | المكتبة: " + (window.supabase ? "محمّلة" : "غير محمّلة") + " | الهاش: " + (timGoogleReturnHash && timGoogleReturnHash.indexOf("access_token=") !== -1 ? "موجود" : "غير موجود"));
       if (!supabaseClient) return false;
-      // PATH 1 — email straight from the OAuth return JWT (no GoTrue, no network).
-      // FINAL FIX: synchronous direct entry — never await ApplyRole here;
-      // an awaited Supabase lookup/upsert inside it is what hung the
-      // restore and stuck timGoogleRestoreRunning=true forever.
+      // PATH 1 — email from the OAuth return JWT, VERIFIED against
+      // the GoTrue session first (SECURITY AUDIT 2026-12-07 C3: an
+      // unsigned hash email alone is not identity). A crafted hash
+      // with no matching server-verified session enters nothing.
       try {
-        const emJwt = timGoogleEmailFromReturnHash();
+        const emJwt = await timGoogleVerifiedHashEmail();
         if (emJwt) {
           timGoogleDiag("الإيميل من توكن Google: " + emJwt);
           timGoogleEnterDirect(emJwt, "");
@@ -14322,10 +14527,26 @@ create policy "Authenticated write vault"
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (supabaseClient) {
         let cloudOk = true, cloudErr = "";
-        for (let i = 0; i < rows.length; i += 100) {
-          const chunk = rows.slice(i, i + 100);
-          const res = await timWithTimeout(supabaseClient.from("tim_student_results").upsert(chunk, { onConflict: "reg_id,exam_name,subject" }), 10000);
-          if (!res || res.__timTimeout || res.error) { cloudOk = false; cloudErr = (res && res.error && res.error.message) || "تعذّر الاتصال"; break; }
+        // SECURITY AUDIT 2026-12-07 (F1/E1): results are saved through
+        // the server-side RPC tim_save_results (SA/Admin code required,
+        // checked server-side). Direct upsert stays only while the SQL
+        // is not run yet.
+        const saCode = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+        let rpcTried = false, rpcMissing = false;
+        try {
+          rpcTried = true;
+          const sr = await timWithTimeout(supabaseClient.rpc("tim_save_results", { p_code: saCode, p_rows: rows }), 30000);
+          if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) { cloudOk = true; }
+          else if (sr && sr.error && /PGRST202|Could not find the function/i.test((sr.error.message || "") + " " + (sr.error.code || ""))) { rpcMissing = true; }
+          else { cloudOk = false; cloudErr = (sr && sr.error && sr.error.message) || "تعذّر الحفظ في السحابة"; }
+        } catch (e) { cloudOk = false; cloudErr = (e && e.message) || "تعذّر الحفظ في السحابة"; }
+        if (rpcTried && rpcMissing) {
+          cloudOk = true; cloudErr = "";
+          for (let i = 0; i < rows.length; i += 100) {
+            const chunk = rows.slice(i, i + 100);
+            const res = await timWithTimeout(supabaseClient.from("tim_student_results").upsert(chunk, { onConflict: "reg_id,exam_name,subject" }), 10000);
+            if (!res || res.__timTimeout || res.error) { cloudOk = false; cloudErr = (res && res.error && res.error.message) || "تعذّر الاتصال"; break; }
+          }
         }
         cloudMsg = cloudOk ? " ✓ وحُفظت في السحابة (tim_student_results)." : " ⚠️ لم تُحفظ في السحابة (" + cloudErr + ") — تأكد أن ملفي tim_student_results.sql و tim_student_results_subjects.sql شُغّلا في Supabase. النتائج محفوظة محلياً على هذا الجهاز.";
       } else {
@@ -14356,10 +14577,20 @@ create policy "Authenticated write vault"
     let cloudRows = [], cloudError = false;
     if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
     if (supabaseClient) {
+      // SECURITY AUDIT 2026-12-07 (F7): results are read through the
+      // server-side RPC tim_get_my_results, which only returns rows
+      // for the caller — the caller proves identity with their Google
+      // JWT (linked email) or their personal code. A reg_id alone
+      // opens nothing any more. Direct SELECT stays only while the
+      // SQL is not run yet.
       try {
-        const res = await timWithTimeout(supabaseClient.from("tim_student_results").select("reg_id,exam_name,subject,result,score,uploaded_at").in("reg_id", variants).order("uploaded_at", { ascending: false }), 6000);
-        if (!res || res.__timTimeout || res.error) cloudError = true;
-        else cloudRows = res.data || [];
+        const rr = await timWithTimeout(supabaseClient.rpc("tim_get_my_results", { p_reg_id: norm, p_code: (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null }), 6000);
+        if (rr && !rr.__timTimeout && !rr.error && Array.isArray(rr.data)) cloudRows = rr.data || [];
+        else if (rr && rr.error && /PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) {
+          const res = await timWithTimeout(supabaseClient.from("tim_student_results").select("reg_id,exam_name,subject,result,score,uploaded_at").in("reg_id", variants).order("uploaded_at", { ascending: false }), 6000);
+          if (!res || res.__timTimeout || res.error) cloudError = true;
+          else cloudRows = res.data || [];
+        } else cloudError = true;
       } catch (e) { cloudError = true; }
     } else cloudError = true;
     const localRows = timResultsLoadLocal().filter(r => r && variants.indexOf((typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim()) >= 0);
@@ -19235,6 +19466,11 @@ create policy "Authenticated write vault"
               <div class="flex flex-col items-stretch gap-1.5">
                 <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
                 ${prof.googleEmail ? `<button id="sp-change-code-btn" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl shadow-sm">🔑 تغيير رمز حسابي</button>` : ""}
+                <!-- SECURITY AUDIT 2026-12-07 (M2): sign-out button on the
+                     personal page — wipes the whole session (roles,
+                     hashes, job numbers, cached roster/results) so a
+                     shared device hands the next user nothing. -->
+                ${prof.googleEmail ? `<button id="sp-signout-btn" type="button" class="text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 px-3 py-1.5 rounded-xl shadow-sm">🚪 تسجيل الخروج</button>` : ""}
                 ${prof.studentId ? `<button id="sp-my-results-btn" type="button" class="text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-xl shadow-sm">📊 نتيجتي</button>` : ""}
                 <button type="button" class="tim-general-portal-btn text-[11px] font-bold text-white bg-slate-600 hover:bg-slate-700 px-3 py-1.5 rounded-xl shadow-sm">🌐 البوابة العامة</button>
               </div>
@@ -19243,9 +19479,13 @@ create policy "Authenticated write vault"
             <form id="sp-change-code-form" class="hidden border-t border-indigo-200 pt-3 space-y-2 text-xs">
               <p class="text-slate-600 font-bold">غيّر رمزك الشخصي للدخول بالرمز — يُحفظ مشفّراً فقط، ولا يظهر لأحد.</p>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input id="sp-new-code" type="password" autocomplete="new-password" placeholder="الرمز الجديد (4 أحرف فأكثر)" class="p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
+                <input id="sp-new-code" type="password" autocomplete="new-password" placeholder="الرمز الجديد (8 أحرف فأكثر)" class="p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
                 <input id="sp-new-code2" type="password" autocomplete="new-password" placeholder="أعد كتابة الرمز الجديد" class="p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
               </div>
+              <!-- SECURITY AUDIT 2026-12-07 (F4): the CURRENT code is
+                   required before the code can change (first-time setup
+                   leaves it empty). -->
+              <input id="sp-cur-code" type="password" autocomplete="current-password" placeholder="رمزك الحالي (فارغ إن لم تكن قد حدّدت رمزاً بعد)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-center" />
               <p id="sp-change-code-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
               <div class="flex justify-end gap-2">
                 <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-5 py-2 rounded-xl shadow-sm">حفظ الرمز الجديد</button>
@@ -19543,6 +19783,13 @@ create policy "Authenticated write vault"
       if (em) timGooglePromptStudentId(em, nm);
       else showToast("ادخل بإيميل Google أولاً لربط رقم القيد.", "warning");
     });
+    // SECURITY AUDIT 2026-12-07 (M2): sign out from the personal page.
+    const spSignOutBtn = document.getElementById("sp-signout-btn");
+    if (spSignOutBtn) spSignOutBtn.addEventListener("click", async () => {
+      try { if (typeof timGoogleFullSignOut === "function") timGoogleFullSignOut(); } catch (e) {}
+      try { if (typeof timRoleSwitchLock76 === "function") timRoleSwitchLock76(); } catch (e) {}
+      try { location.reload(); } catch (e) {}
+    });
     const spCodeBtn = document.getElementById("sp-change-code-btn");
     if (spCodeBtn) spCodeBtn.addEventListener("click", () => {
       const f = document.getElementById("sp-change-code-form");
@@ -19552,11 +19799,11 @@ create policy "Authenticated write vault"
     if (spCodeForm) spCodeForm.addEventListener("submit", async e => {
       e.preventDefault();
       const errEl = document.getElementById("sp-change-code-err");
-      const res = await timGoogleChangeMyCode(document.getElementById("sp-new-code").value, document.getElementById("sp-new-code2").value);
+      const res = await timGoogleChangeMyCode(document.getElementById("sp-new-code").value, document.getElementById("sp-new-code2").value, document.getElementById("sp-cur-code") ? document.getElementById("sp-cur-code").value : "");
       if (!res.ok) { if (errEl) { errEl.textContent = res.msg; errEl.classList.remove("hidden"); } return; }
       if (errEl) errEl.classList.add("hidden");
       spCodeForm.classList.add("hidden");
-      document.getElementById("sp-new-code").value = ""; document.getElementById("sp-new-code2").value = "";
+      document.getElementById("sp-new-code").value = ""; document.getElementById("sp-new-code2").value = ""; if (document.getElementById("sp-cur-code")) document.getElementById("sp-cur-code").value = "";
       showToast(res.msg, "success");
     });
     const spMyResBtn = document.getElementById("sp-my-results-btn");
@@ -20301,8 +20548,11 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
     const eBox = document.getElementById("gate-email-box");
     const lbl = document.getElementById("gate-code-lbl");
     if (mode === "Doctor") {
-      if (cBox) cBox.classList.add("hidden");
-      if (eBox) eBox.classList.remove("hidden");
+      // SECURITY AUDIT 2026-12-07 (H4): Doctor mode asks for the CODE
+      // now, not the email (email-alone entry removed).
+      if (cBox) cBox.classList.remove("hidden");
+      if (eBox) eBox.classList.add("hidden");
+      if (lbl) lbl.textContent = "رمز الدكتور (أو ادخل بـ Google + رقم الوظيفة من شاشة الدخول)";
     } else {
       if (cBox) cBox.classList.remove("hidden");
       if (eBox) eBox.classList.add("hidden");
@@ -20539,13 +20789,11 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
       err.classList.add("hidden");
 
       if (mode === "Doctor") {
-        const doc = lk.doctorEmails.find(d => d.active !== false && d.email.toLowerCase() === email);
-        if (lk.doctorEmailEnabled && doc) {
-          ui.role = "Doctor"; lockSession.authenticated = true; lockSession.loggedDoctor = doc;
-          if (extState.doctorProfile) extState.doctorProfile.doctorName = doc.name;
-          hideAccessGate(); ui.activeView = "doctor-portal"; renderApp(); showToast("👨‍⚕️ أهلاً " + doc.name + " — يمكنك رؤية محاضراتك ورفع ملفات موادك فقط.", "success"); return;
-        }
-        err.textContent = "هذا الإيميل غير مسجّل كدكتور مفعّل لدى السوبر أدمن."; err.classList.remove("hidden"); return;
+        // SECURITY AUDIT 2026-12-07 (H4): email-alone Doctor entry is
+        // REMOVED — knowing a doctor's email (not a secret) was enough
+        // for a Doctor session. Doctors enter with their role code, or
+        // with Google sign-in + job-number confirmation.
+        err.textContent = "الدخول كدكتور يكون برمز الدكتور أو بـ Google + رقم الوظيفة — الإيميل وحده لا يكفي."; err.classList.remove("hidden"); return;
       }
       // TIM v4: Super Admin / Admin / Student modes of this legacy gate now
       // validate against the SAME unified cloud codes as the production
@@ -22448,7 +22696,11 @@ async function timCodesPollCheck() {
     timMyAttState.loading = true;
     timMyAttState.regId = String(regId);
     try {
-      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId) }), 8000);
+      // SECURITY AUDIT 2026-12-07 (F7): the RPC now binds the reg_id
+      // to the caller — proof is the Google JWT (linked email) or the
+      // personal code kept in memory for this session. A reg_id alone
+      // opens nobody's attendance any more.
+      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId), p_code: (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null }), 8000);
       timMyAttState.loading = false;
       if (!r || r.__timTimeout) { timMyAttState.kind = "offline"; timMyAttState.error = "انتهت مهلة الاتصال بالسحابة."; return { ok: false, kind: "offline", error: timMyAttState.error }; }
       if (r.error) {
@@ -22461,7 +22713,9 @@ async function timCodesPollCheck() {
       const d = r.data;
       if (!d || d.ok === false) {
         timMyAttState.kind = (d && d.error === "student_not_found") ? "notfound" : "error";
-        timMyAttState.error = (d && d.error) || "خطأ غير معروف من الخادم";
+        // SECURITY AUDIT 2026-12-07 (F7): the server now refuses a
+        // reg_id that the caller cannot prove is theirs.
+        timMyAttState.error = (d && d.error === "auth_required") ? "هذا السجل محمي — ادخل بإيميل Google المرتبط برقم القيد، أو برمزك الشخصي." : (d && d.error) || "خطأ غير معروف من الخادم";
         return { ok: false, kind: timMyAttState.kind, error: timMyAttState.error };
       }
       timMyAttState.data = d;
@@ -22664,6 +22918,21 @@ async function timCodesPollCheck() {
           if (nz(sel.id) !== nz(myId)) return `<p class="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 font-bold">هذا السجل لطالب آخر — يمكنك عرض سجلك أنت فقط. اختر اسمك أنت من القائمة.</p>`;
         }
       } catch (e) {}
+      // SECURITY AUDIT 2026-12-07 (F8): an unlinked visitor must prove
+      // the record is his — typing a name is not proof (names are
+      // public in the roster). The record opens only after the
+      // رقم القيد is entered and matches (same gate as printing).
+      if (timAttUi.stuVerifiedKey !== sel.key) {
+        return `<div class="space-y-2 p-3 rounded-xl bg-white border border-slate-200">
+          <p class="text-xs font-bold text-slate-700">اخترت <span class="text-[#5B63F6]">${esc(sel.name)}</span> — لحماية خصوصية الطلاب، أدخل رقم القيد المسجل بهذا الاسم لعرض كشف الحضور.</p>
+          <div class="flex gap-2">
+            <input id="timatt-stu-proof" type="text" inputmode="numeric" autocomplete="off" placeholder="رقم القيد" class="flex-1 text-sm p-2.5 rounded-xl border border-slate-300 bg-white font-en text-center" />
+            <button id="timatt-stu-proof-btn" type="button" class="text-xs font-extrabold px-4 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">عرض سجلي</button>
+          </div>
+          <p id="timatt-stu-proof-err" class="hidden text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2 font-bold"></p>
+          <button id="timatt-stu-proof-back" type="button" class="text-[11px] font-bold text-slate-500 underline">اختيار اسم آخر</button>
+        </div>`;
+      }
       return timAttStuRecordHtml(sel);
     }
     const q = timAttUi.stuQuery;
@@ -22706,7 +22975,7 @@ async function timCodesPollCheck() {
       <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50 border border-indigo-200">
         <div>
           <div class="text-sm font-extrabold text-[#5B63F6]">${esc(student.name)}</div>
-          <div class="text-[11px] text-slate-500">المجموعة العملية ${student.group} • ${esc(student.gender)}${student.id ? ' • <span class="font-en">رقم القيد: ' + esc(student.id) + "</span>" : " • لا يوجد رقم قيد مسجل"}</div>
+          <div class="text-[11px] text-slate-500">المجموعة العملية ${student.group} • ${esc(student.gender)}${student.id ? ' • <span class="font-en">رقم القيد: ••••' + esc(String(student.id).slice(-2)) + "</span>" : " • لا يوجد رقم قيد مسجل"}</div>
         </div>
         <div class="flex gap-1.5">
           <button id="timatt-stu-change" type="button" class="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600">تغيير الاسم</button>
@@ -22765,11 +23034,28 @@ async function timCodesPollCheck() {
   function timAttBindStuResults() {
     document.querySelectorAll("[data-timatt-stu-pick]").forEach(b => b.addEventListener("click", () => {
       timAttUi.stuKey = b.getAttribute("data-timatt-stu-pick");
+      timAttUi.stuVerifiedKey = "";
       timAttRerenderStuResults();
     }));
+    const proofBtn = document.getElementById("timatt-stu-proof-btn");
+    if (proofBtn) proofBtn.addEventListener("click", () => {
+      const st = timAttUi.stuKey ? timAttFindStudentByKey(timAttUi.stuKey) : null;
+      const el = document.getElementById("timatt-stu-proof");
+      const errEl = document.getElementById("timatt-stu-proof-err");
+      const gate = st ? timAttCheckPrintGate(st, el ? el.value : "") : { ok: false, reason: "none" };
+      if (!gate.ok) {
+        if (errEl) { errEl.textContent = gate.reason === "empty" ? "أدخل رقم القيد أولاً." : gate.reason === "noid" ? "لا يوجد رقم قيد مسجل لهذا الاسم — تواصل مع الإدارة." : "رقم القيد غير مطابق لهذا الاسم — لا يمكن عرض السجل."; errEl.classList.remove("hidden"); }
+        return;
+      }
+      timAttUi.stuVerifiedKey = st.key;
+      timAttRerenderStuResults();
+    });
+    const proofBack = document.getElementById("timatt-stu-proof-back");
+    if (proofBack) proofBack.addEventListener("click", () => { timAttUi.stuKey = ""; timAttUi.stuVerifiedKey = ""; timAttRerenderStuResults(); });
     const chBtn = document.getElementById("timatt-stu-change");
     if (chBtn) chBtn.addEventListener("click", () => {
       timAttUi.stuKey = "";
+      timAttUi.stuVerifiedKey = "";
       timAttRerenderStuResults();
       const inp = document.getElementById("timatt-stu-name");
       if (inp) inp.focus();
@@ -26909,7 +27195,7 @@ async function timCodesPollCheck() {
   // exactly like a fresh visit (see the header note).
   function timRoleSwitchLock76() {
     timRoleSwitchClearSession76(false);
-    try { window.__timSessionCode = null; window.__timDoctorCode = null; window.__timStudentCode = null; } catch (e) {}
+    try { window.__timSessionCode = null; window.__timDoctorCode = null; window.__timStudentCode = null; window.__timStudentPersonalCode = null; } catch (e) {}
     // FIX 2026-12-07 (ROLE PERSISTENCE LOOPHOLE): logout must clear
     // EVERYTHING — the remembered Google session, the Supabase Auth
     // session, the once-validated flag and the linked Google email —
@@ -27413,7 +27699,15 @@ async function timCodesPollCheck() {
 
   function loadGithubCfg() {
     try {
-      const raw = localStorage.getItem(GH_CFG_KEY);
+      // SECURITY AUDIT 2026-12-07 (H8): the GitHub PAT used to live
+      // in localStorage FOREVER, surviving logout. It now lives in
+      // sessionStorage only (this tab/session). One-time migration:
+      // move an old localStorage copy here, then delete it there.
+      try {
+        const oldRaw = localStorage.getItem(GH_CFG_KEY);
+        if (oldRaw) { try { sessionStorage.setItem(GH_CFG_KEY, oldRaw); } catch (e) {} try { localStorage.removeItem(GH_CFG_KEY); } catch (e) {} }
+      } catch (e) {}
+      const raw = sessionStorage.getItem(GH_CFG_KEY);
       if (raw) return JSON.parse(raw);
     } catch (e) {}
     return { owner: "medicalhealthuk9-dot", repo: "Trust-In-Med-", branch: "main", token: "", autoPush: true }; // DOCTOR_ACCOUNTS67 (§67): owner live fix f6f1a29 folded in — the GitHub sync defaults point at the real repo/owner
@@ -27422,7 +27716,7 @@ async function timCodesPollCheck() {
   let ghCfg = loadGithubCfg();
 
   function saveGithubCfg() {
-    try { localStorage.setItem(GH_CFG_KEY, JSON.stringify(ghCfg)); } catch (e) {}
+    try { sessionStorage.setItem(GH_CFG_KEY, JSON.stringify(ghCfg)); } catch (e) {}
   }
 
   function isGithubConfigured() {
