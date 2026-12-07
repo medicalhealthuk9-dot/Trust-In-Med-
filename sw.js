@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trustinmed-v13';
+const CACHE_NAME = 'trustinmed-v14';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './pdf.min.js', './pdf.worker.min.js'];
 
 self.addEventListener('message', e => {

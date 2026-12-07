@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="6ce26b2e1531" />
+  <meta name="tim-build" content="1c61b732e07c" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -442,6 +442,12 @@
       </div>
 
       <nav class="p-3 space-y-4 flex-1 overflow-y-auto" aria-label="التنقل الرئيسي">
+        <!-- ADD_HUB95: one main ADD hub (Admin / Super Admin only — hidden for
+             every other role by applyRoleSidebarScope + timViewBlockedForRole). -->
+        <button data-view="add-hub" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] text-white bg-[#5B63F6] hover:bg-[#4a52d8] font-extrabold text-right shadow-sm">
+          <span class="text-base shrink-0">➕</span>
+          <span class="truncate">إضافة (دكتور / مادة)</span>
+        </button>
         <!-- Group 1: Scheduling -->
         <div>
           <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">التنظيم والجداول</div>
@@ -786,7 +792,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "6ce26b2e1531";
+  const TIM_BUILD_ID = "1c61b732e07c";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -3774,6 +3780,15 @@ create policy "Authenticated write vault"
           <p class="text-[10px] text-slate-400 mt-1">المحاضرات وأرقام سجل التقرير تحتفظ باسم المادة كنص كما هو — إعادة التسمية هنا لا تعيد كتابة القديم.</p>
         </div>
         <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">نوع المادة (القسم)</label>
+          <select id="te-sub-kind" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="both" ${timSubjectKind(s) === "both" ? "selected" : ""}>عملي + نظري</option>
+            <option value="prac" ${timSubjectKind(s) === "prac" ? "selected" : ""}>عملي فقط</option>
+            <option value="theo" ${timSubjectKind(s) === "theo" ? "selected" : ""}>نظري فقط</option>
+          </select>
+          <p class="text-[10px] text-slate-400 mt-1">يحدد في أي قائمة تظهر المادة عند إضافة دكتور — المواد بدون نوع محدد تظهر في القائمتين.</p>
+        </div>
+        <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الدكتور الافتراضي</label>
           <select id="te-sub-doc" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
             <option value="">— بدون —</option>
@@ -3796,6 +3811,7 @@ create policy "Authenticated write vault"
         return true;
       }
       s.name = name;
+      s.kind = (document.getElementById("te-sub-kind") || {}).value || "both"; // ADD_HUB95: subject type
       s.defaultDoctorId = document.getElementById("te-sub-doc").value || "";
       s.defaultLabId = document.getElementById("te-sub-lab").value || "";
       saveState();
@@ -3877,6 +3893,447 @@ create policy "Authenticated write vault"
     if (ui.activeView === "student-portal" || ui.activeView === "doctor-portal") timRefreshPublishedReport();
   }
 
+
+  // ============================================================ ADD_HUB95
+  // ADD HUB (owner request 2026-12-07): one «➕ إضافة» hub for Admin /
+  // Super Admin ONLY, with 4 sub-actions:
+  //   doc-prac — إضافة دكتور عملي | doc-theo — إضافة دكتور نظري
+  //   sub-prac — إضافة مادة عملية | sub-theo — إضافة مادة نظرية
+  // The sub-action PRE-SETS the type (نظري/عملي): a doctor form lists
+  // ONLY subjects of that type, and a new subject is created with that
+  // type. Subjects carry kind "theo" | "prac" | "both" (legacy subjects
+  // with no kind count as "both" — narrow them in «تعديل المادة»).
+  // Doctors carry the existing division field ("theo"/"prac"/"both").
+  // Storage: the SAME catalogs as the Doctors view (state.subjects /
+  // state.doctors) + the SAME save path (saveState +
+  // timCatalogsAfterSave → silent cloud publish, §64), so new entries
+  // reach every device and the published schedule/subject lists with
+  // NO new table, RPC or SQL file. The optional first-lecture
+  // placement writes the new subject/doctor straight into the
+  // matching schedule grid (practical group lectures, or the
+  // theoretical A/B grid), so the entry shows in the Master Schedule
+  // tables like any other lecture. Deletes remove the entry from the
+  // cloud too (catalog publish + the doctor's §67 server account).
+  // Role gates: sidebar allowlist (applyRoleSidebarScope),
+  // timViewBlockedForRole, the hub's own locked notice, and
+  // timCanManageCatalog() at the top of EVERY handler/op — مندوب /
+  // student / doctor never see it and cannot call it.
+  // ============================================================
+
+  const timAddHubUi = { action: null, lastPlaced: null }; // action: 'doc-prac' | 'doc-theo' | 'sub-prac' | 'sub-theo' | null
+
+  function timSubjectKind(s) {
+    const k = s && s.kind ? String(s.kind).trim() : "";
+    return (k === "theo" || k === "prac") ? k : "both";
+  }
+  function timSubjectKindLabel(kind) {
+    if (kind === "theo") return "📖 نظري";
+    if (kind === "prac") return "🔬 عملي";
+    return "🔬📖 عملي + نظري";
+  }
+  // ONLY subjects of the requested type — plus legacy "both" subjects
+  // (no kind recorded yet), which belong to both lists until narrowed.
+  function timSubjectsByKind(kind) {
+    return (state.subjects || []).filter(s => {
+      const k = timSubjectKind(s);
+      return k === "both" || k === kind;
+    });
+  }
+  function timDoctorsByKind(kind) {
+    return (state.doctors || []).filter(d => {
+      const dv = (d && d.division) ? String(d.division) : "both";
+      return dv === "both" || dv === kind;
+    });
+  }
+
+  // ---------------- Pure state ops (guarded; DOM handlers + harness) ----
+  function timAddHubAddSubject(name, kind, defaultDoctorId, defaultLabId) {
+    if (!timCanManageCatalog()) { showToast("إدارة المواد للأدمن والسوبر أدمن فقط.", "error"); return null; }
+    name = (name === null || name === undefined) ? "" : String(name).trim();
+    if (!name) { showToast("اسم المادة مطلوب.", "error"); return null; }
+    if ((state.subjects || []).some(s => s && s.name === name)) { showToast("توجد مادة بهذا الاسم مسبقاً.", "error"); return null; }
+    kind = (kind === "theo" || kind === "prac") ? kind : "both";
+    const s = { id: "sub_" + Date.now(), name: name, kind: kind, defaultLabId: defaultLabId || "", defaultDoctorId: defaultDoctorId || "" };
+    if (!Array.isArray(state.subjects)) state.subjects = [];
+    // Re-adding a deleted name lifts its tombstone (same rule as the
+    // Doctors-view derived lists).
+    if (Array.isArray(state.timHiddenSubjects)) state.timHiddenSubjects = state.timHiddenSubjects.filter(n => n !== name);
+    state.subjects.push(s);
+    // Link back: the chosen default doctor now teaches this subject.
+    if (s.defaultDoctorId) {
+      const d = (state.doctors || []).find(x => x && x.id === s.defaultDoctorId);
+      if (d) {
+        if (!Array.isArray(d.subjects)) d.subjects = [];
+        if (d.subjects.indexOf(name) === -1) d.subjects.push(name);
+      }
+    }
+    saveState();
+    if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
+    return s;
+  }
+
+  function timAddHubAddDoctor(name, kind, subjectNames, notes, code, active) {
+    if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return null; }
+    name = (name === null || name === undefined) ? "" : String(name).trim();
+    if (!name) { showToast("اسم الدكتور مطلوب.", "error"); return null; }
+    const subs = (Array.isArray(subjectNames) ? subjectNames : []).map(x => String(x === null || x === undefined ? "" : x).trim()).filter(Boolean);
+    if (!subs.length) { showToast("اختر مادة واحدة على الأقل للدكتور.", "error"); return null; }
+    kind = (kind === "theo") ? "theo" : "prac";
+    const d = { id: "doc_" + Date.now(), name: name, subjects: subs, notes: (notes === null || notes === undefined) ? "" : String(notes).trim(), division: kind, active: active !== false };
+    if (!Array.isArray(state.doctors)) state.doctors = [];
+    state.doctors.push(d);
+    // Link: a subject with no default doctor yet gets this doctor.
+    subs.forEach(sn => {
+      const s = (state.subjects || []).find(x => x && x.name === sn);
+      if (s && !s.defaultDoctorId) s.defaultDoctorId = d.id;
+    });
+    if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(d, code || ""); // §67: mirror the account (+ private code) to the cloud
+    saveState();
+    if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
+    return d;
+  }
+
+  // Put the new entry into the matching schedule grid so it shows in
+  // the Master Schedule tables like any other lecture: first empty
+  // slot of that day, else a new slot appended at the end of the day.
+  function timAddHubPlaceInSchedule(kind, subjectName, doctorName, opts) {
+    if (!timCanManageCatalog()) { showToast("إدارة الجدول للأدمن والسوبر أدمن فقط.", "error"); return null; }
+    if (!subjectName) return null;
+    opts = opts || {};
+    const start12 = timTimeTo12(((opts.startTime24 || "08:00").toString().trim()) || "08:00") || "08:00 AM";
+    let end12 = "";
+    try {
+      const mins = parseTimeToMinutes(start12);
+      end12 = (mins === null || mins === undefined) ? "" : minutesToTimeStr(mins + 90);
+    } catch (e) { end12 = ""; }
+    const lec = { subject: subjectName, doctor: doctorName || "", startTime: start12, endTime: end12, lab: "", floor: "", status: "Not Taken", title: (opts.title === null || opts.title === undefined) ? "" : String(opts.title).trim(), timId: "lec_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e9).toString(36) };
+    if (kind === "theo") {
+      ensureTheoSchedule();
+      const gk = (opts.theoGroup === "B") ? "B" : "A";
+      const day = opts.day || "Saturday";
+      const arr = state.theoSchedule[gk][day];
+      const slot = (arr || []).find(l => l && !l.subject);
+      if (slot) Object.assign(slot, lec); else arr.push(lec);
+      saveState();
+      return { tab: "theo", label: "الجدول النظري — Group " + gk + " — " + day };
+    }
+    const gid = parseInt(opts.groupId || "1", 10) || 1;
+    const g = (state.groups || []).find(x => x && String(x.id) === String(gid));
+    if (!g) return null;
+    if (!Array.isArray(g.lectures)) g.lectures = [];
+    const slot = g.lectures.find(l => l && !l.subject);
+    if (slot) Object.assign(slot, lec); else g.lectures.push(lec);
+    saveState();
+    return { tab: "prac", label: "الجدول العملي — " + (g.name || ("Group " + gid)) + " — " + (g.day || "") };
+  }
+
+  function timAddHubDeleteDoctor(docId) {
+    if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return; }
+    const d = (state.doctors || []).find(x => x && x.id === docId);
+    if (!d) { showToast("تعذّر العثور على بيانات الدكتور.", "error"); return; }
+    openModal("حذف الدكتور", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيتم حذف الدكتور <strong>${escapeHtml(d.name)}</strong> من قوائم الدكاترة وحسابه السحابي. المحاضرات المجدولة باسمه تحتفظ بالاسم كنص كما هو — الحذف لا يمسّ الجدول.</p>
+      </div>
+    `, () => {
+      state.doctors = (state.doctors || []).filter(x => x !== d);
+      saveState();
+      if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
+      try { if (typeof timDoctorAcctDeleteAccount === "function") timDoctorAcctDeleteAccount(d.name); } catch (e) {}
+      renderApp();
+      showToast("تم حذف الدكتور.", "success");
+    }, "حذف الدكتور", "bg-rose-600 hover:bg-rose-700");
+  }
+
+  // ---------------- Forms --------------------------------------------------
+  function timAddHubPlaceFormHtml(kind) {
+    const groupOpts = (state.groups || []).map(g => `<option value="${g.id}">${escapeHtml(g.name || ("Group " + g.id))}</option>`).join("");
+    const dayOpts = DAYS.map(d => `<option value="${escapeHtml(d.value)}">${escapeHtml(d.label)}</option>`).join("");
+    const theoOpts = timTheoGroupList().map(g => `<option value="${g.key}">${escapeHtml(g.name)}</option>`).join("");
+    return `
+      <div class="border-t border-dashed border-slate-200 pt-3 space-y-2">
+        <label class="inline-flex items-center gap-2 text-xs font-extrabold text-slate-700 cursor-pointer"><input id="tim-addhub-place" type="checkbox" checked class="w-4 h-4 accent-[#5B63F6]" /><span>📅 ترتيبه في الجدول — إضافة محاضرة أولى به في ${kind === "theo" ? "الجدول النظري" : "الجدول العملي"}</span></label>
+        <div id="tim-addhub-place-fields" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          ${kind === "theo"
+            ? `<div><label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة النظرية</label><select id="tim-addhub-theo-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${theoOpts}</select></div>`
+            : `<div><label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة العملية</label><select id="tim-addhub-group" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${groupOpts}</select></div>`}
+          <div><label class="block text-[11px] font-bold text-slate-600 mb-1">اليوم</label><select id="tim-addhub-day" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${dayOpts}</select></div>
+          <div><label class="block text-[11px] font-bold text-slate-600 mb-1">وقت البدء</label><input id="tim-addhub-time" type="time" value="08:00" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold" dir="ltr" /></div>
+          <div><label class="block text-[11px] font-bold text-slate-600 mb-1">اسم الدرس (اختياري)</label><input id="tim-addhub-title" type="text" placeholder="اسم المحاضرة" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white" /></div>
+        </div>
+        <p class="text-[10px] text-slate-400">تُملأ أول خانة فارغة في ذلك اليوم — وإن لم توجد خانة فارغة تُضاف خانة جديدة. ألغِ التحديد لإضافة الدكتور/المادة في القوائم فقط دون محاضرة.</p>
+      </div>`;
+  }
+
+  function timAddHubDoctorFormHtml(kind) {
+    const subs = timSubjectsByKind(kind);
+    const kl = kind === "theo" ? "نظري" : "عملي";
+    const ki = kind === "theo" ? "📖" : "🔬";
+    return `
+    <form id="tim-addhub-doc-form" class="bg-white rounded-2xl border-2 border-[#5B63F6]/30 p-4 shadow-xs space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">${ki} إضافة دكتور ${kl}</h3>
+        <span class="text-[11px] font-extrabold px-2.5 py-1 rounded-full ${kind === "theo" ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}">النوع: ${kl} (مثبّت)</span>
+      </div>
+      <input id="tim-addhub-doc-kind" type="hidden" value="${kind}" />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">اسم الدكتور *</label>
+          <input id="tim-addhub-doc-name" type="text" required placeholder="مثال: د. ..." class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">ملاحظات (اختياري)</label>
+          <input id="tim-addhub-doc-notes" type="text" placeholder="تخصص أو ملاحظة" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">المادة — تظهر فقط مواد ${kl} *</label>
+        ${subs.length ? `<div class="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
+          ${subs.map(s => `<label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer hover:bg-slate-50"><input type="checkbox" name="tim-addhub-doc-sub" value="${escapeHtml(s.name)}" /><span>${escapeHtml(s.name)}</span></label>`).join("")}
+        </div>` : `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">لا توجد مواد ${kl} بعد — أضف مادة ${kl} أولاً من بطاقة «إضافة مادة ${kl}» أعلاه.</p>`}
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">الرمز الخاص للدكتور (اختياري)</label>
+          <input id="tim-addhub-doc-code" type="text" dir="ltr" placeholder="مثال: رقمه الوظيفي" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">برمزه الخاص يدخل الدكتور إلى حسابه المقيد بمواده وقسمه فقط. يُحفظ مشفّراً في السحابة ولا يظهر لأحد بعد الحفظ.</p>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer pt-6"><input id="tim-addhub-doc-active" type="checkbox" checked class="w-4 h-4 accent-[#5B63F6]" /><span>الحساب مفعّل</span></label>
+      </div>
+      ${timAddHubPlaceFormHtml(kind)}
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="submit" class="bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs py-2.5 px-5 rounded-xl">+ إضافة الدكتور</button>
+        <button type="button" data-tim-addhub-cancel class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 px-4 rounded-xl">إلغاء</button>
+      </div>
+    </form>`;
+  }
+
+  function timAddHubSubjectFormHtml(kind) {
+    const kl = kind === "theo" ? "نظري" : "عملي";
+    const ki = kind === "theo" ? "📖" : "🔬";
+    const docs = timDoctorsByKind(kind);
+    const labs = state.labs || [];
+    return `
+    <form id="tim-addhub-sub-form" class="bg-white rounded-2xl border-2 border-[#5B63F6]/30 p-4 shadow-xs space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">${ki} إضافة مادة ${kl}</h3>
+        <span class="text-[11px] font-extrabold px-2.5 py-1 rounded-full ${kind === "theo" ? "bg-indigo-50 text-indigo-700" : "bg-teal-50 text-teal-700"}">النوع: ${kl} (مثبّت)</span>
+      </div>
+      <input id="tim-addhub-sub-kind" type="hidden" value="${kind}" />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">اسم المادة *</label>
+          <input id="tim-addhub-sub-name" type="text" required placeholder="مثال: Anatomy" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">الدكتور الافتراضي (اختياري — فقط دكاترة ${kl})</label>
+          <select id="tim-addhub-sub-doc" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+            <option value="">— بدون —</option>
+            ${docs.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      ${kind === "prac" ? `
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">المعمل الافتراضي (اختياري)</label>
+        <select id="tim-addhub-sub-lab" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">
+          <option value="">— بدون —</option>
+          ${labs.map(l => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.name)}</option>`).join("")}
+        </select>
+      </div>` : `<input id="tim-addhub-sub-lab" type="hidden" value="" />`}
+      ${timAddHubPlaceFormHtml(kind)}
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="submit" class="bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs py-2.5 px-5 rounded-xl">+ إضافة المادة</button>
+        <button type="button" data-tim-addhub-cancel class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 px-4 rounded-xl">إلغاء</button>
+      </div>
+    </form>`;
+  }
+
+  // ---------------- Hub view + lists ---------------------------------------
+  function timAddHubViewHtml() {
+    if (!timCanManageCatalog()) {
+      return `
+        <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-6 max-w-lg mx-auto text-center space-y-3">
+          <div class="text-3xl">🔒</div>
+          <h2 class="text-base font-extrabold text-rose-700">الإضافة للأدمن والسوبر أدمن فقط</h2>
+          <p class="text-xs text-slate-600 leading-relaxed">مركز الإضافة (دكتور / مادة) مغلق — إضافة الدكاترة والمواد وحذفهم للأدمن والسوبر أدمن وحدهما.</p>
+        </div>`;
+    }
+    const a = timAddHubUi.action;
+    const docUsage = {};
+    (state.groups || []).forEach(g => (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => { if (l && l.doctor) docUsage[l.doctor] = (docUsage[l.doctor] || 0) + 1; }));
+    const cards = [
+      { id: "doc-prac", icon: "🩺", title: "إضافة دكتور عملي", desc: "دكتور عملي — يختار من مواد العملي فقط ويُربط بها" },
+      { id: "doc-theo", icon: "📖", title: "إضافة دكتور نظري", desc: "دكتور نظري — يختار من مواد النظري فقط ويُربط بها" },
+      { id: "sub-prac", icon: "🔬", title: "إضافة مادة عملية", desc: "مادة عملية جديدة تظهر في قوائم العملي والجدول" },
+      { id: "sub-theo", icon: "📖", title: "إضافة مادة نظرية", desc: "مادة نظرية جديدة تظهر في قوائم النظري والجدول" }
+    ];
+    const placed = timAddHubUi.lastPlaced;
+    return `
+      <div class="space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <h2 class="text-base font-extrabold text-[#5B63F6]">➕ مركز الإضافة</h2>
+          <p class="text-xs text-slate-500">أضف دكتوراً أو مادة (عملي / نظري) — النوع مثبّت من البطاقة التي تختارها، وقوائم المواد تُصفّى حسب النوع، والإضافة تُرتَّب في الجدول وتُزامَن مع السحابة فوراً. للأدمن والسوبر أدمن فقط.</p>
+        </div>
+
+        ${placed ? `
+        <div class="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs font-extrabold text-emerald-800">✓ تمت الإضافة وترتيبها في: ${escapeHtml(placed.label)}</p>
+          <button data-tim-addhub-goto-schedule="${placed.tab}" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl">📅 عرض في الجدول الرئيسي</button>
+        </div>` : ''}
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${cards.map(c => `
+            <button data-tim-addhub-pick="${c.id}" type="button" class="text-right bg-white rounded-2xl border-2 ${a === c.id ? "border-[#5B63F6] ring-2 ring-[#5B63F6]/25" : "border-slate-200"} p-4 shadow-xs hover:border-[#5B63F6]/60 transition">
+              <div class="text-2xl">${c.icon}</div>
+              <div class="font-extrabold text-sm text-[#5B63F6] mt-1">${c.title}</div>
+              <div class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">${c.desc}</div>
+            </button>`).join("")}
+        </div>
+
+        ${a === "doc-prac" ? timAddHubDoctorFormHtml("prac") : ""}
+        ${a === "doc-theo" ? timAddHubDoctorFormHtml("theo") : ""}
+        ${a === "sub-prac" ? timAddHubSubjectFormHtml("prac") : ""}
+        ${a === "sub-theo" ? timAddHubSubjectFormHtml("theo") : ""}
+        ${!a ? `<p class="text-xs text-slate-500 text-center bg-white rounded-2xl border border-slate-200 p-4">اختر أحد الإجراءات الأربعة أعلاه لفتح نموذج الإضافة.</p>` : ""}
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          <div class="p-4 pb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-[#5B63F6]">الدكاترة الحاليون (${(state.doctors || []).length})</h3>
+            <span class="text-[11px] text-slate-400">الحذف يزيل الدكتور من القوائم ومن السحابة — بعد تأكيد</span>
+          </div>
+          <table class="w-full text-right text-xs">
+            <thead class="bg-[#5B63F6] text-white">
+              <tr><th class="p-3">اسم الدكتور</th><th class="p-3">النوع</th><th class="p-3">المواد المرتبطة</th><th class="p-3 text-center">المحاضرات المجدولة</th><th class="p-3 text-center">إجراء</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${(state.doctors || []).length ? (state.doctors || []).map(d => {
+                const dv = (d && d.division) ? String(d.division) : "both";
+                const dvLabel = dv === "theo" ? "📖 نظري" : dv === "prac" ? "🔬 عملي" : "🔬📖 عملي + نظري";
+                return `
+                <tr class="hover:bg-slate-50">
+                  <td class="p-2.5 font-bold text-[#5B63F6]">${escapeHtml(d.name)}</td>
+                  <td class="p-2.5"><span class="inline-block bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded-full text-[10px]">${dvLabel}</span></td>
+                  <td class="p-2.5">${(Array.isArray(d.subjects) ? d.subjects : []).map(s => `<span class="inline-block bg-[#EBF4FB] text-[#7C83FD] font-bold px-2 py-0.5 rounded-full text-[11px] ml-1">${escapeHtml(s)}</span>`).join("")}</td>
+                  <td class="p-2.5 text-center font-bold font-en">${docUsage[d.name] || 0}</td>
+                  <td class="p-2.5 text-center whitespace-nowrap"><button data-action="tim-addhub-edit-doc" data-id="${escapeHtml(d.id)}" type="button" class="text-[#5B63F6] font-bold hover:underline ml-2">تعديل</button><button data-action="tim-addhub-del-doc" data-id="${escapeHtml(d.id)}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></td>
+                </tr>`;
+              }).join("") : `<tr><td colspan="5" class="p-3 text-slate-400">لا يوجد دكاترة مسجلون بعد.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          <div class="p-4 pb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-[#5B63F6]">المواد الحالية (${(state.subjects || []).length})</h3>
+            <span class="text-[11px] text-slate-400">الحذف يزيل المادة من القوائم — بعد تأكيد (المحاضرات والسجل يحتفظان بالاسم كنص)</span>
+          </div>
+          <table class="w-full text-right text-xs">
+            <thead class="bg-[#5B63F6] text-white">
+              <tr><th class="p-3">اسم المادة</th><th class="p-3">النوع</th><th class="p-3">الدكتور الافتراضي</th><th class="p-3">المعمل الافتراضي</th><th class="p-3 text-center">إجراء</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${(state.subjects || []).length ? (state.subjects || []).map(s => {
+                const dd = (state.doctors || []).find(x => x && x.id === s.defaultDoctorId);
+                const ll = (state.labs || []).find(x => x && x.id === s.defaultLabId);
+                return `
+                <tr class="hover:bg-slate-50">
+                  <td class="p-2.5 font-bold text-slate-700">${escapeHtml(s.name)}</td>
+                  <td class="p-2.5"><span class="inline-block font-bold px-2 py-0.5 rounded-full text-[10px] ${timSubjectKind(s) === "theo" ? "bg-indigo-50 text-indigo-700" : timSubjectKind(s) === "prac" ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-600"}">${timSubjectKindLabel(timSubjectKind(s))}</span></td>
+                  <td class="p-2.5">${dd ? escapeHtml(dd.name) : "—"}</td>
+                  <td class="p-2.5">${ll ? escapeHtml(ll.name) : "—"}</td>
+                  <td class="p-2.5 text-center whitespace-nowrap"><button data-action="tim-addhub-edit-sub" data-id="${escapeHtml(s.id || s.name)}" type="button" class="text-[#5B63F6] font-bold hover:underline ml-2">تعديل</button><button data-action="tim-addhub-del-sub" data-id="${escapeHtml(s.id || s.name)}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></td>
+                </tr>`;
+              }).join("") : `<tr><td colspan="5" class="p-3 text-slate-400">لا توجد مواد مسجلة بعد.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function timAddHubPlaceOpts(kind) {
+    return {
+      groupId: (document.getElementById("tim-addhub-group") || {}).value || "1",
+      theoGroup: (document.getElementById("tim-addhub-theo-group") || {}).value || "A",
+      day: (document.getElementById("tim-addhub-day") || {}).value || "Saturday",
+      startTime24: (document.getElementById("tim-addhub-time") || {}).value || "08:00",
+      title: (document.getElementById("tim-addhub-title") || {}).value || ""
+    };
+  }
+
+  // ---------------- Event binding (called from renderApp) ------------------
+  function bindAddHubEvents() {
+    if (ui.activeView !== "add-hub") return;
+    if (!timCanManageCatalog()) return;
+    document.querySelectorAll("[data-tim-addhub-pick]").forEach(btn => {
+      btn.addEventListener("click", () => { timAddHubUi.action = btn.getAttribute("data-tim-addhub-pick"); timAddHubUi.lastPlaced = null; renderApp(); });
+    });
+    document.querySelectorAll("[data-tim-addhub-cancel]").forEach(btn => {
+      btn.addEventListener("click", () => { timAddHubUi.action = null; renderApp(); });
+    });
+    document.querySelectorAll("[data-tim-addhub-goto-schedule]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        ui.activeView = "master-schedule";
+        ui.msTab = btn.getAttribute("data-tim-addhub-goto-schedule") === "theo" ? "theo" : "prac";
+        renderApp();
+      });
+    });
+    const placeCb = document.getElementById("tim-addhub-place");
+    if (placeCb) placeCb.addEventListener("change", () => {
+      const f = document.getElementById("tim-addhub-place-fields");
+      if (f) f.classList.toggle("hidden", !placeCb.checked);
+    });
+    const docForm = document.getElementById("tim-addhub-doc-form");
+    if (docForm) docForm.addEventListener("submit", e => {
+      e.preventDefault();
+      if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return; }
+      const kind = (document.getElementById("tim-addhub-doc-kind") || {}).value || "prac";
+      const name = (document.getElementById("tim-addhub-doc-name") || {}).value || "";
+      const subs = Array.from(document.querySelectorAll("input[name='tim-addhub-doc-sub']:checked")).map(cb => cb.value);
+      const d = timAddHubAddDoctor(name, kind, subs, (document.getElementById("tim-addhub-doc-notes") || {}).value || "", (document.getElementById("tim-addhub-doc-code") || {}).value || "", !document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked);
+      if (!d) return;
+      let placed = null;
+      const placeEl = document.getElementById("tim-addhub-place");
+      if (placeEl && placeEl.checked) placed = timAddHubPlaceInSchedule(kind, subs[0], d.name, timAddHubPlaceOpts(kind));
+      timAddHubUi.lastPlaced = placed;
+      timAddHubUi.action = null;
+      renderApp();
+      showToast(placed ? "تمت إضافة الدكتور وترتيبه في الجدول." : "تمت إضافة الدكتور.", "success");
+    });
+    const subForm = document.getElementById("tim-addhub-sub-form");
+    if (subForm) subForm.addEventListener("submit", e => {
+      e.preventDefault();
+      if (!timCanManageCatalog()) { showToast("إدارة المواد للأدمن والسوبر أدمن فقط.", "error"); return; }
+      const kind = (document.getElementById("tim-addhub-sub-kind") || {}).value || "prac";
+      const name = (document.getElementById("tim-addhub-sub-name") || {}).value || "";
+      const s = timAddHubAddSubject(name, kind, (document.getElementById("tim-addhub-sub-doc") || {}).value || "", (document.getElementById("tim-addhub-sub-lab") || {}).value || "");
+      if (!s) return;
+      let placed = null;
+      const placeEl = document.getElementById("tim-addhub-place");
+      if (placeEl && placeEl.checked) {
+        const dd = (state.doctors || []).find(x => x && x.id === s.defaultDoctorId);
+        placed = timAddHubPlaceInSchedule(kind, s.name, dd ? dd.name : "", timAddHubPlaceOpts(kind));
+      }
+      timAddHubUi.lastPlaced = placed;
+      timAddHubUi.action = null;
+      renderApp();
+      showToast(placed ? "تمت إضافة المادة وترتيبها في الجدول." : "تمت إضافة المادة.", "success");
+    });
+    document.querySelectorAll("[data-action='tim-addhub-del-doc']").forEach(btn => {
+      btn.addEventListener("click", () => timAddHubDeleteDoctor(btn.getAttribute("data-id")));
+    });
+    document.querySelectorAll("[data-action='tim-addhub-del-sub']").forEach(btn => {
+      btn.addEventListener("click", () => openDeleteSubjectModal(btn.getAttribute("data-id")));
+    });
+    document.querySelectorAll("[data-action='tim-addhub-edit-doc']").forEach(btn => {
+      btn.addEventListener("click", () => openEditDoctorModal(btn.getAttribute("data-id")));
+    });
+    document.querySelectorAll("[data-action='tim-addhub-edit-sub']").forEach(btn => {
+      btn.addEventListener("click", () => openEditSubjectModal(btn.getAttribute("data-id")));
+    });
+  }
+  // ================= END ADD_HUB95 =================
 
   // ============================================================ SMART_BUNDLE
   // Owner request (2026-12-01), assemble.py sections 34-40. One
@@ -16623,8 +17080,13 @@ create policy "Authenticated write vault"
     return `
       <div class="space-y-4">
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <h2 class="text-base font-extrabold text-[#5B63F6]">إدارة الدكاترة والمواد (Doctors Management)</h2>
-          <p class="text-xs text-slate-500">يدعم النظام أكثر من دكتور للمادة الواحدة مع إمكانية إضافة دكاترة بقية المواد في أي وقت</p>
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 class="text-base font-extrabold text-[#5B63F6]">إدارة الدكاترة والمواد (Doctors Management)</h2>
+              <p class="text-xs text-slate-500">يدعم النظام أكثر من دكتور للمادة الواحدة مع إمكانية إضافة دكاترة بقية المواد في أي وقت</p>
+            </div>
+            ${editable ? `<button data-nav-jump="add-hub" type="button" class="bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs px-4 py-2.5 rounded-xl shrink-0">➕ مركز الإضافة</button>` : ''}
+          </div>
         </div>
 
         ${editable ? `
@@ -16694,6 +17156,7 @@ create policy "Authenticated write vault"
             ${state.subjects.map(s => `
               <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white">
                 <span class="font-bold text-xs text-slate-700">${escapeHtml(s.name)}</span>
+                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${timSubjectKind(s) === "theo" ? "bg-indigo-50 text-indigo-700" : timSubjectKind(s) === "prac" ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-600"}">${timSubjectKindLabel(timSubjectKind(s))}</span>
                 <span class="flex flex-wrap items-center gap-2">
                   <label class="flex items-center gap-1 text-[10px] font-bold text-slate-500">إجمالي العملي النهائي
                     <input data-final-prac="${escapeHtml(s.name)}" type="number" min="0" step="1" value="${timLedgerTotal(ensureProgressLedger(), s.name)}" class="w-16 text-[11px] p-1.5 rounded-lg border border-slate-300 font-en" />
@@ -28898,7 +29361,7 @@ async function timCodesPollCheck() {
     // all saw — and could open — Settings.
     const allowedByRole = {
       "Super Admin": null,
-      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users", "attendance-sheets"],
+      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "add-hub", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users", "attendance-sheets"],
       "Doctor": ["doctor-portal", "batch-vault", "library", "announcements"],
       "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users", "attendance-sheets"],
       "Student": ["student-portal", "batch-vault", "library", "announcements"]
@@ -28931,6 +29394,11 @@ async function timCodesPollCheck() {
     // targeting Settings — non-SA roles never see a way into it.
     if (ui.role !== "Super Admin") {
       document.querySelectorAll('[data-nav-jump="settings"], [data-quick-view="settings"]').forEach(el => el.classList.add("hidden"));
+    }
+    // ADD_HUB95: same for any in-page jump targeting the Add hub —
+    // مندوب / student / doctor never see a way into it.
+    if (ui.role !== "Super Admin" && ui.role !== "Admin") {
+      document.querySelectorAll('[data-nav-jump="add-hub"], [data-quick-view="add-hub"]').forEach(el => el.classList.add("hidden"));
     }
   }
 
@@ -29498,6 +29966,7 @@ async function timCodesPollCheck() {
     "dashboard": "لوحة التحكم والإحصائيات",
     "labs": "إدارة المعامل",
     "doctors": "إدارة الدكاترة",
+    "add-hub": "➕ إضافة (دكتور / مادة)",
     "print-export": "الطباعة وتصدير PDF/Excel",
     "settings": "الإعدادات والمزامنة",
     "batch-vault": "ملخصات وملفات الدفعة (Vault)",
@@ -29543,6 +30012,7 @@ async function timCodesPollCheck() {
     if (view === "about") return ui.role !== "Super Admin";
     if (view === "google-users") return ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative";
     if (view === "attendance-sheets") return ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative";
+    if (view === "add-hub") return ui.role !== "Super Admin" && ui.role !== "Admin"; // ADD_HUB95: Admin / Super Admin only (مندوب / student / doctor blocked)
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
     // FIX 2026-12-07 (role bug — owner: "anyone who signs in with an
     // email becomes a Representative"): a Student/Doctor must see ONLY
@@ -30790,12 +31260,14 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "google-users") container.innerHTML = timGoogleUsersPanelHtml();
     else if (ui.activeView === "attendance-sheets") container.innerHTML = timAttSheetsPortalHtml();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
+    else if (ui.activeView === "add-hub") container.innerHTML = timAddHubViewHtml(); // ADD_HUB95
 
     bindViewEvents();
     bindProgressLedgerEvents();
     bindSchedulePublishEvents();
     bindLedgerReportsEvents();
     bindBatchReportEvents();
+    bindAddHubEvents(); // ADD_HUB95
     bindSmartBundleEvents();
     bindAssistantV2Events();
     bindTimLfEvents();
