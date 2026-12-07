@@ -326,3 +326,28 @@ grant execute on function public.tim_delete_schedule_scope(text, text)         t
 -- To clean it fully, the owner may delete prac/theo keys from the
 -- 'official' payload in the dashboard — optional, not required.
 -- =====================================================================
+
+-- =====================================================================
+-- RE-RUN NOTE (2026-12-08): an earlier run in the SQL Editor failed
+-- with ERROR 42703 (column "job_number" does not exist) because the
+-- pasted content was NOT this file — it contained a diagnostic
+-- SELECT on job_number / topic_set, columns this table never had.
+-- This file was verified byte-identical to the repo copy at main
+-- (SHA-256 b2f33ef7...) and contains NO such SELECT. The verification
+-- queries at the end use only the real columns of
+-- public.tim_published_schedule: id, payload, published_by,
+-- updated_at. Paste THIS file from its GitHub raw URL and run it.
+-- =====================================================================
+
+-- ---- verification (read-only; runs last, safe in the SQL Editor) -----
+-- Expect: one row per existing scope (initially none besides
+-- 'official' if present), then one row per new function.
+select id, published_by, updated_at
+  from public.tim_published_schedule
+ order by id;
+select proname
+  from pg_proc
+ where proname in ('tim_publish_schedule_scope', 'tim_get_schedule_for_me',
+                   'tim_get_published_scopes', 'tim_delete_schedule_scope',
+                   'tim_schedule_scope_valid', 'tim_roster_theo_letter')
+ order by proname;
