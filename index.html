@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="327784caac07" />
+  <meta name="tim-build" content="4694d27630e1" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -665,22 +665,24 @@
     <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
     <p id="tim-google-status" class="hidden p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-center text-[11px]"></p>
     <button id="tim-google-retry-btn" type="button" class="hidden w-full text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 rounded-xl py-2.5 transition shadow-sm">🔄 إعادة المحاولة — إكمال الدخول بـ Google</button>
-    <!-- OFFLINE 2026-12-07: re-enter YOUR OWN page without internet — only the
-         account that was verified online on THIS device is offered here.
-         No email / رقم القيد field exists in this box: the identity comes
-         only from the stored record, never from typed input or the URL. -->
+    <!-- SAVED-ENTRY 2026-12-07 (owner): re-enter YOUR OWN saved page —
+         with internet or without. Only the account that was verified
+         online on THIS device is offered here; while online the record
+         is re-verified against the cloud first. No email / رقم القيد
+         field exists in this box: the identity comes only from the
+         stored record, never from typed input or the URL. -->
     <div id="tim-offline-box" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
-      <p class="font-extrabold text-slate-600 text-center">📴 بدون إنترنت؟ ادخل إلى صفحتك المحفوظة على هذا الجهاز</p>
+      <p class="font-extrabold text-slate-600 text-center">📲 ادخل إلى صفحتك المحفوظة — مع إنترنت أو بدون</p>
       <p id="tim-offline-who" class="hidden text-[11px] text-slate-500 font-bold text-center leading-relaxed"></p>
       <input id="tim-offline-code" type="password" autocomplete="off" placeholder="رمزك الشخصي (إن كان لك رمز)" class="hidden w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
       <p id="tim-offline-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
-      <button id="tim-offline-enter-btn" type="button" class="w-full bg-white hover:bg-slate-50 text-slate-700 border-2 border-slate-300 font-extrabold text-sm py-2.5 rounded-xl shadow-sm">الدخول دون اتصال ←</button>
+      <button id="tim-offline-enter-btn" type="button" class="w-full bg-white hover:bg-slate-50 text-slate-700 border-2 border-slate-300 font-extrabold text-sm py-2.5 rounded-xl shadow-sm">الدخول إلى صفحتي المحفوظة ←</button>
     </div>
     <!-- OFFLINE-HINT 2026-12-07 (owner): when no account is saved on this
          device yet, explain how to enable offline entry instead of
          leaving the user guessing — sign in with Google (the top button)
          once while online, then the offline button appears here. -->
-    <p id="tim-offline-hint" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 font-bold text-center leading-relaxed">📴 للدخول بدون إنترنت: ادخل أولاً بحساب Google (الزر الأعلى) وأنت متصل بالإنترنت، وبعدها تقدر تدخل صفحتك بدون إنترنت.</p>
+    <p id="tim-offline-hint" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 font-bold text-center leading-relaxed">💾 صفحتك محفوظة على هذا الجهاز: ادخل أولاً بحساب Google (الزر الأعلى) وأنت متصل بالإنترنت، وبعدها تقدر تدخل صفحتك مع إنترنت أو بدون إنترنت.</p>
     <!-- FIX 2026-12-07 (owner): the general-portal entry button is removed — entry is by access code or Google only. -->
     <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
     <details id="prod-gate-code-details" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
@@ -822,7 +824,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "327784caac07";
+  const TIM_BUILD_ID = "4694d27630e1";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12082,9 +12084,12 @@ create policy "Authenticated write vault"
   //  * If the stored account has a personal code, offline entry still
   //    requires it, checked against the stored SHA-256 hash ("tim::" +
   //    code — the same hash the server computes). No hash is ever shown.
-  //  * Offline entry refuses while the device is actually online, so a
-  //    revoked account / changed code in the cloud cannot be bypassed
-  //    by pretending to be offline. Sign-out (timOfflineWipe) deletes
+  //  * SAVED-ENTRY 2026-12-07 (owner): the saved entry works ONLINE
+  //    too — with internet or without. When online, entry first
+  //    re-verifies the stored record against the cloud
+  //    (timOfflineReverifyOnline): a revoked / deleted / demoted
+  //    account or a code changed elsewhere is REFUSED, never entered
+  //    from the stored record. Sign-out (timOfflineWipe) deletes
   //    the record and all offline snapshots completely.
   //  * Data shown offline is the LAST SYNCED copy: lectures/results
   //    already live in localStorage (platform state / results cache);
@@ -12100,7 +12105,7 @@ create policy "Authenticated write vault"
     } catch (e) { return null; }
   }
   function timOfflineIntegrityInput(rec) {
-    return "tim-offline-v1::" + String(rec.email || "") + "|" + String(rec.role || "") + "|" + String(rec.linkedStudentId || "") + "|" + String(rec.jobNumber || "") + "|" + String(rec.personalCodeHash || "");
+    return "tim-offline-v1::" + String(rec.email || "") + "|" + String(rec.role || "") + "|" + String(rec.linkedStudentId || "") + "|" + String(rec.jobNumber || "") + "|" + String(rec.personalCodeHash || "") + "|" + String(rec.codeChangedAt || "");
   }
   // Save a verified-online identity for later offline entry. Returns true
   // only when every check passes; anything else fails closed, silently.
@@ -12117,7 +12122,7 @@ create policy "Authenticated write vault"
       const subject = String(rec.subject || "").trim();
       if (role === "Student" && !linked) return false; // unlinked student: no personal page to save
       if (role === "Doctor" && !jobNumber && !subject) return false; // unbound doctor: nothing verified to save
-      const clean = { v: 1, email: email, role: role, name: String(rec.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: String(rec.personalCodeHash || ""), verifiedAt: new Date().toISOString(), check: "" };
+      const clean = { v: 1, email: email, role: role, name: String(rec.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: String(rec.personalCodeHash || ""), codeChangedAt: String(rec.codeChangedAt || ""), verifiedAt: new Date().toISOString(), check: "" };
       clean.check = await timOfflineSha256Hex(timOfflineIntegrityInput(clean));
       if (!clean.check) return false;
       try { localStorage.setItem(TIM_OFFLINE_SESSION_KEY, JSON.stringify(clean)); return true; } catch (e) { return false; }
@@ -12147,38 +12152,84 @@ create policy "Authenticated write vault"
     if (!h) return { needed: true, ok: false };
     return { needed: true, ok: h === String(rec.personalCodeHash) };
   }
-  // Offline entry — core decision only. Returns {ok, identity} or
-  // {ok:false, reason}. reason: online | no-session | code-required |
-  // code-wrong | error. Takes NO identity input of any kind.
+  // SAVED-ENTRY 2026-12-07 (owner): re-verify a stored record against
+  // the cloud BEFORE entering while online. Returns {ok:true} or
+  // {ok:false, reason}. reason: revoked (deleted / wiped / deactivated
+  // / demoted / link or job number changed) | code-changed (the personal
+  // code was changed in the cloud after this record was last verified)
+  // | cloud-unavailable (the cloud could not be checked — fail closed,
+  // never enter without verification). The cloud lookup never returns
+  // personal_code_hash; a code change is detected via code_changed_at
+  // compared with the record's verifiedAt (the last time it was
+  // verified/saved online).
+  async function timOfflineReverifyOnline(rec) {
+    try {
+      if (!rec || !rec.email) return { ok: false, reason: "cloud-unavailable" };
+      const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(rec.email) : String(rec.email || "").trim().toLowerCase();
+      if (!em || em.indexOf("@") === -1) return { ok: false, reason: "cloud-unavailable" };
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient || typeof timGoogleLookup !== "function") return { ok: false, reason: "cloud-unavailable" };
+      const v = await Promise.race([
+        timGoogleLookup(em, { cloudOnly: true }),
+        new Promise(function (res) { setTimeout(function () { res(null); }, 6000); })
+      ]);
+      if (!v) return { ok: false, reason: "cloud-unavailable" };
+      if (v.active === false) return { ok: false, reason: "revoked" };
+      if (String(v.role || "") !== String(rec.role || "")) return { ok: false, reason: "revoked" };
+      if (String(rec.role || "") === "Student" && String(v.linkedStudentId || "").trim() !== String(rec.linkedStudentId || "").trim()) return { ok: false, reason: "revoked" };
+      if (String(rec.role || "") === "Doctor") {
+        const vJob = String(v.jobNumber || "").trim(), rJob = String(rec.jobNumber || "").trim();
+        // Only a PRESENT cloud job number that differs refuses: an empty
+        // cloud value can mean the column is not in the DB yet, never a
+        // proof that the job number was removed.
+        if (rJob && vJob && (typeof timGoogleNormJobNum === "function" ? timGoogleNormJobNum(vJob) !== timGoogleNormJobNum(rJob) : vJob !== rJob)) return { ok: false, reason: "revoked" };
+      }
+      const cc = String(v.codeChangedAt || "").trim();
+      if (cc && rec.verifiedAt) {
+        try { if (new Date(cc).getTime() > new Date(rec.verifiedAt).getTime()) return { ok: false, reason: "code-changed" }; } catch (e) {}
+      }
+      return { ok: true };
+    } catch (e) { return { ok: false, reason: "cloud-unavailable" }; }
+  }
+  // Saved entry — core decision only. Returns {ok, identity, online} or
+  // {ok:false, reason}. reason: no-session | code-required | code-wrong |
+  // revoked | code-changed | cloud-unavailable | error. Works ONLINE and
+  // OFFLINE: online it re-verifies against the cloud first (see above);
+  // offline it uses the integrity-checked stored record only. Takes NO
+  // identity input of any kind.
   async function timOfflineEnterCore(code) {
     try {
-      let online = false;
-      try { online = (typeof navigator !== "undefined" && navigator.onLine !== false); } catch (e) { online = true; }
-      if (online) {
+      let isOnline = false;
+      try { isOnline = (typeof navigator !== "undefined" && navigator.onLine !== false); } catch (e) { isOnline = true; }
+      if (isOnline) {
         try {
           // OFFLINEFIX 2026-12-07: the old probe fetched location.href itself —
           // the Service Worker answers that URL from cache with 200 even when
-          // the device is truly offline, so EVERY offline tap was refused as
-          // "online" and the button looked dead. Probe a unique URL the SW
-          // can never have cached (cache-busting query, HEAD is never stored
-          // by the SW cache) — only a live network answer counts as online.
+          // the device is truly offline, so the probe was useless. Probe a
+          // unique URL the SW can never have cached (cache-busting query,
+          // HEAD is never stored by the SW cache) — only a live network
+          // answer counts as online.
           const sep = (location.href.indexOf("?") === -1) ? "?" : "&";
           const probeUrl = location.href + sep + "tim-offline-probe=" + Date.now();
           const r = await Promise.race([fetch(probeUrl, { method: "HEAD", cache: "no-store" }), new Promise(function (res) { setTimeout(function () { res("timeout"); }, 3000); })]);
-          if (r && r !== "timeout" && (r.ok || r.status)) return { ok: false, reason: "online" };
-        } catch (e) { /* fetch threw = no usable connection: proceed offline */ }
+          if (r && r !== "timeout" && (r.ok || r.status)) isOnline = true; else isOnline = false;
+        } catch (e) { isOnline = false; /* fetch threw = no usable connection: proceed offline */ }
       }
       const rec = await timOfflineLoadSession();
       if (!rec) return { ok: false, reason: "no-session" };
+      if (isOnline) {
+        const rv = await timOfflineReverifyOnline(rec);
+        if (!rv || !rv.ok) return { ok: false, reason: (rv && rv.reason) || "cloud-unavailable" };
+      }
       if (timOfflineNeedsCode(rec)) {
         const chk = await timOfflineCheckCode(rec, code);
         if (!chk.ok) return { ok: false, reason: (code ? "code-wrong" : "code-required") };
       }
       try {
-        window.__timOfflineMode = true;
+        window.__timOfflineMode = !isOnline;
         window.__timOfflineIdentity = { email: rec.email, role: rec.role, name: rec.name || "", linkedStudentId: rec.linkedStudentId || "", subject: rec.subject || "", jobNumber: rec.jobNumber || "" };
       } catch (e) {}
-      return { ok: true, identity: { email: rec.email, role: rec.role, name: rec.name || "", linkedStudentId: rec.linkedStudentId || "", subject: rec.subject || "", jobNumber: rec.jobNumber || "" } };
+      return { ok: true, online: isOnline, identity: { email: rec.email, role: rec.role, name: rec.name || "", linkedStudentId: rec.linkedStudentId || "", subject: rec.subject || "", jobNumber: rec.jobNumber || "" } };
     } catch (e) { return { ok: false, reason: "error" }; }
   }
   // Delete the offline session + snapshots completely (sign-out).
@@ -12215,10 +12266,12 @@ create policy "Authenticated write vault"
         }
       } catch (e) {}
       let personalCodeHash = "";
+      let _codeChangedAt = "";
       try {
         const list = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers() : [];
         const u = list.find(function (x) { return x && ((typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(x.email) : String(x.email || "").trim().toLowerCase()) === email; });
         if (u && u.personalCodeHash) personalCodeHash = String(u.personalCodeHash);
+        if (u && u.codeChangedAt) _codeChangedAt = String(u.codeChangedAt);
       } catch (e) {}
       // OFFLINEFIX 2026-12-07: personal-code entry keeps the code in memory
       // for this session only (window.__timStudentPersonalCode, set by
@@ -12239,7 +12292,7 @@ create policy "Authenticated write vault"
           }
         } catch (e2) {}
       }
-      return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash });
+      return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash, codeChangedAt: _codeChangedAt });
     } catch (e) { return false; }
   }
   // Last-synced attendance summary for one رقم القيد (shown offline).
@@ -12287,10 +12340,10 @@ create policy "Authenticated write vault"
       // panels that read it see the same identity as online. The
       // marker alone never grants entry on a later boot — the boot
       // restore re-verifies the GoTrue session server-side.
-      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: id.email, role: id.role, subject: id.subject || "", name: id.name || "", at: new Date().toISOString(), generic: false, offline: true })); } catch (e) {}
+      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: id.email, role: id.role, subject: id.subject || "", name: id.name || "", at: new Date().toISOString(), generic: false, offline: !res.online })); } catch (e) {}
     } catch (e) {}
     try { timGateEnterSession(id.role); } catch (e) { return { ok: false, reason: "error" }; }
-    try { timOfflineShowBanner(); } catch (e) {}
+    try { if (!res.online) timOfflineShowBanner(); } catch (e) {}
     return { ok: true, identity: id };
   }
   function timOfflineShowBanner() {
@@ -12341,11 +12394,11 @@ create policy "Authenticated write vault"
           try {
             const res = await timOfflineEnterAndOpen(code);
             if (!res.ok) {
-              const msg = res.reason === "online" ? "أنت متصل بالإنترنت — ادخل بالطريقة العادية (Google أو الرمز)." : res.reason === "no-session" ? "لا يوجد حساب محفوظ على هذا الجهاز — ادخل مرة واحدة وأنت متصل أولاً." : res.reason === "code-required" ? "أدخل رمزك الشخصي أولاً." : res.reason === "code-wrong" ? "الرمز الشخصي غير صحيح." : "تعذّر الدخول دون اتصال — حاول مرة أخرى.";
+              const msg = res.reason === "revoked" ? "تم إلغاء حسابك أو تغيير صلاحيته في السحابة — ادخل بإيميل Google من جديد." : res.reason === "code-changed" ? "تم تغيير رمز حسابك — ادخل بإيميل Google + رمزك الجديد من شاشة الدخول." : res.reason === "cloud-unavailable" ? "تعذّر التحقق من حسابك في السحابة — تحقق من الإنترنت وحاول مرة أخرى." : res.reason === "no-session" ? "لا يوجد حساب محفوظ على هذا الجهاز — ادخل مرة واحدة وأنت متصل أولاً." : res.reason === "code-required" ? "أدخل رمزك الشخصي أولاً." : res.reason === "code-wrong" ? "الرمز الشخصي غير صحيح." : "تعذّر الدخول إلى صفحتك المحفوظة — حاول مرة أخرى.";
               if (err) { err.textContent = msg; err.classList.remove("hidden"); }
               else { try { showToast(msg, "error"); } catch (e2) {} }
             }
-          } catch (e) { if (err) { err.textContent = "تعذّر الدخول دون اتصال — حاول مرة أخرى."; err.classList.remove("hidden"); } }
+          } catch (e) { if (err) { err.textContent = "تعذّر الدخول إلى صفحتك المحفوظة — حاول مرة أخرى."; err.classList.remove("hidden"); } }
           btn.disabled = false;
         });
       }
@@ -12886,6 +12939,21 @@ create policy "Authenticated write vault"
       const chk = await timWithTimeout(supabaseClient.rpc("tim_validate_student_code", { p_email: em, p_code: a }), 7000);
       if (!chk || chk.__timTimeout || chk.error || !chk.data) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
     } catch (e) { return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." }; }
+    // SAVED-ENTRY 2026-12-07: after a successful code change, refresh
+    // the saved record on THIS device with the new hash + fresh
+    // verifiedAt, so the saved entry keeps working with the new code
+    // instead of refusing as "code-changed" on the next online tap.
+    // (A code changed on ANOTHER device still refuses — its record
+    // was never refreshed here.)
+    try {
+      if (typeof timOfflineLoadSession === "function" && typeof timOfflineSaveSession === "function") {
+        const _off = await timOfflineLoadSession();
+        if (_off && timGoogleNormEmail(_off.email) === em) {
+          try { window.__timStudentPersonalCode = a; } catch (e2) {}
+          await timOfflineSaveSession(true, { email: _off.email, role: _off.role, name: _off.name || "", subject: _off.subject || "", linkedStudentId: _off.linkedStudentId || "", jobNumber: _off.jobNumber || "", personalCodeHash: hash, codeChangedAt: new Date().toISOString() });
+        }
+      }
+    } catch (e) {}
     return { ok: true, msg: "تم تغيير رمز حسابك بنجاح — استخدم رمزك الجديد عند الدخول بالرمز." };
   }
 
@@ -14076,10 +14144,12 @@ create policy "Authenticated write vault"
           // through to the offline-session rules below.
         }
       } catch (e2) {}
-      // OFFLINE: enter only through the verified offline session and
-      // its rules (own page only; personal code still required if
-      // set). timOfflineEnterCore refuses while actually online, so
-      // this cannot bypass a cloud disagreement above. The stored
+      // OFFLINE / SAVED-ENTRY: enter only through the verified saved
+      // session and its rules (own page only; personal code still
+      // required if set). timOfflineEnterCore re-verifies against
+      // the cloud when online (refusing revoked / code-changed
+      // accounts), so this cannot bypass a cloud disagreement above;
+      // offline it uses the stored record's rules only. The stored
       // record is checked BEFORE entering: it must belong to THIS
       // email (a stale record from another doctor on this device
       // must never open that doctor's page).
