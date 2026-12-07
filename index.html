@@ -313,6 +313,21 @@
      card can never be clipped by the viewport. */
   #app-shell.tim-gate-open > div.flex.flex-1 { display: none; }
 
+  /* SCROLLFIX2 (login-page top): while the gate is open the shell must
+     NOT reserve 100vh — its content row is hidden, so min-h-screen left
+     a ~940px empty pink void above the login card and pushed the card
+     below the fold. Collapse the shell to its content (the header) so
+     the card sits right under the header. */
+  #app-shell.tim-gate-open { min-height: auto; }
+
+  /* SCROLLFIX2 (login-page pink): the app body wears the glossy pink
+     gradient by default, which painted the whole login page pink around
+     the card. While the gate is open the body uses the plain light
+     classic background instead — no pink anywhere on the login page.
+     The class is removed when the gate closes, so the app keeps its
+     own theme after sign-in. */
+  body.tim-login-page { background-image: none; background-color: #F1F5F9; }
+
   /* PDFFIX81 (§81): on phones the header's whole top row
      (the ☰ menu button at the right included) rides up into
      the battery/status zone — give the header container real
@@ -561,7 +576,6 @@
       <div id="view-container" class="max-w-[1920px] mx-auto"></div>
     </main>
   </div>
-  <footer class="text-white text-center py-2 px-3 text-[11px] font-bold border-t border-white/20" style="background:linear-gradient(135deg,#6366F1 0%,#818CF8 100%);">المؤسس والمطور: محمد صادق منيف • طالب كلية الطب • TRUST IN MED</footer>
 </div>
 
 <!-- SLIDE-OVER LECTURE EDITOR DRAWER (Clean, Fast, Distraction-Free Editing) -->
@@ -621,7 +635,12 @@
 
 
 <!-- PRODUCTION UNIFIED CODE-ONLY ACCESS GATE (Zero hints, auto-routes by entered code) -->
-<div id="prod-access-gate" class="relative z-[95] flex items-start justify-center p-4 py-8" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+<!-- SCROLLFIX2 2026-12-07 (owner): the gate background is transparent —
+     the old indigo-to-rose gradient painted a huge pink band above the
+     login card once the gate moved into normal flow. The login page now
+     uses the app's normal page background uniformly; the white card
+     itself carries the visual weight (shadow-2xl). -->
+<div id="prod-access-gate" class="relative z-[95] flex items-start justify-center p-4 py-8">
   <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 sm:p-8 space-y-5">
     <div class="text-center space-y-1.5">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-[#5B63F6] to-rose-600 text-white flex items-center justify-center font-extrabold text-2xl font-en shadow-lg">TM</div>
@@ -686,6 +705,15 @@
     </div>
   </div>
 </div>
+
+<!-- SCROLLFIX2 2026-12-07: the footer lives here now, AFTER the login gate —
+     inside #app-shell it sat glued under the header (the shell is min-h-screen
+     with its content row hidden while the gate is open), leaving an ~880px
+     dead gap and putting the footer where no amount of scrolling down could
+     reach it. Page order is now header → gate card → footer, so the footer
+     is reached by normal scrolling; when logged in the gate is hidden and
+     the footer follows the app content exactly as before. -->
+  <footer class="text-white text-center py-2 px-3 text-[11px] font-bold border-t border-white/20" style="background:linear-gradient(135deg,#6366F1 0%,#818CF8 100%);">المؤسس والمطور: محمد صادق منيف • طالب كلية الطب • TRUST IN MED</footer>
 
 <!-- GOOGLE STUDENT-ID LINK SCREEN (§Google-ID, 2026-12-07): after Google sign-in,
      an unlinked student enters his رقم القيد once; the app verifies it against
@@ -11153,6 +11181,12 @@ create policy "Authenticated write vault"
       }
       return;
     }
+    // SCROLLFIX2: displaying a label now supersedes any older deferred
+    // one — a stale pending error must not fire later and overwrite a
+    // badge that has since recovered (e.g. an error deferred by the
+    // dwell, then a recovery success re-affirms "متصل").
+    timBadgePending = null;
+    if (timBadgeTimer) { try { clearTimeout(timBadgeTimer); } catch (e) {} timBadgeTimer = null; }
     dot.className = "w-2 h-2 rounded-full " + (
       status === "online" ? "bg-emerald-400 animate-pulse" :
       status === "syncing" ? "bg-amber-300 animate-ping" :
@@ -26075,7 +26109,7 @@ async function timCodesPollCheck() {
   // read failure is promoted into the badge's failure state only
   // when readStreak >= readGateCount AND the streak has lasted
   // >= readGateMs. A success of any call resets both fields.
-  const timSec70Badge = { seen: false, ok: null, failTimer: null, graceMs: 2500, lastFail: null, readStreak: 0, readStreakSince: 0, readGateCount: 3, readGateMs: 10000 };
+  const timSec70Badge = { seen: false, ok: null, failTimer: null, graceMs: 2500, lastFail: null, readStreak: 0, readStreakSince: 0, readGateCount: 3, readGateMs: 10000, writeStreak: 0 };
   const timSec70DiagRing = [];
   try { (typeof window !== "undefined" ? window : globalThis).__timBadgeDiag = timSec70DiagRing; } catch (e) {}
 
@@ -26107,6 +26141,37 @@ async function timCodesPollCheck() {
     if (timSec70Badge.failTimer === null) return;
     try { clearTimeout(timSec70Badge.failTimer); } catch (e) {}
     timSec70Badge.failTimer = null;
+  }
+
+  // SCROLLFIX2 (recovery poll): while the badge shows an error, the idle
+  // login page makes no further cloud calls, so a recovered cloud would
+  // never clear the error — it stuck for 20s+ in the live check. While
+  // ok === false, re-probe every 30s with tim_codes_info (cheap, exists
+  // live, badge-ignored by design): a success notes ok=true and clears
+  // the error; a failure just waits for the next tick. Only runs while
+  // the badge is in the error state; stops on success.
+  let timSec70RecoveryTimer = null;
+  function timSec70RecoveryStop() {
+    if (timSec70RecoveryTimer === null) return;
+    try { clearInterval(timSec70RecoveryTimer); } catch (e) {}
+    timSec70RecoveryTimer = null;
+  }
+  function timSec70RecoveryStart() {
+    if (timSec70RecoveryTimer !== null) return;
+    try { if (typeof timSec70Badge === "undefined" || timSec70Badge.ok !== false) return; } catch (e) { return; }
+    try {
+      timSec70RecoveryTimer = setInterval(function () {
+        try {
+          if (timSec70Badge.ok !== false) { timSec70RecoveryStop(); return; }
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+          if (typeof supabaseClient === "undefined" || !supabaseClient) return;
+          if (typeof timWithTimeout !== "function") return;
+          timWithTimeout(supabaseClient.rpc("tim_codes_info"), 6000).then(function (r) {
+            if (r && !r.__timTimeout && !r.error) { try { timSec70BadgeNote(true); } catch (e) {} }
+          }).catch(function () {});
+        } catch (e) {}
+      }, 30000);
+    } catch (e) {}
   }
 
   // Record one completed data-RPC outcome. Success applies at
@@ -26147,7 +26212,9 @@ async function timCodesPollCheck() {
       timSec70Badge.seen = true;
       timSec70Badge.readStreak = 0;
       timSec70Badge.readStreakSince = 0;
+      timSec70Badge.writeStreak = 0;
       timSec70BadgeCancelFailTimer();
+      try { timSec70RecoveryStop(); } catch (e) {}
       timSec70Badge.ok = true;
       timSec70Badge.lastFail = null;
       try { timSec70BadgeApply(); } catch (e) {}
@@ -26172,6 +26239,15 @@ async function timCodesPollCheck() {
       // The gate tripped: fall through and record the failure
       // on the §70.1 path below.
     }
+    if (!(diag && diag.read)) {
+      // SCROLLFIX2 (confirmed failure): a single write blip (one timeout
+      // / one refused call) must not flip a healthy badge to error and
+      // leave it stuck there. Writes need TWO consecutive failures to
+      // flip; the first is noted in the diag ring only. A success of
+      // any call resets the streak (see the success branch above).
+      timSec70Badge.writeStreak = (timSec70Badge.writeStreak || 0) + 1;
+      if (timSec70Badge.writeStreak < 2) return;
+    }
     timSec70Badge.seen = true;
     timSec70BadgeCancelFailTimer();
     timSec70Badge.ok = false;
@@ -26181,6 +26257,7 @@ async function timCodesPollCheck() {
         try { timSec70BadgeApply(); } catch (e) {}
       }
     }, timSec70Badge.graceMs);
+    try { timSec70RecoveryStart(); } catch (e) {}
     if (timSec70Badge.failTimer && typeof timSec70Badge.failTimer.unref === "function") {
       try { timSec70Badge.failTimer.unref(); } catch (e) {}
     }
@@ -26214,7 +26291,18 @@ async function timCodesPollCheck() {
 
   function timSec70IsReadCall(call) {
     const n = timSec70RpcNameOf(call);
-    return !!n && (n.indexOf("_get_") !== -1 || n.indexOf("tim_list_") === 0);
+    if (!!n && (n.indexOf("_get_") !== -1 || n.indexOf("tim_list_") === 0)) return true;
+    // SCROLLFIX2: a direct PostgREST table read (.from("t").select(...))
+    // carries no /rpc/ name, so it used to classify as a WRITE — the
+    // boot roster download failing with 42501 flipped the badge to
+    // "cannot connect" as if a save had failed. A URL with select=
+    // on a table endpoint is a GET read, never a write; upserts /
+    // deletes carry no select= and stay writes.
+    try {
+      const u = call && call.url; const str = typeof u === "string" ? u : String(u || "");
+      if (str.indexOf("/rest/v1/") !== -1 && str.indexOf("/rpc/") === -1 && str.indexOf("select=") !== -1) return true;
+    } catch (e) {}
+    return false;
   }
 
   // ---- §70.3: badge-ignored RPCs (background/meta calls) ------------
@@ -26277,7 +26365,17 @@ async function timCodesPollCheck() {
     const badgeIgnored70 = timSec70IsBadgeIgnored(promise);
     const rpcName70 = timSec70RpcNameOf(promise) || "unknown";
     const readCall70 = timSec70IsReadCall(promise);
-    let r = await timWithTimeoutImpl70(promise, ms);
+    let r;
+    try {
+      r = await timWithTimeoutImpl70(promise, ms);
+    } catch (e) {
+      // SCROLLFIX2: a transport rejection (offline / DNS / aborted
+      // fetch) used to escape this funnel entirely, so a genuine
+      // outage never moved the badge at all. A rejection IS a
+      // connectivity failure — note it, then propagate it untouched.
+      if (!badgeIgnored70) timSec70BadgeNote(false, { name: rpcName70, kind: "error", read: readCall70 });
+      throw e;
+    }
     if (r && r.__timTimeout === true && readCall70) {
       try {
         r = await timWithTimeoutImpl70(promise, ms);
@@ -26290,7 +26388,16 @@ async function timCodesPollCheck() {
       }
     }
     const failed = !r || r.__timTimeout === true || (typeof r === "object" && r !== null && !!r.error);
-    if (!badgeIgnored70) {
+    // SCROLLFIX2: a permission/schema refusal (42501 insufficient
+    // privilege, PGRST202 function not found) proves the server
+    // ANSWERED — the cloud is up, only a grant/SQL is missing
+    // (live probe: tim_students + tim_workspace_state return 42501
+    // while tim_google_users and every RPC answer 200). It must
+    // never flip the badge to "cannot connect": the outcome is
+    // recorded nowhere on the badge. Timeouts, rejections and 5xx
+    // still count as connectivity failures.
+    const permErr70 = !!(r && r.error && (r.error.code === "42501" || r.error.code === "PGRST202"));
+    if (!badgeIgnored70 && !permErr70) {
       if (failed) {
         const kind70 = !r ? "empty" : (r.__timTimeout === true ? "timeout" : "error");
         timSec70BadgeNote(false, { name: rpcName70, kind: kind70, read: readCall70 });
@@ -27966,6 +28073,8 @@ async function timCodesPollCheck() {
     g.classList.add("flex");
     // GATEFIX 2026-12-07: hide the app content row while the gate is open.
     try { const sh = document.getElementById("app-shell"); if (sh) sh.classList.add("tim-gate-open"); } catch (e) {}
+    // SCROLLFIX2: plain light page background while on the login page.
+    try { document.body.classList.add("tim-login-page"); } catch (e) {}
   }
 
   function closeProdGate() {
@@ -27975,6 +28084,8 @@ async function timCodesPollCheck() {
     g.classList.remove("flex");
     // GATEFIX 2026-12-07: show the app content row again.
     try { const sh = document.getElementById("app-shell"); if (sh) sh.classList.remove("tim-gate-open"); } catch (e) {}
+    // SCROLLFIX2: restore the app's own theme background after sign-in.
+    try { document.body.classList.remove("tim-login-page"); } catch (e) {}
   }
 
   function applyRoleSidebarScope() {
