@@ -3610,7 +3610,8 @@ create policy "Authenticated write vault"
   function openEditDoctorModal(docId) {
     if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return; }
     const d = (state.doctors || []).find(x => x.id === docId);
-    if (!d) return;
+    // BTN-FIX 2026-12-07: was a silent return — now tells the user the record is gone.
+    if (!d) { showToast("تعذّر العثور على بيانات الدكتور.", "error"); return; }
     const subs = Array.isArray(d.subjects) ? d.subjects : [];
     openModal("تعديل الدكتور", `
       <div class="space-y-3">
@@ -3665,7 +3666,8 @@ create policy "Authenticated write vault"
   function openEditLabModal(labId) {
     if (!timCanManageCatalog()) { showToast("إدارة المعامل للأدمن والسوبر أدمن فقط.", "error"); return; }
     const lab = (state.labs || []).find(x => x.id === labId);
-    if (!lab) return;
+    // BTN-FIX 2026-12-07: was a silent return — now tells the user the record is gone.
+    if (!lab) { showToast("تعذّر العثور على بيانات المعمل.", "error"); return; }
     openModal("تعديل المعمل", `
       <div class="space-y-3">
         <div>
@@ -18447,12 +18449,14 @@ create policy "Authenticated write vault"
       if (a) { const cp = Object.assign({}, a, { id: "act_" + Date.now(), pinned: false }); extState.activities.unshift(cp); saveExtState(); renderApp(); showToast("تم نسخ المحاضرة.", "success"); }
     }));
     document.querySelectorAll("[data-as-approve]").forEach(b => b.addEventListener("click", () => {
-      if (!hasPerm("canApprove")) return;
+      // BTN-FIX 2026-12-07: was a silent return — now tells the user why nothing happened.
+      if (!hasPerm("canApprove")) { showToast("اعتماد المحاضرات للمسؤول فقط.", "warning"); return; }
       const a = extState.activities.find(x => x.id === b.getAttribute("data-as-approve"));
       if (a) { a.approved = true; logAudit("APPROVE_LECTURE", "اعتماد محاضرة " + a.subject); saveExtState(); renderApp(); showToast("تم اعتماد المحاضرة رسمياً.", "success"); }
     }));
     document.querySelectorAll("[data-as-del]").forEach(b => b.addEventListener("click", () => {
-      if (!hasPerm("canDelete")) return;
+      // BTN-FIX 2026-12-07: was a silent return — now tells the user why nothing happened.
+      if (!hasPerm("canDelete")) { showToast("حذف المحاضرات للمسؤول فقط.", "warning"); return; }
       extState.activities = extState.activities.filter(x => x.id !== b.getAttribute("data-as-del"));
       logAudit("DELETE_ACTIVITY", "حذف محاضرة من الجدول الشامل");
       saveExtState(); renderApp();
@@ -19989,8 +19993,8 @@ create policy "Authenticated write vault"
 
   function bindV31Events() {
     // Student Portal bindings
-    const spUnlink = document.getElementById("sp-unlink-google");
-    if (spUnlink) spUnlink.addEventListener("click", () => {
+    // BTN-FIX 2026-12-07: id sp-unlink-google exists in two views — bind every match, not just the first getElementById hit.
+    document.querySelectorAll("#sp-unlink-google").forEach(spUnlink => spUnlink.addEventListener("click", () => {
       const em = (extState.studentProfile && extState.studentProfile.googleEmail) || "";
       const nm = (extState.studentProfile && extState.studentProfile.studentName) || "";
       // STEP 2: once the student has a personal code, رقم القيد is no
@@ -20008,11 +20012,11 @@ create policy "Authenticated write vault"
         try { const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); const s0 = raw ? JSON.parse(raw) : {}; delete s0.generic; localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(s0)); } catch (e) {}
         timGooglePromptStudentId(em, nm);
       }
-    });
+    }));
     // FIX 2026-12-07: permanent "enter my رقم القيد" button on the
     // student portal (shown when Google-signed-in but unlinked).
-    const spRegId = document.getElementById("sp-enter-regid-btn");
-    if (spRegId) spRegId.addEventListener("click", () => {
+    // BTN-FIX 2026-12-07: id sp-enter-regid-btn exists in two views — bind every match.
+    document.querySelectorAll("#sp-enter-regid-btn").forEach(spRegId => spRegId.addEventListener("click", () => {
       const em = (extState.studentProfile && extState.studentProfile.googleEmail) || "";
       const nm = (extState.studentProfile && extState.studentProfile.studentName) || "";
       try {
@@ -20021,7 +20025,7 @@ create policy "Authenticated write vault"
       } catch (e) {}
       if (em) timGooglePromptStudentId(em, nm);
       else showToast("ادخل بإيميل Google أولاً لربط رقم القيد.", "warning");
-    });
+    }));
     // SECURITY AUDIT 2026-12-07 (M2): sign out from the personal page.
     const spSignOutBtn = document.getElementById("sp-signout-btn");
     if (spSignOutBtn) spSignOutBtn.addEventListener("click", async () => {
@@ -20627,9 +20631,10 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
     const cacheBtn = document.getElementById("bv-cache-sub-btn");
     if (cacheBtn) cacheBtn.addEventListener("click", async () => {
       const target = timVault.files.filter(f => vaultUi.subject === "ALL" || f.subject === vaultUi.subject);
-      let n = 0;
-      for (const f of target) { if (!timVault.cachedIds[f.id] && f.publicUrl) { const b = await vaultGetBlob(f.id, f.publicUrl); if (b) n++; } }
-      showToast(n ? "تم حفظ " + n + " ملف للعمل بدون إنترنت." : "جميع ملفات هذا القسم محفوظة بالفعل للعمل بدون إنترنت!", "success");
+      let n = 0; let noUrl = 0;
+      for (const f of target) { if (!f.publicUrl) { noUrl++; continue; } if (!timVault.cachedIds[f.id]) { const b = await vaultGetBlob(f.id, f.publicUrl); if (b) n++; } }
+      // BTN-FIX 2026-12-07: the old toast claimed "already saved" even when files had no downloadable link at all.
+      showToast(n ? "تم حفظ " + n + " ملف للعمل بدون إنترنت." : (noUrl && noUrl === target.length ? "لا توجد ملفات قابلة للتنزيل في هذا القسم." : "جميع ملفات هذا القسم محفوظة بالفعل للعمل بدون إنترنت!"), n ? "success" : "info");
     });
 
     const upForm = document.getElementById("bv-upload-form");
@@ -27836,19 +27841,7 @@ async function timCodesPollCheck() {
     const cReBtn = document.getElementById("prod-cancel-reedit");
     if (cReBtn) cReBtn.addEventListener("click", () => { prodSession.reEditMode = false; renderApp(); });
 
-    const saInline = document.getElementById("prod-sa-inline-form");
-    if (saInline) saInline.addEventListener("submit", async e => {
-      e.preventDefault();
-      const val = (document.getElementById("prod-sa-inline-inp").value || "").trim();
-      // TIM v4: validate against the unified cloud codes, not only local.
-      const role = await timValidateCode(val);
-      if (role === "Super Admin") {
-        ui.role = "Super Admin"; prodSession.unlocked = true; prodSession.sessionValidated = true; prodSession.saValidated = true; renderApp();
-        showToast("👑 تم فتح التحكم الكامل للسوبر أدمن.", "success");
-      } else {
-        showToast("الرمز غير صحيح.", "error");
-      }
-    });
+    // BTN-FIX 2026-12-07: removed orphan submit listener for #prod-sa-inline-form — no such <form> exists in the file (dead code; SA unlock lives in #sa-unlock-inline-form).
   }
 
   function initProdGate() {
