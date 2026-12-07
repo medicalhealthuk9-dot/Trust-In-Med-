@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trustinmed-v10';
+const CACHE_NAME = 'trustinmed-v11';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './pdf.min.js', './pdf.worker.min.js'];
 
 self.addEventListener('install', e => {

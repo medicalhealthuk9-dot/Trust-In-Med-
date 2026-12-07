@@ -659,7 +659,7 @@
          account that was verified online on THIS device is offered here.
          No email / رقم القيد field exists in this box: the identity comes
          only from the stored record, never from typed input or the URL. -->
-    <div id="tim-offline-box" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
+    <div id="tim-offline-box" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
       <p class="font-extrabold text-slate-600 text-center">📴 بدون إنترنت؟ ادخل إلى صفحتك المحفوظة على هذا الجهاز</p>
       <p id="tim-offline-who" class="hidden text-[11px] text-slate-500 font-bold text-center leading-relaxed"></p>
       <input id="tim-offline-code" type="password" autocomplete="off" placeholder="رمزك الشخصي (إن كان لك رمز)" class="hidden w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
@@ -11636,7 +11636,15 @@ create policy "Authenticated write vault"
       try { online = (typeof navigator !== "undefined" && navigator.onLine !== false); } catch (e) { online = true; }
       if (online) {
         try {
-          const r = await Promise.race([fetch(location.href, { method: "HEAD", cache: "no-store" }), new Promise(function (res) { setTimeout(function () { res("timeout"); }, 3000); })]);
+          // OFFLINEFIX 2026-12-07: the old probe fetched location.href itself —
+          // the Service Worker answers that URL from cache with 200 even when
+          // the device is truly offline, so EVERY offline tap was refused as
+          // "online" and the button looked dead. Probe a unique URL the SW
+          // can never have cached (cache-busting query, HEAD is never stored
+          // by the SW cache) — only a live network answer counts as online.
+          const sep = (location.href.indexOf("?") === -1) ? "?" : "&";
+          const probeUrl = location.href + sep + "tim-offline-probe=" + Date.now();
+          const r = await Promise.race([fetch(probeUrl, { method: "HEAD", cache: "no-store" }), new Promise(function (res) { setTimeout(function () { res("timeout"); }, 3000); })]);
           if (r && r !== "timeout" && (r.ok || r.status)) return { ok: false, reason: "online" };
         } catch (e) { /* fetch threw = no usable connection: proceed offline */ }
       }
@@ -11670,6 +11678,7 @@ create policy "Authenticated write vault"
       let sess = null;
       try { sess = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); } catch (e) { return false; }
       if (!sess || !sess.email) return false;
+      if (sess.offline) return false; // OFFLINEFIX 2026-12-07: a marker written by an offline entry is not a verified online entry — never re-save from it.
       const role = String(sess.role || "Student");
       if (role === "Super Admin") return false;
       const email = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(sess.email) : String(sess.email).trim().toLowerCase();
@@ -11691,6 +11700,25 @@ create policy "Authenticated write vault"
         const u = list.find(function (x) { return x && ((typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(x.email) : String(x.email || "").trim().toLowerCase()) === email; });
         if (u && u.personalCodeHash) personalCodeHash = String(u.personalCodeHash);
       } catch (e) {}
+      // OFFLINEFIX 2026-12-07: personal-code entry keeps the code in memory
+      // for this session only (window.__timStudentPersonalCode, set by
+      // timGooglePersonalCodeLogin). If the users list has not delivered the
+      // hash yet, hash the in-memory code now — the HASH is stored, never
+      // the code itself — so the offline code prompt works and a wrong code
+      // is refused offline.
+      if (!personalCodeHash) {
+        try {
+          const memCode = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : "";
+          if (memCode && typeof timGoogleSha256Hex === "function") {
+            // NOTE: timGoogleSha256Hex itself prepends "tim::" — pass the bare
+            // code so the hash equals the stored one (SHA-256 of "tim::"+code,
+            // the same value timOfflineCheckCode computes). Passing "tim::"+code
+            // here would double the prefix and the right code would be refused.
+            const h = await timGoogleSha256Hex(memCode);
+            if (h) personalCodeHash = h;
+          }
+        } catch (e2) {}
+      }
       return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash });
     } catch (e) { return false; }
   }
@@ -11767,13 +11795,17 @@ create policy "Authenticated write vault"
       timOfflineLoadSession().then(function (rec) {
         const who = document.getElementById("tim-offline-who");
         const codeInp = document.getElementById("tim-offline-code");
-        if (!rec) {
-          if (who) { who.textContent = "لا يوجد حساب محفوظ على هذا الجهاز بعد — ادخل مرة واحدة وأنت متصل أولاً."; who.classList.remove("hidden"); }
-          btn.disabled = true; btn.classList.add("opacity-50");
-          return;
-        }
+        const err = document.getElementById("tim-offline-err");
+        // OFFLINEFIX 2026-12-07: the box stays hidden entirely when no
+        // session exists (a dead-looking disabled button is worse than no
+        // button); it appears enabled only when a saved session exists on
+        // this device.
+        if (!rec) { box.classList.add("hidden"); return; }
+        box.classList.remove("hidden");
+        btn.disabled = false; btn.classList.remove("opacity-50");
+        if (err) { err.textContent = ""; err.classList.add("hidden"); }
+        if (codeInp) { codeInp.value = ""; if (rec.personalCodeHash) codeInp.classList.remove("hidden"); else codeInp.classList.add("hidden"); }
         if (who) { who.textContent = "الحساب المحفوظ على هذا الجهاز: " + (rec.name || rec.email) + " — " + (rec.role === "Doctor" ? "دكتور" : rec.role === "Admin" ? "أدمن" : "طالب"); who.classList.remove("hidden"); }
-        if (codeInp && rec.personalCodeHash) codeInp.classList.remove("hidden");
       }).catch(function () {});
       if (!btn.dataset.timOfflineBound) {
         btn.dataset.timOfflineBound = "1";
@@ -27736,7 +27768,7 @@ async function timCodesPollCheck() {
   // otherwise the role entry with role "Doctor" (saValidated false
   // falls out of role !== "Super Admin", exactly as the inline
   // block's explicit false did).
-  function timGateEnterSession(role, boundName) {
+  async function timGateEnterSession(role, boundName) {
     ui.role = role; prodSession.unlocked = true; prodSession.sessionValidated = true; prodSession.saValidated = role === "Super Admin"; lockSession.authenticated = true; closeProdGate();
     if (role === "Doctor") ui.activeView = "doctor-portal";
     else if (role === "Student") ui.activeView = "student-portal";
@@ -27752,7 +27784,7 @@ async function timCodesPollCheck() {
     // device only, so the same personal page can re-open offline. The
     // saver itself refuses code-only sessions, Super Admin, unlinked
     // students, and offline entries — and never runs while offline.
-    try { if (typeof timOfflineSaveFromCurrentState === "function") timOfflineSaveFromCurrentState(); } catch (e) {}
+    try { if (typeof timOfflineSaveFromCurrentState === "function") await timOfflineSaveFromCurrentState(); } catch (e) {}
   }
 
   // Arabic label for a role id (the modal shows the current role).
@@ -28075,6 +28107,10 @@ async function timCodesPollCheck() {
     try { const sh = document.getElementById("app-shell"); if (sh) sh.classList.add("tim-gate-open"); } catch (e) {}
     // SCROLLFIX2: plain light page background while on the login page.
     try { document.body.classList.add("tim-login-page"); } catch (e) {}
+    // OFFLINEFIX 2026-12-07: re-fill the offline box on every gate re-open
+    // (lock / sign-out), not only at boot — the saved session may have been
+    // created after boot, or wiped by sign-out.
+    try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {}
   }
 
   function closeProdGate() {
@@ -28370,6 +28406,16 @@ async function timCodesPollCheck() {
 
     try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
     try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {} // OFFLINE 2026-12-07
+    // OFFLINEFIX 2026-12-07: retry saving the offline session on boot while
+    // online, only when no session exists yet — covers entries whose first
+    // save raced the cloud sync (e.g. the users list had not yet delivered
+    // the personal-code hash). The saver itself refuses offline entries,
+    // access-code-only sessions, Super Admin and unlinked students.
+    try {
+      if (typeof timOfflineLoadSession === "function" && typeof timOfflineSaveFromCurrentState === "function" && typeof navigator !== "undefined" && navigator.onLine !== false) {
+        timOfflineLoadSession().then(function (rec) { if (!rec) { try { timOfflineSaveFromCurrentState(); } catch (e2) {} } }).catch(function () {});
+      }
+    } catch (e) {}
     // FIX2 fail-closed boot: the gate overlay is visible from first paint
     // (its HTML no longer starts hidden) and timBootGate() checks the
     // CLOUD code state — via the codes client, independent of the
