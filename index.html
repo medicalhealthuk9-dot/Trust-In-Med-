@@ -13060,6 +13060,7 @@ create policy "Authenticated write vault"
           `).join("") : '<div class="text-xs text-slate-500">لا توجد حسابات مضافة بعد — أضف أول إيميل أعلاه.</div>'}
         </div>
       </form>
+      ${timExamResultsCardHtml()}
     `;
   }
 
@@ -13119,6 +13120,421 @@ create policy "Authenticated write vault"
     }));
     const gBtn = document.getElementById("tim-google-signin-btn");
     if (gBtn && !gBtn.dataset.timGoogleBound) { gBtn.dataset.timGoogleBound = "1"; gBtn.addEventListener("click", () => { timGoogleSignIn(); }); }
+    bindTimExamResultsEvents();
+  }
+
+  // ---- EXAM RESULTS PDF UPLOAD (Super Admin) + "نتيجتي" (student) — 2026-12-07 ----
+  // Super Admin uploads ONE PDF with many students' results. The PDF
+  // text is parsed in the browser with the app's EXISTING PDF.js
+  // loader (timLfLoadPdfJs81, pinned 3.11.174, same-origin / CDN
+  // mirrors + localStorage cache — no new CDN dependency). Each
+  // رقم القيد found in the text is matched against the existing
+  // student list (cloud tim_students first via
+  // timGoogleFetchCloudStudentsList, then local extState.students /
+  // roster / cached cloud list) and the result/score next to it on
+  // the same line (or the next line) is extracted. NOTHING is
+  // invented: a row is saved only when its رقم القيد matches a known
+  // student AND a result token (%, x/y, grade word, or a 0–100
+  // number) is found next to it. The Super Admin reviews a preview
+  // table (matched vs unmatched) BEFORE saving; unmatched rows are
+  // listed separately and NEVER saved.
+  // If PDF.js cannot be loaded at all, the card falls back to a CSV
+  // file with two columns (رقم القيد + النتيجة) — the fallback is
+  // stated in the card itself. Results are saved to Supabase table
+  // tim_student_results (see tim_student_results.sql — run it in the
+  // Supabase SQL Editor first) and mirrored in localStorage
+  // (trust_in_med_student_results_v1) as fallback.
+  // STUDENT VIEW: "نتيجتي" on the personal page loads ONLY the rows
+  // whose reg_id equals the student's OWN linked رقم القيد
+  // (extState.studentProfile.studentId) — never a typed number,
+  // never a list of all results.
+  const TIM_STUDENT_RESULTS_KEY = "trust_in_med_student_results_v1";
+  let timExamResultsPending = null; // { examName, fileName, source, matched, unmatched, parsedAt }
+  let timExamResultsSaving = false;
+
+  function timResultsNormDigits(s) {
+    return String(s == null ? "" : s).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٬،]/g, ",");
+  }
+
+  function timResultsLoadLocal() {
+    try {
+      const raw = localStorage.getItem(TIM_STUDENT_RESULTS_KEY);
+      if (!raw) return [];
+      const o = JSON.parse(raw);
+      return (o && Array.isArray(o.rows)) ? o.rows : [];
+    } catch (e) { return []; }
+  }
+
+  function timResultsSaveLocal(rows) {
+    try { localStorage.setItem(TIM_STUDENT_RESULTS_KEY, JSON.stringify({ at: new Date().toISOString(), rows: rows || [] })); } catch (e) {}
+  }
+
+  // Roster map: normalized رقم القيد -> { regId, name }.
+  // Cloud rows first (a fresh fetch merges into extState.students),
+  // then local list, roster, and cached cloud list.
+  function timResultsRosterMap() {
+    const map = {};
+    const put = (id, name) => {
+      const n = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(id) : String(id == null ? "" : id).trim();
+      if (!n || map[n]) return;
+      map[n] = { regId: n, name: String(name || "").trim() };
+      const nz = n.replace(/^0+/, "") || "0";
+      if (nz !== n && !map[nz]) map[nz] = map[n];
+    };
+    try {
+      const cached = (typeof timGoogleLoadCachedCloudStudents === "function") ? timGoogleLoadCachedCloudStudents() : [];
+      cached.forEach(r => { if (r) put(r.reg_id, r.name); });
+    } catch (e) {}
+    try {
+      if (typeof timAttRoster === "function") {
+        const r = timAttRoster();
+        if (r && Array.isArray(r.students)) r.students.forEach(s2 => { if (s2) put(s2.id, s2.name); });
+      }
+    } catch (e) {}
+    try {
+      const list = (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) ? extState.students : [];
+      list.forEach(s2 => { if (s2 && s2.active !== false) put(s2.studentCode, s2.name); });
+    } catch (e) {}
+    return map;
+  }
+
+  // Extract the result token from text that remains AFTER the
+  // رقم القيد itself was removed. Returns { result, score } or null.
+  // Priority: percentage, then fraction x/y, then a number right
+  // after an explicit label (الدرجة / النتيجة / ...), then a grade
+  // word, then the LAST standalone 0–100 number on the line
+  // (results usually sit at the end of a row). Numbers with more
+  // than 3 digits (years, long codes) are ignored.
+  function timResultsExtractFromText(text) {
+    const t = timResultsNormDigits(String(text || ""));
+    if (!t.trim()) return null;
+    let m = t.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+    if (m) { const v = parseFloat(m[1]); if (isFinite(v) && v >= 0 && v <= 100) return { result: m[1] + "%", score: v }; }
+    m = t.match(/(\d{1,3}(?:\.\d+)?)\s*\/\s*(\d{1,3}(?:\.\d+)?)/);
+    if (m) {
+      const a = parseFloat(m[1]), b = parseFloat(m[2]);
+      if (isFinite(a) && isFinite(b) && b > 0 && a >= 0 && a <= b) {
+        return { result: m[1] + "/" + m[2], score: Math.round((a / b) * 1000) / 10 };
+      }
+    }
+    m = t.match(/(?:الدرجة|النتيجة|المعدل|العلامة|المجموع|Score|Result|Grade|Mark)\s*[:：=]?\s*(\d{1,3}(?:\.\d+)?)/i);
+    if (m) { const v = parseFloat(m[1]); if (isFinite(v) && v >= 0 && v <= 100) return { result: m[1], score: v }; }
+    const arGrades = ["ممتاز", "جيد جداً", "جيد جدا", "جيد", "مقبول", "ضعيف", "ناجح", "راسب"];
+    for (const w of arGrades) { if (t.indexOf(w) >= 0) return { result: w, score: null }; }
+    const enM = t.match(/(?:^|[\s,;:()\[\]])(A\+|A|B\+|B|C\+|C|D|F|Excellent|Very Good|Good|Pass|Fail)(?:$|[\s,;:().\]])/i);
+    if (enM) return { result: enM[1], score: null };
+    const toks = t.split(/[\s,;]+/).map(x => x.replace(/^[(\[«"']+|[)\]»"'.:]+$/g, "").replace(/%$/, ""));
+    let lastNum = null;
+    toks.forEach(tok => {
+      if (/^\d{1,3}(\.\d+)?$/.test(tok)) { const v = parseFloat(tok); if (isFinite(v) && v >= 0 && v <= 100) lastNum = tok; }
+    });
+    if (lastNum != null) return { result: lastNum, score: parseFloat(lastNum) };
+    return null;
+  }
+
+  // Parse plain text lines (one PDF's lines) into matched /
+  // unmatched rows against the roster.
+  function timResultsParseLines(lines, roster) {
+    const matched = [];
+    const matchedIds = {};
+    const unmatched = [];
+    const seenUnmatched = {};
+    const pushUnmatched = (raw, reason) => {
+      const key = String(raw || "").slice(0, 120) + "|" + reason;
+      if (seenUnmatched[key]) return;
+      seenUnmatched[key] = 1;
+      unmatched.push({ raw: String(raw || "").slice(0, 200), reason: reason });
+    };
+    const findRegId = (line) => {
+      const digits = timResultsNormDigits(line);
+      let best = null;
+      Object.keys(roster).forEach(k => {
+        if (!k) return;
+        const idx = digits.indexOf(k);
+        if (idx < 0) return;
+        const before = digits[idx - 1] || "";
+        const after = digits[idx + k.length] || "";
+        if (/\d/.test(before) || /\d/.test(after)) return; // part of a longer number
+        if (!best || k.length > best.key.length) best = { key: k, idx: idx };
+      });
+      return best;
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const line = String(lines[i] || "");
+      if (!line.trim()) continue;
+      const found = findRegId(line);
+      if (!found) {
+        const norm = timResultsNormDigits(line);
+        if (/\d{4,}/.test(norm)) pushUnmatched(line, "رقم غير معروف في قائمة الطلاب");
+        continue;
+      }
+      const stu = roster[found.key];
+      if (matchedIds[stu.regId]) continue; // keep first occurrence
+      const normLine = timResultsNormDigits(line);
+      const rest = normLine.slice(0, found.idx) + " " + normLine.slice(found.idx + found.key.length);
+      let ext = timResultsExtractFromText(rest);
+      if (!ext && i + 1 < lines.length) ext = timResultsExtractFromText(lines[i + 1]);
+      if (!ext) { pushUnmatched(line, "وجد رقم القيد لكن لم توجد نتيجة بجانبه"); continue; }
+      matchedIds[stu.regId] = 1;
+      matched.push({ reg_id: stu.regId, name: stu.name || "", result: ext.result, score: (ext.score == null ? null : ext.score), raw: line.slice(0, 200) });
+    }
+    return { matched: matched, unmatched: unmatched };
+  }
+
+  // CSV fallback: two columns — رقم القيد + النتيجة (header row
+  // detected by name; otherwise column 1 = رقم القيد, column 2 =
+  // النتيجة). A free-text result in the file is kept as-is.
+  function timResultsParseCsv(text, roster) {
+    const lines = String(text || "").split(/\r\n|\n|\r/).filter(l => l.trim());
+    if (!lines.length) return { matched: [], unmatched: [] };
+    const splitRow = (l) => String(l).split(/[,;\t]/).map(c => c.trim().replace(/^"|"$/g, ""));
+    const header = splitRow(lines[0]).map(c => timResultsNormDigits(c));
+    let regCol = -1, resCol = -1;
+    header.forEach((c, i) => {
+      if (regCol < 0 && /رقم القيد|reg/i.test(c)) regCol = i;
+      if (resCol < 0 && /النتيجة|الدرجة|result|score|grade|mark/i.test(c)) resCol = i;
+    });
+    let start = 0;
+    if (regCol < 0) { regCol = 0; resCol = 1; } else { start = 1; if (resCol < 0) resCol = 1; }
+    const matched = [], matchedIds = {}, unmatched = [];
+    for (let i = start; i < lines.length; i++) {
+      const cols = splitRow(lines[i]);
+      const rawId = cols[regCol] || "";
+      const norm = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(timResultsNormDigits(rawId)) : timResultsNormDigits(rawId);
+      const stu = roster[norm] || roster[norm.replace(/^0+/, "") || "0"];
+      const resText = (cols[resCol] || "").trim();
+      if (!stu) { unmatched.push({ raw: lines[i].slice(0, 200), reason: "رقم غير معروف في قائمة الطلاب" }); continue; }
+      if (matchedIds[stu.regId]) continue;
+      const ext = timResultsExtractFromText(resText) || (resText ? { result: resText.slice(0, 50), score: null } : null);
+      if (!ext) { unmatched.push({ raw: lines[i].slice(0, 200), reason: "لا توجد نتيجة في هذا الصف" }); continue; }
+      matchedIds[stu.regId] = 1;
+      matched.push({ reg_id: stu.regId, name: stu.name || "", result: ext.result, score: (ext.score == null ? null : ext.score), raw: lines[i].slice(0, 200) });
+    }
+    return { matched: matched, unmatched: unmatched };
+  }
+
+  // Extract text lines from a PDF ArrayBuffer with the app's
+  // existing PDF.js loader. Throws when PDF.js cannot be loaded —
+  // the caller then shows the CSV fallback.
+  async function timResultsExtractPdfText(arrayBuffer) {
+    const lib = await timLfLoadPdfJs81();
+    const data = new Uint8Array(arrayBuffer);
+    let doc = null;
+    try {
+      try {
+        doc = await lib.getDocument({ data: data }).promise;
+      } catch (e) {
+        if (typeof timLfPdfLoad81 === "function") doc = await timLfPdfLoad81(arrayBuffer, true);
+        else throw e;
+      }
+      const lines = [];
+      for (let p = 1; p <= doc.numPages; p++) {
+        const page = await doc.getPage(p);
+        const tc = await page.getTextContent();
+        let cur = "";
+        (tc.items || []).forEach(it => {
+          cur += (it.str || "");
+          if (it.hasEOL) { lines.push(cur); cur = ""; }
+          else cur += " ";
+        });
+        if (cur.trim()) lines.push(cur);
+      }
+      return lines;
+    } finally { try { if (doc) doc.destroy(); } catch (e) {} }
+  }
+
+  function timExamResultsPreviewHtml(p) {
+    const rows = p.matched.map(r => `
+      <tr class="border-t border-slate-200">
+        <td class="p-2 font-en font-bold" dir="ltr">${escapeHtml(r.reg_id)}</td>
+        <td class="p-2">${escapeHtml(r.name || "—")}</td>
+        <td class="p-2 font-bold text-emerald-700">${escapeHtml(String(r.result))}${r.score != null ? ` <span class="text-slate-500 font-en" dir="ltr">(${escapeHtml(String(r.score))})</span>` : ""}</td>
+      </tr>`).join("");
+    const un = p.unmatched.map(u => `
+      <tr class="border-t border-rose-100">
+        <td class="p-2 text-rose-700">${escapeHtml(u.raw)}</td>
+        <td class="p-2 text-rose-700">${escapeHtml(u.reason)}</td>
+      </tr>`).join("");
+    return `
+      <div class="space-y-2">
+        <div class="text-sm font-extrabold text-emerald-700">المعاينة — اختبار «${escapeHtml(p.examName)}» (من ملف ${escapeHtml(p.fileName)} — ${escapeHtml(p.source)})</div>
+        <div class="text-xs font-bold">✓ مطابقة: ${p.matched.length} طالب • ✗ غير مطابقة (لن تُحفظ): ${p.unmatched.length}</div>
+        ${p.matched.length ? `<div class="overflow-x-auto max-h-72 overflow-y-auto border border-slate-200 rounded-xl"><table class="w-full text-xs bg-white"><thead><tr class="bg-slate-50 text-slate-600"><th class="p-2 text-right">رقم القيد</th><th class="p-2 text-right">اسم الطالب</th><th class="p-2 text-right">النتيجة</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="text-xs text-rose-700 font-bold">لم تُطابَق أي نتيجة — تأكد أن الملف فيه أرقام قيد من قائمة الطلاب وأن النتيجة بجانب كل رقم.</div>'}
+        ${p.unmatched.length ? `<div><div class="text-xs font-extrabold text-rose-700 mb-1">صفوف غير مطابقة (لن تُحفظ):</div><div class="overflow-x-auto max-h-48 overflow-y-auto border border-rose-200 rounded-xl"><table class="w-full text-xs bg-white"><thead><tr class="bg-rose-50 text-rose-700"><th class="p-2 text-right">السطر</th><th class="p-2 text-right">السبب</th></tr></thead><tbody>${un}</tbody></table></div></div>` : ""}
+      </div>`;
+  }
+
+  function timExamResultsCardHtml() {
+    if (ui.role !== "Super Admin") return "";
+    const p = timExamResultsPending;
+    return `
+      <div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3 text-xs">
+        <div>
+          <h2 class="text-base font-extrabold text-emerald-700">📊 رفع نتائج الاختبار (PDF)</h2>
+          <p class="text-slate-500">ارفع ملف PDF واحداً فيه نتائج كثير من الطلاب — يقرأ التطبيق نص الملف (PDF.js) ويطابق كل رقم قيد بقائمة الطلاب، ويستخرج النتيجة بجانبه (نسبة % أو درجة مثل 17/20 أو تقدير مثل ممتاز). راجع المعاينة قبل الحفظ: تُحفظ الصفوف المطابقة فقط، والصفوف غير المطابقة لا تُحفظ أبداً.</p>
+          <p class="text-[11px] text-amber-700 font-bold mt-1">إذا تعذّر تحميل قارئ PDF (PDF.js) على هذا الجهاز أو الاتصال، ارفع بدلاً منه ملف CSV بعمودين: «رقم القيد» + «النتيجة» (ولملف Excel: احفظه بصيغة CSV أولاً من Excel).</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="font-extrabold text-emerald-700 block mb-1">اسم الاختبار *</label>
+            <input id="tim-results-exam" type="text" placeholder="مثال: اختبار منتصف الفصل — الكيمياء" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" value="${p ? escapeHtml(p.examName) : ""}" />
+          </div>
+          <div>
+            <label class="font-extrabold text-emerald-700 block mb-1">ملف النتائج (PDF أو CSV)</label>
+            <input id="tim-results-file" type="file" accept=".pdf,.csv,application/pdf,text/csv" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" />
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="tim-results-parse-btn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-5 py-2.5 rounded-xl shadow-md">🔍 قراءة الملف ومعاينة النتائج</button>
+          <button id="tim-results-save-btn" type="button" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-5 py-2.5 rounded-xl shadow-md ${p && p.matched.length ? "" : "hidden"}">💾 حفظ النتائج المطابقة (${p ? p.matched.length : 0})</button>
+        </div>
+        <div id="tim-results-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
+        <div id="tim-results-preview">${p ? timExamResultsPreviewHtml(p) : ""}</div>
+      </div>`;
+  }
+
+  function bindTimExamResultsEvents() {
+    const parseBtn = document.getElementById("tim-results-parse-btn");
+    if (!parseBtn || parseBtn.dataset.timResBound) return;
+    parseBtn.dataset.timResBound = "1";
+    const fileInp = document.getElementById("tim-results-file");
+    const examInp = document.getElementById("tim-results-exam");
+    const statusEl = document.getElementById("tim-results-status");
+    const previewEl = document.getElementById("tim-results-preview");
+    const saveBtn = document.getElementById("tim-results-save-btn");
+    const setStatus = (t, kind) => {
+      if (!statusEl) return;
+      statusEl.textContent = t;
+      statusEl.classList.remove("hidden");
+      statusEl.className = "text-xs font-bold p-2.5 rounded-xl border " + (kind === "error" ? "bg-rose-50 border-rose-200 text-rose-800" : kind === "ok" ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-sky-50 border-sky-200 text-sky-800");
+    };
+    parseBtn.addEventListener("click", async () => {
+      if (ui.role !== "Super Admin") { showToast("رفع النتائج للسوبر أدمن فقط.", "error"); return; }
+      const examName = (examInp && examInp.value ? examInp.value : "").trim();
+      if (!examName) { showToast("أدخل اسم الاختبار أولاً.", "error"); if (examInp) examInp.focus(); return; }
+      const file = fileInp && fileInp.files && fileInp.files[0];
+      if (!file) { showToast("اختر ملف PDF أو CSV أولاً.", "error"); return; }
+      const isCsv = /\.csv$/i.test(file.name) || /text\/csv/i.test(file.type || "");
+      setStatus("⏳ جارٍ تحديث قائمة الطلاب من السحابة ثم قراءة الملف…", "info");
+      try {
+        // Fresh roster first (6s/page, capped ~15s, silent on
+        // failure — the local + cached lists stay as fallback).
+        // Cloud calls never block entry.
+        try { await Promise.race([timGoogleFetchCloudStudentsList(), new Promise(r => setTimeout(() => r({ ok: false, msg: "timeout" }), 15000))]); } catch (e) {}
+        const roster = timResultsRosterMap();
+        const rosterCount = Object.keys(roster).length;
+        let parsed;
+        if (isCsv) {
+          const text = await file.text();
+          parsed = timResultsParseCsv(text, roster);
+          parsed.source = "CSV";
+        } else {
+          if (file.type && file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) { showToast("الملف ليس PDF ولا CSV — اختر ملف PDF أو CSV.", "error"); return; }
+          let lines;
+          try {
+            const buf = await file.arrayBuffer();
+            lines = await timResultsExtractPdfText(buf);
+          } catch (e) {
+            // PDF.js could not be loaded — show the CSV fallback path.
+            setStatus("⚠️ تعذّر تحميل قارئ PDF (PDF.js) على هذا الجهاز/الاتصال — ارفع بدلاً منه ملف CSV بعمودين: «رقم القيد» + «النتيجة» (من Excel: احفظ الملف بصيغة CSV). الخطأ: " + (e && e.message ? e.message : "؟"), "error");
+            return;
+          }
+          parsed = timResultsParseLines(lines, roster);
+          parsed.source = "PDF (PDF.js)";
+        }
+        timExamResultsPending = { examName: examName, fileName: file.name, source: parsed.source, matched: parsed.matched, unmatched: parsed.unmatched, parsedAt: new Date().toISOString() };
+        if (previewEl) previewEl.innerHTML = timExamResultsPreviewHtml(timExamResultsPending);
+        if (saveBtn) { saveBtn.classList.toggle("hidden", !parsed.matched.length); saveBtn.textContent = "💾 حفظ النتائج المطابقة (" + parsed.matched.length + ")"; }
+        setStatus("✓ قُرئ الملف: " + parsed.matched.length + " نتيجة مطابقة من قائمة الطلاب (" + rosterCount + " رقم قيد معروف)، و" + parsed.unmatched.length + " صف غير مطابق لن يُحفظ. راجع المعاينة ثم اضغط «حفظ».", parsed.matched.length ? "ok" : "error");
+      } catch (e) {
+        setStatus("⚠️ تعذّرت قراءة الملف: " + (e && e.message ? e.message : "خطأ غير معروف"), "error");
+      }
+    });
+    if (saveBtn) saveBtn.addEventListener("click", () => { timResultsSavePending(); });
+  }
+
+  async function timResultsSavePending() {
+    if (!timExamResultsPending || !timExamResultsPending.matched.length) { showToast("لا توجد نتائج مطابقة للحفظ.", "warning"); return; }
+    if (ui.role !== "Super Admin") { showToast("رفع النتائج للسوبر أدمن فقط.", "error"); return; }
+    if (timExamResultsSaving) return;
+    timExamResultsSaving = true;
+    const examName = timExamResultsPending.examName;
+    const rows = timExamResultsPending.matched.map(r => ({ reg_id: r.reg_id, exam_name: examName, result: String(r.result), score: (r.score == null ? null : r.score) }));
+    const statusEl = document.getElementById("tim-results-status");
+    const setStatus = (t, ok) => {
+      if (!statusEl) return;
+      statusEl.textContent = t;
+      statusEl.classList.remove("hidden");
+      statusEl.className = "text-xs font-bold p-2.5 rounded-xl border " + (ok === false ? "bg-rose-50 border-rose-200 text-rose-800" : ok === true ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-sky-50 border-sky-200 text-sky-800");
+    };
+    try {
+      setStatus("⏳ جارٍ الحفظ…", null);
+      // Local mirror first — always saved, even if the cloud is down.
+      const prev = timResultsLoadLocal().filter(r => !(r.exam_name === examName && rows.some(n => n.reg_id === r.reg_id)));
+      timResultsSaveLocal(prev.concat(rows.map(r => ({ reg_id: r.reg_id, exam_name: r.exam_name, result: r.result, score: r.score, uploaded_at: new Date().toISOString() }))));
+      let cloudMsg = "";
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (supabaseClient) {
+        let cloudOk = true, cloudErr = "";
+        for (let i = 0; i < rows.length; i += 100) {
+          const chunk = rows.slice(i, i + 100);
+          const res = await timWithTimeout(supabaseClient.from("tim_student_results").upsert(chunk, { onConflict: "reg_id,exam_name" }), 10000);
+          if (!res || res.__timTimeout || res.error) { cloudOk = false; cloudErr = (res && res.error && res.error.message) || "تعذّر الاتصال"; break; }
+        }
+        cloudMsg = cloudOk ? " ✓ وحُفظت في السحابة (tim_student_results)." : " ⚠️ لم تُحفظ في السحابة (" + cloudErr + ") — تأكد أن ملف tim_student_results.sql شُغّل في Supabase. النتائج محفوظة محلياً على هذا الجهاز.";
+      } else {
+        cloudMsg = " ⚠️ لا يوجد اتصال بـ Supabase — النتائج محفوظة محلياً على هذا الجهاز فقط.";
+      }
+      setStatus("✓ تم حفظ " + rows.length + " نتيجة لاختبار «" + examName + "»." + cloudMsg, true);
+      showToast("✓ تم حفظ " + rows.length + " نتيجة.", "success");
+      timExamResultsPending = null;
+      const prevEl = document.getElementById("tim-results-preview");
+      if (prevEl) prevEl.innerHTML = "";
+      const svBtn = document.getElementById("tim-results-save-btn");
+      if (svBtn) svBtn.classList.add("hidden");
+      const fInp = document.getElementById("tim-results-file");
+      if (fInp) fInp.value = "";
+    } finally { timExamResultsSaving = false; }
+  }
+
+  // ---- "نتيجتي" — the student sees ONLY their own results ----
+  // The lookup key is ALWAYS the student's own linked رقم القيد
+  // (extState.studentProfile.studentId). No typed number, no list.
+  async function timResultsLoadMine(regId) {
+    const norm = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(regId) : String(regId || "").trim();
+    if (!norm) return { rows: [], cloudError: true };
+    const variants = [norm];
+    const nz = norm.replace(/^0+/, "") || "0";
+    if (nz !== norm) variants.push(nz);
+    let cloudRows = [], cloudError = false;
+    if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+    if (supabaseClient) {
+      try {
+        const res = await timWithTimeout(supabaseClient.from("tim_student_results").select("reg_id,exam_name,result,score,uploaded_at").in("reg_id", variants).order("uploaded_at", { ascending: false }), 6000);
+        if (!res || res.__timTimeout || res.error) cloudError = true;
+        else cloudRows = res.data || [];
+      } catch (e) { cloudError = true; }
+    } else cloudError = true;
+    const localRows = timResultsLoadLocal().filter(r => r && variants.indexOf((typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim()) >= 0);
+    const byKey = {};
+    cloudRows.concat(localRows).forEach(r => {
+      const k = ((typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim()) + "|" + String(r.exam_name || "");
+      if (!byKey[k]) byKey[k] = { reg_id: (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || ""), exam_name: String(r.exam_name || ""), result: String(r.result || ""), score: (r.score == null ? null : r.score), uploaded_at: r.uploaded_at || "" };
+    });
+    const rows = Object.keys(byKey).map(k => byKey[k]);
+    rows.sort((a, b) => String(b.uploaded_at || "").localeCompare(String(a.uploaded_at || "")));
+    return { rows: rows, cloudError: cloudError };
+  }
+
+  function timResultsMineHtml(rows, cloudError) {
+    const cloudNote = cloudError ? `<div class="text-[11px] text-amber-700 font-bold">تعذّر الوصول للسحابة الآن — تُعرض النتائج المحفوظة على هذا الجهاز فقط.</div>` : "";
+    if (!rows.length) return `<div class="text-xs text-slate-600 font-bold">لا توجد نتائج منشورة لك بعد — إذا أُعلنت نتائج اختبار ولم تظهر هنا، اسأل المشرف العام.</div>` + cloudNote;
+    return `<div class="space-y-2">` + rows.map(r => `
+      <div class="p-3 rounded-xl bg-white border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+        <div><div class="font-extrabold text-emerald-700">${escapeHtml(r.exam_name)}</div>
+        <div class="text-slate-500 text-[11px]">${r.uploaded_at ? escapeHtml(String(r.uploaded_at).slice(0, 10)) : ""}</div></div>
+        <div class="text-base font-extrabold text-[#5B63F6]">${escapeHtml(r.result)}${r.score != null ? ` <span class="text-xs text-slate-500 font-en" dir="ltr">(${escapeHtml(String(r.score))})</span>` : ""}</div>
+      </div>`).join("") + `</div>` + cloudNote;
   }
 
   async function pushToSupabase(silent) {
@@ -17907,6 +18323,7 @@ create policy "Authenticated write vault"
               <div class="flex flex-col items-stretch gap-1.5">
                 <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
                 ${prof.googleEmail ? `<button id="sp-change-code-btn" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl shadow-sm">🔑 تغيير رمز حسابي</button>` : ""}
+                ${prof.studentId ? `<button id="sp-my-results-btn" type="button" class="text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-xl shadow-sm">📊 نتيجتي</button>` : ""}
                 <button type="button" class="tim-general-portal-btn text-[11px] font-bold text-white bg-slate-600 hover:bg-slate-700 px-3 py-1.5 rounded-xl shadow-sm">🌐 البوابة العامة</button>
               </div>
             </div>
@@ -17922,6 +18339,7 @@ create policy "Authenticated write vault"
                 <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-5 py-2 rounded-xl shadow-sm">حفظ الرمز الجديد</button>
               </div>
             </form>` : ""}
+            <div id="sp-my-results-box" class="hidden border-t border-indigo-200 pt-3 space-y-2 text-xs"></div>
           </div>`;
         })()}
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
@@ -18250,6 +18668,18 @@ create policy "Authenticated write vault"
       spCodeForm.classList.add("hidden");
       document.getElementById("sp-new-code").value = ""; document.getElementById("sp-new-code2").value = "";
       showToast(res.msg, "success");
+    });
+    const spMyResBtn = document.getElementById("sp-my-results-btn");
+    if (spMyResBtn) spMyResBtn.addEventListener("click", async () => {
+      const box = document.getElementById("sp-my-results-box");
+      if (!box) return;
+      if (!box.classList.contains("hidden")) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+      const myId = (extState.studentProfile && extState.studentProfile.studentId) || "";
+      if (!myId) { showToast("اربط رقم القيد أولاً لعرض نتيجتك.", "warning"); return; }
+      box.classList.remove("hidden");
+      box.innerHTML = `<div class="text-xs text-slate-600 font-bold">⏳ جارٍ جلب نتيجتك…</div>`;
+      const mine = await timResultsLoadMine(myId);
+      box.innerHTML = `<div class="font-extrabold text-emerald-700 text-sm mb-1">📊 نتيجتي</div>` + timResultsMineHtml(mine.rows, mine.cloudError);
     });
     const spBatch = document.getElementById("sp-batch");
     if (spBatch) spBatch.addEventListener("change", e => { extState.studentProfile.batch = e.target.value; saveExtState(); renderApp(); });
