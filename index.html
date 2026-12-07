@@ -307,6 +307,12 @@
     z-index: 1;
   }
 
+  /* GATEFIX 2026-12-07 (login gate layout): the gate is now in normal flow
+     (relative, not a fixed overlay), so while it is open the app's main
+     content row is hidden — header and footer stay reachable and the gate
+     card can never be clipped by the viewport. */
+  #app-shell.tim-gate-open > div.flex.flex-1 { display: none; }
+
   /* PDFFIX81 (§81): on phones the header's whole top row
      (the ☰ menu button at the right included) rides up into
      the battery/status zone — give the header container real
@@ -322,6 +328,13 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
+  <!-- GATEFIX 2026-12-07 (PWA install): capture beforeinstallprompt EARLY — the
+       boot-time listener fired too late, so the install button was dead on most
+       first visits. The prompt event is saved on window for the gate button. -->
+  <script>
+    window.timDeferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.timDeferredPrompt = e; });
+  </script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -357,7 +370,7 @@
 
         <button id="header-sync-btn" type="button" class="hidden sm:inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-xs px-2.5 py-1.5 rounded-lg border border-white/10 transition" title="حالة الحفظ والمزامنة">
           <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span id="sync-label" class="font-medium text-slate-100">حفظ محلي</span>
+          <span id="sync-label" class="font-medium text-slate-100">☁️ السحابة</span>
         </button>
 
         <button id="tim-role-switch-btn" type="button" class="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-white/15 transition" title="تبديل الصلاحية بإدخال الرمز" aria-label="تبديل الصلاحية">
@@ -608,7 +621,7 @@
 
 
 <!-- PRODUCTION UNIFIED CODE-ONLY ACCESS GATE (Zero hints, auto-routes by entered code) -->
-<div id="prod-access-gate" class="fixed inset-0 z-[95] flex items-center justify-center p-4" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+<div id="prod-access-gate" class="relative z-[95] flex items-start justify-center p-4 py-8" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
   <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 sm:p-8 space-y-5">
     <div class="text-center space-y-1.5">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-[#5B63F6] to-rose-600 text-white flex items-center justify-center font-extrabold text-2xl font-en shadow-lg">TM</div>
@@ -11107,16 +11120,36 @@ create policy "Authenticated write vault"
   // =========================================================================
   // 6. SUPABASE CLOUD SYNC
   // =========================================================================
+  // GATEFIX 2026-12-07 (cloud-status flip): 5-second dwell guard — a NEW
+  // different label only displays after 5s since the last displayed change,
+  // so the badge never flickers between transient labels. The newest pending
+  // value wins; re-applying the same label never restarts the dwell clock.
+  let timBadgeLastShown = { status: null, label: null, at: 0 };
+  let timBadgePending = null;
+  let timBadgeTimer = null;
   function updateSyncBadge(status, label) {
     const dot = document.getElementById("sync-dot");
     const txt = document.getElementById("sync-label");
     if (!dot || !txt) return;
+    const now = Date.now();
+    if (timBadgeLastShown.label !== null && label !== timBadgeLastShown.label && now - timBadgeLastShown.at < 5000) {
+      timBadgePending = { status: status, label: label };
+      if (!timBadgeTimer) {
+        timBadgeTimer = setTimeout(function () {
+          timBadgeTimer = null;
+          const p = timBadgePending; timBadgePending = null;
+          if (p) updateSyncBadge(p.status, p.label);
+        }, 5000 - (now - timBadgeLastShown.at));
+      }
+      return;
+    }
     dot.className = "w-2 h-2 rounded-full " + (
       status === "online" ? "bg-emerald-400 animate-pulse" :
       status === "syncing" ? "bg-amber-300 animate-ping" :
       status === "error" ? "bg-rose-400" : "bg-sky-300"
     );
     txt.textContent = label;
+    if (label !== timBadgeLastShown.label) timBadgeLastShown = { status: status, label: label, at: now };
   }
 
   let supabaseInitPromise = null;
@@ -11140,7 +11173,7 @@ create policy "Authenticated write vault"
   async function initSupabaseInner(silent) {
     if (!supabaseCfg.url || !supabaseCfg.anonKey) {
       isSupabaseConnected = false;
-      updateSyncBadge("local", "حفظ محلي");
+      updateSyncBadge("local", "☁️ السحابة");
       return false;
     }
     if (!window.supabase || !window.supabase.createClient) {
@@ -14886,10 +14919,13 @@ create policy "Authenticated write vault"
         updated_at: new Date().toISOString()
       });
       if (error) throw error;
-      updateSyncBadge("online", "تمت المزامنة");
+      // GATEFIX 2026-12-07: re-apply the §70 stable badge instead of leaving
+      // the transient «تمت المزامنة» label permanent.
+      try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("online", "تمت المزامنة"); }
       if (!silent) showToast("تم حفظ ومزامنة الجدول إلى Supabase.", "success");
     } catch (err) {
-      updateSyncBadge("error", "فشل الرفع");
+      // GATEFIX 2026-12-07: same — the §70 stable state, not a stuck error label.
+      try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("error", "فشل الرفع"); }
       if (!silent) showToast("حدث خطأ أثناء الرفع إلى Supabase.", "error");
     }
   }
@@ -14911,14 +14947,17 @@ create policy "Authenticated write vault"
         state = data.payload;
         saveState(true);
         renderApp();
-        updateSyncBadge("online", "متصل ومحدّث");
+        // GATEFIX 2026-12-07: re-apply the §70 stable badge instead of leaving
+        // the transient «متصل ومحدّث» label permanent.
+        try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("online", "متصل ومحدّث"); }
         showToast("تم جلب أحدث نسخة للجدول من Supabase.", "success");
       } else {
-        updateSyncBadge("online", "متصل سحابياً");
+        try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("online", "متصل سحابياً"); }
         showToast("لا توجد بيانات محفوظة في السحابة بعد.", "info");
       }
     } catch (err) {
-      updateSyncBadge("error", "فشل الجلب");
+      // GATEFIX 2026-12-07: same — the §70 stable state, not a stuck error label.
+      try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("error", "فشل الجلب"); }
       showToast("تعذر جلب البيانات من Supabase.", "error");
     }
   }
@@ -27649,6 +27688,8 @@ async function timCodesPollCheck() {
     if (err) err.classList.add("hidden");
     g.classList.remove("hidden");
     g.classList.add("flex");
+    // GATEFIX 2026-12-07: hide the app content row while the gate is open.
+    try { const sh = document.getElementById("app-shell"); if (sh) sh.classList.add("tim-gate-open"); } catch (e) {}
   }
 
   function closeProdGate() {
@@ -27656,6 +27697,8 @@ async function timCodesPollCheck() {
     if (!g) return;
     g.classList.add("hidden");
     g.classList.remove("flex");
+    // GATEFIX 2026-12-07: show the app content row again.
+    try { const sh = document.getElementById("app-shell"); if (sh) sh.classList.remove("tim-gate-open"); } catch (e) {}
   }
 
   function applyRoleSidebarScope() {
@@ -29536,18 +29579,27 @@ async function timCodesPollCheck() {
       const timPwaBanner = document.getElementById('tim-pwa-install-banner');
       const timPwaBtn = document.getElementById('tim-pwa-install-btn');
       const timPwaHint = document.getElementById('tim-pwa-install-hint');
+      // GATEFIX 2026-12-07 (PWA install): the prompt was already captured early
+      // in <head> (window.timDeferredPrompt) — reuse it instead of waiting for a
+      // second event that usually never fires after boot. Already installed
+      // (standalone) => the banner stays hidden.
+      if (timIsStandalone && timPwaBanner) timPwaBanner.classList.add('hidden');
       if (timPwaBanner && !timIsStandalone) {
         timPwaBanner.classList.remove('hidden');
-        let timDeferredPrompt = null;
-        window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); timDeferredPrompt = e; if (timPwaHint) timPwaHint.classList.add('hidden'); });
-        // If no install prompt arrives within a few seconds (e.g. iOS),
+        let timDeferredPrompt = window.timDeferredPrompt || null;
+        window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); timDeferredPrompt = e; window.timDeferredPrompt = e; if (timPwaHint) timPwaHint.classList.add('hidden'); });
+        // If no install prompt arrives within ~1.5s (e.g. iOS),
         // show the manual instructions instead of a dead button.
-        setTimeout(function () { if (!timDeferredPrompt && timPwaHint) timPwaHint.classList.remove('hidden'); }, 4000);
+        setTimeout(function () { if (!timDeferredPrompt && timPwaHint) timPwaHint.classList.remove('hidden'); }, 1500);
         if (timPwaBtn) timPwaBtn.addEventListener('click', async function () {
           if (timDeferredPrompt) {
             try { timDeferredPrompt.prompt(); const ch = await timDeferredPrompt.userChoice; if (ch && ch.outcome === 'accepted') timPwaBanner.classList.add('hidden'); } catch (e) {}
-            timDeferredPrompt = null;
-          } else if (timPwaHint) { timPwaHint.classList.remove('hidden'); }
+            timDeferredPrompt = null; window.timDeferredPrompt = null;
+          } else {
+            // No native prompt available: say so clearly and show the manual steps.
+            try { showToast("لم يظهر زر التثبيت التلقائي — من قائمة المتصفح (⋮) اختر «إضافة إلى الشاشة الرئيسية».", "info"); } catch (e) {}
+            if (timPwaHint) timPwaHint.classList.remove('hidden');
+          }
         });
       }
     } catch (e) {}
