@@ -11239,9 +11239,10 @@ create policy "Authenticated write vault"
     if (!em) return null;
     if (supabaseClient) {
       try {
-        let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").eq("email", em).maybeSingle();
-        if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(); // columns not added yet
-        if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(); // column not added yet
+        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group").eq("email", em).maybeSingle(), 6000);
+        if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(), 6000); // columns not added yet
+        if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(), 6000); // column not added yet
+        if (!res || res.__timTimeout) res = { error: { message: "timeout" }, data: null };
         if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false, linkedStudentId: res.data.linked_student_id || "", firstSeen: res.data.first_seen || "", lastSeen: res.data.last_seen || "", codeChangedAt: res.data.code_changed_at || "", jobNumber: res.data.job_number || "", doctorType: res.data.doctor_type || "", pracGroup: res.data.prac_group || "" };
         if (res.error) { /* fall through to local — cloud table may not exist yet */ }
       } catch (e) { /* offline / table missing — fall through to local */ }
@@ -11276,14 +11277,17 @@ create policy "Authenticated write vault"
         if (clean.jobNumber) payload.job_number = clean.jobNumber;
         if (clean.doctorType) payload.doctor_type = clean.doctorType;
         if (clean.pracGroup) payload.prac_group = String(clean.pracGroup);
-        let res = await supabaseClient.from("tim_google_users").upsert(payload);
+        let res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(payload), 6000);
+        if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         if (res.error) { // new columns not added in Supabase yet — retry without them
           const p2 = Object.assign({}, payload); delete p2.first_seen; delete p2.last_seen; delete p2.code_changed_at; delete p2.personal_code_hash; delete p2.job_number; delete p2.doctor_type; delete p2.prac_group;
-          res = await supabaseClient.from("tim_google_users").upsert(p2);
+          res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p2), 6000);
+          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         }
         if (res.error && clean.linkedStudentId) {
           const p3 = Object.assign({}, payload); delete p3.linked_student_id; delete p3.first_seen; delete p3.last_seen; delete p3.code_changed_at; delete p3.personal_code_hash; delete p3.job_number; delete p3.doctor_type; delete p3.prac_group;
-          res = await supabaseClient.from("tim_google_users").upsert(p3);
+          res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p3), 6000);
+          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         }
         if (res.error && !silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning");
       } catch (e) { if (!silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); }
@@ -11799,7 +11803,9 @@ create policy "Authenticated write vault"
     timGooglePendingId = { email: timGoogleNormEmail(email), name: displayName || "" };
     // Best-effort roster load (needs a session code; Google-only
     // sessions stay empty — verification falls back to the local list).
-    try { if (typeof timRosterFetch94 === "function") await timRosterFetch94(true); } catch (e) {}
+    // Fire-and-forget: NEVER awaited here — a stalled roster fetch
+    // used to hold ApplyRole (and the whole restore) hostage.
+    try { if (typeof timRosterFetch94 === "function") timRosterFetch94(true); } catch (e) {}
     timGoogleShowRegIdScreen();
     const form = document.getElementById("tim-google-regid-form");
     if (form && !form.dataset.timRegIdBound) {
@@ -12093,26 +12099,108 @@ create policy "Authenticated write vault"
   function timGoogleUserDisplayName(sessUser) {
     try { return (sessUser && sessUser.user_metadata && (sessUser.user_metadata.full_name || sessUser.user_metadata.name)) || ""; } catch (e) { return ""; }
   }
+
+  // FINAL FIX 2026-12-07 (OAuth return stuck — ROOT CAUSE, proved by the
+  // 03:50 live diagnostic): the JWT email decoded fine, but entry NEVER
+  // happened. Every restore attempt returned early with "الاستعادة تعمل
+  // بالفعل — انتظار" because timGoogleRestoreRunning was stuck true from
+  // the FIRST attempt: that attempt awaited timGoogleApplyRole, which
+  // awaited untimed Supabase calls (lookup / upsert) that can stall
+  // forever, so its finally{} never ran; the 15 s watchdog only
+  // REPORTED the timeout and never re-ran entry. This function is the
+  // fix: it enters SYNCHRONOUSLY from the decoded JWT email — it does
+  // NOT check, set, or wait on timGoogleRestoreRunning, does NOT call
+  // getSession/setSession/initialize, and does NOT await anything
+  // Supabase. Role comes from the LOCAL list only (synchronous
+  // localStorage); cloud lookup/recording runs best-effort in the
+  // background and can never gate or stall entry. Any error inside
+  // falls back to the generic student portal, never to the gate.
+  function timGoogleEnterDirect(email, displayName) {
+    if (timGoogleSessionApplied) return true;
+    const em = timGoogleNormEmail(email);
+    if (!em) return false;
+    timGoogleSessionApplied = true;
+    timGoogleDiag("دخول مباشر بالإيميل: " + em);
+    try {
+      const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
+      const role = (local && local.active !== false && local.role) ? local.role : "Student";
+      const subject = (local && local.subject) || "";
+      const name = (local && local.name) || displayName || "";
+      const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
+      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: em, role: role, subject: subject, name: name, at: new Date().toISOString(), generic: false })); } catch (e) {}
+      // Background only: record the sign-in / cloud lookup. Never awaited, never gates entry.
+      try { if (typeof timGoogleRecordSignIn === "function") timGoogleRecordSignIn(em, name).catch(() => {}); } catch (e) {}
+      if (role === "Doctor") {
+        const jobNum = (local && local.jobNumber) ? String(local.jobNumber).trim() : "";
+        if (jobNum && !timGoogleJobConfirmed(em)) { timGooglePromptJobNumber(em, name, local); return true; }
+        timGoogleBindDoctor(local, name);
+        timGateEnterSession("Doctor");
+        return true;
+      }
+      if (role === "Student") {
+        try {
+          if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
+          extState.studentProfile.googleEmail = em;
+          if (typeof saveExtState === "function") saveExtState();
+        } catch (e) {}
+        if (linked) {
+          timGoogleApplyLinkedStudent(em, linked, name, (local && local.group) || "");
+          timGateEnterSession("Student");
+          showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
+          return true;
+        }
+        timGooglePromptStudentId(em, name); // shows the رقم القيد prompt synchronously
+        timGoogleDiag("تم الدخول — فُتحت شاشة رقم القيد");
+        return true;
+      }
+      timGateEnterSession(role);
+      return true;
+    } catch (e) {
+      timGoogleDiag("دخول مباشر خطأ: " + (e && e.message ? e.message : "؟"));
+      try { timGoogleEnterGenericAfterGoogle(em); } catch (e2) {}
+      return true;
+    }
+  }
+
   async function timGoogleRestoreSession() {
     if (timGoogleSessionApplied) return true;
+    // FINAL FIX: the JWT-direct path bypasses the running-guard ENTIRELY.
+    // A stuck flag from a hung earlier attempt must never block entry
+    // when we already hold a valid, unexpired token email in the hash.
+    try {
+      const emDirect = timGoogleEmailFromReturnHash();
+      if (emDirect && !timGoogleSessionApplied) { timGoogleEnterDirect(emDirect, ""); return true; }
+    } catch (e) {}
     if (timGoogleRestoreRunning) { timGoogleDiag("الاستعادة تعمل بالفعل — انتظار"); return false; }
     timGoogleRestoreRunning = true;
-    // Watchdog: the restore must NEVER hang forever (a hung getSession on
-    // the Navigator Lock used to leave timGoogleRestoreRunning=true and
-    // every retry returned false instantly). After 15 s the flag resets.
-    const watchdog = setTimeout(() => { if (timGoogleRestoreRunning) { timGoogleRestoreRunning = false; timGoogleDiag("انتهت مهلة الاستعادة (15 ثانية) — أعيد المحاولة"); } }, 15000);
+    // Watchdog: the restore must NEVER hang forever. After 15 s the flag
+    // is SELF-CLEARING (finally{} never runs when an await hangs) AND the
+    // watchdog itself triggers the JWT-direct entry — it does not just
+    // report the timeout.
+    const watchdog = setTimeout(() => {
+      if (timGoogleRestoreRunning) {
+        timGoogleRestoreRunning = false;
+        timGoogleDiag("انتهت مهلة الاستعادة (15 ثانية) — دخول مباشر بالإيميل");
+        try { const emW = timGoogleEmailFromReturnHash(); if (emW && !timGoogleSessionApplied) timGoogleEnterDirect(emW, ""); } catch (e) {}
+        try { if (!timGoogleSessionApplied) setTimeout(() => timGoogleScheduleRestore(true), 500); } catch (e) {}
+      }
+    }, 15000);
     try {
       timGoogleDiag("البدء — فحص العودة من Google");
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) { timGoogleDiag("initSupabase خطأ: " + (e && e.message ? e.message : "؟")); } }
       timGoogleDiag("العميل: " + (supabaseClient ? "جاهز" : "غير جاهز") + " | المكتبة: " + (window.supabase ? "محمّلة" : "غير محمّلة") + " | الهاش: " + (timGoogleReturnHash && timGoogleReturnHash.indexOf("access_token=") !== -1 ? "موجود" : "غير موجود"));
       if (!supabaseClient) return false;
       // PATH 1 — email straight from the OAuth return JWT (no GoTrue, no network).
+      // FINAL FIX: synchronous direct entry — never await ApplyRole here;
+      // an awaited Supabase lookup/upsert inside it is what hung the
+      // restore and stuck timGoogleRestoreRunning=true forever.
       try {
         const emJwt = timGoogleEmailFromReturnHash();
         if (emJwt) {
           timGoogleDiag("الإيميل من توكن Google: " + emJwt);
-          try { await timGoogleApplyRole(emJwt, ""); timGoogleSessionApplied = true; timGoogleDiag("تم الدخول — فُتحت البوابة"); return true; }
-          catch (e) { timGoogleDiag("ApplyRole خطأ: " + (e && e.message ? e.message : "؟")); try { timGoogleEnterGenericAfterGoogle(emJwt); return true; } catch (e2) {} }
+          timGoogleEnterDirect(emJwt, "");
+          timGoogleDiag("تم الدخول — فُتحت البوابة");
+          return true;
         } else if (timGoogleReturnHash && timGoogleReturnHash.indexOf("access_token=") !== -1) {
           timGoogleDiag("التوكن موجود لكن لا يمكن قراءة الإيميل منه");
         }
