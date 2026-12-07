@@ -663,6 +663,24 @@
          beforeinstallprompt capture in <head> are kept. -->
     <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
     <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
+    <!-- SECOND-ENTRY 2026-12-08 (owner): a student who entered with
+         Google once, set his code and closed the app must NOT repeat
+         the same steps on reopen — no Google re-sign-in, no رقم القيد.
+         When THIS device still holds his verified session (device
+         trust / remembered Google session / saved entry), the gate
+         shows his account and asks ONLY for the code he set.
+         Sign-out wipes those session markers, so the box disappears
+         after sign-out (the typed email + code form below still works
+         then, via the returning-links cache). -->
+    <div id="tim-second-entry-box" class="hidden rounded-2xl border-2 border-[#5B63F6] bg-indigo-50/60 p-3 text-xs space-y-2">
+      <p class="font-extrabold text-[#5B63F6] text-center">👋 أهلاً بعودتك<span id="tim-second-entry-name"></span></p>
+      <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">حسابك محفوظ على هذا الجهاز — أدخل رمزك الشخصي فقط:</p>
+      <p id="tim-second-entry-email" class="font-en font-bold text-slate-700 text-center text-sm" dir="ltr"></p>
+      <input id="tim-second-entry-code" type="password" autocomplete="off" placeholder="رمزك الشخصي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
+      <p id="tim-second-entry-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
+      <button id="tim-second-entry-btn" type="button" class="w-full bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول برمزي ←</button>
+      <button id="tim-second-entry-switch" type="button" class="w-full text-[11px] font-bold text-slate-400 underline">ليس أنت؟ دخول بحساب آخر</button>
+    </div>
     <p id="tim-google-status" class="hidden p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-center text-[11px]"></p>
     <button id="tim-google-retry-btn" type="button" class="hidden w-full text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 rounded-xl py-2.5 transition shadow-sm">🔄 إعادة المحاولة — إكمال الدخول بـ Google</button>
     <!-- SAVED-ENTRY 2026-12-07 (owner): re-enter YOUR OWN saved page —
@@ -12340,6 +12358,248 @@ create policy "Authenticated write vault"
     } catch (e) {}
   }
 
+  // SECOND-ENTRY 2026-12-08 (owner): the second entry is ONE step.
+  // Root cause of the owner's loop: on reopen, device trust is the
+  // ONLY shortcut past the رقم القيد prompt — and it fails closed
+  // whenever the cloud reports no code_changed_at (the version
+  // column/RPC is not deployed yet), so the student lands on the
+  // gate, taps Google again, gets the رقم القيد prompt, and is
+  // refused with "enter with your personal code" — the same steps,
+  // repeated. The fix is a dedicated one-field box: when THIS device
+  // still holds the student's verified session (device trust /
+  // remembered Google session / saved entry), the gate shows HIS
+  // account and asks ONLY for the code he set. The code is proven
+  // server-side (tim_validate_student_code) and the link is
+  // cloud-confirmed before anything opens — the same proof as the
+  // typed email + code form. Sign-out wipes the session markers
+  // (session key, trust, offline session, local users list), so the
+  // box disappears after sign-out; the returning-links cache is
+  // deliberately NOT a source here, because it survives sign-out
+  // and the box must not.
+  // Identity source priority: device trust, remembered Google
+  // session + linked local row, saved (offline) session. Student
+  // role only — doctors/admins have their own entry paths.
+  function timSecondEntryResolve() {
+    try {
+      // 1) Device trust — this phone already proved the code once.
+      try {
+        const raw = localStorage.getItem(TIM_DEVICE_TRUST_KEY);
+        if (raw) {
+          const rec = JSON.parse(raw);
+          if (rec && rec.email && String(rec.linkedStudentId || "").trim()) {
+            const em = timGoogleNormEmail(rec.email);
+            const local = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; });
+            const name = (local && local.name) || "";
+            return { email: em, linked: String(rec.linkedStudentId).trim(), name: name, via: "trust" };
+          }
+        }
+      } catch (e) {}
+      // 2) Remembered Google session + a linked local row. The local
+      // row must carry a personal-code hash: a linked student with NO
+      // code yet goes through Google once (forced code setup), never
+      // through this box.
+      try {
+        const rawS = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+        if (rawS) {
+          const sess = JSON.parse(rawS);
+          if (sess && sess.email && String(sess.role || "Student") === "Student") {
+            const em = timGoogleNormEmail(sess.email);
+            const local = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; });
+            if (local && String(local.linkedStudentId || "").trim() && local.personalCodeHash) {
+              return { email: em, linked: String(local.linkedStudentId).trim(), name: String(local.name || sess.name || ""), via: "session" };
+            }
+          }
+        }
+      } catch (e) {}
+      return null;
+    } catch (e) { return null; }
+  }
+  // The saved (offline) session loads async — resolve it separately
+  // and let the binder re-show the box when it arrives.
+  async function timSecondEntryResolveOffline() {
+    try {
+      if (typeof timOfflineLoadSession !== "function") return null;
+      const rec = await timOfflineLoadSession();
+      if (!rec || String(rec.role || "Student") !== "Student") return null;
+      if (!String(rec.linkedStudentId || "").trim()) return null;
+      if (!rec.personalCodeHash) return null; // no code on this record — Google path forces setup instead
+      return { email: timGoogleNormEmail(rec.email), linked: String(rec.linkedStudentId).trim(), name: String(rec.name || ""), via: "offline" };
+    } catch (e) { return null; }
+  }
+  function timSecondEntryBind() {
+    try {
+      const box = document.getElementById("tim-second-entry-box");
+      if (!box) return;
+      const show = function (who) {
+        try {
+          if (!who) { box.classList.add("hidden"); return; }
+          const nameEl = document.getElementById("tim-second-entry-name");
+          const emailEl = document.getElementById("tim-second-entry-email");
+          const codeEl = document.getElementById("tim-second-entry-code");
+          const errEl = document.getElementById("tim-second-entry-err");
+          const btn = document.getElementById("tim-second-entry-btn");
+          const sw = document.getElementById("tim-second-entry-switch");
+          // The name is display-only: fall back to the returning
+          // cache's stored name (never its identity — the link comes
+          // from the session markers above, never from this cache).
+          let nm = String(who.name || "");
+          if (!nm) { try { const _rl = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(who.email) : null; if (_rl && _rl.name) nm = String(_rl.name); } catch (e2) {} }
+          if (nameEl) nameEl.textContent = nm ? " يا " + nm : "";
+          if (emailEl) emailEl.textContent = who.email;
+          if (codeEl) codeEl.value = "";
+          if (errEl) errEl.classList.add("hidden");
+          box.classList.remove("hidden");
+          if (btn && !btn.dataset.timSecondBound) {
+            btn.dataset.timSecondBound = "1";
+            btn.addEventListener("click", function () { timSecondEntrySubmit(); });
+          }
+          if (codeEl && !codeEl.dataset.timSecondBound) {
+            codeEl.dataset.timSecondBound = "1";
+            codeEl.addEventListener("keydown", function (ev) { if (ev && ev.key === "Enter") { ev.preventDefault(); timSecondEntrySubmit(); } });
+          }
+          if (sw && !sw.dataset.timSecondBound) {
+            sw.dataset.timSecondBound = "1";
+            sw.addEventListener("click", function () { timSecondEntryForget(); });
+          }
+        } catch (e2) {}
+      };
+      const who = timSecondEntryResolve();
+      if (who) { show(who); return; }
+      // No sync source — the saved session may still arrive.
+      timSecondEntryResolveOffline().then(function (off) { if (off) show(off); else box.classList.add("hidden"); }).catch(function () { box.classList.add("hidden"); });
+    } catch (e) {}
+  }
+  // Top-level mirror of the gate's email + code flow (which lives
+  // inside initProdGate as timGooglePersonalCodeLoginFlow and is not
+  // reachable from here): server-side code proof (RPC
+  // tim_validate_student_code), then the cloud link for THAT email,
+  // then the returning-cache fallback only when the cloud did not
+  // answer, then the regid-binding check, then the name. Returns
+  // {ok, email, linked, name} or {ok:false, reason}.
+  async function timSecondEntryVerify(email, code) {
+    const em = timGoogleNormEmail(email);
+    const ok = await timGooglePersonalCodeLogin(em, code);
+    if (!ok) return { ok: false, reason: "bad-code" };
+    let entry = null;
+    try { entry = await timGoogleLookup(ok.email); } catch (e) {}
+    let linked = "";
+    let name = "";
+    let cloudAnswered = false;
+    if (entry) {
+      linked = entry.linkedStudentId ? String(entry.linkedStudentId).trim() : "";
+      name = entry.name || "";
+      cloudAnswered = !entry._fromLocal;
+    }
+    if (!linked && !cloudAnswered) {
+      try {
+        const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
+        if (ret && ret.linkedStudentId) { linked = String(ret.linkedStudentId).trim(); name = name || ret.name || ""; }
+      } catch (e) {}
+    }
+    if (!linked) return { ok: false, reason: "no-link", email: ok.email };
+    try {
+      const _ownC = await timGoogleRegIdOwner(linked, ok.email);
+      if (_ownC.status === "taken") return { ok: false, reason: "taken", email: ok.email };
+    } catch (e3) {}
+    const info = (typeof timGoogleStudentInfoByRegId === "function") ? timGoogleStudentInfoByRegId(linked) : null;
+    let _finalName = name || (info && info.name) || "";
+    try { if (!_finalName) { const _rn = await timGoogleResolveStudentNameFast(ok.email, linked, ""); if (_rn && _rn.name) _finalName = _rn.name; } } catch (e) {}
+    return { ok: true, email: ok.email, linked: linked, name: _finalName };
+  }
+  // Top-level mirror of initProdGate's timGoogleApplyLinkedStudentCloud:
+  // apply the link, then enrich groups from the live cloud roster.
+  async function timSecondEntryApplyCloud(email, linked, name) {
+    timGoogleApplyLinkedStudent(email, linked, name);
+    try {
+      const cm = await timGoogleCloudStudentByRegId(linked);
+      if (cm && cm.match) {
+        const m = cm.match;
+        const p = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : null;
+        if (p && String(p.studentId || "").trim() === String(linked).trim()) {
+          if (m.name) p.studentName = p.studentName || m.name;
+          const _tl = timTheoLetter(m.theoGroup || "", m.group || m.pracGroup || "", m.gender || "");
+          if (_tl) p.theoGroup = _tl === "B" ? "Group B – العيال" : "Group A – البنات";
+          if (m.group || m.pracGroup) { const _pn = Number(m.group || m.pracGroup); if (_pn) { p.pracGroup = _pn; p.studentGroup = _pn; } }
+          if (m.batch) p.batch = m.batch;
+          if (m.gender) p.studentGender = m.gender;
+          if (typeof saveExtState === "function") saveExtState();
+        }
+      }
+    } catch (e) {}
+  }
+  // One-step second entry: ONLY the code he set. Wrong code refuses;
+  // a revoked/deleted link tells him to sign in with Google once to
+  // re-link (and the box hides itself); a proven code opens HIS OWN
+  // page directly — no Google, no رقم القيد, no repeated steps.
+  async function timSecondEntrySubmit() {
+    const box = document.getElementById("tim-second-entry-box");
+    const codeEl = document.getElementById("tim-second-entry-code");
+    const errEl = document.getElementById("tim-second-entry-err");
+    const btn = document.getElementById("tim-second-entry-btn");
+    const showErr = function (msg) { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } };
+    const who = timSecondEntryResolve();
+    if (!who) {
+      if (box) box.classList.add("hidden");
+      return { ok: false, reason: "no-account" };
+    }
+    const code = codeEl ? String(codeEl.value || "").trim() : "";
+    if (errEl) errEl.classList.add("hidden");
+    if (!code) { showErr("أدخل رمزك الشخصي أولاً."); return { ok: false, reason: "empty" }; }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) { showErr("لا يوجد إنترنت — تحقق من الاتصال وحاول مرة أخرى."); return { ok: false, reason: "offline" }; }
+    if (btn) btn.disabled = true;
+    try {
+      const res = await timSecondEntryVerify(who.email, code);
+      if (!res || !res.ok) {
+        if (res && res.reason === "no-link") {
+          showErr("تم التحقق من رمزك، لكن ربط حسابك غير موجود — ادخل مرة واحدة بإيميل Google لإعادة الربط.");
+          try { timSecondEntryForget(); } catch (e2) {}
+        } else if (res && res.reason === "taken") {
+          showErr("رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط.");
+        } else {
+          showErr("الرمز الشخصي غير صحيح — تأكد منه وحاول مرة أخرى.");
+        }
+        if (codeEl) codeEl.value = "";
+        return { ok: false, reason: (res && res.reason) || "bad-code" };
+      }
+      try {
+        await timSecondEntryApplyCloud(res.email, res.linked, res.name);
+        localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: res.email, role: "Student", name: res.name || "", at: new Date().toISOString(), generic: false }));
+        try { if (typeof timDeviceTrustRecord === "function") await timDeviceTrustRecord(res.email, res.linked, code); } catch (e3) {}
+        try { if (typeof timReturningLinksSave === "function") timReturningLinksSave(res.email, res.linked, res.name); } catch (e3) {}
+      } catch (e2) {}
+      if (typeof timGateSwitchPreEnter79 === "function") timGateSwitchPreEnter79(false);
+      timGateEnterSession("Student");
+      try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {}
+      return { ok: true, email: res.email, linked: res.linked };
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  // "Not you?" — forget THIS account's session markers on this device
+  // (remembered session, device trust, saved entry when it is this
+  // email) and hide the box. The returning-links cache is deliberately
+  // kept: it grants nothing by itself (re-entry still needs the code,
+  // proven server-side) and the typed email + code form relies on it.
+  function timSecondEntryForget() {
+    try {
+      const who = timSecondEntryResolve();
+      const em = who ? who.email : "";
+      if (em) {
+        try { const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); if (raw) { const s = JSON.parse(raw); if (s && timGoogleNormEmail(s.email) === em) localStorage.removeItem(TIM_GOOGLE_SESSION_KEY); } } catch (e) {}
+        try { if (typeof timDeviceTrustWipeFor === "function") timDeviceTrustWipeFor(em); } catch (e) {}
+        try {
+          if (typeof timOfflineLoadSession === "function") {
+            timOfflineLoadSession().then(function (rec) { try { if (rec && timGoogleNormEmail(rec.email) === em && typeof timOfflineWipe === "function") timOfflineWipe(); } catch (e2) {} }).catch(function () {});
+          }
+        } catch (e) {}
+      }
+      const box = document.getElementById("tim-second-entry-box");
+      if (box) box.classList.add("hidden");
+      try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {}
+      try { if (typeof timReturnHintUpdate === "function") timReturnHintUpdate(""); } catch (e) {}
+    } catch (e) {}
+  }
+
   // Lookup by email: Supabase first (tim_google_users), local list as
   // fallback (covers entries added before the SQL was run / offline).
   // WIPE 2026-12-07: the cloud is AUTHORITATIVE when it answers. If
@@ -12802,7 +13062,16 @@ create policy "Authenticated write vault"
           if (v && v.codeChangedAt) cc = String(v.codeChangedAt);
         }
       } catch (e2) {}
-      if (!cc) cc = new Date().toISOString(); // column not in DB yet: stamp now (same pattern as the offline session)
+      // SECOND-ENTRY 2026-12-08: when the cloud reports NO version
+      // (code_changed_at missing / RPC not deployed yet), store an
+      // EMPTY version — "unknown" — never stamp now(). A stamped now()
+      // pretended the trust was versioned, while timDeviceTrustValid
+      // fails closed on an empty cloud version anyway; the honest
+      // empty value also keeps the offline trust-skip (which demands
+      // a non-empty version on both sides) from ever firing on an
+      // unverified version. The second-entry box (code required) is
+      // the path until the version column exists.
+      if (!cc) cc = "";
       return await timDeviceTrustSave(em, rid, hash, cc);
     } catch (e) { return false; }
   }
@@ -31193,6 +31462,8 @@ async function timCodesPollCheck() {
     // (lock / sign-out), not only at boot — the saved session may have been
     // created after boot, or wiped by sign-out.
     try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {}
+    // SECOND-ENTRY 2026-12-08: re-fill the code-only box on every gate re-open (lock / sign-out).
+    try { if (typeof timSecondEntryBind === "function") timSecondEntryBind(); } catch (e) {}
   }
 
   function closeProdGate() {
@@ -31569,6 +31840,7 @@ async function timCodesPollCheck() {
 
     try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
     try { if (typeof timOfflineBindLogin === "function") timOfflineBindLogin(); } catch (e) {} // OFFLINE 2026-12-07
+    try { if (typeof timSecondEntryBind === "function") timSecondEntryBind(); } catch (e) {} // SECOND-ENTRY 2026-12-08
     // RETURNING-STUDENT 2026-12-08: the login hint follows the typed
     // email — a returning student (linked account) is told to enter
     // email + code directly; a new/unlinked student is told to sign
