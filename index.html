@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="e8cd2d80b2a4" />
+  <meta name="tim-build" content="327784caac07" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -781,6 +781,36 @@
   </div>
 </div>
 
+<!-- MANDATORY PERSONAL CODE 2026-12-07 (owner: lost/stolen phone):
+     the FIRST time a student links his رقم القيد he MUST create a
+     personal code before his page opens — no skip. From any other
+     phone, رقم القيد alone never opens the page: Google sign-in +
+     رقم القيد + this code (or email + code from the login screen).
+     The code is stored hashed only, never shown. -->
+<div id="tim-google-code-setup-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+  <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 sm:p-8 space-y-4">
+    <div class="text-center space-y-1.5">
+      <div class="text-4xl">🔑</div>
+      <h2 class="text-lg font-extrabold text-[#5B63F6]">أنشئ رمز حسابك</h2>
+      <p class="text-xs text-slate-500 leading-relaxed">قبل فتح صفحتك، أنشئ <strong>رمزاً شخصياً لحسابك</strong> (8 أحرف أو أرقام على الأقل). هذا الرمز هو مفتاح حسابك: إذا ضاع تلفونك أو سُرق، وحاولت الدخول من تلفون آخر برقم القيد، سيُطلب منك هذا الرمز — ورقم القيد وحده لا يفتح صفحتك أبداً. احفظ رمزك ولا تشاركه مع أحد.</p>
+    </div>
+    <form id="tim-google-code-setup-form" class="space-y-3 text-xs">
+      <div>
+        <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">الرمز الجديد</label>
+        <input id="tim-google-code-new" type="password" autocomplete="new-password" dir="ltr" placeholder="8 أحرف أو أرقام على الأقل" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center focus:outline-none focus:border-rose-500" />
+      </div>
+      <div>
+        <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">أعد كتابة الرمز</label>
+        <input id="tim-google-code-new2" type="password" autocomplete="new-password" dir="ltr" placeholder="أعد كتابة الرمز نفسه" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center focus:outline-none focus:border-rose-500" />
+      </div>
+      <p id="tim-google-code-setup-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
+      <button type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">حفظ الرمز وفتح صفحتي ←</button>
+    </form>
+    <button id="tim-google-code-setup-back" type="button" class="w-full text-[11px] font-bold text-slate-400 underline">→ رجوع لشاشة الدخول</button>
+    <p class="text-[11px] text-slate-400 font-bold text-center leading-relaxed">لن يُعرض رمزك أبداً لأي شخص — حتى المشرف العام يرى فقط أنك غيّرت رمزك وتاريخ التغيير.</p>
+  </div>
+</div>
+
 <!-- TOAST NOTIFICATIONS -->
 <div id="toast-container" class="fixed bottom-4 left-4 z-[90] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
@@ -792,7 +822,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "4d3e5e432b91";
+  const TIM_BUILD_ID = "327784caac07";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -13862,13 +13892,23 @@ create policy "Authenticated write vault"
       const _own = await timGoogleRegIdOwner(linked, em);
       if (_own.status === "taken") { showToast("رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط.", "error"); if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
     } catch (e) {}
-    try {
-      const hpc = await timGoogleStudentHasPersonalCode(em, linked);
-      if (hpc === true || hpc === "unknown") { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
-    } catch (e) { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
+    let _hpc = "unknown";
+    try { _hpc = await timGoogleStudentHasPersonalCode(em, linked); } catch (e) { _hpc = "unknown"; }
+    if (_hpc === true || _hpc === "unknown") { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
+    // MANDATORY-CODE 2026-12-07 (owner: lost/stolen phone): a linked
+    // student who has NO personal code yet (linked before this rule)
+    // must create one BEFORE his page opens — one-time forced setup,
+    // not a lockout: he signed in with Google, he just sets the code
+    // to proceed. On a silent boot restore (allowPrompt false) the
+    // login page never advances on its own — stay on the gate; the
+    // next real Google sign-in forces the setup.
+    if (!_allowPrompt2) return;
     timGoogleApplyLinkedStudent(em, linked, name, group || "");
-    timGateEnterSession("Student");
-    showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
+    timGoogleShowCodeSetupScreen(em, linked, name, function () {
+      timGateEnterSession("Student");
+      showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
+    });
+    return;
   }
 
   async function timGoogleAutoEnterStored() {
@@ -13949,6 +13989,10 @@ create policy "Authenticated write vault"
       try {
         const _hpc0 = await timGoogleStudentHasPersonalCode(em, linked);
         if (_hpc0 === true || _hpc0 === "unknown") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
+        // MANDATORY-CODE 2026-12-07: a linked student with NO personal
+        // code yet must set one on the next real sign-in — never
+        // auto-enter his page without it.
+        if (_hpc0 === false) { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
       } catch (e2) { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e3) {} return false; }
       // REGID-BINDING 2026-12-07: never auto-enter a رقم القيد
       // that another email also holds (legacy duplicate).
@@ -14167,9 +14211,105 @@ create policy "Authenticated write vault"
   async function timGoogleEnterPersonalStudent(email, match, displayName) {
     const _linked = await timGoogleLinkStudent(email, match, displayName);
     if (!_linked) return false;
-    timGateEnterSession("Student");
-    showToast("🎓 أهلاً بك في بوابة الطلاب — " + (match.name || displayName || ""), "success");
+    // MANDATORY-CODE 2026-12-07 (owner: lost/stolen phone): the FIRST
+    // time a student links his رقم القيد he MUST create a personal
+    // code BEFORE his page opens — no skip, no page without a code.
+    // رقم القيد alone never opens a page from a new device afterwards.
+    try {
+      const _hc = await timGoogleStudentHasPersonalCode(email, match.id);
+      if (_hc === "unknown") { try { showToast("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى.", "error"); } catch (e2) {} return false; }
+      if (_hc === true) { try { showToast("هذا الطالب له رمز شخصي — ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.", "error"); } catch (e2) {} return false; }
+    } catch (e) { return false; }
+    timGoogleShowCodeSetupScreen(email, String(match.id), (match.name || displayName || ""), function () {
+      timGateEnterSession("Student");
+      showToast("🎓 أهلاً بك في بوابة الطلاب — " + (match.name || displayName || ""), "success");
+    });
     return true;
+  }
+
+  // MANDATORY PERSONAL CODE — setup screen (2026-12-07, owner).
+  // Shown after a first رقم القيد link, and to any legacy linked
+  // student who has no code yet, BEFORE the personal page opens.
+  // There is no skip: the page only opens from onDone, which runs
+  // after the code is saved AND verified server-side.
+  let timGooglePendingCodeSetup = { email: "", regId: "", name: "", onDone: null };
+
+  function timGoogleHideCodeSetupScreen() {
+    const sc = document.getElementById("tim-google-code-setup-screen");
+    if (sc) { sc.classList.add("hidden"); sc.classList.remove("flex"); }
+  }
+
+  function timGoogleShowCodeSetupScreen(email, regId, name, onDone) {
+    timGooglePendingCodeSetup = { email: timGoogleNormEmail(email), regId: String(regId || ""), name: name || "", onDone: (typeof onDone === "function") ? onDone : null };
+    const sc = document.getElementById("tim-google-code-setup-screen");
+    if (sc) { sc.classList.remove("hidden"); sc.classList.add("flex"); }
+    const errEl = document.getElementById("tim-google-code-setup-err");
+    if (errEl) errEl.classList.add("hidden");
+    const form = document.getElementById("tim-google-code-setup-form");
+    if (form && !form.dataset.timCodeSetupBound) {
+      form.dataset.timCodeSetupBound = "1";
+      form.addEventListener("submit", async e => {
+        e.preventDefault();
+        const n1 = document.getElementById("tim-google-code-new");
+        const n2 = document.getElementById("tim-google-code-new2");
+        const err = document.getElementById("tim-google-code-setup-err");
+        const showErr = msg => { if (err) { err.textContent = msg; err.classList.remove("hidden"); } };
+        const a = n1 ? String(n1.value || "").trim() : "";
+        const b = n2 ? String(n2.value || "").trim() : "";
+        const em = timGooglePendingCodeSetup.email;
+        const rid = timGooglePendingCodeSetup.regId;
+        if (a.length < 8) { showErr("الرمز قصير — أدخل 8 أحرف أو أرقام على الأقل."); return; }
+        if (a !== b) { showErr("الرمزان غير متطابقين — أعد كتابة الرمز الجديد في الخانتين."); return; }
+        if (!em) { showErr("تعذّر تحديد حسابك — أعد الدخول بإيميل Google."); return; }
+        // Race guard: if a code was set for this account from another
+        // device while this screen was open, never overwrite it from
+        // here — send the student to the email + code login instead.
+        try {
+          const hc = await timGoogleStudentHasPersonalCode(em, rid);
+          if (hc === true) {
+            timGoogleHideCodeSetupScreen();
+            try { showToast("تم إنشاء رمز لهذا الحساب من جهاز آخر — ادخل بإيميل Google + الرمز من شاشة الدخول.", "error"); } catch (e2) {}
+            return;
+          }
+          if (hc === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; }
+        } catch (e2) { showErr("تعذّر التحقق — تحقق من الإنترنت وحاول مرة أخرى."); return; }
+        // First-time setup: no current code to prove. timGoogleChangeMyCode
+        // saves via the server RPC and verifies the new code server-side
+        // before reporting success — a silent local-only save can never pass.
+        const res = await timGoogleChangeMyCode(a, b, "");
+        if (!res || !res.ok) { showErr((res && res.msg) || "تعذّر حفظ الرمز — تحقق من الإنترنت وحاول مرة أخرى."); return; }
+        // Best-effort: mirror the new hash into the local users row so
+        // later checks on this device see the code without a round-trip.
+        // (The server RPC is the authority; this is only a local mirror.)
+        try {
+          if (typeof timGoogleSha256Hex === "function") {
+            const h = await timGoogleSha256Hex(a);
+            if (h) { try { await timGoogleSaveUser({ email: em, personalCodeHash: h }); } catch (e3) {} }
+          }
+        } catch (e3) {}
+        if (n1) n1.value = ""; if (n2) n2.value = "";
+        timGoogleHideCodeSetupScreen();
+        const done = timGooglePendingCodeSetup.onDone;
+        timGooglePendingCodeSetup = { email: "", regId: "", name: "", onDone: null };
+        try { if (done) done(); } catch (e4) {}
+      });
+    }
+    const backBtn = document.getElementById("tim-google-code-setup-back");
+    if (backBtn && !backBtn.dataset.timCodeSetupBound) {
+      backBtn.dataset.timCodeSetupBound = "1";
+      backBtn.addEventListener("click", () => {
+        // Back out to the login gate WITHOUT entering any page.
+        // The student stays un-entered: the next Google sign-in
+        // forces the setup again. Nothing is skipped.
+        timGooglePendingCodeSetup = { email: "", regId: "", name: "", onDone: null };
+        timGoogleHideCodeSetupScreen();
+        try { if (typeof timGoogleHideRegIdScreen === "function") timGoogleHideRegIdScreen(); } catch (e) {}
+      });
+    }
+    const inp = document.getElementById("tim-google-code-new");
+    if (inp) { inp.value = ""; inp.focus(); }
+    const inp2 = document.getElementById("tim-google-code-new2");
+    if (inp2) inp2.value = "";
   }
 
   function timGoogleHideRegIdScreen() {
