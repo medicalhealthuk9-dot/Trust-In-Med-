@@ -11136,7 +11136,11 @@ create policy "Authenticated write vault"
     if (!em) return false;
     const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
     const pick = (k, fb) => (k in entry && entry[k] !== undefined && entry[k] !== null && entry[k] !== "") ? entry[k] : ((prev && prev[k]) || fb);
-    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 || entry.role === "Super Admin") ? entry.role : ((prev && prev.role) || "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), updated_at: new Date().toISOString() };
+    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 || entry.role === "Super Admin") ? entry.role : ((prev && prev.role) || "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), updated_at: new Date().toISOString() };
+    // NOTE: group is local-only — tim_google_users has no group column,
+    // so it is deliberately NOT sent in the cloud upsert below. The
+    // رقم القيد link itself (linked_student_id) does sync to Supabase,
+    // and the group resolves from the student's record on sign-in.
     const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
     list.push(clean);
     timGoogleSaveUsersLocal(list);
@@ -11340,12 +11344,26 @@ create policy "Authenticated write vault"
   let timGoogleLastApplied = { email: "", at: 0, role: "Student" };
   let timGoogleAuthListenerBound = false;
   async function timGoogleApplyRole(email, displayName) {
+    // FIX 2026-12-07 (رقم القيد bug — owner reported "رقم القيد is not
+    // working"): a student with NO linked رقم القيد MUST see the prompt
+    // on EVERY Google sign-in. The old code stored a remembered
+    // "generic portal" choice (generic:true) and then skipped the
+    // prompt forever, so the live test went straight to the generic
+    // portal and the prompt never appeared. That bypass is removed
+    // below: the generic choice is now a button ON the prompt screen
+    // only and is never remembered across sign-ins.
+    const entry = await timGoogleLookup(email);
+    const linked0 = (entry && entry.linkedStudentId) ? String(entry.linkedStudentId).trim() : "";
     try {
       const nowA = Date.now();
-      if (timGoogleLastApplied.email === timGoogleNormEmail(email) && (nowA - timGoogleLastApplied.at) < 15000) return timGoogleLastApplied.role || "Student";
+      // Dedup (SIGNED_IN event + getSession restore both fire on an
+      // OAuth return) ONLY when the prompt is not needed: a linked
+      // student or a non-student role. An unlinked student must always
+      // fall through to the prompt, even seconds after a previous call.
+      const needsPrompt = !linked0 && !(entry && entry.active !== false && entry.role && entry.role !== "Student");
+      if (!needsPrompt && timGoogleLastApplied.email === timGoogleNormEmail(email) && (nowA - timGoogleLastApplied.at) < 15000) return timGoogleLastApplied.role || "Student";
       timGoogleLastApplied = { email: timGoogleNormEmail(email), at: nowA, role: "Student" };
     } catch (e) {}
-    const entry = await timGoogleLookup(email);
     let role = "Student";
     let subject = "";
     let name = displayName || "";
@@ -11356,9 +11374,10 @@ create policy "Authenticated write vault"
     }
     try { timGoogleLastApplied.role = role; } catch (e) {}
     try { await timGoogleRecordSignIn(email, name); } catch (e) {}
-    let prevSess = null;
-    try { prevSess = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); } catch (e) {}
-    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString(), generic: !!(prevSess && prevSess.generic && timGoogleNormEmail(prevSess.email) === timGoogleNormEmail(email)) })); } catch (e) {}
+    // FIX 2026-12-07: never carry a remembered "generic" choice
+    // forward — generic:false always, so the next sign-in re-shows
+    // the رقم القيد prompt for an unlinked student.
+    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString(), generic: false })); } catch (e) {}
     if (role === "Doctor") {
       const resolved = timGoogleResolveDoctor({ subject: subject, name: name });
       try {
@@ -11381,16 +11400,13 @@ create policy "Authenticated write vault"
       // Students need NO pre-added email and NO access code. After
       // Google sign-in the student links his Google email to his
       // رقم القيد ONCE, then lands on HIS OWN personal student page.
-      let sessGeneric = false;
-      try { const s0 = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); sessGeneric = !!(s0 && s0.generic); } catch (e) {}
-      if (sessGeneric) { // chose the generic portal before — respect it
-        timGateEnterSession(role);
-        showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
-        return role;
-      }
+      // FIX 2026-12-07: NO generic bypass here any more — an unlinked
+      // student ALWAYS gets the prompt (see the note at the top of
+      // this function). A pre-linked student (added by an admin, or
+      // linked on an earlier sign-in) skips the prompt by design.
       const linked = (entry && entry.linkedStudentId) ? String(entry.linkedStudentId).trim() : "";
-      if (linked) { // repeat sign-in: skip the ID prompt, open his page
-        timGoogleApplyLinkedStudent(email, linked, name);
+      if (linked) { // repeat / pre-linked sign-in: skip the ID prompt, open his page
+        timGoogleApplyLinkedStudent(email, linked, name, (entry && entry.group) || "");
         timGateEnterSession(role);
         showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
         return role;
@@ -11448,13 +11464,23 @@ create policy "Authenticated write vault"
   // Apply a verified link to the student's personal profile so the
   // student portal (batch / theory / practical selectors + personal
   // banner) shows HIS OWN page.
-  function timGoogleApplyLinkedStudent(email, linkedId, name) {
+  // groupHint: optional group typed by an admin when pre-adding the
+  // student (panel "إضافة طالب جديد"). Used only when the رقم القيد
+  // record itself has no group — the record always wins.
+  function timGoogleApplyLinkedStudent(email, linkedId, name, groupHint) {
     try {
       if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
       const p = extState.studentProfile;
       p.googleEmail = timGoogleNormEmail(email);
       p.studentId = String(linkedId).trim();
       if (name) p.studentName = name;
+      const gh = String(groupHint || "").trim();
+      if (gh && !p.studentGroup && !p.theoGroup) {
+        if (/Group A|البنات/.test(gh)) p.theoGroup = "Group A – البنات";
+        else if (/Group B|العيال/.test(gh)) p.theoGroup = "Group B – العيال";
+        else if (/^\d{1,2}$/.test(gh)) { p.pracGroup = Number(gh); p.studentGroup = Number(gh); }
+        else p.studentGroup = gh;
+      }
       if (typeof saveExtState === "function") saveExtState();
     } catch (e) {}
   }
@@ -11555,12 +11581,9 @@ create policy "Authenticated write vault"
     if (genBtn && !genBtn.dataset.timRegIdBound) {
       genBtn.dataset.timRegIdBound = "1";
       genBtn.addEventListener("click", () => {
-        const em = timGooglePendingId.email;
-        try {
-          const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
-          const sess = raw ? JSON.parse(raw) : {};
-          localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(Object.assign({}, sess, { email: em, role: "Student", generic: true, at: new Date().toISOString() })));
-        } catch (e) {}
+        // FIX 2026-12-07: generic portal is for THIS visit only — do
+        // NOT store generic:true. The next Google sign-in must show
+        // the رقم القيد prompt again until the student links his ID.
         timGoogleHideRegIdScreen();
         timGateEnterSession("Student");
         showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
@@ -11709,6 +11732,7 @@ create policy "Authenticated write vault"
       ? [["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"], ["Super Admin", "👑 سوبر أدمن"]]
       : [["Representative", "🤝 مندوب"]];
     const subjects = (state.subjects || []).map(x => x.name);
+    const groupOptions = [...((extState.settings && extState.settings.groups && extState.settings.groups.theoretical) || []).filter(g => g.enabled).map(g => g.name), ...Array.from({ length: 19 }, (_, i) => "Practical Group " + String(i + 1).padStart(2, "0"))];
     return `
       <div class="space-y-4">
         <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-3">
@@ -11746,11 +11770,37 @@ create policy "Authenticated write vault"
               <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">⬆️ رفع الصلاحية</button>
             </div>
           </form>
+          <form id="tim-gu-add-student-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
+            <div class="sm:col-span-2">
+              <h3 class="font-extrabold text-[#5B63F6]">➕ إضافة طالب جديد</h3>
+              <p class="text-[11px] text-slate-500 mt-0.5">أضف الطالب بإيميل Google ورقم قيده — يصبح مرتبطاً مسبقاً: عند دخوله بإيميل Google يذهب مباشرة إلى صفحته الشخصية بدون أن يُطلب منه رقم القيد.</p>
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">إيميل Google للطالب *</label>
+              <input id="tim-gu-add-email" type="email" dir="ltr" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">اسم الطالب (اختياري)</label>
+              <input id="tim-gu-add-name" type="text" placeholder="اسم الطالب" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">رقم القيد *</label>
+              <input id="tim-gu-add-regid" type="text" inputmode="numeric" dir="ltr" required placeholder="مثال: 12345" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعة (اختياري)</label>
+              <input id="tim-gu-add-group" type="text" list="tim-gu-add-group-list" placeholder="مثال: Group A – البنات أو Practical Group 01" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+              <datalist id="tim-gu-add-group-list">${groupOptions.map(x => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>
+            </div>
+            <div class="sm:col-span-2 flex justify-end gap-2">
+              <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">➕ إضافة الطالب وربط رقم قيده</button>
+            </div>
+          </form>
         </div>
         <div class="space-y-2">
           ${users.length ? users.map(u => {
             const info = u.linkedStudentId ? timGoogleStudentInfoByRegId(u.linkedStudentId) : null;
-            const groupTxt = info ? [info.theoGroup, (info.group ? "عملي " + info.group : "")].filter(Boolean).join(" • ") : "—";
+            const groupTxt = info ? [info.theoGroup, (info.group ? "عملي " + info.group : "")].filter(Boolean).join(" • ") : (u.group || "—");
             return `
             <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div class="min-w-0">
@@ -11821,6 +11871,27 @@ create policy "Authenticated write vault"
       const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Super Admin": "سوبر أدمن" }[role] || role;
       showToast("✓ تم رفع صلاحية " + email + " إلى " + roleAr + (role === "Doctor" ? " لمادة " + subject : "") + ".", "success");
     });
+    // FIX 2026-12-07: "إضافة طالب جديد" — pre-link a student by
+    // Google email + رقم القيد, so his first Google sign-in opens his
+    // personal page straight away (no رقم القيد prompt).
+    const addForm = document.getElementById("tim-gu-add-student-form");
+    if (addForm) addForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const email = timGoogleNormEmail(document.getElementById("tim-gu-add-email").value);
+      const name = (document.getElementById("tim-gu-add-name").value || "").trim();
+      const regId = timGoogleNormRegId(document.getElementById("tim-gu-add-regid").value);
+      const group = (document.getElementById("tim-gu-add-group").value || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً للطالب.", "error"); return; }
+      if (!regId) { showToast("أدخل رقم القيد للطالب.", "error"); return; }
+      const found = timGoogleFindStudentsByRegId(regId);
+      const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email);
+      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
+      // Pre-added students have NOT signed in yet — keep first/last
+      // sign-in blank (timGoogleSaveUser defaults them to now).
+      try { const lst = timGoogleLoadUsers(); const it = lst.find(x => timGoogleNormEmail(x.email) === email); if (it) { it.firstSeen = ""; it.lastSeen = ""; timGoogleSaveUsersLocal(lst); } } catch (e2) {}
+      renderApp();
+      showToast("✓ تمت إضافة الطالب " + email + " وربط رقم قيده " + regId + " — سيدخل صفحته الشخصية مباشرة عند دخوله بإيميل Google." + (found.matches.length ? "" : " (تنبيه: رقم القيد غير موجود في سجلات الطلاب — تأكد من الرقم.)"), found.matches.length ? "success" : "warning");
+    });
   }
 
   // ---- Super Admin panel: إدارة حسابات Google -------------------------
@@ -11841,7 +11912,7 @@ create policy "Authenticated write vault"
       <form id="tim-google-add-form" class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-4 text-xs">
         <div>
           <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 إدارة حسابات Google (للدكاترة والمشرفين فقط)</h2>
-          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. بعد دخول الطالب بإيميل Google يُطلب منه رقم القيد مرة واحدة لربط حسابه بصفحته الشخصية. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله.</p>
+          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. بعد دخول الطالب بإيميل Google يُطلب منه رقم القيد مرة واحدة لربط حسابه بصفحته الشخصية. لإضافة طالب مسبقاً بإيميله ورقم قيده استخدم لوحة «المستخدمون (Google)» تحت التعاميم — فيدخل صفحته الشخصية مباشرة دون أن يُطلب منه رقم القيد. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله.</p>
           <p class="text-[11px] text-indigo-600 font-semibold">يُحفظ الإيميل محلياً، ويُزامَن مع جدول tim_google_users في Supabase عند توفر الاتصال. تفعيل مزوّد Google نفسه يتم من لوحة Supabase — انظر GOOGLE_SIGNIN_SETUP_AR.md.</p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -14391,7 +14462,14 @@ create policy "Authenticated write vault"
             <div class="text-xs text-slate-600 mt-1">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(prof.studentId))}</span>${prof.studentGroup ? " • المجموعة العملية " + escapeHtml(String(prof.studentGroup)) : ""}${prof.theoGroup ? " • " + escapeHtml(prof.theoGroup) : ""}</div>
           </div>
           <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
-        </div>` : ""}
+        </div>` : (prof.googleEmail ? `
+        <div class="tim-gloss-card rounded-2xl border-2 border-amber-300 bg-amber-50/60 p-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || prof.googleEmail || "")}</div>
+            <div class="text-xs text-slate-600 mt-1">لم تربط رقم القيد بعد — اربطه الآن لتفتح صفحتك الشخصية بمحاضرات مجموعتك.</div>
+          </div>
+          <button id="sp-enter-regid-btn" type="button" class="text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">🎓 أدخل رقم القيد الخاص بي</button>
+        </div>` : "")}
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -16655,6 +16733,17 @@ create policy "Authenticated write vault"
       <div class="space-y-4">
         ${(() => {
           const prof = extState.studentProfile;
+          // FIX 2026-12-07: a Google student with NO linked رقم القيد
+          // gets a permanent button here to open the prompt — he is
+          // never stuck in the generic portal without a way to link.
+          if (!prof.studentId && prof.googleEmail) return `
+          <div class="tim-gloss-card rounded-2xl border-2 border-amber-300 bg-amber-50/60 p-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || prof.googleEmail || "")}</div>
+              <div class="text-xs text-slate-600 mt-1">لم تربط رقم القيد بعد — اربطه الآن لتفتح صفحتك الشخصية بمحاضرات مجموعتك.</div>
+            </div>
+            <button id="sp-enter-regid-btn" type="button" class="text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">🎓 أدخل رقم القيد الخاص بي</button>
+          </div>`;
           if (!prof.studentId) return "";
           const todayItems = collectStudentLectures(prof, "today");
           const tomorrowItems = collectStudentLectures(prof, "tomorrow");
@@ -16978,6 +17067,15 @@ create policy "Authenticated write vault"
         try { const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); const s0 = raw ? JSON.parse(raw) : {}; delete s0.generic; localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(s0)); } catch (e) {}
         timGooglePromptStudentId(em, nm);
       }
+    });
+    // FIX 2026-12-07: permanent "enter my رقم القيد" button on the
+    // student portal (shown when Google-signed-in but unlinked).
+    const spRegId = document.getElementById("sp-enter-regid-btn");
+    if (spRegId) spRegId.addEventListener("click", () => {
+      const em = (extState.studentProfile && extState.studentProfile.googleEmail) || "";
+      const nm = (extState.studentProfile && extState.studentProfile.studentName) || "";
+      if (em) timGooglePromptStudentId(em, nm);
+      else showToast("ادخل بإيميل Google أولاً لربط رقم القيد.", "warning");
     });
     const spCodeBtn = document.getElementById("sp-change-code-btn");
     if (spCodeBtn) spCodeBtn.addEventListener("click", () => {
@@ -24557,7 +24655,7 @@ async function timCodesPollCheck() {
           const info = timGoogleStudentInfoByRegId(linked);
           timGoogleApplyLinkedStudent(ok.email, linked, (entry && entry.name) || (info && info.name) || "");
         } else if (extState.studentProfile) { extState.studentProfile.googleEmail = ok.email; saveExtState(); }
-        localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: ok.email, role: "Student", name: (entry && entry.name) || "", at: new Date().toISOString(), generic: !linked }));
+        localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: ok.email, role: "Student", name: (entry && entry.name) || "", at: new Date().toISOString(), generic: false })); // FIX 2026-12-07: never remember generic — the next Google sign-in must prompt for رقم القيد
       } catch (e2) {}
       timGateSwitchPreEnter79(false);
       timGateEnterSession("Student");
