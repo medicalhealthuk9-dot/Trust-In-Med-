@@ -666,6 +666,11 @@
       <p id="tim-offline-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
       <button id="tim-offline-enter-btn" type="button" class="w-full bg-white hover:bg-slate-50 text-slate-700 border-2 border-slate-300 font-extrabold text-sm py-2.5 rounded-xl shadow-sm">الدخول دون اتصال ←</button>
     </div>
+    <!-- OFFLINE-HINT 2026-12-07 (owner): when no account is saved on this
+         device yet, explain how to enable offline entry instead of
+         leaving the user guessing — sign in with Google (the top button)
+         once while online, then the offline button appears here. -->
+    <p id="tim-offline-hint" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 font-bold text-center leading-relaxed">📴 للدخول بدون إنترنت: ادخل أولاً بحساب Google (الزر الأعلى) وأنت متصل بالإنترنت، وبعدها تقدر تدخل صفحتك بدون إنترنت.</p>
     <!-- FIX 2026-12-07 (owner): the general-portal entry button is removed — entry is by access code or Google only. -->
     <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
     <details id="prod-gate-code-details" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
@@ -11796,17 +11801,20 @@ create policy "Authenticated write vault"
         const who = document.getElementById("tim-offline-who");
         const codeInp = document.getElementById("tim-offline-code");
         const err = document.getElementById("tim-offline-err");
-        // OFFLINEFIX 2026-12-07: the box stays hidden entirely when no
-        // session exists (a dead-looking disabled button is worse than no
-        // button); it appears enabled only when a saved session exists on
-        // this device.
-        if (!rec) { box.classList.add("hidden"); return; }
+        const hint = document.getElementById("tim-offline-hint");
+        // OFFLINE-HINT 2026-12-07 (owner): when no session is saved on
+        // this device yet, show a short hint telling the user to sign in
+        // with Google (the top button) once while online — the offline
+        // button appears after that. The box itself stays hidden until
+        // a session exists, so no dead button is ever shown.
+        if (!rec) { box.classList.add("hidden"); if (hint) hint.classList.remove("hidden"); return; }
         box.classList.remove("hidden");
+        if (hint) hint.classList.add("hidden");
         btn.disabled = false; btn.classList.remove("opacity-50");
         if (err) { err.textContent = ""; err.classList.add("hidden"); }
         if (codeInp) { codeInp.value = ""; if (rec.personalCodeHash) codeInp.classList.remove("hidden"); else codeInp.classList.add("hidden"); }
         if (who) { who.textContent = "الحساب المحفوظ على هذا الجهاز: " + (rec.name || rec.email) + " — " + (rec.role === "Doctor" ? "دكتور" : rec.role === "Admin" ? "أدمن" : "طالب"); who.classList.remove("hidden"); }
-      }).catch(function () {});
+      }).catch(function () { try { const h = document.getElementById("tim-offline-hint"); if (h) h.classList.remove("hidden"); } catch (e2) {} });
       if (!btn.dataset.timOfflineBound) {
         btn.dataset.timOfflineBound = "1";
         btn.addEventListener("click", async function () {
