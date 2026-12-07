@@ -616,6 +616,7 @@
     <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
     <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
     <p id="tim-google-status" class="hidden p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-center text-[11px]"></p>
+    <button id="tim-google-retry-btn" type="button" class="hidden w-full text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 rounded-xl py-2.5 transition shadow-sm">🔄 إعادة المحاولة — إكمال الدخول بـ Google</button>
     <button id="tim-google-gate-generic-btn" type="button" class="w-full text-xs font-bold text-[#5B63F6] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl py-2.5 transition">🎓 الدخول كبوابة طلاب عامة (بدون رقم قيد)</button>
     <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
     <details id="prod-gate-code-details" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
@@ -11133,6 +11134,21 @@ create policy "Authenticated write vault"
   // =========================================================================
   const TIM_GOOGLE_USERS_KEY = "trust_in_med_google_users_v1";
   const TIM_GOOGLE_SESSION_KEY = "trust_in_med_google_session_v1";
+  // FIX 2026-12-07 (OAuth return stuck on login — ROOT CAUSE, verified
+  // against supabase-js 2.45.4): GoTrue parses #access_token=... from
+  // the URL and then CLEARS window.location.hash
+  // (_getSessionFromURL: `window.location.hash = ""`). So by the time
+  // the boot restore runs, the hash is GONE and the old "check the
+  // hash" fallback could never fire. Capture the hash HERE, at script
+  // parse time, before any Supabase client exists — it is the only
+  // copy that survives, and setSession() below rebuilds the session
+  // from it even if getSession() misses it.
+  let timGoogleReturnHash = "";
+  try { timGoogleReturnHash = window.location.hash || ""; } catch (e) {}
+  let timGoogleSessionApplied = false;
+  let timGoogleRestoreRunning = false;
+  let timGoogleRetryShown = false;
+  let timGoogleRestoreTries = 0;
   const TIM_GOOGLE_JOB_CONFIRMED_KEY = "trust_in_med_google_job_confirmed_v1";
   const TIM_GOOGLE_CFG_KEY = "trust_in_med_google_cfg_v1";
   const TIM_GOOGLE_ROLES = ["Student", "Doctor", "Admin", "Representative"];
@@ -11954,6 +11970,17 @@ create policy "Authenticated write vault"
   function timGoogleBindGateButtons() {
     const gBtn = document.getElementById("tim-google-signin-btn");
     if (gBtn && !gBtn.dataset.timGoogleBound) { gBtn.dataset.timGoogleBound = "1"; gBtn.addEventListener("click", () => { timGoogleSignIn(); }); }
+    const rBtn = document.getElementById("tim-google-retry-btn");
+    if (rBtn && !rBtn.dataset.timGoogleBound) {
+      rBtn.dataset.timGoogleBound = "1";
+      rBtn.addEventListener("click", () => {
+        rBtn.classList.add("hidden");
+        const st = document.getElementById("tim-google-status");
+        if (st) { st.textContent = "⏳ جاري إكمال الدخول…"; st.classList.remove("hidden"); }
+        timGoogleRestoreTries = 0; timGoogleRetryShown = false;
+        timGoogleScheduleRestore(true);
+      });
+    }
     const genBtn = document.getElementById("tim-google-gate-generic-btn");
     if (genBtn && !genBtn.dataset.timGoogleBound) {
       genBtn.dataset.timGoogleBound = "1";
@@ -11970,6 +11997,8 @@ create policy "Authenticated write vault"
           // firing twice would start two OAuth navigations.
           const t = ev.target && ev.target.closest ? ev.target.closest("#tim-google-signin-btn") : null;
           if (t && !t.dataset.timGoogleBound) { ev.preventDefault(); timGoogleSignIn(); return; }
+          const rb = ev.target && ev.target.closest ? ev.target.closest("#tim-google-retry-btn") : null;
+          if (rb && !rb.dataset.timGoogleBound) { ev.preventDefault(); rb.classList.add("hidden"); timGoogleRestoreTries = 0; timGoogleRetryShown = false; timGoogleScheduleRestore(true); return; }
           const g = ev.target && ev.target.closest ? ev.target.closest("#tim-google-gate-generic-btn") : null;
           if (g && !g.dataset.timGoogleBound) { ev.preventDefault(); timGateEnterSession("Student"); showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); }
         } catch (e) {}
@@ -11980,57 +12009,138 @@ create policy "Authenticated write vault"
   // Called at boot (after initSupabase): if Supabase already holds a
   // Google session (e.g. just returned from Google), apply its role.
   // Also restores a remembered Google session on a plain reload.
-  async function timGoogleRestoreSession() {
-    if (!supabaseClient) return;
-    // FIX 2026-12-07: also listen for the SIGNED_IN event, so a
-    // session that arrives after boot (OAuth return) is picked up
-    // even if getSession() ran a moment too early.
-    try {
-      if (!timGoogleAuthListenerBound && supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === "function") {
-        timGoogleAuthListenerBound = true;
-        supabaseClient.auth.onAuthStateChange(async (event, session) => {
-          if (event === "SIGNED_IN" && session && session.user && session.user.email) {
-            const gate = document.getElementById("prod-access-gate");
-            if (gate && !gate.classList.contains("hidden")) await timGoogleApplyRole(session.user.email, (session.user.user_metadata && (session.user.user_metadata.full_name || session.user.user_metadata.name)) || "");
-          }
-        });
-      }
-    } catch (e) {}
-    try {
-      const res = await supabaseClient.auth.getSession();
-      const user = res && res.data && res.data.session && res.data.session.user;
-      if (user && user.email) {
-        // Only auto-enter when the gate is still showing (fresh visit /
-        // OAuth return); never hijack an already-unlocked session.
-        const gate = document.getElementById("prod-access-gate");
-        const gateOpen = gate && !gate.classList.contains("hidden");
-        if (gateOpen) await timGoogleApplyRole(user.email, (user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name)) || "");
-        return;
-      }
-    } catch (e) {}
-    // Defensive fallback (FIX 2026-12-07): the browser came back from
-    // Google WITH an auth hash (#access_token=...) but Supabase has no
-    // session — do not stay silently logged out; tell the student.
-    try {
-      const hash = window.location.hash || "";
-      if (hash.indexOf("access_token=") !== -1 || hash.indexOf("error=") !== -1) {
-        const statusEl = document.getElementById("tim-google-status");
-        const msg = "وصلت من Google لكن لم تُحفظ الجلسة — حدّث الصفحة وحاول مرة أخرى. إذا تكررت المشكلة، أخبر المشرف العام أن يضيف رابط الموقع في Supabase (Authentication › URL Configuration).";
-        if (statusEl) { statusEl.textContent = msg; statusEl.classList.remove("hidden"); }
-        if (typeof showToast === "function") showToast(msg, "error");
-        return;
-      }
-    } catch (e) {}
-    try {
-      const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
-      if (!raw) return;
-      const sess = JSON.parse(raw);
-      if (sess && sess.email) {
-        const gate = document.getElementById("prod-access-gate");
-        if (gate && !gate.classList.contains("hidden")) await timGoogleApplyRole(sess.email, sess.name || "");
-      }
-    } catch (e) {}
+  // REWRITE 2026-12-07 (OAuth return stuck on login): the old version
+  // had three holes — (1) it ran ONLY from the tail of the single
+  // DOMContentLoaded handler, after several unwrapped calls, so any
+  // throw there (swallowed by window.onerror) meant it never ran at
+  // all; (2) its hash fallback was dead code because GoTrue clears
+  // location.hash while parsing it; (3) if timGoogleApplyRole threw,
+  // the catch swallowed it and the user stayed on the gate with a
+  // valid token. This version: runs from independent triggers (see
+  // timGoogleScheduleRestore below), forces auth.initialize() before
+  // getSession(), rebuilds the session from the hash captured at
+  // parse time via setSession(), and NEVER strands a known session —
+  // a failed role lookup falls back to the generic student portal.
+  function timGoogleEnterGenericAfterGoogle(email) {
+    try { timGoogleSessionApplied = true; } catch (e) {}
+    try { timGateEnterSession("Student"); showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e) {}
   }
+  function timGoogleUserDisplayName(sessUser) {
+    try { return (sessUser && sessUser.user_metadata && (sessUser.user_metadata.full_name || sessUser.user_metadata.name)) || ""; } catch (e) { return ""; }
+  }
+  async function timGoogleRestoreSession() {
+    if (timGoogleSessionApplied) return true;
+    if (timGoogleRestoreRunning) return false;
+    timGoogleRestoreRunning = true;
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return false;
+      // Force GoTrue's own init (URL-hash parsing) to finish before
+      // reading the session — getSession() alone can race it.
+      try { if (supabaseClient.auth && typeof supabaseClient.auth.initialize === "function") await supabaseClient.auth.initialize(); } catch (e) {}
+      // Keep the SIGNED_IN listener for sessions that arrive late.
+      try {
+        if (!timGoogleAuthListenerBound && supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === "function") {
+          timGoogleAuthListenerBound = true;
+          supabaseClient.auth.onAuthStateChange(async (event, session) => {
+            if (event === "SIGNED_IN" && session && session.user && session.user.email) {
+              if (timGoogleSessionApplied) return;
+              const gate = document.getElementById("prod-access-gate");
+              if (gate && !gate.classList.contains("hidden")) {
+                try { await timGoogleApplyRole(session.user.email, timGoogleUserDisplayName(session.user)); timGoogleSessionApplied = true; }
+                catch (e) { timGoogleEnterGenericAfterGoogle(session.user.email); }
+              }
+            }
+          });
+        }
+      } catch (e) {}
+      // Primary path: stored session (including the one GoTrue just
+      // parsed from the OAuth return hash).
+      try {
+        const res = await supabaseClient.auth.getSession();
+        const user = res && res.data && res.data.session && res.data.session.user;
+        if (user && user.email) {
+          const gate = document.getElementById("prod-access-gate");
+          const gateOpen = gate && !gate.classList.contains("hidden");
+          if (!gateOpen) { timGoogleSessionApplied = true; return true; }
+          try { await timGoogleApplyRole(user.email, timGoogleUserDisplayName(user)); timGoogleSessionApplied = true; return true; }
+          catch (e) { timGoogleEnterGenericAfterGoogle(user.email); return true; }
+        }
+      } catch (e) {}
+      // Nuclear fallback: rebuild the session from the hash captured
+      // at parse time (GoTrue already cleared location.hash).
+      try {
+        const h = timGoogleReturnHash || "";
+        const m = h.match(/access_token=([^&]+)/);
+        const r = h.match(/refresh_token=([^&]+)/);
+        if (m && r) {
+          const setRes = await supabaseClient.auth.setSession({ access_token: decodeURIComponent(m[1]), refresh_token: decodeURIComponent(r[1]) });
+          const u2 = setRes && setRes.data && setRes.data.session && setRes.data.session.user;
+          if (u2 && u2.email) {
+            try { await timGoogleApplyRole(u2.email, timGoogleUserDisplayName(u2)); } catch (e) { timGoogleEnterGenericAfterGoogle(u2.email); }
+            timGoogleSessionApplied = true; return true;
+          }
+        }
+      } catch (e) {}
+      // Last resort: remembered Google email on this device.
+      try {
+        const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+        if (raw) {
+          const sess = JSON.parse(raw);
+          if (sess && sess.email) {
+            const gate = document.getElementById("prod-access-gate");
+            if (gate && !gate.classList.contains("hidden")) {
+              try { await timGoogleApplyRole(sess.email, sess.name || ""); timGoogleSessionApplied = true; return true; } catch (e) {}
+            }
+          }
+        }
+      } catch (e) {}
+      return false;
+    } finally {
+      timGoogleRestoreRunning = false;
+    }
+  }
+
+  // Retry scheduler — INDEPENDENT of the main boot chain, so an
+  // unrelated throw in renderApp()/initProdGate()/githubPullLiveData
+  // (swallowed by window.onerror) can no longer kill the restore.
+  // Retries while an OAuth return is in play; after ~5 s with no
+  // session applied it shows the visible retry UI on the gate.
+  function timGoogleShowRetry() {
+    if (timGoogleRetryShown || timGoogleSessionApplied) return;
+    timGoogleRetryShown = true;
+    const statusEl = document.getElementById("tim-google-status");
+    if (statusEl) { statusEl.textContent = "وصلت من Google لكن لم يُكمل الدخول بعد — اضغط «إعادة المحاولة» بالأسفل. إذا تكررت المشكلة، ادخل كبوابة طلاب عامة."; statusEl.classList.remove("hidden"); }
+    const rb = document.getElementById("tim-google-retry-btn");
+    if (rb) rb.classList.remove("hidden");
+    try { showToast("لم يُكمل الدخول بعد — اضغط «إعادة المحاولة».", "warning"); } catch (e) {}
+  }
+  function timGoogleScheduleRestore(force) {
+    if (timGoogleSessionApplied) return;
+    if (force) timGoogleRetryShown = false;
+    const gate = document.getElementById("prod-access-gate");
+    if (gate && gate.classList.contains("hidden")) { timGoogleSessionApplied = true; return; }
+    timGoogleRestoreTries++;
+    timGoogleRestoreSession().then(applied => {
+      if (applied || timGoogleSessionApplied) return;
+      if (!/access_token=/.test(timGoogleReturnHash || "")) return; // plain visit, no OAuth return — nothing to retry
+      if (timGoogleRestoreTries >= 3) timGoogleShowRetry(); // ~5 s in
+      if (timGoogleRestoreTries < 6) {
+        const delay = timGoogleRestoreTries < 2 ? 1500 : timGoogleRestoreTries < 4 ? 3000 : 5000;
+        setTimeout(() => timGoogleScheduleRestore(), delay);
+      } else timGoogleShowRetry();
+    }).catch(() => { timGoogleShowRetry(); });
+  }
+  // Independent triggers: these listeners live in the Google section
+  // itself, so the restore runs even if the main DOMContentLoaded
+  // handler aborts before its own initSupabase() call.
+  try {
+    document.addEventListener("DOMContentLoaded", () => {
+      try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
+      setTimeout(() => timGoogleScheduleRestore(), 400);
+    });
+    window.addEventListener("load", () => { timGoogleScheduleRestore(); });
+  } catch (e) {}
 
 
   // ---- NEW PANEL: المستخدمون (Google) — under التعاميم (§Google-Users, 2026-12-07) ----
