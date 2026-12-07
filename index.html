@@ -12015,7 +12015,12 @@ create policy "Authenticated write vault"
       const rid = timGoogleNormRegId(linkedStudentId);
       if (!em || !rid) return false;
       let list = timReturningLinksLoad().filter(function (r) { return r && timGoogleNormEmail(r.email) !== em; });
-      list.unshift({ email: em, linkedStudentId: rid, name: String(name || ""), updatedAt: new Date().toISOString() });
+      // STUDENT-NAME 2026-12-08: never overwrite a stored good name
+      // with an empty one — an empty save used to poison this cache
+      // (and the personal page) after every code-only login.
+      let _prevName = "";
+      try { const _pr = timReturningLinksLoad().find(function (r) { return r && timGoogleNormEmail(r.email) === em; }); if (_pr) _prevName = String(_pr.name || ""); } catch (e) {}
+      list.unshift({ email: em, linkedStudentId: rid, name: String(name || _prevName || ""), updatedAt: new Date().toISOString() });
       if (list.length > 20) list = list.slice(0, 20);
       localStorage.setItem(TIM_RETURNING_LINKS_KEY, JSON.stringify(list));
       return true;
@@ -12979,6 +12984,130 @@ create policy "Authenticated write vault"
       }
     } catch (e) {}
     return null;
+  }
+
+  // STUDENT NAME — ALWAYS RESOLVE (2026-12-08, owner: his personal
+  // page showed NO name). Root cause: the name only ever came from
+  // ONE source at a time — the cloud roster (tim_students, currently
+  // 42501 permission denied: the GRANTs are missing again), the local
+  // roster (wiped on sign-out, never refilled while the cloud is
+  // 42501), or the Google row (saved empty at re-link time and never
+  // repaired). Every entry path passed `name = ""` straight through
+  // and timGoogleApplyLinkedStudent only sets p.studentName `if
+  // (name)` — so a nameless link stayed nameless forever, and the
+  // returning-links cache was even poisoned with "" on code-only
+  // login. The resolver below tries EVERY source in order and
+  // REPAIRS the stored name wherever it finds a real one — a good
+  // name is never overwritten by an empty one.
+  async function timGoogleResolveStudentName(email, regId, displayName) {
+    const em = timGoogleNormEmail(email);
+    const rid = timGoogleNormRegId(regId);
+    const clean = function (v) { return String(v || "").trim(); };
+    // 1) Cloud roster — authoritative when readable.
+    try {
+      if (rid) {
+        const c = await timGoogleCloudStudentByRegId(rid);
+        if (c && c.match && clean(c.match.name)) return { name: clean(c.match.name), source: "cloud-roster" };
+      }
+    } catch (e) {}
+    // 2) Cloud Google row name.
+    try {
+      if (em) {
+        const entry = await timGoogleLookup(em);
+        if (entry && clean(entry.name)) return { name: clean(entry.name), source: "google-row" };
+      }
+    } catch (e) {}
+    // 3) Local roster / cached cloud list.
+    try {
+      if (rid) {
+        const info = timGoogleStudentInfoByRegId(rid);
+        if (info && clean(info.name)) return { name: clean(info.name), source: "local-roster" };
+      }
+    } catch (e) {}
+    // 4) Returning-links cache (email -> name).
+    try {
+      if (em) {
+        const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(em) : null;
+        if (ret && clean(ret.name)) return { name: clean(ret.name), source: "returning-cache" };
+      }
+    } catch (e) {}
+    // 5) Google display name from the live session.
+    const dn = clean(displayName);
+    if (dn) return { name: dn, source: "google-display" };
+    return { name: "", source: "none" };
+  }
+  // Same resolver, bounded: entry paths must never stall the boot on
+  // a slow cloud. Returns null on timeout (caller keeps the old name).
+  function timGoogleResolveStudentNameFast(email, regId, displayName, ms) {
+    try {
+      const p = timGoogleResolveStudentName(email, regId, displayName);
+      const t = (typeof ms === "number" ? ms : 5000);
+      return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(null); }, t); })]);
+    } catch (e) { return Promise.resolve(null); }
+  }
+  // Sync version — local sources only (no network): local roster,
+  // returning cache, local Google row, display name. Used inside sync
+  // functions (applyLinkedStudent, render) so a name is filled at
+  // once even before the async resolver finishes.
+  function timGoogleLocalStudentName(email, regId, displayName) {
+    const em = timGoogleNormEmail(email);
+    const rid = timGoogleNormRegId(regId);
+    const clean = function (v) { return String(v || "").trim(); };
+    try { if (rid) { const info = timGoogleStudentInfoByRegId(rid); if (info && clean(info.name)) return clean(info.name); } } catch (e) {}
+    try { if (em) { const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(em) : null; if (ret && clean(ret.name)) return clean(ret.name); } } catch (e) {}
+    try { if (em) { const row = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (row && clean(row.name)) return clean(row.name); } } catch (e) {}
+    return clean(displayName);
+  }
+  // Display name for the personal-page header: profile name first,
+  // then the local sources, else an honest "name unavailable" — never
+  // a blank. Kicks off the background repair (guarded/throttled) so
+  // the real name arrives and the page re-renders.
+  function timLinkedStudentDisplayName() {
+    try {
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      if (prof.studentName && String(prof.studentName).trim()) return String(prof.studentName).trim();
+      const local = timGoogleLocalStudentName(prof.googleEmail || "", prof.studentId || "", "");
+      if (local) return local;
+      try { if (prof.studentId && typeof timGoogleEnsureStudentName === "function") timGoogleEnsureStudentName(prof.googleEmail || "", prof.studentId, ""); } catch (e) {}
+    } catch (e) {}
+    return "الاسم غير متوفر";
+  }
+  // One-shot repair: resolve the student's name from every source and
+  // write it back wherever it is missing (profile, Google row,
+  // returning cache), then re-render once. Guarded so it runs at most
+  // once per (email, رقم القيد) per page load after a real name is
+  // found, and throttled to one attempt per 30 s while nothing is
+  // found — render functions call it freely. Never overwrites a good
+  // name with an empty one.
+  const timGoogleNameRepairDone = {};
+  const timGoogleNameRepairAt = {};
+  async function timGoogleEnsureStudentName(email, regId, displayName) {
+    const em = timGoogleNormEmail(email);
+    const rid = timGoogleNormRegId(regId);
+    if (!em || !rid) return "";
+    const key = em + "|" + rid;
+    if (timGoogleNameRepairDone[key]) return "";
+    const now = Date.now();
+    if (timGoogleNameRepairAt[key] && (now - timGoogleNameRepairAt[key]) < 30000) return "";
+    timGoogleNameRepairAt[key] = now;
+    let resolved = null;
+    try { resolved = await timGoogleResolveStudentName(em, rid, displayName); } catch (e) { resolved = null; }
+    const nm = resolved && resolved.name ? String(resolved.name).trim() : "";
+    if (!nm) return "";
+    timGoogleNameRepairDone[key] = true;
+    try {
+      if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
+      const p = extState.studentProfile;
+      if (String(p.studentId || "").trim() === rid && !String(p.studentName || "").trim()) {
+        p.studentName = nm;
+        if (typeof saveExtState === "function") saveExtState();
+        // Repair the stored names so the next entry has it at once.
+        try { await timGoogleSaveUser({ email: em, name: nm }, true); } catch (e2) {}
+        try { if (typeof timReturningLinksSave === "function") timReturningLinksSave(em, rid, nm); } catch (e2) {}
+        try { if (typeof renderApp === "function") renderApp(); } catch (e2) {}
+      }
+    } catch (e) {}
+    return nm;
   }
 
   function timGoogleFmtDate(iso) {
@@ -14310,6 +14439,10 @@ create policy "Authenticated write vault"
   // personal-code entry. "unknown" fails closed to the prompt too.
   async function timGoogleEnterLinkedOrPrompt(em, linked, name, group, opts) {
     const _allowPrompt2 = !(opts && opts.allowPrompt === false);
+    // STUDENT-NAME 2026-12-08: resolve the name from every source
+    // before opening the page — a linked student must never land on
+    // a nameless personal page. Bounded (5 s) so entry never stalls.
+    try { if (!String(name || "").trim()) { const _rn = await timGoogleResolveStudentNameFast(em, linked, ""); if (_rn && _rn.name) name = _rn.name; } } catch (e) {}
     // REGID-BINDING 2026-12-07: if this رقم القيد is ALSO linked to
     // another email (a legacy duplicate created before the binding),
     // NEVER open the page — send the student to the prompt instead.
@@ -14443,7 +14576,9 @@ create policy "Authenticated write vault"
         const _ownS = await timGoogleRegIdOwner(linked, em);
         if (_ownS.status === "taken") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
       } catch (e2) {}
-      timGoogleApplyLinkedStudent(em, linked, sess.name || (local && local.name) || "", (local && local.group) || "");
+      let _autoName = (sess && sess.name) || (local && local.name) || "";
+      try { if (!String(_autoName || "").trim()) { const _rn = await timGoogleResolveStudentNameFast(em, linked, ""); if (_rn && _rn.name) _autoName = _rn.name; } } catch (e) {}
+      timGoogleApplyLinkedStudent(em, linked, _autoName, (local && local.group) || "");
       timGateEnterSession("Student");
       timGoogleSessionApplied = true;
       return true;
@@ -14571,6 +14706,14 @@ create policy "Authenticated write vault"
       p.googleEmail = timGoogleNormEmail(email);
       p.studentId = String(linkedId).trim();
       if (name) p.studentName = name;
+      // STUDENT-NAME 2026-12-08: never leave a linked student
+      // nameless — fill from the local sources at once, then resolve
+      // from every source (cloud roster / Google row) in the
+      // background and re-render when the real name arrives.
+      if (!String(p.studentName || "").trim()) {
+        try { const _ln = timGoogleLocalStudentName(email, linkedId, ""); if (_ln) p.studentName = _ln; } catch (e) {}
+      }
+      try { if (typeof timGoogleEnsureStudentName === "function") timGoogleEnsureStudentName(email, linkedId, name); } catch (e) {}
       const gh = String(groupHint || "").trim();
       if (!gh) {
         // No group hint: resolve groups from the verified رقم القيد
@@ -19823,7 +19966,7 @@ create policy "Authenticated write vault"
         ${prof.studentId ? `
         <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 p-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || "")}</div>
+            <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || timLinkedStudentDisplayName())}</div>
             <div class="text-xs text-slate-600 mt-1">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(prof.studentId))}</span>${prof.studentGroup ? " • المجموعة العملية " + escapeHtml(String(prof.studentGroup)) : ""}${prof.theoGroup ? " • " + escapeHtml(prof.theoGroup) : ""}</div>
           </div>
           <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
@@ -22188,6 +22331,9 @@ create policy "Authenticated write vault"
   function renderStudentPortalView() {
     ensureV31State();
     const prof = extState.studentProfile;
+    // STUDENT-NAME 2026-12-08: a linked student with no name gets his
+    // name resolved (and the page re-rendered) instead of a blank header.
+    try { if (prof.studentId && !String(prof.studentName || "").trim() && typeof timGoogleEnsureStudentName === "function") timGoogleEnsureStudentName(prof.googleEmail || "", prof.studentId, ""); } catch (e) {}
     const todayInfo = getOffsetDayInfo(0);
     const tomorrowInfo = getOffsetDayInfo(1);
     const items = collectStudentLectures(prof, portalUi.studentDayTab);
@@ -22233,7 +22379,7 @@ create policy "Authenticated write vault"
           <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 p-4 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || "")}</div>
+                <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || timLinkedStudentDisplayName())}</div>
                 <div class="text-xs text-slate-600 mt-1">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(prof.studentId))}</span>${groupLine ? " • " + escapeHtml(groupLine) : ""}</div>
                 ${groupLine ? "" : `<div class="text-xs font-bold text-amber-700 mt-1">⚠️ مجموعتك غير مسجلة — اطلب من المشرف العام تحديدها.</div>`}
                 <div class="text-xs text-slate-600 mt-1">📅 محاضرات اليوم: ${todayItems.length} (منها ${withPdf(todayItems)} بملف PDF) • 🌟 محاضرات غداً: ${tomorrowItems.length} (منها ${withPdf(tomorrowItems)} بملف PDF)</div>
@@ -31119,7 +31265,9 @@ async function timCodesPollCheck() {
         if (_ownC.status === "taken") return { ok: false, reason: "taken", email: ok.email };
       } catch (e3) {}
       const info = timGoogleStudentInfoByRegId(linked);
-      return { ok: true, email: ok.email, linked: linked, name: name || (info && info.name) || "" };
+      let _finalName = name || (info && info.name) || "";
+      try { if (!_finalName) { const _rn = await timGoogleResolveStudentNameFast(ok.email, linked, ""); if (_rn && _rn.name) _finalName = _rn.name; } } catch (e) {}
+      return { ok: true, email: ok.email, linked: linked, name: _finalName };
     }
     const pForm = document.getElementById("prod-gate-personal-form");
     if (pForm) pForm.addEventListener("submit", async e => {
