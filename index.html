@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="84c19775b649" />
+  <meta name="tim-build" content="6ce26b2e1531" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -782,7 +782,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "84c19775b649";
+  const TIM_BUILD_ID = "6ce26b2e1531";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12142,6 +12142,8 @@ create policy "Authenticated write vault"
   let timGoogleUsersFetchInFlight = false;
   let timGoogleUsersFetchLastAt = 0;
   let timGoogleUsersFetchSeq = 0;
+  let timGoogleUsersRenderTimes = [];
+  let timGoogleUsersFetchTimes = [];
 
   // USERS-HANG FIX 2026-12-07 — cloud status line inside the Users
   // panel (element tim-gu-list-status, rendered by
@@ -12163,6 +12165,19 @@ create policy "Authenticated write vault"
     const manual = !!(opts && opts.manual);
     if (timGoogleUsersFetchInFlight) return false;
     if (!manual && Date.now() - timGoogleUsersFetchLastAt < 30000) return false;
+    // USERS-HANG FIX 2 2026-12-07 — hard auto-fetch cap: even if the
+    // 30 s cooldown is ever bypassed, automatic fetches can never
+    // exceed 6 per minute; past that the panel pauses auto-refresh
+    // and says so instead of churning.
+    if (!manual) {
+      const _nowCap = Date.now();
+      timGoogleUsersFetchTimes = timGoogleUsersFetchTimes.filter(function (t) { return _nowCap - t < 60000; });
+      if (timGoogleUsersFetchTimes.length >= 6) {
+        timGoogleUsersSetStatus("⏸️ تم إيقاف التحديث التلقائي للقائمة مؤقتاً (تحديثات كثيرة) — استخدم «تحديث من السحابة» يدوياً.", "error");
+        return false;
+      }
+      timGoogleUsersFetchTimes.push(_nowCap);
+    }
     timGoogleUsersFetchInFlight = true;
     timGoogleUsersFetchLastAt = Date.now();
     const mySeq = ++timGoogleUsersFetchSeq;
@@ -12253,10 +12268,18 @@ create policy "Authenticated write vault"
         // the stable cloud fields, field by field; stamp updated_at
         // only when a stable field really changed.
         const stableKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "firstSeen", "lastSeen", "codeChangedAt", "personalCodeHash", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup"];
+        // USERS-HANG FIX 2 2026-12-07 — firstSeen/lastSeen are
+        // VOLATILE: every student sign-in rewrites last_seen in the
+        // cloud, so counting them as a "change" rebuilt the whole
+        // panel (and wiped its forms) on every fetch while the batch
+        // was signing in. They are still saved locally, silently —
+        // they just never trigger a re-render on their own.
+        const renderKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "codeChangedAt", "personalCodeHash", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup"];
         if (!prev) { merged.updated_at = new Date().toISOString(); local.push(merged); changed = true; }
         else {
-          const same = stableKeys.every(function (k) { return String(prev[k] == null ? "" : prev[k]) === String(merged[k] == null ? "" : merged[k]); });
-          if (!same) { Object.assign(prev, merged); prev.updated_at = new Date().toISOString(); changed = true; }
+          const sameRender = renderKeys.every(function (k) { return String(prev[k] == null ? "" : prev[k]) === String(merged[k] == null ? "" : merged[k]); });
+          const sameAll = stableKeys.every(function (k) { return String(prev[k] == null ? "" : prev[k]) === String(merged[k] == null ? "" : merged[k]); });
+          if (!sameAll) { Object.assign(prev, merged); if (!sameRender) { prev.updated_at = new Date().toISOString(); changed = true; } }
         }
       });
       if (changed) {
@@ -12264,7 +12287,21 @@ create policy "Authenticated write vault"
         // Re-render ONLY on a real change, only while still on this
         // page, and only for the latest fetch — a stale fetch must
         // never re-render after the user has moved on.
-        if (typeof ui !== "undefined" && ui && ui.activeView === "google-users" && mySeq === timGoogleUsersFetchSeq && typeof renderApp === "function") renderApp();
+        // USERS-HANG FIX 2 2026-12-07 — hard render cap: the panel
+        // is never rebuilt more than 4 times in 60 s by automatic
+        // fetches. Past that, the data is still saved locally and a
+        // message says so — the page stays open instead of
+        // closing/rebuilding under the user's hands.
+        if (typeof ui !== "undefined" && ui && ui.activeView === "google-users" && mySeq === timGoogleUsersFetchSeq && typeof renderApp === "function") {
+          const _nowR = Date.now();
+          timGoogleUsersRenderTimes = timGoogleUsersRenderTimes.filter(function (t) { return _nowR - t < 60000; });
+          if (timGoogleUsersRenderTimes.length >= 4) {
+            timGoogleUsersSetStatus("⚠️ توقف التحديث التلقائي للصفحة مؤقتاً — القائمة محفوظة، أعد فتح الصفحة لرؤية آخر التغييرات.", "error");
+          } else {
+            timGoogleUsersRenderTimes.push(_nowR);
+            renderApp();
+          }
+        }
       }
       timGoogleUsersSetStatus("", "");
       return true;
@@ -29957,16 +29994,97 @@ async function timCodesPollCheck() {
     return false;
   }
 
-  function timDoAutoReload(newId) {
+  // AUTO-UPDATE LOOP-PROOF 2026-12-07 — the page kept "closing" on
+  // the owner, worst on the Users page. Root cause, proven from git
+  // history: TIM_BUILD_ID changed 200a6bd4317c -> 84c19775b649 on
+  // 2026-12-06, so any device still running a 2026-12-05 build sees
+  // a different build on EVERY check (3-min timer + every focus /
+  // tab return) and reloads. The old guard lived in sessionStorage
+  // only: a cold open (installed PWA, WhatsApp in-app browser)
+  // starts with a FRESH session, so the guard never held — and when
+  // the reload kept serving the old cached file (flaky network ->
+  // service-worker cache fallback), the new build never landed and
+  // the page reloaded forever. Guards now live in localStorage,
+  // which survives reloads, tabs and WebViews: one reload per
+  // target build, ever; a boot check that switches auto-update off
+  // when a reload did not land the new build; and a circuit
+  // breaker (2 auto-reloads in 30 min -> off for 24 h).
+  function timAuLsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function timAuLsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function timAuDisabledUntil() {
     try {
-      sessionStorage.setItem("tim-au-target", newId);
-      sessionStorage.setItem("tim-au-reloaded", "1");
+      const u = parseInt(timAuLsGet("tim-au-disabled-until") || "0", 10);
+      if (u && Date.now() < u) return u;
     } catch (e) {}
+    return 0;
+  }
+  function timAuReloadCountRecent(ms) {
+    try {
+      const h = JSON.parse(timAuLsGet("tim-au-history") || "[]");
+      if (!Array.isArray(h)) return 0;
+      const now = Date.now();
+      return h.filter(function (t) { return now - t < ms; }).length;
+    } catch (e) { return 0; }
+  }
+  function timAuNoteReloadDone(targetId) {
+    try {
+      timAuLsSet("tim-au-target", targetId);
+      try { timAuLsSet("tim-au-from", TIM_BUILD_ID); } catch (e2) {}
+      timAuLsSet("tim-au-done-" + targetId, String(Date.now()));
+      const raw = timAuLsGet("tim-au-history") || "[]";
+      const hh = JSON.parse(raw);
+      if (Array.isArray(hh)) { hh.push(Date.now()); timAuLsSet("tim-au-history", JSON.stringify(hh.slice(-10))); }
+    } catch (e) {}
+    try { sessionStorage.setItem("tim-au-target", targetId); sessionStorage.setItem("tim-au-reloaded", "1"); } catch (e) {}
+  }
+  function timAuDisableForHours(h, why) {
+    try { timAuLsSet("tim-au-disabled-until", String(Date.now() + h * 3600 * 1000)); } catch (e) {}
+    try { if (typeof showToast === "function") showToast(why || "تم إيقاف التحديث التلقائي مؤقتاً — أغلق التطبيق تماماً وأعد فتحه.", "warning"); } catch (e) {}
+  }
+  // Boot self-check: we reloaded to leave build `from` for `target`,
+  // but we are STILL running `from` — the new file is not landing on
+  // this device. Never reload again for it; switch auto-update off
+  // for 24 h and tell the user (in Arabic) how to force the new
+  // version. If we are on any other build (target, or newer), the
+  // stale markers are simply cleared. Called from timStartAutoUpdate.
+  function timAuBootCheck() {
+    try {
+      const target = timAuLsGet("tim-au-target");
+      const from = timAuLsGet("tim-au-from");
+      if (target && from && TIM_BUILD_ID === from && target !== from) {
+        try { timAuLsSet("tim-au-blocked-" + target, String(Date.now())); } catch (e) {}
+        timAuDisableForHours(24, "⚠️ جهازك يعمل على نسخة قديمة ولم يصل التحديث — أغلق التطبيق تماماً وأعد فتحه، وإذا بقيت النسخة قديمة امسح بيانات الموقع مرة واحدة.");
+        return;
+      }
+      if (target && TIM_BUILD_ID !== from) {
+        try { localStorage.removeItem("tim-au-target"); localStorage.removeItem("tim-au-from"); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
+  function timDoAutoReload(newId) {
+    // LOOP-PROOF 2026-12-07: circuit breaker — two auto-reloads in
+    // 30 minutes means the new build is not landing on this device;
+    // reloading again would only close the user's page again. Stop
+    // for 24 h and tell the user how to force the new version.
+    if (timAuReloadCountRecent(30 * 60 * 1000) >= 2) {
+      timAuDisableForHours(24, "⚠️ التحديث التلقائي توقف مؤقتاً لأن النسخة الجديدة لم تصل إلى جهازك — أغلق التطبيق تماماً وأعد فتحه، وإذا بقيت النسخة قديمة امسح بيانات الموقع مرة واحدة.");
+      return;
+    }
+    timAuNoteReloadDone(newId);
     showToast("🔄 يوجد تحديث جديد — جارٍ تحديث الصفحة تلقائياً", "info");
     setTimeout(function() { location.reload(); }, 1200);
   }
 
   function timMaybeAutoReload(newId) {
+    // LOOP-PROOF 2026-12-07: never reload when auto-update is
+    // disabled by the circuit breaker / boot check.
+    if (timAuDisabledUntil()) return;
+    // LOOP-PROOF 2026-12-07: already reloaded once for this target
+    // build — the marker lives in localStorage now, so it holds
+    // across cold opens, new tabs and WebViews, not just this tab
+    // session. One reload per target build, ever.
+    try { if (timAuLsGet("tim-au-done-" + newId)) return; } catch (e) {}
     let already = false;
     try {
       already = sessionStorage.getItem("tim-au-target") === newId &&
@@ -29976,8 +30094,20 @@ async function timCodesPollCheck() {
     if (timAutoUpdateBusy()) {
       timAutoUpdate.pendingId = newId;
       if (!timAutoUpdate.pendingTimer) {
+        timAutoUpdate.pendingSince = Date.now();
         timAutoUpdate.pendingTimer = setInterval(function() {
           if (!timAutoUpdate.pendingId) {
+            clearInterval(timAutoUpdate.pendingTimer);
+            timAutoUpdate.pendingTimer = null;
+            return;
+          }
+          // LOOP-PROOF 2026-12-07: a reload deferred behind a busy
+          // screen (e.g. typing in the Users panel) for over 5 min
+          // is dropped — the 3-min timer re-checks later. Without
+          // this the page reloaded the instant the user left an
+          // input, mid-work on the Users page.
+          if (timAutoUpdate.pendingSince && Date.now() - timAutoUpdate.pendingSince > 5 * 60 * 1000) {
+            timAutoUpdate.pendingId = null;
             clearInterval(timAutoUpdate.pendingTimer);
             timAutoUpdate.pendingTimer = null;
             return;
@@ -30003,7 +30133,13 @@ async function timCodesPollCheck() {
     try {
       if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
         const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) reg.update().catch(function() {});
+        if (reg) {
+          reg.update().catch(function() {});
+          // LOOP-PROOF 2026-12-07: if a new service worker is already
+          // waiting, activate it now — otherwise the page can keep
+          // reloading against a worker that never takes over.
+          try { if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage({ type: "SKIP_WAITING" }); } catch (e) {}
+        }
       }
     } catch (e) {}
     try {
@@ -30017,8 +30153,13 @@ async function timCodesPollCheck() {
   }
 
   function timStartAutoUpdate() {
+    try { timAuBootCheck(); } catch (e) {}
     if (timAutoUpdate.timer) return;
     timAutoUpdate.timer = setInterval(function() { timCheckForUpdate(true); }, timAutoUpdate.INTERVAL_MS);
+    // One prompt re-check shortly after boot (loop-proof: it can only
+    // ever reload once per target build), so a stuck device gets its
+    // one guarded chance without waiting 3 minutes.
+    try { setTimeout(function() { timCheckForUpdate(true); }, 10000); } catch (e) {}
     document.addEventListener("visibilitychange", function() {
       if (document.visibilityState === "visible") timCheckForUpdate(false);
     });

@@ -1,5 +1,9 @@
-const CACHE_NAME = 'trustinmed-v11';
+const CACHE_NAME = 'trustinmed-v12';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './pdf.min.js', './pdf.worker.min.js'];
+
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
 
 self.addEventListener('install', e => {
   self.skipWaiting();
