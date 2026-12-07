@@ -11283,6 +11283,14 @@ create policy "Authenticated write vault"
 
   // Lookup by email: Supabase first (tim_google_users), local list as
   // fallback (covers entries added before the SQL was run / offline).
+  // WIPE 2026-12-07: the cloud is AUTHORITATIVE when it answers. If
+  // the cloud query succeeds and this email has NO row, the account
+  // was deleted / wiped — a stale LOCAL row must NOT resurrect the old
+  // link (that is how a wipe used to be undone on the first returning
+  // sign-in: the local row re-upserted the old رقم القيد to the cloud).
+  // So a successful empty answer prunes the stale local row and the
+  // account is reported as brand-new (Student, no link). Only a cloud
+  // ERROR / timeout / offline falls through to the local list.
   async function timGoogleLookup(email) {
     const em = timGoogleNormEmail(email);
     if (!em) return null;
@@ -11293,7 +11301,20 @@ create policy "Authenticated write vault"
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(), 6000); // column not added yet
         if (!res || res.__timTimeout) res = { error: { message: "timeout" }, data: null };
         if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false, linkedStudentId: res.data.linked_student_id || "", firstSeen: res.data.first_seen || "", lastSeen: res.data.last_seen || "", codeChangedAt: res.data.code_changed_at || "", jobNumber: res.data.job_number || "", doctorType: res.data.doctor_type || "", pracGroup: res.data.prac_group || "" };
-        if (res.error) { /* fall through to local — cloud table may not exist yet */ }
+        if (!res.error && !res.data) {
+          // Cloud answered: this email has NO row. Drop any stale
+          // local row (old link, old personal-code hash) so nothing
+          // local can restore the deleted account, and report the
+          // account as brand-new — the next sign-in shows the رقم القيد
+          // prompt first, and the personal page only after re-linking.
+          try {
+            const lst = timGoogleLoadUsers();
+            const kept = lst.filter(u => timGoogleNormEmail(u.email) !== em);
+            if (kept.length !== lst.length) timGoogleSaveUsersLocal(kept);
+          } catch (e2) {}
+          return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", doctorType: "", pracGroup: "" };
+        }
+        /* res.error — fall through to local: cloud table may not exist yet / offline */
       } catch (e) { /* offline / table missing — fall through to local */ }
     }
     const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
@@ -11319,6 +11340,14 @@ create policy "Authenticated write vault"
       try {
         const payload = { email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active };
         if (clean.linkedStudentId) payload.linked_student_id = clean.linkedStudentId;
+        // WIPE 2026-12-07 (unlink must reach the cloud): when the
+        // caller EXPLICITLY clears a link that the local row still
+        // holds (linkedStudentId "" while prev had one), send null so
+        // the cloud link is cleared too. Omitting it used to leave the
+        // old cloud link in place, so the next cloud fetch silently
+        // re-linked the student. A caller that never had a local link
+        // still omits the key — the cloud value is left alone.
+        else if ("linkedStudentId" in entry && prev && prev.linkedStudentId) payload.linked_student_id = null;
         if (clean.firstSeen) payload.first_seen = clean.firstSeen;
         if (clean.lastSeen) payload.last_seen = clean.lastSeen;
         if (clean.codeChangedAt) payload.code_changed_at = clean.codeChangedAt;
@@ -11422,13 +11451,23 @@ create policy "Authenticated write vault"
 
   // Record a Google sign-in (first-seen / last sign-in). Silent cloud
   // save — a sign-in must never spam the user with a sync toast.
-  async function timGoogleRecordSignIn(email, displayName) {
+  // WIPE 2026-12-07: the previous row comes from timGoogleLookup
+  // (cloud-authoritative), NOT from the local list — a stale local row
+  // used to be re-upserted here on every sign-in, resurrecting a
+  // wiped cloud row with its old رقم القيد link. Callers that already
+  // looked the email up (timGoogleApplyRole) pass that entry as
+  // knownEntry to avoid a second cloud query.
+  async function timGoogleRecordSignIn(email, displayName, knownEntry) {
     const em = timGoogleNormEmail(email);
     if (!em) return;
     const now = new Date().toISOString();
-    const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
-    if (prev) {
+    const prev = (knownEntry && timGoogleNormEmail(knownEntry.email) === em) ? knownEntry : await timGoogleLookup(em);
+    if (prev && prev.linkedStudentId) {
       await timGoogleSaveUser({ email: em, name: (prev.name || displayName || ""), role: prev.role, subject: prev.subject, linkedStudentId: prev.linkedStudentId, active: prev.active, firstSeen: prev.firstSeen || now, lastSeen: now, jobNumber: prev.jobNumber || "", doctorType: prev.doctorType || "", pracGroup: prev.pracGroup || "" }, true);
+    } else if (prev && (prev.firstSeen || prev.lastSeen || prev.name || (prev.role && prev.role !== "Student"))) {
+      // Known account, no link (e.g. wiped, or a doctor/admin row):
+      // refresh last-seen but keep it unlinked.
+      await timGoogleSaveUser({ email: em, name: (prev.name || displayName || ""), role: prev.role || "Student", subject: prev.subject || "", linkedStudentId: "", active: prev.active !== false, firstSeen: prev.firstSeen || now, lastSeen: now, jobNumber: prev.jobNumber || "", doctorType: prev.doctorType || "", pracGroup: prev.pracGroup || "" }, true);
     } else {
       await timGoogleSaveUser({ email: em, name: displayName || "", role: "Student", subject: "", linkedStudentId: "", active: true, firstSeen: now, lastSeen: now }, true);
     }
@@ -11592,8 +11631,24 @@ create policy "Authenticated write vault"
       if (!res.error && Array.isArray(res.data)) rows = res.data;
     } catch (e) { rows = null; }
     if (!rows) return false;
-    const local = timGoogleLoadUsers();
+    // WIPE 2026-12-07: the cloud is authoritative when this fetch
+    // succeeds. A local row that had signed in before (has a
+    // first/last sign-in) but is ABSENT from the cloud was deleted
+    // there (wipe / admin delete) — drop it locally too, so the panel
+    // stops listing a deleted account and no stale link survives on
+    // this device. Rows never synced to the cloud (pre-added, never
+    // signed in: no firstSeen/lastSeen) are kept — their absence
+    // proves nothing.
+    const cloudEmails = {};
+    rows.forEach(r => { const ce = timGoogleNormEmail(r.email); if (ce) cloudEmails[ce] = true; });
+    let local = timGoogleLoadUsers();
     let changed = false;
+    const keptLocal = local.filter(u => {
+      if (cloudEmails[timGoogleNormEmail(u.email)]) return true;
+      if (u.lastSeen || u.firstSeen) return false; // synced before, now gone from cloud -> drop
+      return true; // never synced -> keep
+    });
+    if (keptLocal.length !== local.length) { local = keptLocal; changed = true; }
     rows.forEach(r => {
       const em = timGoogleNormEmail(r.email);
       if (!em) return;
@@ -11604,7 +11659,7 @@ create policy "Authenticated write vault"
         subject: r.subject || (prev && prev.subject) || "",
         name: r.name || (prev && prev.name) || "",
         active: r.active !== false,
-        linkedStudentId: r.linked_student_id || (prev && prev.linkedStudentId) || "",
+        linkedStudentId: ("linked_student_id" in r) ? (r.linked_student_id || "") : ((prev && prev.linkedStudentId) || ""), // WIPE 2026-12-07: a cloud NULL means unlinked — it must clear the local link, not fall back to it. Only when the column was not selected at all (old table) is the local value kept.
         firstSeen: r.first_seen || (prev && prev.firstSeen) || "",
         lastSeen: r.last_seen || (prev && prev.lastSeen) || "",
         codeChangedAt: r.code_changed_at || (prev && prev.codeChangedAt) || "",
@@ -11861,7 +11916,7 @@ create policy "Authenticated write vault"
     // رقم القيد prompt and lands only on his own personal page.
     role = timGoogleClampEntryRole(role, entry);
     try { timGoogleLastApplied.role = role; } catch (e) {}
-    try { await timGoogleRecordSignIn(email, name); } catch (e) {}
+    try { await timGoogleRecordSignIn(email, name, entry); } catch (e) {}
     // FIX 2026-12-07: never carry a remembered "generic" choice
     // forward — generic:false always, so the next sign-in re-shows
     // the رقم القيد prompt for an unlinked student.
@@ -12291,7 +12346,7 @@ create policy "Authenticated write vault"
   // signed in on THIS device opens his own page immediately when he taps
   // the app again — no gate, no re-entry, even if the Google session
   // expired. Uses only the stored link (localStorage), no network.
-  function timGoogleAutoEnterStored() {
+  async function timGoogleAutoEnterStored() {
     if (timGoogleSessionApplied) return true;
     try {
       // FIX 2026-12-07 (L1 WRONG PERSONAL PAGE): NEVER trust the device
@@ -12311,7 +12366,7 @@ create policy "Authenticated write vault"
       if (gate && gate.classList.contains("hidden")) { timGoogleSessionApplied = true; return true; }
       const em = timGoogleNormEmail(sess.email);
       const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
-      const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
+      let linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
       if (!linked) {
         // This email has no link: any student identity sitting in the
         // device profile cannot belong to it — drop it now, so no later
@@ -12319,6 +12374,42 @@ create policy "Authenticated write vault"
         try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e) {}
         return false; // unlinked: let the normal restore show the رقم القيد prompt
       }
+      // WIPE 2026-12-07: verify the stored link against the cloud
+      // BEFORE auto-entering. The local row may be stale (account
+      // deleted / wiped in Supabase) — entering from it would restore
+      // the old link and skip the prompt. Bounded: the check races a
+      // 4 s timer, and a missing client is initialised first
+      // (single-flight initSupabase, so this cannot stall the boot).
+      // On timeout / offline the stored local link is used exactly as
+      // before — the restore flow (timGoogleApplyRole) re-checks the
+      // cloud on the next sign-in.
+      try {
+        if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e2) {} }
+        if (supabaseClient && typeof timGoogleLookup === "function") {
+          const verified = await Promise.race([
+            timGoogleLookup(em),
+            new Promise(resolve => setTimeout(() => resolve(null), 4000))
+          ]);
+          if (verified) {
+            const vLinked = (verified.linkedStudentId || "").trim();
+            if (!vLinked) {
+              // Cloud says: no account / no link. Drop the stale
+              // identity and do NOT enter — the restore flow shows the
+              // رقم القيد prompt for this email.
+              try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {}
+              return false;
+            }
+            linked = vLinked;
+          }
+          // Timeout (null), or the lookup fell back to the local list
+          // (offline): keep the stored link — entry proceeds as before.
+        }
+      } catch (e2) {}
+      // The restore flow may have applied a session while the check
+      // was running — never enter twice.
+      if (timGoogleSessionApplied) return true;
+      const gate2 = document.getElementById("prod-access-gate");
+      if (gate2 && gate2.classList.contains("hidden")) { timGoogleSessionApplied = true; return true; }
       // The stored profile must agree with THIS email's link; if it
       // still holds another student's identity, reset it to this link.
       try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, linked); } catch (e) {}
@@ -12760,6 +12851,37 @@ create policy "Authenticated write vault"
     try { return (sessUser && sessUser.user_metadata && (sessUser.user_metadata.full_name || sessUser.user_metadata.name)) || ""; } catch (e) { return ""; }
   }
 
+  // WIPE 2026-12-07: background link check for the synchronous direct
+  // entry below. timGoogleEnterDirect enters from the LOCAL list by
+  // design (it must never stall the OAuth return on the network), so
+  // on the first return after a wipe it can still open the old page
+  // from a stale local row. This verifier runs AFTER entry, in the
+  // background: if the cloud says the email has NO link, the stale
+  // identity is dropped and the رقم القيد prompt is shown instead —
+  // the old page is never reachable again. It only acts on a
+  // successful cloud answer (a timeout / offline leaves the entry
+  // alone — the next boot's verified auto-entry catches it), and only
+  // while this email's session is still the current one.
+  async function timGoogleVerifyDirectLink(email, enteredLink) {
+    if (!enteredLink) return;
+    try {
+      const verified = await Promise.race([
+        timGoogleLookup(email),
+        new Promise(resolve => setTimeout(() => resolve(null), 5000))
+      ]);
+      if (!verified) return; // timed out / offline — leave the entry as-is
+      if ((verified.linkedStudentId || "").trim()) return; // the link is real
+      try {
+        const sessRaw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+        const sess = sessRaw ? JSON.parse(sessRaw) : null;
+        if (!sess || timGoogleNormEmail(sess.email) !== timGoogleNormEmail(email)) return; // session moved on
+      } catch (e2) { return; }
+      try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e2) {}
+      try { if (typeof timGooglePromptStudentId === "function") timGooglePromptStudentId(email, ""); } catch (e2) {}
+      try { if (typeof renderApp === "function") renderApp(); } catch (e2) {}
+    } catch (e) {}
+  }
+
   // FINAL FIX 2026-12-07 (OAuth return stuck — ROOT CAUSE, proved by the
   // 03:50 live diagnostic): the JWT email decoded fine, but entry NEVER
   // happened. Every restore attempt returned early with "الاستعادة تعمل
@@ -12796,6 +12918,12 @@ create policy "Authenticated write vault"
       try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: em, role: role, subject: subject, name: name, at: new Date().toISOString(), generic: false })); } catch (e) {}
       // Background only: record the sign-in / cloud lookup. Never awaited, never gates entry.
       try { if (typeof timGoogleRecordSignIn === "function") timGoogleRecordSignIn(em, name).catch(() => {}); } catch (e) {}
+      // WIPE 2026-12-07: this path enters synchronously from the LOCAL
+      // list by design (never stalls the OAuth return). Verify the
+      // link against the cloud in the background: if the account was
+      // deleted / wiped, the stale identity is dropped and the
+      // رقم القيد prompt is shown instead of the old page.
+      try { if (role === "Student" && linked && typeof timGoogleVerifyDirectLink === "function") timGoogleVerifyDirectLink(em, linked); } catch (e) {}
       // AUTO-SYNC 2026-12-07: refresh the cloud student list on every
       // Google sign-in (direct-entry path). Fire-and-forget.
       try { if (typeof timGoogleRefreshCloudStudents === "function") timGoogleRefreshCloudStudents(); } catch (e) {}
@@ -12996,27 +13124,78 @@ create policy "Authenticated write vault"
   } catch (e) {}
 
 
+  // ---- ACCOUNT MANAGEMENT 2026-12-07 (wipe + panel management) ----
+  // Who may manage (change role / linked رقم القيد / delete) a Google
+  // account row. Enforced in EVERY handler below — the buttons are
+  // only the visible half; a forged click still hits these checks.
+  //   Super Admin: everything.
+  //   Admin: Student + Representative rows only — NEVER delete or
+  //     demote a Super Admin row, and never touch a Doctor/Admin row.
+  //   Representative (مندوب): Student rows only — never Admin / Super
+  //     Admin (and never Doctor / Representative rows).
+  function timGoogleManagePermission(actorRole, target) {
+    const tRole = (target && target.role) || "Student";
+    if (actorRole === "Super Admin") return { ok: true };
+    if (actorRole === "Admin") {
+      if (tRole === "Super Admin") return { ok: false, reason: "لا يمكن حذف أو تنزيل سوبر أدمن — هذا للسوبر أدمن وحده." };
+      if (tRole === "Doctor" || tRole === "Admin") return { ok: false, reason: "الأدمن يدير الطلاب والمندوبين فقط — حسابات الدكاترة والأدمن للسوبر أدمن." };
+      return { ok: true };
+    }
+    if (actorRole === "Representative") {
+      if (tRole !== "Student") return { ok: false, reason: "المندوب يدير حسابات الطلاب فقط." };
+      return { ok: true };
+    }
+    return { ok: false, reason: "لا تملك صلاحية إدارة حسابات Google." };
+  }
+  // Which NEW roles an actor may assign. Super Admin may assign
+  // Student / Representative / Doctor / Admin — never Super Admin for
+  // a Google email (code session only). Admin may assign
+  // Representative, or demote a Representative back to Student. A
+  // مندوب may not change any role — he edits the linked رقم القيد of
+  // student accounts only. Empty newRole = no role change requested.
+  function timGoogleRoleChangeAllowed(actorRole, newRole) {
+    if (!newRole) return { ok: true };
+    if (actorRole === "Super Admin") {
+      if (newRole === "Super Admin") return { ok: false, reason: "السوبر أدمن جلسة رمز فقط — لا يُمنح لإيميل Google." };
+      if (["Student", "Representative", "Doctor", "Admin"].indexOf(newRole) === -1) return { ok: false, reason: "دور غير معروف." };
+      return { ok: true };
+    }
+    if (actorRole === "Admin") {
+      if (newRole === "Representative" || newRole === "Student") return { ok: true };
+      return { ok: false, reason: "الأدمن يرفع إلى مندوب فقط (أو يُعيد المندوب طالباً) — رفع الأدمن والدكتور للسوبر أدمن وحده." };
+    }
+    return { ok: false, reason: "المندوب لا يغيّر الصلاحيات — يعدّل رقم القيد للطلاب فقط." };
+  }
+
   // ---- NEW PANEL: المستخدمون (Google) — under التعاميم (§Google-Users, 2026-12-07) ----
   // Lists EVERYONE who signed in with Google (local list merged with
   // the Supabase tim_google_users list when available). Visible to
-  // Super Admin and Admin only. From here the Super Admin — and an
-  // Admin, but ONLY to Representative — can raise a user's permission
-  // by typing their personal Google email OR picking them by name.
-  // The panel NEVER shows a code or a code hash — only the DATE a
-  // student changed his personal code ("غيّر رمزه").
+  // Super Admin, Admin and Representative (a مندوب sees student
+  // accounts only). From here accounts are MANAGED — change the role
+  // or the linked رقم القيد, or delete the account (confirm step;
+  // the cloud row is deleted too). Limits are enforced in the
+  // handlers (timGoogleManagePermission / timGoogleRoleChangeAllowed),
+  // not just by hiding buttons. The panel NEVER shows a code or a
+  // code hash — only the DATE a student changed his personal code
+  // ("غيّر رمزه").
   function timGoogleUsersPanelHtml() {
     const isSA = ui.role === "Super Admin";
     const isAdmin = ui.role === "Admin";
-    if (!isSA && !isAdmin) {
+    const isRep = ui.role === "Representative";
+    if (!isSA && !isAdmin && !isRep) {
       return `
         <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-6 max-w-lg mx-auto text-center space-y-3">
           <div class="text-3xl">🔐</div>
-          <h2 class="text-base font-extrabold text-indigo-700">المستخدمون (Google) للسوبر أدمن والأدمن فقط</h2>
-          <p class="text-xs text-slate-600">قائمة الداخلين بإيميل Google ورفع الصلاحيات متاحة للسوبر أدمن والأدمن فقط.</p>
+          <h2 class="text-base font-extrabold text-indigo-700">المستخدمون (Google) للسوبر أدمن والأدمن والمندوب فقط</h2>
+          <p class="text-xs text-slate-600">قائمة الداخلين بإيميل Google وإدارة الحسابات متاحة للسوبر أدمن والأدمن والمندوب فقط.</p>
         </div>
       `;
     }
-    const users = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
+    // ACCOUNT MANAGEMENT 2026-12-07: a مندوب sees STUDENT accounts
+    // only — Admin / Super Admin / Doctor rows are hidden from him,
+    // and every manage/delete handler below re-checks the same rule.
+    const allUsers = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
+    const users = isRep ? allUsers.filter(u => (u.role || "Student") === "Student") : allUsers;
     const roleLabel = { "Student": "طالب", "Doctor": "دكتور", "Admin": "أدمن", "Representative": "مندوب", "Super Admin": "سوبر أدمن" };
     const now = Date.now();
     const isNew = u => { try { const t = new Date(u.firstSeen || u.lastSeen || "").getTime(); return t && (now - t) < 7 * 24 * 3600 * 1000; } catch (e) { return false; } };
@@ -13026,8 +13205,8 @@ create policy "Authenticated write vault"
     // list let an admin grant Super Admin to an email, and every
     // refresh then restored Super Admin without any code.
     const roleOptions = isSA
-      ? [["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"]]
-      : [["Representative", "🤝 مندوب"]];
+      ? [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"]]
+      : [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"]];
     const subjects = (state.subjects || []).map(x => x.name);
     const groupOptions = [...((extState.settings && extState.settings.groups && extState.settings.groups.theoretical) || []).filter(g => g.enabled).map(g => g.name), ...Array.from({ length: 19 }, (_, i) => "Practical Group " + String(i + 1).padStart(2, "0"))];
     return `
@@ -13036,12 +13215,16 @@ create policy "Authenticated write vault"
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 class="text-base font-extrabold text-[#5B63F6]">👥 المستخدمون — الداخلون بإيميل Google (${users.length})</h2>
-              <p class="text-xs text-slate-500 leading-relaxed">كل من دخل التطبيق بإيميل Google: إيميله، اسمه، رقم قيده، مجموعته، وأول دخول وآخر دخول. ${isSA ? "يمكنك رفع صلاحية أي مستخدم من هنا." : "يمكنك رفع صلاحية أي مستخدم إلى مندوب فقط — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده."}</p>
+              <p class="text-xs text-slate-500 leading-relaxed">كل من دخل التطبيق بإيميل Google: إيميله، اسمه، رقم قيده، مجموعته، وأول دخول وآخر دخول. ${isSA ? "يمكنك إدارة أي حساب من هنا: تغيير دوره أو رقم قيده، أو حذفه نهائياً (يُحذف من السحابة أيضاً، ويُطلب من صاحبه رقم القيد من جديد)." : isAdmin ? "يمكنك إدارة الطلاب والمندوبين: تغيير دورهم أو رقم قيدهم، أو حذفهم — حسابات الدكاترة والأدمن والسوبر أدمن للسوبر أدمن وحده." : "أنت تدير حسابات الطلاب فقط: تغيير رقم القيد أو حذف حساب طالب — تغيير الصلاحيات وحسابات الأدمن للسوبر أدمن والأدمن."}</p>
               ${newCount ? `<p class="text-xs font-extrabold text-emerald-700 mt-1">🆕 ${newCount} دخلوا لأول مرة خلال آخر 7 أيام.</p>` : ""}
             </div>
             <button id="tim-gu-refresh" type="button" class="text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-2 rounded-xl">🔄 تحديث من السحابة (يدوي)</button>
           </div>
           <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
+            <div class="sm:col-span-2">
+              <h3 class="font-extrabold text-[#5B63F6]">✏️ إدارة حساب — تغيير الدور أو رقم القيد</h3>
+              <p class="text-[11px] text-slate-500 mt-0.5">اختر حساباً من القائمة بالأسفل بزر «إدارة» فيُملأ الإيميل والدور ورقم القيد تلقائياً، ثم عدّل ما تريد واحفظ. ترك حقل فارغاً يُبقي قيمته الحالية.</p>
+            </div>
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">إيميل Google الشخصي</label>
               <input id="tim-gu-email" type="email" dir="ltr" list="tim-gu-users-list" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
@@ -13052,10 +13235,11 @@ create policy "Authenticated write vault"
               <label class="font-extrabold text-[#5B63F6] block mb-1">الاسم (يُملأ تلقائياً من القائمة)</label>
               <input id="tim-gu-name" type="text" placeholder="اسم المستخدم" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
             </div>
+            ${isRep ? `<div class="sm:col-span-2"><p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">المندوب يعدّل رقم القيد للطلاب فقط — تغيير الصلاحيات للسوبر أدمن والأدمن.</p></div>` : `
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">الصلاحية الجديدة</label>
               <select id="tim-gu-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
-                <option value="">— اختر الدور —</option>
+                <option value="">— بدون تغيير —</option>
                 ${roleOptions.map(o => `<option value="${o[0]}">${o[1]}</option>`).join("")}
               </select>
             </div>
@@ -13063,9 +13247,14 @@ create policy "Authenticated write vault"
               <label class="font-extrabold text-[#5B63F6] block mb-1">المادة (للدكتور فقط)</label>
               <input id="tim-gu-subject" type="text" list="tim-gu-subject-list" placeholder="اختر المادة..." class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
               <datalist id="tim-gu-subject-list">${subjects.map(x => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>
+            </div>`}
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">رقم القيد المرتبط</label>
+              <input id="tim-gu-regid" type="text" inputmode="numeric" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الربط الحالي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+              <label class="flex items-center gap-1.5 mt-1.5 font-bold text-slate-600"><input id="tim-gu-unlink" type="checkbox" class="w-4 h-4 accent-rose-600" /> إلغاء ربط رقم القيد (سيُطلب منه من جديد عند دخوله القادم)</label>
             </div>
             <div class="sm:col-span-2 flex justify-end gap-2">
-              <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">⬆️ رفع الصلاحية</button>
+              <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">💾 حفظ التعديلات</button>
             </div>
           </form>
           <form id="tim-gu-add-student-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
@@ -13095,7 +13284,7 @@ create policy "Authenticated write vault"
             </div>
           </form>
         </div>
-        <div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3">
+        ${(isSA || isAdmin) ? `<div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 class="text-base font-extrabold text-[#5B63F6]">☁️ قائمة الطلاب السحابية (Supabase)</h3>
@@ -13121,7 +13310,7 @@ create policy "Authenticated write vault"
               <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">☁️ إضافة الطالب إلى السحابة</button>
             </div>
           </form>
-        </div>
+        </div>` : ""}
         <div class="space-y-2">
           ${users.length ? users.map(u => {
             const info = u.linkedStudentId ? timGoogleStudentInfoByRegId(u.linkedStudentId) : null;
@@ -13136,7 +13325,7 @@ create policy "Authenticated write vault"
                 ${u.codeChangedAt ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                <button data-gu-fill="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">رفع صلاحيته</button>
+                ${timGoogleManagePermission(ui.role, u).ok ? `<button data-gu-fill="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">✏️ إدارة</button><button data-gu-del="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold">🗑️ حذف</button>` : ""}
                 ${isSA ? `<button data-gu-quick-rep="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">مندوب ✓</button>` : ""}
               </div>
             </div>`;
@@ -13164,7 +13353,19 @@ create policy "Authenticated write vault"
       const nmEl = document.getElementById("tim-gu-name");
       if (!emEl || !nmEl) return;
       const u = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(emEl.value));
-      if (u && u.name) nmEl.value = u.name;
+      if (!u) return;
+      if (u.name) nmEl.value = u.name;
+      // ACCOUNT MANAGEMENT 2026-12-07: «إدارة» fills the whole form —
+      // role, linked رقم القيد and subject — so the manager edits the
+      // account instead of re-typing it.
+      const roleEl = document.getElementById("tim-gu-role");
+      if (roleEl) roleEl.value = u.role || "";
+      const regEl = document.getElementById("tim-gu-regid");
+      if (regEl) regEl.value = u.linkedStudentId || "";
+      const subEl = document.getElementById("tim-gu-subject");
+      if (subEl) subEl.value = u.subject || "";
+      const unEl = document.getElementById("tim-gu-unlink");
+      if (unEl) unEl.checked = false;
     };
     const emEl0 = document.getElementById("tim-gu-email");
     if (emEl0) emEl0.addEventListener("change", fillName);
@@ -13174,35 +13375,90 @@ create policy "Authenticated write vault"
       if (emEl) { emEl.value = em; fillName(); emEl.focus(); }
       window.scrollTo({ top: 0, behavior: "smooth" });
     }));
+    // ACCOUNT MANAGEMENT 2026-12-07: delete a Google account (confirm
+    // step, permission-checked). Deletes the cloud row too, so the
+    // email must link رقم القيد again on its next sign-in.
+    document.querySelectorAll("[data-gu-del]").forEach(b => b.addEventListener("click", async () => {
+      const em = b.getAttribute("data-gu-del");
+      const target = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(em));
+      const perm = timGoogleManagePermission(ui.role, target);
+      if (!perm.ok) { showToast(perm.reason, "error"); return; }
+      const label = ((target && target.name) ? target.name + " — " : "") + em;
+      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
+      await timGoogleDeleteUser(em);
+      renderApp();
+      showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
+    }));
     document.querySelectorAll("[data-gu-quick-rep]").forEach(b => b.addEventListener("click", async () => {
       if (ui.role !== "Super Admin" && ui.role !== "Admin") return;
       const em = b.getAttribute("data-gu-quick-rep");
       const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(em));
-      await timGoogleSaveUser({ email: em, name: (prev && prev.name) || "", role: "Representative", subject: "", active: true });
+      const perm = timGoogleManagePermission(ui.role, prev);
+      if (!perm.ok) { showToast(perm.reason, "error"); return; }
+      const rc = timGoogleRoleChangeAllowed(ui.role, "Representative");
+      if (!rc.ok) { showToast(rc.reason, "error"); return; }
+      await timGoogleSaveUser({ email: em, name: (prev && prev.name) || "", role: "Representative", subject: "", linkedStudentId: (prev && prev.linkedStudentId) || "", active: true });
       renderApp();
       showToast("✓ تم رفع صلاحية " + em + " إلى مندوب.", "success");
     }));
+    // ACCOUNT MANAGEMENT 2026-12-07: this form is now «إدارة حساب» —
+    // change the role and/or the linked رقم القيد of an existing Google
+    // account. Role is optional when editing (empty = keep the current
+    // role); a role is required only for a NEW email. Every limit is
+    // enforced here in the handler, not just by hiding buttons:
+    // Super Admin everything; Admin Students + Representatives only
+    // (never a Super Admin / Doctor / Admin row); مندوب Students only
+    // (linked رقم القيد, never a role change).
     const form = document.getElementById("tim-gu-promote-form");
     if (form) form.addEventListener("submit", async e => {
       e.preventDefault();
-      const isSA = ui.role === "Super Admin";
+      const actor = ui.role;
       const email = timGoogleNormEmail(document.getElementById("tim-gu-email").value);
       const name = (document.getElementById("tim-gu-name").value || "").trim();
-      const role = document.getElementById("tim-gu-role").value;
-      // FIX 2026-12-07 (role bug): مندوب must be granted EXPLICITLY.
-      // The select used to default to مندوب (first option), so raising a
-      // user without touching the select silently made him a Representative.
-      if (!role) { showToast("اختر الدور أولاً — لا يُرفع أحد إلى مندوب أو غيره بدون اختيار صريح.", "error"); return; }
-      const subject = (document.getElementById("tim-gu-subject").value || "").trim();
+      const roleEl = document.getElementById("tim-gu-role");
+      const newRole = roleEl ? (roleEl.value || "") : "";
+      const subjectInput = ((document.getElementById("tim-gu-subject") || {}).value || "").trim();
+      const regIdEl = document.getElementById("tim-gu-regid");
+      const regId = regIdEl ? timGoogleNormRegId(regIdEl.value) : "";
+      const unlink = !!((document.getElementById("tim-gu-unlink") || {}).checked);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
-      if (!isSA && role !== "Representative") { showToast("الأدمن يرفع الصلاحية إلى مندوب فقط — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده.", "error"); return; }
-      if (role === "Doctor" && !subject) { showToast("حدّد المادة للدكتور قبل رفع الصلاحية.", "error"); return; }
-      if (role === "Super Admin" && !isSA) { showToast("رفع السوبر أدمن للسوبر أدمن وحده.", "error"); return; }
       const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email);
-      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: role, subject: role === "Doctor" ? subject : (prev && prev.subject) || "", linkedStudentId: (prev && prev.linkedStudentId) || "", active: true });
+      if (prev) {
+        const perm = timGoogleManagePermission(actor, prev);
+        if (!perm.ok) { showToast(perm.reason, "error"); return; }
+      } else {
+        // New email: only Super Admin / Admin may create an account
+        // from this form; a مندوب manages EXISTING student accounts
+        // only (new students go through «إضافة طالب جديد» below).
+        if (actor === "Representative") { showToast("المندوب يدير حسابات الطلاب الموجودة فقط — لإضافة طالب جديد استخدم نموذج «إضافة طالب جديد» أدناه.", "error"); return; }
+        if (!newRole) { showToast("اختر الدور أولاً — لا يُرفع أحد إلى مندوب أو غيره بدون اختيار صريح.", "error"); return; }
+      }
+      const rc = timGoogleRoleChangeAllowed(actor, newRole);
+      if (!rc.ok) { showToast(rc.reason, "error"); return; }
+      const finalRole = newRole || (prev && prev.role) || "Student";
+      const subject = subjectInput || ((finalRole === "Doctor" && prev && prev.subject) ? prev.subject : "");
+      if (finalRole === "Doctor" && !subject) { showToast("حدّد المادة للدكتور قبل رفع الصلاحية.", "error"); return; }
+      // Linked رقم القيد: empty input keeps the current link; the
+      // checkbox clears it (unlink — the student re-links on next
+      // sign-in). A changed link is warned about (not blocked) when
+      // the رقم القيد is not in the roster — same rule as
+      // «إضافة طالب جديد».
+      let newLink = (prev && prev.linkedStudentId) || "";
+      let linkChanged = false;
+      if (unlink) { linkChanged = !!newLink; newLink = ""; }
+      else if (regId) { linkChanged = (regId !== newLink); newLink = regId; }
+      if (!newRole && !linkChanged && !unlink && name === ((prev && prev.name) || "")) { showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد ثم احفظ.", "warning"); return; }
+      let linkWarn = "";
+      if (linkChanged && newLink) {
+        try {
+          const found = await timGoogleFindStudentsByRegIdCloud(newLink);
+          if (!found.matches.length) linkWarn = " (تنبيه: رقم القيد غير موجود في سجلات الطلاب — تأكد من الرقم.)";
+        } catch (e2) {}
+      }
+      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: finalRole === "Doctor" ? ((prev && prev.jobNumber) || "") : "", doctorType: finalRole === "Doctor" ? ((prev && prev.doctorType) || "") : "", pracGroup: finalRole === "Doctor" ? ((prev && prev.pracGroup) || "") : "" });
       renderApp();
-      const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Super Admin": "سوبر أدمن" }[role] || role;
-      showToast("✓ تم رفع صلاحية " + email + " إلى " + roleAr + (role === "Doctor" ? " لمادة " + subject : "") + ".", "success");
+      const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Student": "طالب", "Super Admin": "سوبر أدمن" }[finalRole] || finalRole;
+      showToast("✓ تم حفظ التعديلات على " + email + " — الدور: " + roleAr + (finalRole === "Doctor" && subject ? " لمادة " + subject : "") + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + "." + linkWarn, linkWarn ? "warning" : "success");
     });
     // FIX 2026-12-07: "إضافة طالب جديد" — pre-link a student by
     // Google email + رقم القيد, so his first Google sign-in opens his
@@ -13210,6 +13466,7 @@ create policy "Authenticated write vault"
     const addForm = document.getElementById("tim-gu-add-student-form");
     if (addForm) addForm.addEventListener("submit", async e => {
       e.preventDefault();
+      if (ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative") { showToast("إضافة الطلاب للسوبر أدمن والأدمن والمندوب فقط.", "error"); return; }
       const email = timGoogleNormEmail(document.getElementById("tim-gu-add-email").value);
       const name = (document.getElementById("tim-gu-add-name").value || "").trim();
       const regId = timGoogleNormRegId(document.getElementById("tim-gu-add-regid").value);
@@ -13229,6 +13486,7 @@ create policy "Authenticated write vault"
     // Supabase tim_students, and add one student directly to the cloud.
     const syncBtn = document.getElementById("tim-gu-sync-cloud");
     if (syncBtn) syncBtn.addEventListener("click", async () => {
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("مزامنة قائمة الطلاب السحابية للسوبر أدمن والأدمن فقط.", "error"); return; }
       syncBtn.disabled = true;
       const st = document.getElementById("tim-gu-cloud-status");
       const res = await timGoogleSyncStudentsToCloud();
@@ -13239,6 +13497,7 @@ create policy "Authenticated write vault"
     const cloudForm = document.getElementById("tim-gu-cloud-add-form");
     if (cloudForm) cloudForm.addEventListener("submit", async e => {
       e.preventDefault();
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("إضافة طالب إلى السحابة للسوبر أدمن والأدمن فقط.", "error"); return; }
       const res = await timGoogleCloudAddStudent(document.getElementById("tim-gu-cloud-regid").value, document.getElementById("tim-gu-cloud-name").value, document.getElementById("tim-gu-cloud-group").value);
       const st = document.getElementById("tim-gu-cloud-status");
       if (st) { st.textContent = res.msg; st.classList.remove("hidden"); }
@@ -13375,9 +13634,15 @@ create policy "Authenticated write vault"
     });
     document.querySelectorAll("[data-google-del]").forEach(btn => btn.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") return;
-      await timGoogleDeleteUser(btn.getAttribute("data-google-del"));
+      const em = btn.getAttribute("data-google-del");
+      const target = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
+      const perm = timGoogleManagePermission(ui.role, target);
+      if (!perm.ok) { showToast(perm.reason, "error"); return; }
+      const label = ((target && target.name) ? target.name + " — " : "") + em;
+      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
+      await timGoogleDeleteUser(em);
       renderApp();
-      showToast("تم حذف الحساب.", "success");
+      showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
     }));
     document.querySelectorAll("[data-google-toggle]").forEach(btn => btn.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") return;
@@ -13901,7 +14166,7 @@ create policy "Authenticated write vault"
 
   function timExamResultsCardHtml() {
     // Visible ONLY to Super Admin and Admin (inside the "المستخدمون
-    // (Google)" panel, which is itself gated to SA + Admin).
+    // (Google)" panel — a مندوب sees the panel but never this card).
     if (ui.role !== "Super Admin" && ui.role !== "Admin") return "";
     const p = timExamResultsPending;
     return `
@@ -26802,7 +27067,7 @@ async function timCodesPollCheck() {
       "Super Admin": null,
       "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users"],
       "Doctor": ["doctor-portal", "batch-vault", "library", "announcements"],
-      "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements"],
+      "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users"],
       "Student": ["student-portal", "batch-vault", "library", "announcements"]
     };
     if (ui.role === "Super Admin") {
@@ -27429,7 +27694,7 @@ async function timCodesPollCheck() {
   // on the student/doctor portals.
   function timViewBlockedForRole(view) {
     if (view === "about") return ui.role !== "Super Admin";
-    if (view === "google-users") return ui.role !== "Super Admin" && ui.role !== "Admin";
+    if (view === "google-users") return ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative";
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
     // FIX 2026-12-07 (role bug — owner: "anyone who signs in with an
     // email becomes a Representative"): a Student/Doctor must see ONLY
