@@ -606,18 +606,18 @@
     <div class="text-center space-y-1.5">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-[#5B63F6] to-rose-600 text-white flex items-center justify-center font-extrabold text-2xl font-en shadow-lg">TM</div>
       <h2 class="text-lg font-extrabold text-[#5B63F6]">TRUST IN MED</h2>
-      <p class="text-xs text-slate-500">ادخل بإيميل Google — بدون رمز، وبدون إضافة مسبقة</p>
+      <p class="text-xs text-slate-500">ادخل بإيميل Google أو بالرمز المعروف — بدون إضافة مسبقة للطلاب</p>
     </div>
-    <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الطريقة الرئيسية</button>
-    <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب — لا يُطلب منه أي رمز، ولا يحتاج أن يضيفه أحد مسبقاً.</p>
+    <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
+    <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
     <p id="tim-google-status" class="hidden p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-center text-[11px]"></p>
     <div class="text-center text-[11px] text-slate-400 font-bold">— أو —</div>
     <details id="prod-gate-code-details" class="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
-      <summary class="cursor-pointer font-extrabold text-slate-600 text-center list-none">🔑 دخول الإدارة والدكاترة بالرمز (بديل فقط)</summary>
-      <p class="text-[11px] text-slate-500 font-bold text-center mt-2 leading-relaxed">الرمز بديل للإدارة والسوبر أدمن والدكاترة فقط — الطلاب لا يحتاجون رمزاً أبداً، يكفي إيميل Google.</p>
+      <summary class="cursor-pointer font-extrabold text-slate-600 text-center list-none">🔑 الخيار الأول: الدخول بالرمز المعروف</summary>
+      <p class="text-[11px] text-slate-500 font-bold text-center mt-2 leading-relaxed">الرمز المعروف كما قبل — للإدارة والسوبر أدمن والدكاترة، ولأي طالب يفضّل الدخول بالرمز. والطلاب مع Google لا يحتاجون رمزاً أبداً.</p>
       <form id="prod-gate-form" class="space-y-3.5 text-xs mt-3">
         <div>
-          <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">رمز الدخول السري (للإدارة والدكاترة فقط)</label>
+          <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">رمز الدخول السري المعروف</label>
           <input id="prod-gate-inp" type="password" autocomplete="off" required placeholder="••••••••" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center tracking-[0.3em] focus:outline-none focus:border-rose-500" />
         </div>
         <div id="prod-gate-status" class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-center">⏳ جاري التحقق من رموز الدخول في السحابة…</div>
@@ -629,6 +629,33 @@
       <button id="prod-gate-back79" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-extrabold hover:bg-slate-50 transition">→ رجوع</button>
       <button id="prod-gate-lock79" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm transition">🔒 قفل التطبيق</button>
     </div>
+  </div>
+</div>
+
+<!-- GOOGLE STUDENT-ID LINK SCREEN (§Google-ID, 2026-12-07): after Google sign-in,
+     an unlinked student enters his رقم القيد once; the app verifies it against
+     the existing student records (attendance roster id / extState.students
+     studentCode) and opens HIS OWN personal student page. Shown above the
+     gate (z-96) because the generic modal (z-60) sits under the gate. -->
+<div id="tim-google-regid-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+  <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 sm:p-8 space-y-4">
+    <div class="text-center space-y-1.5">
+      <div class="text-4xl">🎓</div>
+      <h2 class="text-lg font-extrabold text-[#5B63F6]">رقم القيد الخاص بك</h2>
+      <p class="text-xs text-slate-500 leading-relaxed">أهلاً بك! لفتح <strong>صفحتك الشخصية</strong> (جدولك وحضورك وملفاتك) أدخل <strong>رقم القيد الجامعي</strong> المسجل لك في الكلية — مرة واحدة فقط، وسنتذكر ربطه بإيميل Google هذا.</p>
+    </div>
+    <form id="tim-google-regid-form" class="space-y-3 text-xs">
+      <div>
+        <label class="block font-extrabold text-[#5B63F6] mb-1.5 text-center">رقم القيد</label>
+        <input id="tim-google-regid" type="text" inputmode="numeric" autocomplete="off" dir="ltr" placeholder="مثال: 12345" class="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center focus:outline-none focus:border-rose-500" />
+      </div>
+      <p id="tim-google-regid-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
+      <div id="tim-google-regid-pick" class="hidden space-y-2"></div>
+      <button type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">تأكيد رقم القيد وفتح صفحتي ←</button>
+    </form>
+    <button id="tim-google-generic-btn" type="button" class="w-full text-xs font-bold text-[#5B63F6] underline">الدخول كبوابة طلاب عامة (بدون رقم قيد)</button>
+    <button id="tim-google-regid-back" type="button" class="w-full text-[11px] font-bold text-slate-400 underline">→ رجوع لشاشة الدخول</button>
+    <p class="text-[11px] text-slate-400 font-bold text-center leading-relaxed">إذا لم يظهر رقمك، تأكد من الرقم أو اطلب من المشرف العام — ويمكنك دائماً الدخول كبوابة عامة أو بالرمز المعروف.</p>
   </div>
 </div>
 
@@ -11017,7 +11044,12 @@ create policy "Authenticated write vault"
   // Link Google into Trust in Med:
   //  - Students sign in with their Google account and land in the
   //    Student portal automatically — ANY Google email, NO pre-added
-  //    email and NO access code ever asked of a student.
+  //    email and NO access code ever asked of a student. After the
+  //    first Google sign-in the student enters his رقم القيد once;
+  //    it is verified against the existing records (roster id /
+  //    extState.students studentCode) and linked to his Google
+  //    email, so later sign-ins open HIS OWN personal page
+  //    directly (linkedStudentId / linked_student_id).
   //  - The Super Admin adds a Doctor/Admin/Representative by Google
   //    email only (plus subject for doctors) from the in-app panel
   //    "إدارة حسابات Google" — no code, no password. Students are
@@ -11065,8 +11097,9 @@ create policy "Authenticated write vault"
     if (!em) return null;
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle();
-        if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false };
+        let res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle();
+        if (res.error) res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(); // column not added yet
+        if (!res.error && res.data) return { email: res.data.email, role: res.data.role, subject: res.data.subject || "", name: res.data.name || "", active: res.data.active !== false, linkedStudentId: res.data.linked_student_id || "" };
         if (res.error) { /* fall through to local — cloud table may not exist yet */ }
       } catch (e) { /* offline / table missing — fall through to local */ }
     }
@@ -11079,13 +11112,20 @@ create policy "Authenticated write vault"
   async function timGoogleSaveUser(entry) {
     const em = timGoogleNormEmail(entry.email);
     if (!em) return false;
-    const clean = { email: em, role: TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 ? entry.role : "Student", subject: String(entry.subject || "").trim(), name: String(entry.name || "").trim(), active: entry.active !== false, updated_at: new Date().toISOString() };
+    const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+    const clean = { email: em, role: TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1 ? entry.role : "Student", subject: String(entry.subject || "").trim(), name: String(entry.name || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), updated_at: new Date().toISOString() };
     const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
     list.push(clean);
     timGoogleSaveUsersLocal(list);
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.from("tim_google_users").upsert({ email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active });
+        const payload = { email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active };
+        if (clean.linkedStudentId) payload.linked_student_id = clean.linkedStudentId;
+        let res = await supabaseClient.from("tim_google_users").upsert(payload);
+        if (res.error && clean.linkedStudentId) { // column not added in Supabase yet — retry without it
+          const p2 = Object.assign({}, payload); delete p2.linked_student_id;
+          res = await supabaseClient.from("tim_google_users").upsert(p2);
+        }
         if (res.error) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning");
       } catch (e) { showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); }
     }
@@ -11133,7 +11173,9 @@ create policy "Authenticated write vault"
       subject = entry.subject || "";
       name = entry.name || name;
     }
-    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString() })); } catch (e) {}
+    let prevSess = null;
+    try { prevSess = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); } catch (e) {}
+    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString(), generic: !!(prevSess && prevSess.generic && timGoogleNormEmail(prevSess.email) === timGoogleNormEmail(email)) })); } catch (e) {}
     if (role === "Doctor") {
       const resolved = timGoogleResolveDoctor({ subject: subject, name: name });
       try {
@@ -11152,15 +11194,202 @@ create policy "Authenticated write vault"
         if (typeof saveExtState === "function") saveExtState();
       } catch (e) {}
     }
+    if (role === "Student") {
+      // Students need NO pre-added email and NO access code. After
+      // Google sign-in the student links his Google email to his
+      // رقم القيد ONCE, then lands on HIS OWN personal student page.
+      let sessGeneric = false;
+      try { const s0 = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); sessGeneric = !!(s0 && s0.generic); } catch (e) {}
+      if (sessGeneric) { // chose the generic portal before — respect it
+        timGateEnterSession(role);
+        showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
+        return role;
+      }
+      const linked = (entry && entry.linkedStudentId) ? String(entry.linkedStudentId).trim() : "";
+      if (linked) { // repeat sign-in: skip the ID prompt, open his page
+        timGoogleApplyLinkedStudent(email, linked, name);
+        timGateEnterSession(role);
+        showToast("🎓 أهلاً بك في بوابة الطلاب" + (name ? " — " + name : ""), "success");
+        return role;
+      }
+      timGooglePromptStudentId(email, name); // first time: ask for رقم القيد
+      return role;
+    }
     timGateEnterSession(role);
-    if (!entry && role === "Student") {
-      // Students need NO pre-added email and NO access code: any Google
-      // account lands straight in the Student portal (read-only).
-      showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
-    } else if (role === "Doctor") {
+    if (role === "Doctor") {
       showToast("👨‍⚕️ أهلاً " + (name || email) + (subject ? " — مادة " + subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
     }
     return role;
+  }
+
+  // ---- Student رقم القيد linking (§Google-ID, 2026-12-07) ---------------
+  // The student's registration number lives in the EXISTING records:
+  //  * the official attendance roster (timAttRoster): student.id
+  //  * the app's own student list (extState.students): studentCode
+  //    (الرقم الجامعي from the CSV/Excel import). No new ID system.
+  // NOTE: the roster is fetched from Supabase behind a session code
+  // (§94), so for a Google-only session it is usually still empty
+  // here — verification then uses the app's student list, and the
+  // generic-portal fallback stays available in every case.
+  let timGooglePendingId = { email: "", name: "" };
+
+  function timGoogleNormRegId(v) { return String(v == null ? "" : v).trim().replace(/[\s\-]/g, ""); }
+
+  function timGoogleFindStudentsByRegId(regId) {
+    const norm = timGoogleNormRegId(regId);
+    const normNoZero = norm.replace(/^0+/, "") || "0";
+    const eq = v => { const n = timGoogleNormRegId(v); return !!n && (n === norm || (n.replace(/^0+/, "") || "0") === normNoZero); };
+    const out = [];
+    const seen = {};
+    let rosterLoaded = false;
+    try {
+      if (typeof timAttRoster === "function") {
+        const r = timAttRoster();
+        if (r && Array.isArray(r.students)) {
+          rosterLoaded = r.students.length > 0;
+          r.students.forEach(s2 => { if (s2 && eq(s2.id)) { const k = "r|" + s2.key; if (!seen[k]) { seen[k] = 1; out.push({ source: "roster", name: s2.name, id: String(s2.id), group: s2.group, gender: s2.gender, key: s2.key }); } } });
+        }
+      }
+    } catch (e) {}
+    try {
+      const list = (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) ? extState.students : [];
+      list.forEach(s2 => { if (s2 && s2.active !== false && eq(s2.studentCode)) { const k = "l|" + (s2.id || s2.studentCode); if (!seen[k]) { seen[k] = 1; out.push({ source: "local", name: s2.name, id: String(s2.studentCode), theoGroup: s2.theoGroup, pracGroup: s2.pracGroup, batch: s2.batch, extId: s2.id }); } } });
+    } catch (e) {}
+    // Same student in both sources (roster + local list): keep one.
+    const dedup = {};
+    const res = [];
+    out.forEach(m => { const k = (m.name || "") + "|" + m.id; if (!dedup[k]) { dedup[k] = 1; res.push(m); } });
+    return { matches: res, rosterLoaded: rosterLoaded };
+  }
+
+  // Apply a verified link to the student's personal profile so the
+  // student portal (batch / theory / practical selectors + personal
+  // banner) shows HIS OWN page.
+  function timGoogleApplyLinkedStudent(email, linkedId, name) {
+    try {
+      if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
+      const p = extState.studentProfile;
+      p.googleEmail = timGoogleNormEmail(email);
+      p.studentId = String(linkedId).trim();
+      if (name) p.studentName = name;
+      if (typeof saveExtState === "function") saveExtState();
+    } catch (e) {}
+  }
+
+  async function timGoogleLinkStudent(email, match, displayName) {
+    const em = timGoogleNormEmail(email);
+    try {
+      if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
+      const p = extState.studentProfile;
+      p.googleEmail = em;
+      p.studentId = String(match.id);
+      p.studentName = match.name || displayName || "";
+      if (match.source === "roster") {
+        p.studentGroup = match.group;
+        p.pracGroup = Number(match.group) || p.pracGroup;
+        p.theoGroup = match.gender === "أنثى" ? "Group A – البنات" : "Group B – العيال";
+        p.studentGender = match.gender;
+        p.studentKey = match.key;
+      } else {
+        if (match.theoGroup) p.theoGroup = match.theoGroup;
+        if (match.pracGroup) p.pracGroup = Number(match.pracGroup) || p.pracGroup;
+        if (match.batch) p.batch = match.batch;
+        p.studentGroup = match.pracGroup;
+        p.studentKey = match.extId || "";
+      }
+      if (typeof saveExtState === "function") saveExtState();
+    } catch (e) {}
+    // Persist the link (local + Supabase) so later sign-ins skip the prompt.
+    try {
+      const entry = await timGoogleLookup(em);
+      await timGoogleSaveUser({ email: em, name: match.name || displayName || (entry && entry.name) || "", role: "Student", subject: "", linkedStudentId: String(match.id), active: true });
+    } catch (e) {}
+  }
+
+  async function timGoogleEnterPersonalStudent(email, match, displayName) {
+    await timGoogleLinkStudent(email, match, displayName);
+    timGateEnterSession("Student");
+    showToast("🎓 أهلاً بك في بوابة الطلاب — " + (match.name || displayName || ""), "success");
+  }
+
+  function timGoogleHideRegIdScreen() {
+    const sc = document.getElementById("tim-google-regid-screen");
+    if (sc) { sc.classList.add("hidden"); sc.classList.remove("flex"); }
+  }
+
+  function timGoogleShowRegIdScreen() {
+    const sc = document.getElementById("tim-google-regid-screen");
+    if (sc) { sc.classList.remove("hidden"); sc.classList.add("flex"); }
+    const errEl = document.getElementById("tim-google-regid-err");
+    if (errEl) errEl.classList.add("hidden");
+    const pickEl = document.getElementById("tim-google-regid-pick");
+    if (pickEl) { pickEl.classList.add("hidden"); pickEl.innerHTML = ""; }
+  }
+
+  async function timGooglePromptStudentId(email, displayName) {
+    timGooglePendingId = { email: timGoogleNormEmail(email), name: displayName || "" };
+    // Best-effort roster load (needs a session code; Google-only
+    // sessions stay empty — verification falls back to the local list).
+    try { if (typeof timRosterFetch94 === "function") await timRosterFetch94(true); } catch (e) {}
+    timGoogleShowRegIdScreen();
+    const form = document.getElementById("tim-google-regid-form");
+    if (form && !form.dataset.timRegIdBound) {
+      form.dataset.timRegIdBound = "1";
+      form.addEventListener("submit", e => {
+        e.preventDefault();
+        const el = document.getElementById("tim-google-regid");
+        const errEl = document.getElementById("tim-google-regid-err");
+        const pickEl = document.getElementById("tim-google-regid-pick");
+        const val = el ? String(el.value || "").trim() : "";
+        const showErr = msg => { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } if (pickEl) pickEl.classList.add("hidden"); };
+        if (!val) { showErr("أدخل رقم القيد أولاً."); return; }
+        const found = timGoogleFindStudentsByRegId(val);
+        if (!found.matches.length) {
+          showErr("رقم القيد غير موجود — تأكد من الرقم أو اطلب من المشرف العام");
+          return;
+        }
+        if (found.matches.length === 1) {
+          timGoogleHideRegIdScreen();
+          timGoogleEnterPersonalStudent(timGooglePendingId.email, found.matches[0], timGooglePendingId.name);
+          return;
+        }
+        // Duplicate university IDs exist in the college roster: let
+        // the student pick his own record (name + group).
+        if (errEl) errEl.classList.add("hidden");
+        if (pickEl) {
+          pickEl.classList.remove("hidden");
+          pickEl.innerHTML = "<p class=\"text-xs font-bold text-slate-700\">هذا الرقم مسجّل لأكثر من طالب — اختر اسمك:</p>" + found.matches.map((m, i) => `<button type="button" data-tim-regpick="${i}" class="w-full text-right p-2.5 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50 text-xs font-bold text-[#5B63F6]">${escapeHtml(m.name)} — المجموعة العملية ${escapeHtml(String(m.group || m.pracGroup || "—"))}${m.gender ? " • " + escapeHtml(m.gender) : ""}</button>`).join("");
+          pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", () => {
+            const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
+            if (!m) return;
+            timGoogleHideRegIdScreen();
+            timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
+          }));
+        }
+      });
+    }
+    const genBtn = document.getElementById("tim-google-generic-btn");
+    if (genBtn && !genBtn.dataset.timRegIdBound) {
+      genBtn.dataset.timRegIdBound = "1";
+      genBtn.addEventListener("click", () => {
+        const em = timGooglePendingId.email;
+        try {
+          const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+          const sess = raw ? JSON.parse(raw) : {};
+          localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(Object.assign({}, sess, { email: em, role: "Student", generic: true, at: new Date().toISOString() })));
+        } catch (e) {}
+        timGoogleHideRegIdScreen();
+        timGateEnterSession("Student");
+        showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
+      });
+    }
+    const backBtn = document.getElementById("tim-google-regid-back");
+    if (backBtn && !backBtn.dataset.timRegIdBound) {
+      backBtn.dataset.timRegIdBound = "1";
+      backBtn.addEventListener("click", () => timGoogleHideRegIdScreen());
+    }
+    const inp = document.getElementById("tim-google-regid");
+    if (inp) { inp.value = ""; inp.focus(); }
   }
 
   // Primary route: Supabase Auth OAuth (Google). Redirects to Google
@@ -11245,7 +11474,7 @@ create policy "Authenticated write vault"
       <form id="tim-google-add-form" class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-4 text-xs">
         <div>
           <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 إدارة حسابات Google (للدكاترة والمشرفين فقط)</h2>
-          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله.</p>
+          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. بعد دخول الطالب بإيميل Google يُطلب منه رقم القيد مرة واحدة لربط حسابه بصفحته الشخصية. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله.</p>
           <p class="text-[11px] text-indigo-600 font-semibold">يُحفظ الإيميل محلياً، ويُزامَن مع جدول tim_google_users في Supabase عند توفر الاتصال. تفعيل مزوّد Google نفسه يتم من لوحة Supabase — انظر GOOGLE_SIGNIN_SETUP_AR.md.</p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -13788,6 +14017,14 @@ create policy "Authenticated write vault"
 
     return `
       <div class="space-y-4">
+        ${prof.studentId ? `
+        <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 p-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || "")}</div>
+            <div class="text-xs text-slate-600 mt-1">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(prof.studentId))}</span>${prof.studentGroup ? " • المجموعة العملية " + escapeHtml(String(prof.studentGroup)) : ""}${prof.theoGroup ? " • " + escapeHtml(prof.theoGroup) : ""}</div>
+          </div>
+          <button id="sp-unlink-google" type="button" class="text-[11px] font-bold text-rose-600 underline">تغيير رقم القيد</button>
+        </div>` : ""}
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -16325,6 +16562,20 @@ create policy "Authenticated write vault"
 
   function bindV31Events() {
     // Student Portal bindings
+    const spUnlink = document.getElementById("sp-unlink-google");
+    if (spUnlink) spUnlink.addEventListener("click", () => {
+      const em = (extState.studentProfile && extState.studentProfile.googleEmail) || "";
+      const nm = (extState.studentProfile && extState.studentProfile.studentName) || "";
+      try {
+        if (extState.studentProfile) { delete extState.studentProfile.studentId; delete extState.studentProfile.studentName; delete extState.studentProfile.studentGroup; delete extState.studentProfile.studentGender; delete extState.studentProfile.studentKey; saveExtState(); }
+      } catch (e) {}
+      if (em) {
+        const prevEntry = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
+        timGoogleSaveUser({ email: em, name: (prevEntry && prevEntry.name) || nm, role: "Student", subject: "", linkedStudentId: "", active: true });
+        try { const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); const s0 = raw ? JSON.parse(raw) : {}; delete s0.generic; localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(s0)); } catch (e) {}
+        timGooglePromptStudentId(em, nm);
+      }
+    });
     const spBatch = document.getElementById("sp-batch");
     if (spBatch) spBatch.addEventListener("change", e => { extState.studentProfile.batch = e.target.value; saveExtState(); renderApp(); });
     const spTheo = document.getElementById("sp-theo");

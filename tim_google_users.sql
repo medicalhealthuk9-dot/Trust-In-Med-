@@ -9,6 +9,12 @@
 -- Admin / Super Admin). Anyone NOT in this table still signs in,
 -- but only as a read-only Student.
 --
+-- A student who signs in with Google is asked ONCE for his رقم القيد
+-- (registration number); the app verifies it against the existing
+-- student records and stores the link in linked_student_id below,
+-- so later Google sign-ins open his own personal student page
+-- directly, without asking for the number again.
+--
 -- SECURITY NOTE — read this before relying on the policies below:
 -- * SELECT is granted to `authenticated` (a signed-in Google user).
 --   The app looks the role up AFTER Google sign-in, so this works.
@@ -36,10 +42,14 @@ create table if not exists public.tim_google_users (
              check (role in ('Student', 'Doctor', 'Admin', 'Representative', 'Super Admin')),
   subject    text,                      -- subject name for doctors (e.g. Pathology)
   name       text,                      -- display name (optional)
+  linked_student_id text,           -- رقم القيد linked to this Google email (set at first Google sign-in)
   active     boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Safe upgrade for tables created before the student-ID link existed:
+alter table public.tim_google_users add column if not exists linked_student_id text;
 
 create index if not exists tim_google_users_email_idx
   on public.tim_google_users (lower(email));
