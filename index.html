@@ -12222,8 +12222,23 @@ create policy "Authenticated write vault"
         if (!rv || !rv.ok) return { ok: false, reason: (rv && rv.reason) || "cloud-unavailable" };
       }
       if (timOfflineNeedsCode(rec)) {
-        const chk = await timOfflineCheckCode(rec, code);
-        if (!chk.ok) return { ok: false, reason: (code ? "code-wrong" : "code-required") };
+        // DEVICE-TRUST 2026-12-07: this phone already verified the
+        // code once — skip the code prompt when the trust record
+        // matches this offline record exactly (same email, same
+        // رقم القيد, same code hash, and a code version present on
+        // both sides). A trust record for another account, or a code
+        // changed since, still demands the code. (A code changed on
+        // another device is only detected at the next ONLINE
+        // verification — the same known offline-entry limit.)
+        let _trusted = false;
+        try {
+          const _tr = await timDeviceTrustLoad();
+          if (_tr && timGoogleNormEmail(_tr.email) === timGoogleNormEmail(rec.email) && String(_tr.linkedStudentId || "").trim() === String(rec.linkedStudentId || "").trim() && String(_tr.codeHash || "") === String(rec.personalCodeHash || "") && String(_tr.codeChangedAt || "").trim() && String(rec.codeChangedAt || "").trim()) _trusted = true;
+        } catch (e) {}
+        if (!_trusted) {
+          const chk = await timOfflineCheckCode(rec, code);
+          if (!chk.ok) return { ok: false, reason: (code ? "code-wrong" : "code-required") };
+        }
       }
       try {
         window.__timOfflineMode = !isOnline;
@@ -12237,6 +12252,125 @@ create policy "Authenticated write vault"
     try { localStorage.removeItem(TIM_OFFLINE_SESSION_KEY); } catch (e) {}
     try { localStorage.removeItem(TIM_OFFLINE_ATT_KEY); } catch (e) {}
     try { window.__timOfflineMode = false; window.__timOfflineIdentity = null; } catch (e) {}
+  }
+
+  // DEVICE-TRUST 2026-12-07 (owner): the personal code is verified
+  // ONCE per phone. After a student proves his code once on a
+  // device, that device is trusted: later Google sign-ins on the
+  // SAME phone enter his page directly — no رقم القيد prompt, no
+  // code prompt. A NEW device still demands the code. Trust is a
+  // localStorage record {email, linkedStudentId, codeHash,
+  // codeChangedAt, verifiedAt, check} with a SHA-256 integrity
+  // check (same pattern as the offline session). Trust is valid
+  // only when the cloud STILL confirms the same link AND the cloud
+  // code_changed_at is NOT newer than the trust's version — a code
+  // changed on another device voids the trust (re-verify once).
+  // Sign-out / unlink / code change all delete the trust.
+  const TIM_DEVICE_TRUST_KEY = "trust_in_med_device_trust_v1";
+  function timDeviceTrustInput(rec) {
+    return "tim-device-trust-v1::" + String(rec.email || "") + "|" + String(rec.linkedStudentId || "") + "|" + String(rec.codeHash || "") + "|" + String(rec.codeChangedAt || "");
+  }
+  async function timDeviceTrustSave(email, regId, codeHash, codeChangedAt) {
+    try {
+      const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email) : String(email || "").trim().toLowerCase();
+      const rid = String(regId || "").trim();
+      const hash = String(codeHash || "").trim();
+      if (!em || em.indexOf("@") === -1 || !rid || !hash) return false;
+      const rec = { v: 1, email: em, linkedStudentId: rid, codeHash: hash, codeChangedAt: String(codeChangedAt || ""), verifiedAt: new Date().toISOString(), check: "" };
+      rec.check = await timOfflineSha256Hex(timDeviceTrustInput(rec));
+      if (!rec.check) return false;
+      try { localStorage.setItem(TIM_DEVICE_TRUST_KEY, JSON.stringify(rec)); return true; } catch (e) { return false; }
+    } catch (e) { return false; }
+  }
+  // Load the stored trust, or null. Any tampering breaks the
+  // integrity check: the record is refused AND deleted.
+  async function timDeviceTrustLoad() {
+    try {
+      const raw = localStorage.getItem(TIM_DEVICE_TRUST_KEY);
+      if (!raw) return null;
+      const rec = JSON.parse(raw);
+      if (!rec || rec.v !== 1) return null;
+      if (!rec.email || String(rec.email).indexOf("@") === -1) return null;
+      if (!String(rec.linkedStudentId || "").trim() || !String(rec.codeHash || "").trim()) return null;
+      const expect = await timOfflineSha256Hex(timDeviceTrustInput(rec));
+      if (!expect || expect !== rec.check) { try { localStorage.removeItem(TIM_DEVICE_TRUST_KEY); } catch (e) {} return null; }
+      return rec;
+    } catch (e) { return null; }
+  }
+  function timDeviceTrustWipe() {
+    try { localStorage.removeItem(TIM_DEVICE_TRUST_KEY); } catch (e) {}
+  }
+  // Delete the trust only when it belongs to this email.
+  function timDeviceTrustWipeFor(email) {
+    try {
+      const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email) : String(email || "").trim().toLowerCase();
+      if (!em) return;
+      const raw = localStorage.getItem(TIM_DEVICE_TRUST_KEY);
+      if (!raw) return;
+      const rec = JSON.parse(raw);
+      if (rec && timGoogleNormEmail(rec.email) === em) { try { localStorage.removeItem(TIM_DEVICE_TRUST_KEY); } catch (e) {} }
+    } catch (e) {}
+  }
+  // Cloud-confirmed trust check. Returns {ok:true, cloud} or
+  // {ok:false, reason}. reason: no-trust | mismatch | revoked |
+  // code-changed | cloud-unavailable. Fail closed: no cloud answer
+  // = no trust, the student falls back to the code login.
+  async function timDeviceTrustValid(email, regId) {
+    try {
+      const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email) : String(email || "").trim().toLowerCase();
+      const rid = String(regId || "").trim();
+      if (!em || !rid) return { ok: false, reason: "no-trust" };
+      const rec = await timDeviceTrustLoad();
+      if (!rec) return { ok: false, reason: "no-trust" };
+      if (timGoogleNormEmail(rec.email) !== em) return { ok: false, reason: "mismatch" };
+      if (String(rec.linkedStudentId || "").trim() !== rid) return { ok: false, reason: "mismatch" };
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient || typeof timGoogleLookup !== "function") return { ok: false, reason: "cloud-unavailable" };
+      const v = await Promise.race([
+        timGoogleLookup(em, { cloudOnly: true }),
+        new Promise(function (res) { setTimeout(function () { res(null); }, 6000); })
+      ]);
+      if (!v) return { ok: false, reason: "cloud-unavailable" };
+      if (v.active === false) return { ok: false, reason: "revoked" };
+      if (String(v.role || "") !== "Student") return { ok: false, reason: "revoked" };
+      if (String(v.linkedStudentId || "").trim() !== rid) return { ok: false, reason: "revoked" };
+      // Code version: the cloud code_changed_at (set to now() by
+      // tim_google_set_personal_code on every change) must not be
+      // newer than the trust's version. An unknown version on
+      // either side = no trust (fail closed).
+      const cc = String(v.codeChangedAt || "").trim();
+      const tc = String(rec.codeChangedAt || "").trim();
+      if (!cc || !tc) return { ok: false, reason: "code-changed" };
+      try { if (new Date(cc).getTime() > new Date(tc).getTime()) return { ok: false, reason: "code-changed" }; } catch (e) { return { ok: false, reason: "code-changed" }; }
+      return { ok: true, cloud: v };
+    } catch (e) { return { ok: false, reason: "cloud-unavailable" }; }
+  }
+  // Record trust after a REAL code proof on this device: hash the
+  // code the student just proved, then take the code version from
+  // a fresh cloud lookup (the RPC sets code_changed_at = now()).
+  async function timDeviceTrustRecord(email, regId, code) {
+    try {
+      const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email) : String(email || "").trim().toLowerCase();
+      const rid = String(regId || "").trim();
+      const val = String(code || "").trim();
+      if (!em || !rid || !val) return false;
+      if (typeof timGoogleSha256Hex !== "function") return false;
+      const hash = await timGoogleSha256Hex(val);
+      if (!hash) return false;
+      let cc = "";
+      try {
+        if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e2) {} }
+        if (supabaseClient && typeof timGoogleLookup === "function") {
+          const v = await Promise.race([
+            timGoogleLookup(em, { cloudOnly: true }),
+            new Promise(function (res) { setTimeout(function () { res(null); }, 5000); })
+          ]);
+          if (v && v.codeChangedAt) cc = String(v.codeChangedAt);
+        }
+      } catch (e2) {}
+      if (!cc) cc = new Date().toISOString(); // column not in DB yet: stamp now (same pattern as the offline session)
+      return await timDeviceTrustSave(em, rid, hash, cc);
+    } catch (e) { return false; }
   }
   // Called from timGateEnterSession() after an entry. Saves ONLY when
   // the entry was verified online with a personal Google account whose
@@ -12517,6 +12651,9 @@ create policy "Authenticated write vault"
     // OFFLINE 2026-12-07: sign-out wipes the offline session and all
     // offline snapshots completely — no offline re-entry afterwards.
     try { if (typeof timOfflineWipe === "function") timOfflineWipe(); } catch (e) {}
+    // DEVICE-TRUST 2026-12-07: sign-out wipes the device trust too —
+    // the next sign-in on this phone must prove the code again.
+    try { if (typeof timDeviceTrustWipe === "function") timDeviceTrustWipe(); } catch (e) {}
     // SECURITY AUDIT 2026-12-07 (M2 — logout must really log out):
     // wipe the cached users list (roles, personal-code hashes, job
     // numbers, links), the cached roster, the cached results, the
@@ -12952,6 +13089,20 @@ create policy "Authenticated write vault"
           try { window.__timStudentPersonalCode = a; } catch (e2) {}
           await timOfflineSaveSession(true, { email: _off.email, role: _off.role, name: _off.name || "", subject: _off.subject || "", linkedStudentId: _off.linkedStudentId || "", jobNumber: _off.jobNumber || "", personalCodeHash: hash, codeChangedAt: new Date().toISOString() });
         }
+      }
+    } catch (e) {}
+    // DEVICE-TRUST 2026-12-07: the new code was just proved on THIS
+    // phone (current-code proof + server save) — the old trust is
+    // void, record trust for the NEW code so later Google sign-ins
+    // on this phone enter directly. A code changed on another device
+    // never touches this phone's trust. (Doctors have no رقم القيد
+    // link, so nothing is recorded for them.)
+    try {
+      if (typeof timDeviceTrustRecord === "function") {
+        let _rid = "";
+        try { const _prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {}; _rid = String(_prof.studentId || "").trim(); } catch (e2) {}
+        if (!_rid) { try { const _lk = await timGoogleLookup(em); if (_lk && _lk.linkedStudentId) _rid = String(_lk.linkedStudentId).trim(); } catch (e3) {} }
+        if (_rid) await timDeviceTrustRecord(em, _rid, a);
       }
     } catch (e) {}
     return { ok: true, msg: "تم تغيير رمز حسابك بنجاح — استخدم رمزك الجديد عند الدخول بالرمز." };
@@ -13960,6 +14111,14 @@ create policy "Authenticated write vault"
       const _own = await timGoogleRegIdOwner(linked, em);
       if (_own.status === "taken") { showToast("رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط.", "error"); if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
     } catch (e) {}
+    // DEVICE-TRUST 2026-12-07: this phone already verified the
+    // code once for this account — enter directly, no رقم القيد
+    // prompt, no code prompt. The trust is cloud-confirmed and
+    // fails closed (no cloud answer = no trust).
+    try {
+      const _dt = await timDeviceTrustValid(em, linked);
+      if (_dt && _dt.ok) { timGoogleApplyLinkedStudent(em, linked, name, group || ""); timGateEnterSession("Student"); return; }
+    } catch (e) {}
     let _hpc = "unknown";
     try { _hpc = await timGoogleStudentHasPersonalCode(em, linked); } catch (e) { _hpc = "unknown"; }
     if (_hpc === true || _hpc === "unknown") { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
@@ -14052,11 +14211,19 @@ create policy "Authenticated write vault"
       // The stored profile must agree with THIS email's link; if it
       // still holds another student's identity, reset it to this link.
       try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, linked); } catch (e) {}
-      // AUDIT2 2026-12-07 (F-03): a stored session must not auto-open a
-      // code-protected page on boot/refresh — fail closed to the prompt.
+      // DEVICE-TRUST 2026-12-07 (replaces AUDIT2 F-03 refusal): a
+      // stored session must not auto-open a code-protected page on
+      // boot/refresh — UNLESS this phone already verified the code
+      // once for this account (device trust, cloud-confirmed).
+      // Fail closed to the prompt otherwise.
       try {
         const _hpc0 = await timGoogleStudentHasPersonalCode(em, linked);
-        if (_hpc0 === true || _hpc0 === "unknown") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
+        if (_hpc0 === "unknown") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
+        if (_hpc0 === true) {
+          const _dt0 = await timDeviceTrustValid(em, linked);
+          if (!_dt0 || !_dt0.ok) { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
+          // trusted: fall through to the auto-entry below.
+        }
         // MANDATORY-CODE 2026-12-07: a linked student with NO personal
         // code yet must set one on the next real sign-in — never
         // auto-enter his page without it.
@@ -14348,6 +14515,10 @@ create policy "Authenticated write vault"
         // before reporting success — a silent local-only save can never pass.
         const res = await timGoogleChangeMyCode(a, b, "");
         if (!res || !res.ok) { showErr((res && res.msg) || "تعذّر حفظ الرمز — تحقق من الإنترنت وحاول مرة أخرى."); return; }
+        // DEVICE-TRUST 2026-12-07: the student just proved his new
+        // code on THIS phone — trust this device from now on, so the
+        // next Google sign-in on this phone enters directly.
+        try { if (typeof timDeviceTrustRecord === "function") await timDeviceTrustRecord(em, rid, a); } catch (e3) {}
         // Best-effort: mirror the new hash into the local users row so
         // later checks on this device see the code without a round-trip.
         // (The server RPC is the authority; this is only a local mirror.)
@@ -14431,6 +14602,19 @@ create policy "Authenticated write vault"
           const _hasCode = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, val);
           if (_hasCode === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; }
           if (_hasCode) {
+            // DEVICE-TRUST 2026-12-07: this phone already verified
+            // the code once for this account — enter directly. A
+            // NEW device still gets the refusal below.
+            try {
+              const _dtR = await timDeviceTrustValid(timGooglePendingId.email, val);
+              if (_dtR && _dtR.ok) {
+                timGoogleApplyLinkedStudent(timGooglePendingId.email, val, (_dtR.cloud && _dtR.cloud.name) || timGooglePendingId.name || "", "");
+                timGoogleHideRegIdScreen();
+                timGateEnterSession("Student");
+                try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e2) {}
+                return;
+              }
+            } catch (e2) {}
             showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.");
             return;
           }
@@ -14462,7 +14646,7 @@ create policy "Authenticated write vault"
           pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", async () => {
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
-            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول."); return; } } catch (e) {}
+            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { try { const _dtP = await timDeviceTrustValid(timGooglePendingId.email, m.id); if (_dtP && _dtP.ok) { timGoogleApplyLinkedStudent(timGooglePendingId.email, m.id, m.name || timGooglePendingId.name || "", ""); timGoogleHideRegIdScreen(); timGateEnterSession("Student"); try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {} return; } } catch (e3) {} showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول."); return; } } catch (e) {}
             const _ok2 = await timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
             if (_ok2) timGoogleHideRegIdScreen(); else timGoogleShowRegIdScreen();
           }));
@@ -21719,6 +21903,8 @@ create policy "Authenticated write vault"
       if (em) {
         const prevEntry = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
         timGoogleSaveUser({ email: em, name: (prevEntry && prevEntry.name) || nm, role: "Student", subject: "", linkedStudentId: "", active: true });
+        // DEVICE-TRUST 2026-12-07: unlinking voids this device's trust for the email.
+        try { if (typeof timDeviceTrustWipeFor === "function") timDeviceTrustWipeFor(em); } catch (e) {}
         try { const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); const s0 = raw ? JSON.parse(raw) : {}; delete s0.generic; localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify(s0)); } catch (e) {}
         timGooglePromptStudentId(em, nm);
       }
@@ -30259,6 +30445,9 @@ async function timCodesPollCheck() {
           timGoogleApplyLinkedStudent(ok.email, linked, (entry && entry.name) || (info && info.name) || "");
         } else { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(ok.email, ""); } catch (e2) {} }
         localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: ok.email, role: "Student", name: (entry && entry.name) || "", at: new Date().toISOString(), generic: false })); // FIX 2026-12-07: never remember generic — the next Google sign-in must prompt for رقم القيد
+        // DEVICE-TRUST 2026-12-07: the code was just proved on this
+        // phone — trust this device for this account from now on.
+        try { if (linked && typeof timDeviceTrustRecord === "function") await timDeviceTrustRecord(ok.email, linked, code); } catch (e3) {}
       } catch (e2) {}
       timGateSwitchPreEnter79(false);
       timGateEnterSession("Student");
