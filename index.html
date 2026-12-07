@@ -320,6 +320,8 @@
 
 </style>
   <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
 </head>
 <body class="min-h-screen antialiased">
 
@@ -612,6 +614,11 @@
       <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-[#5B63F6] to-rose-600 text-white flex items-center justify-center font-extrabold text-2xl font-en shadow-lg">TM</div>
       <h2 class="text-lg font-extrabold text-[#5B63F6]">TRUST IN MED</h2>
       <p class="text-xs text-slate-500">ادخل بإيميل Google أو بالرمز المعروف — بدون إضافة مسبقة للطلاب</p>
+    </div>
+    <div id="tim-pwa-install-banner" class="hidden rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-3 text-center space-y-2">
+      <p class="text-xs font-extrabold text-emerald-800">📲 ثبّت التطبيق على جهازك أولاً — يفتح كتطبيق مستقل، والدخول بـ Google يرجعك إلى التطبيق نفسه بدل المتصفح</p>
+      <button id="tim-pwa-install-btn" type="button" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-2.5 rounded-xl shadow-sm transition">⬇️ تثبيت التطبيق على الشاشة الرئيسية</button>
+      <p id="tim-pwa-install-hint" class="hidden text-[11px] text-slate-500 font-bold leading-relaxed">إذا لم يظهر زر التثبيت: من قائمة المتصفح (⋮) اختر «إضافة إلى الشاشة الرئيسية» / Add to Home screen، ثم افتح التطبيق من أيقونته وادخل بـ Google.</p>
     </div>
     <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
     <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
@@ -28126,6 +28133,36 @@ async function timCodesPollCheck() {
     initProdGate();
     timStartAutoUpdate();
     githubPullLiveData(true);
+    // PWA INSTALL 2026-12-07: Google sign-in is a full-page OAuth redirect
+    // to accounts.google.com (Google forbids sign-in inside embedded
+    // WebViews / in-app browsers). If the student opens the site from
+    // WhatsApp/Telegram or a plain browser tab, the redirect opens the
+    // system browser and the return lands there too. When the app is
+    // INSTALLED (standalone PWA) the return URL opens back in the
+    // installed app. The manifest had no icons, so Chrome never offered
+    // installation: icons were added (icon-192/512.png) plus
+    // capture_links=new-client. This banner offers the install prompt
+    // on the login gate.
+    try {
+      const timIsStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+      const timPwaBanner = document.getElementById('tim-pwa-install-banner');
+      const timPwaBtn = document.getElementById('tim-pwa-install-btn');
+      const timPwaHint = document.getElementById('tim-pwa-install-hint');
+      if (timPwaBanner && !timIsStandalone) {
+        timPwaBanner.classList.remove('hidden');
+        let timDeferredPrompt = null;
+        window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); timDeferredPrompt = e; if (timPwaHint) timPwaHint.classList.add('hidden'); });
+        // If no install prompt arrives within a few seconds (e.g. iOS),
+        // show the manual instructions instead of a dead button.
+        setTimeout(function () { if (!timDeferredPrompt && timPwaHint) timPwaHint.classList.remove('hidden'); }, 4000);
+        if (timPwaBtn) timPwaBtn.addEventListener('click', async function () {
+          if (timDeferredPrompt) {
+            try { timDeferredPrompt.prompt(); const ch = await timDeferredPrompt.userChoice; if (ch && ch.outcome === 'accepted') timPwaBanner.classList.add('hidden'); } catch (e) {}
+            timDeferredPrompt = null;
+          } else if (timPwaHint) { timPwaHint.classList.remove('hidden'); }
+        });
+      }
+    } catch (e) {}
     if ('serviceWorker' in navigator && location.protocol && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }

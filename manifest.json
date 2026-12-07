@@ -1,12 +1,1 @@
-{
-  "name": "TRUST IN MED — Medical Academic Platform",
-  "short_name": "TRUST IN MED",
-  "description": "منصة TRUST IN MED لإدارة الجداول والملخصات والملفات الأكاديمية لكلية الطب البشري",
-  "start_url": "./index.html",
-  "display": "standalone",
-  "background_color": "#ff7b8b",
-  "theme_color": "#0B3558",
-  "orientation": "any",
-  "lang": "ar",
-  "dir": "rtl"
-}
+{"background_color":"#ff7b8b","capture_links":"new-client","description":"منصة TRUST IN MED لإدارة الجداول والملخصات والملفات الأكاديمية لكلية الطب البشري","dir":"rtl","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"./icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"./icon-512.png","type":"image/png"},{"purpose":"maskable","sizes":"512x512","src":"./icon-512.png","type":"image/png"}],"id":"./index.html","lang":"ar","name":"TRUST IN MED — Medical Academic Platform","orientation":"any","scope":"./","short_name":"TRUST IN MED","start_url":"./index.html","theme_color":"#0B3558"}
