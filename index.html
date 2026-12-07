@@ -372,7 +372,7 @@
 
         <button id="header-role-btn" type="button" class="inline-flex items-center gap-1.5 bg-[#E6F8F8] text-[#5B63F6] hover:bg-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm transition">
           <i data-lucide="shield-check" class="w-3.5 h-3.5 text-[#0EA5A4]"></i>
-          <span id="header-role-text" class="hidden sm:inline">المندوب</span>
+          <span id="header-role-text" class="hidden sm:inline">طالب</span>
         </button>
       </div>
     </div>
@@ -12800,6 +12800,7 @@ create policy "Authenticated write vault"
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">الصلاحية الجديدة</label>
               <select id="tim-gu-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+                <option value="">— اختر الدور —</option>
                 ${roleOptions.map(o => `<option value="${o[0]}">${o[1]}</option>`).join("")}
               </select>
             </div>
@@ -12933,6 +12934,10 @@ create policy "Authenticated write vault"
       const email = timGoogleNormEmail(document.getElementById("tim-gu-email").value);
       const name = (document.getElementById("tim-gu-name").value || "").trim();
       const role = document.getElementById("tim-gu-role").value;
+      // FIX 2026-12-07 (role bug): مندوب must be granted EXPLICITLY.
+      // The select used to default to مندوب (first option), so raising a
+      // user without touching the select silently made him a Representative.
+      if (!role) { showToast("اختر الدور أولاً — لا يُرفع أحد إلى مندوب أو غيره بدون اختيار صريح.", "error"); return; }
       const subject = (document.getElementById("tim-gu-subject").value || "").trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
       if (!isSA && role !== "Representative") { showToast("الأدمن يرفع الصلاحية إلى مندوب فقط — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده.", "error"); return; }
@@ -26939,11 +26944,19 @@ async function timCodesPollCheck() {
     if (view === "about") return ui.role !== "Super Admin";
     if (view === "google-users") return ui.role !== "Super Admin" && ui.role !== "Admin";
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
-    // VAULT_PRINT_RESTRICTIONS (owner instruction, 2026-12-01):
-    // print-export («الطباعة وتصدير PDF/Excel») is likewise blocked
-    // for Student/Doctor — Admin / Representative / Super Admin
-    // keep it.
-    return view === "master-schedule" || view === "progress" || view === "print-export";
+    // FIX 2026-12-07 (role bug — owner: "anyone who signs in with an
+    // email becomes a Representative"): a Student/Doctor must see ONLY
+    // his own page (+ the shared read-only library/vault/announcements).
+    // The old check blocked only master-schedule / progress /
+    // print-export, so a student could still open the staff views
+    // (quick-entry, dashboard, labs, doctors, students, coordination,
+    // reports, all-schedules, accounts) — i.e. the Representative's
+    // workspace. Allowlist now matches applyRoleSidebarScope exactly:
+    // own portal + batch-vault + library + announcements (+ settings,
+    // whose content is itself role-gated and which the sidebar already
+    // shows to every role when unlocked).
+    const home = ui.role === "Doctor" ? "doctor-portal" : "student-portal";
+    return ["batch-vault", "library", "announcements", "settings", home].indexOf(view) === -1;
   }
 
   function timRoleHomeView() {
@@ -27998,6 +28011,13 @@ async function timCodesPollCheck() {
     const roleLabels = { "Super Admin": "المشرف الأعلى", Admin: "مسؤول النظام", Doctor: "دكتور", Representative: "المندوب", Student: "طالب (قراءة)" };
     const roleTxt = document.getElementById("header-role-text");
     if (roleTxt) roleTxt.textContent = roleLabels[ui.role] || ui.role;
+    // FIX 2026-12-07 (role bug): scope the sidebar on EVERY render.
+    // applyRoleSidebarScope used to run only inside bindProdSecurityEvents,
+    // near the END of renderApp's long unwrapped bind chain — any earlier
+    // bind throwing (swallowed by window.onerror) left the FULL staff
+    // sidebar visible to a student, i.e. the Representative's workspace.
+    // Calling it here (guarded) makes the student see only his own page.
+    try { if (typeof applyRoleSidebarScope === "function") applyRoleSidebarScope(); } catch (e) {}
 
     // HELP_ICON: reveal the usage-guide button only once the
     // access gate is closed (after login) — never on the
