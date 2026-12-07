@@ -3,6 +3,22 @@
 > هذه الخطوات يعملها مالك المشروع (السوبر أدمن) مرة واحدة فقط.
 > لا توجد أي كلمات سر أو مفاتيح سرية في هذا الملف — لا ترسل أي رمز هنا في المحادثة.
 
+## ⚠️ §0) إصلاح مشكلة «لا تستطيع الوصول إلى هذا الموقع» بعد الدخول بـ Google — خطوة إجبارية
+
+**المشكلة:** بعد ما يدخل الطالب بإيميل Google، كان المتصفح يحوّله إلى `http://localhost:3000` وتظهر صفحة «This site can't be reached»، ويرجع للتطبيق فيجده مسجّلاً خروجه. السبب أن Supabase كان يرجّع الطالب إلى **Site URL** المسجّل عنده (وكان `localhost:3000`)، لأن رابط الموقع الحقيقي لم يكن مسموحاً به في إعدادات Supabase. **الكود وحده لا يكفي — هذه الخطوة في لوحة Supabase هي الإصلاح الحقيقي، ولا بد منها.**
+
+1. افتح لوحة Supabase: https://supabase.com/dashboard/project/jezkxfmrwfebevwrfnal
+2. من القائمة اليسرى: **Authentication** ثم **URL Configuration**.
+3. في خانة **Site URL** اكتب بالضبط:
+   `https://trust-in-med.vercel.app`
+4. في **Redirect URLs** اضغط **Add URL** وأضف بالضبط:
+   `https://trust-in-med.vercel.app/**`
+   (وأيضاً أضف `https://trust-in-med.vercel.app` بدون `/**` إن طلب النظام ذلك.)
+5. اضغط **Save**.
+6. جرّب: افتح التطبيق في نافذة تصفح خفي، اضغط «الدخول بإيميل Google»، اختر حسابك — يجب أن ترجع إلى `https://trust-in-med.vercel.app` مباشرة وتدخل بوابة الطلاب، لا إلى `localhost`.
+
+> الكود في التطبيق يرسل الآن `redirectTo` صريحاً إلى رابط الصفحة نفسها، لكن Supabase يتجاهل هذا الرابط إذا لم يكن مسموحاً به في Redirect URLs — لذلك تظل خطوات §0 أعلاه إلزامية.
+
 ## 1) إنشاء جدول حسابات Google في Supabase
 
 1. افتح لوحة Supabase: https://supabase.com/dashboard/project/jezkxfmrwfebevwrfnal

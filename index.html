@@ -11080,6 +11080,13 @@ create policy "Authenticated write vault"
   //    provider must be enabled by the owner in the Supabase
   //    Dashboard — see GOOGLE_SIGNIN_SETUP_AR.md. No Google Client
   //    ID or secret is hardcoded anywhere in this file.
+  //  - REDIRECT FIX 2026-12-07: signInWithOAuth passes an explicit
+  //    redirectTo (this page's own origin+path). Supabase honours it
+  //    ONLY if the URL is whitelisted in Dashboard > Authentication >
+  //    URL Configuration > Redirect URLs; otherwise it falls back to
+  //    the Site URL (which was localhost:3000 — the bug that sent
+  //    students to "This site can't be reached"). The owner MUST set
+  //    Site URL = https://trust-in-med.vercel.app there.
   //  - Fallback: Google Identity Services (GIS) ONLY when a Google
   //    Client ID was saved on this device in localStorage
   //    (trust_in_med_google_cfg_v1). Otherwise Google sign-in
@@ -11328,7 +11335,16 @@ create policy "Authenticated write vault"
     return { doctorName: entry.name || "", subject: subj };
   }
 
+  // FIX 2026-12-07: getSession() and onAuthStateChange can both
+  // fire for the same OAuth return — apply one email once per 15 s.
+  let timGoogleLastApplied = { email: "", at: 0, role: "Student" };
+  let timGoogleAuthListenerBound = false;
   async function timGoogleApplyRole(email, displayName) {
+    try {
+      const nowA = Date.now();
+      if (timGoogleLastApplied.email === timGoogleNormEmail(email) && (nowA - timGoogleLastApplied.at) < 15000) return timGoogleLastApplied.role || "Student";
+      timGoogleLastApplied = { email: timGoogleNormEmail(email), at: nowA, role: "Student" };
+    } catch (e) {}
     const entry = await timGoogleLookup(email);
     let role = "Student";
     let subject = "";
@@ -11338,6 +11354,7 @@ create policy "Authenticated write vault"
       subject = entry.subject || "";
       name = entry.name || name;
     }
+    try { timGoogleLastApplied.role = role; } catch (e) {}
     try { await timGoogleRecordSignIn(email, name); } catch (e) {}
     let prevSess = null;
     try { prevSess = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); } catch (e) {}
@@ -11569,7 +11586,20 @@ create policy "Authenticated write vault"
     }
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+        // FIX 2026-12-07 (redirect bug): students were sent to
+        // http://localhost:3000 after Google sign-in because Supabase
+        // ignored the redirect and fell back to its Site URL. Pass an
+        // EXPLICIT absolute redirectTo = this page's own origin+path
+        // (on the live site: https://trust-in-med.vercel.app/). NOTE:
+        // Supabase only honours redirectTo when the URL is whitelisted
+        // in Dashboard > Authentication > URL Configuration > Redirect
+        // URLs — otherwise it still falls back to the Site URL. The
+        // owner MUST set Site URL + Redirect URLs there (see
+        // GOOGLE_SIGNIN_SETUP_AR.md §0). Without that dashboard step
+        // this code fix alone cannot fix the redirect.
+        let redirectUrl = "";
+        try { const u = new URL(window.location.href); u.hash = ""; u.search = ""; redirectUrl = u.origin + u.pathname; } catch (e) { redirectUrl = (window.location.origin || "") + (window.location.pathname || "/"); }
+        const res = await supabaseClient.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirectUrl } });
         if (res && !res.error) return true; // browser is leaving for Google
         if (res && res.error) { /* provider probably not enabled — fall through to GIS */ }
       } catch (e) { /* fall through to GIS */ }
@@ -11599,6 +11629,20 @@ create policy "Authenticated write vault"
   // Also restores a remembered Google session on a plain reload.
   async function timGoogleRestoreSession() {
     if (!supabaseClient) return;
+    // FIX 2026-12-07: also listen for the SIGNED_IN event, so a
+    // session that arrives after boot (OAuth return) is picked up
+    // even if getSession() ran a moment too early.
+    try {
+      if (!timGoogleAuthListenerBound && supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === "function") {
+        timGoogleAuthListenerBound = true;
+        supabaseClient.auth.onAuthStateChange(async (event, session) => {
+          if (event === "SIGNED_IN" && session && session.user && session.user.email) {
+            const gate = document.getElementById("prod-access-gate");
+            if (gate && !gate.classList.contains("hidden")) await timGoogleApplyRole(session.user.email, (session.user.user_metadata && (session.user.user_metadata.full_name || session.user.user_metadata.name)) || "");
+          }
+        });
+      }
+    } catch (e) {}
     try {
       const res = await supabaseClient.auth.getSession();
       const user = res && res.data && res.data.session && res.data.session.user;
@@ -11608,6 +11652,19 @@ create policy "Authenticated write vault"
         const gate = document.getElementById("prod-access-gate");
         const gateOpen = gate && !gate.classList.contains("hidden");
         if (gateOpen) await timGoogleApplyRole(user.email, (user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name)) || "");
+        return;
+      }
+    } catch (e) {}
+    // Defensive fallback (FIX 2026-12-07): the browser came back from
+    // Google WITH an auth hash (#access_token=...) but Supabase has no
+    // session — do not stay silently logged out; tell the student.
+    try {
+      const hash = window.location.hash || "";
+      if (hash.indexOf("access_token=") !== -1 || hash.indexOf("error=") !== -1) {
+        const statusEl = document.getElementById("tim-google-status");
+        const msg = "وصلت من Google لكن لم تُحفظ الجلسة — حدّث الصفحة وحاول مرة أخرى. إذا تكررت المشكلة، أخبر المشرف العام أن يضيف رابط الموقع في Supabase (Authentication › URL Configuration).";
+        if (statusEl) { statusEl.textContent = msg; statusEl.classList.remove("hidden"); }
+        if (typeof showToast === "function") showToast(msg, "error");
         return;
       }
     } catch (e) {}
