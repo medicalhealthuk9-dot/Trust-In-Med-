@@ -537,6 +537,10 @@
               <span class="truncate">المستخدمون (Google)</span>
               <span id="tim-gu-badge" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-indigo-600 text-white">0</span>
             </button>
+            <button data-view="attendance-sheets" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
+              <i data-lucide="clipboard-list" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+              <span class="truncate">كشوف الحضور والغياب</span>
+            </button>
             <button data-view="students" data-module="students" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="graduation-cap" class="w-4 h-4 text-sky-600 shrink-0"></i>
               <span class="truncate">الطلاب والمجموعات A/B</span>
@@ -12649,13 +12653,53 @@ create policy "Authenticated write vault"
     return false;
   }
 
+  // DOCTOR-GROUPS 2026-12-07 (owner): a practical doctor may be
+  // assigned SEVERAL practical groups by the owner (comma-separated
+  // in prac_group, e.g. "5,6"). The doctor then takes attendance
+  // GROUP BY GROUP — he picks one assigned group, marks its whole
+  // list with the green check, uploads it, then picks the next group.
+  // A single group still works exactly as before.
+  function timDoctorPracGroupsOf(pracGroup) {
+    const out = [];
+    String(pracGroup == null ? "" : pracGroup).split(",").forEach(x => {
+      const t = String(x).trim();
+      if (/^\d+$/.test(t)) {
+        const n = parseInt(t, 10);
+        if (n >= 1 && n <= 99 && out.indexOf(String(n)) === -1) out.push(String(n));
+      }
+    });
+    return out.sort((a, b) => Number(a) - Number(b));
+  }
+  function timDoctorPracGroupsLabel(v) {
+    const gs = timDoctorPracGroupsOf(v);
+    if (!gs.length) return "";
+    if (gs.length === 1) return "المجموعة العملية " + gs[0];
+    return "المجموعات العملية " + gs.join(" و ");
+  }
+  // The bound doctor's assigned practical groups — from the bound
+  // identity first, then the owner's row in the Google users list
+  // (the source of truth, so it works whichever bind path ran).
+  function timDoctorPracGroups() {
+    try {
+      const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (b && Array.isArray(b.pracGroups) && b.pracGroups.length) return b.pracGroups.slice();
+      if (b && b.pracGroup) return timDoctorPracGroupsOf(b.pracGroup);
+      const em = (typeof extState !== "undefined" && extState && extState.doctorProfile && extState.doctorProfile.googleEmail) ? extState.doctorProfile.googleEmail : "";
+      if (em && typeof timGoogleLoadUsers === "function" && typeof timGoogleNormEmail === "function") {
+        const row = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
+        if (row && row.pracGroup) return timDoctorPracGroupsOf(row.pracGroup);
+      }
+    } catch (e) {}
+    return [];
+  }
+
   function timGoogleBindDoctor(entry, name) {
     const subj = String((entry && entry.subject) || "").trim();
     if (!subj) return null;
     const div = (entry && entry.doctorType === "theo") ? "theo" : (entry && entry.doctorType === "prac") ? "prac" : "both";
     const pracGroup = (entry && entry.pracGroup) ? String(entry.pracGroup).trim() : "";
     const resolved = timGoogleResolveDoctor({ subject: subj, name: name || (entry && entry.name) || "" });
-    const ident = { name: resolved.doctorName || name || (entry && entry.name) || "", subjects: [subj], division: div, pracGroup: pracGroup, mode: "google", jobNumber: (entry && entry.jobNumber) || "" };
+    const ident = { name: resolved.doctorName || name || (entry && entry.name) || "", subjects: [subj], division: div, pracGroup: pracGroup, pracGroups: timDoctorPracGroupsOf(pracGroup), mode: "google", jobNumber: (entry && entry.jobNumber) || "" };
     try { if (typeof timDoctorAcctState !== "undefined" && timDoctorAcctState) timDoctorAcctState.bound = ident; } catch (e) {}
     try { window.__timBoundDoctor = ident; } catch (e) {}
     try {
@@ -12672,7 +12716,7 @@ create policy "Authenticated write vault"
     try {
       if (typeof timAttUi !== "undefined" && timAttUi) {
         if (div === "theo") { timAttUi.kind = "theo"; timAttUi.repKind = "theo"; }
-        else if (div === "prac") { timAttUi.kind = "prac"; timAttUi.repKind = "prac"; if (pracGroup) timAttUi.grp = pracGroup; }
+        else if (div === "prac") { timAttUi.kind = "prac"; timAttUi.repKind = "prac"; const _pgs = timDoctorPracGroupsOf(pracGroup); if (_pgs.length) timAttUi.grp = _pgs[0]; }
         timAttUi.subject = subj;
         timAttUi.repSubject = subj;
       }
@@ -14309,6 +14353,13 @@ create policy "Authenticated write vault"
               <p class="text-[11px] text-slate-400 mt-1">تغيير الرقم يُلغي التحقق السابق — سيُطلب من الدكتور الرقم الجديد في دخوله التالي.</p>
             </div>
             <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعات العملية (للدكتور العملي — اختر مجموعة أو أكثر)</label>
+              <select id="tim-gu-pracgroups" multiple size="4" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+                ${Array.from({ length: 19 }, (_, i) => `<option value="${i + 1}">المجموعة العملية ${String(i + 1).padStart(2, "0")}</option>`).join("")}
+              </select>
+              <p class="text-[11px] text-slate-400 mt-1">اتركه فارغاً للإبقاء على المجموعات الحالية. الدكتور يحضّر مجموعة واحدة في كل مرة من مجموعاته المحددة هنا.</p>
+            </div>
+            <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">رقم القيد المرتبط</label>
               <input id="tim-gu-regid" type="text" inputmode="numeric" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الربط الحالي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
               <label class="flex items-center gap-1.5 mt-1.5 font-bold text-slate-600"><input id="tim-gu-unlink" type="checkbox" class="w-4 h-4 accent-rose-600" /> إلغاء ربط رقم القيد (سيُطلب منه من جديد عند دخوله القادم)</label>
@@ -14379,7 +14430,7 @@ create policy "Authenticated write vault"
             <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div class="min-w-0">
                 <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
-                <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • المجموعة العملية " + escapeHtml(String(u.pracGroup)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
+                <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
                 <div class="text-slate-600 mt-0.5">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(u.linkedStudentId || "—"))}</span> • المجموعة: ${escapeHtml(groupTxt)}</div>
                 <div class="text-slate-500 mt-0.5">أول دخول: ${escapeHtml(timGoogleFmtDate(u.firstSeen))} • آخر دخول: ${escapeHtml(timGoogleFmtDate(u.lastSeen))}</div>
                 ${u.codeChangedAt && isSA ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
@@ -14437,6 +14488,8 @@ create policy "Authenticated write vault"
       if (subEl) subEl.value = u.subject || "";
       const jnEl = document.getElementById("tim-gu-jobnum");
       if (jnEl) jnEl.value = u.jobNumber || "";
+      const pgEl = document.getElementById("tim-gu-pracgroups");
+      if (pgEl) { const _sel = timDoctorPracGroupsOf(u.pracGroup || ""); Array.from(pgEl.options || []).forEach(o => { o.selected = _sel.indexOf(String(o.value)) !== -1; }); }
       const unEl = document.getElementById("tim-gu-unlink");
       if (unEl) unEl.checked = false;
     };
@@ -14526,7 +14579,13 @@ create policy "Authenticated write vault"
       // a student before). Clearing it here also clears it in the
       // cloud (timGoogleSaveUser sends linked_student_id: null).
       if (finalRole === "Doctor" && newLink) { linkChanged = true; newLink = ""; }
-      if (!newRole && !linkChanged && !unlink && name === ((prev && prev.name) || "")) { showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد ثم احفظ.", "warning"); return; }
+      // DOCTOR-GROUPS 2026-12-07: the owner's assigned practical
+      // groups (multi-select above). Only applies to a Doctor; any
+      // other role keeps the stored value.
+      const _pgEl2 = document.getElementById("tim-gu-pracgroups");
+      const _pgSel = _pgEl2 ? Array.from(_pgEl2.selectedOptions || []).map(o => String(o.value || "")).filter(Boolean).join(",") : null;
+      const _pgChanged = (finalRole === "Doctor" && _pgSel !== null && _pgSel !== ((prev && prev.pracGroup) || ""));
+      if (!newRole && !linkChanged && !unlink && !_pgChanged && name === ((prev && prev.name) || "")) { showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد ثم احفظ.", "warning"); return; }
       let linkWarn = "";
       if (linkChanged && newLink) {
         try {
@@ -14561,7 +14620,7 @@ create policy "Authenticated write vault"
       // (_newJobNum already falls back to the stored number, so this
       // only fires when the doctor has no number at all.)
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
-      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: finalRole === "Doctor" ? ((prev && prev.doctorType) || "theo") : "", pracGroup: finalRole === "Doctor" ? ((prev && prev.pracGroup) || "") : "" });
+      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: finalRole === "Doctor" ? ((prev && prev.doctorType) || "theo") : "", pracGroup: finalRole === "Doctor" ? ((_pgSel !== null) ? _pgSel : ((prev && prev.pracGroup) || "")) : "" });
       renderApp();
       const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Student": "طالب", "Super Admin": "سوبر أدمن" }[finalRole] || finalRole;
       showToast("✓ تم حفظ التعديلات على " + email + " — الدور: " + roleAr + (finalRole === "Doctor" && subject ? " لمادة " + subject : "") + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + "." + linkWarn, linkWarn ? "warning" : "success");
@@ -14682,11 +14741,11 @@ create policy "Authenticated write vault"
             </select>
           </div>
           <div>
-            <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعة العملية (للدكتور العملي — اختياري)</label>
-            <select id="tg-pracgroup" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
-              <option value="">— بدون تحديد (يختار المجموعة عند التحضير) —</option>
+            <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعات العملية (للدكتور العملي — اختياري، اختر مجموعة أو أكثر)</label>
+            <select id="tg-pracgroup" multiple size="5" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
               ${Array.from({ length: 19 }, (_, i) => `<option value="${i + 1}">المجموعة العملية ${String(i + 1).padStart(2, "0")}</option>`).join("")}
             </select>
+            <p class="text-[11px] text-slate-400 mt-1">بدون تحديد: يختار الدكتور المجموعة عند التحضير. لاختيار أكثر من مجموعة اضغط Ctrl (أو ⌘ في ماك) مع النقر — في الجوال اضغط على كل مجموعة.</p>
           </div>
         </div>
         <div class="flex justify-end gap-2">
@@ -14698,7 +14757,7 @@ create policy "Authenticated write vault"
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
               <div>
                 <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
-                <div class="text-slate-600 mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • المجموعة العملية " + escapeHtml(String(u.pracGroup)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""}</div>
+                <div class="text-slate-600 mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""}</div>
               </div>
               <div class="flex items-center gap-1.5">
                 <button data-google-toggle="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold">${u.active === false ? "تفعيل" : "إيقاف"}</button>
@@ -14724,7 +14783,8 @@ create policy "Authenticated write vault"
       // practical group — all chosen by the Super Admin, never by the doctor.
       const jobNumber = timGoogleNormJobNum((document.getElementById("tg-jobnum") || {}).value || "");
       const doctorType = ((document.getElementById("tg-doctype") || {}).value === "prac") ? "prac" : "theo";
-      const pracGroup = ((document.getElementById("tg-pracgroup") || {}).value || "").trim();
+      const _pgSel = document.getElementById("tg-pracgroup");
+      const pracGroup = _pgSel ? Array.from(_pgSel.selectedOptions || []).map(o => String(o.value || "")).filter(Boolean).join(",") : "";
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
       if (role === "Doctor" && !subject) { showToast("حدّد المادة للدكتور قبل الإضافة.", "error"); return; }
       if (role === "Doctor" && !jobNumber) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
@@ -22562,7 +22622,9 @@ async function timCodesPollCheck() {
           lectureTitle: String(p.lectureTitle || ""),
           sessionDate: String(p.sessionDate || x.session_date || ""),
           savedBy: String(p.savedBy || ""),
-          savedAt: String(p.savedAt || "")
+          savedAt: String(p.savedAt || ""),
+          regIds: (p.regIds && typeof p.regIds === "object" && !Array.isArray(p.regIds)) ? p.regIds : {},
+          rows: Array.isArray(p.rows) ? p.rows : []
         }
       };
     });
@@ -22596,12 +22658,12 @@ async function timCodesPollCheck() {
         if (sig !== timAttState.sheetsSig) {
           timAttState.sheetsSig = sig;
           timAttState.sheets = items;
-          if (["student-portal", "doctor-portal", "progress"].indexOf(ui.activeView) !== -1) renderApp();
+          if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
         }
       } else if (res.kind === "missing") {
         if (timAttState.sheetsAvailable !== false) {
           timAttState.sheetsAvailable = false;
-          if (["student-portal", "doctor-portal", "progress"].indexOf(ui.activeView) !== -1) renderApp();
+          if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
         }
       }
       // offline / error: keep whatever is cached, say nothing.
@@ -22626,7 +22688,7 @@ async function timCodesPollCheck() {
           timAttState.overridesSig = sig;
           timAttState.overrides = items;
           timAttState.rosterCache = null; // merged roster rebuilt lazily
-          if (["student-portal", "doctor-portal", "progress"].indexOf(ui.activeView) !== -1) renderApp();
+          if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
         }
       }
     } catch (e) { /* best-effort only */ }
@@ -22793,9 +22855,25 @@ async function timCodesPollCheck() {
       else if (sheet.marks[k] === "A") absent.push(k);
     });
     present.sort(); absent.sort();
+    // DOCTOR-GROUPS / SHEETS-PORTAL 2026-12-07: every saved row also
+    // carries the student's رقم القيد, so a saved sheet is tied to
+    // real accounts (roster + Google link), not just names. The
+    // server stores the whole payload, so these extra fields ride
+    // along untouched; old readers only use present/absent.
+    const regIds = {};
+    const rows = [];
+    timAttSheetStudents(sheet.kind, sheet.grp).forEach(s => {
+      const mk = sheet.marks[s.key];
+      if ((mk === "P" || mk === "A") && scope[s.key]) {
+        if (s.id) regIds[s.key] = String(s.id);
+        rows.push({ key: s.key, reg_id: s.id ? String(s.id) : "", name: s.name, group: String(s.group), present: mk === "P" });
+      }
+    });
     return {
       present: present,
       absent: absent,
+      regIds: regIds,
+      rows: rows,
       lectureTitle: String(sheet.lectureTitle || ""),
       sessionDate: String(sheet.date || ""),
       savedBy: (typeof ui !== "undefined" && ui && ui.role) ? ui.role : "",
@@ -23278,7 +23356,14 @@ async function timCodesPollCheck() {
     const groups = timAttGroups();
     // §Google-Doctor: a practical doctor with an assigned group has it
     // locked — the group picker is replaced by a fixed label below.
-    const pracGrpLocked = (typeof timBoundDoctor === "function" && timBoundDoctor() && timBoundDoctor().division === "prac" && timBoundDoctor().pracGroup) ? String(timBoundDoctor().pracGroup) : "";
+    // DOCTOR-GROUPS 2026-12-07: a practical doctor's ASSIGNED groups
+    // (owner-set, possibly several — "5,6"). 0 = none assigned → free
+    // choice; 1 = fixed label as before; 2+ = selectable chips, one
+    // group at a time, upload before moving to the next group.
+    const _docPracGroups = (typeof timDoctorPracGroups === "function") ? timDoctorPracGroups() : [];
+    const _docIsPrac = (typeof timBoundDoctor === "function" && timBoundDoctor() && timBoundDoctor().division === "prac") || _docPracGroups.length > 0;
+    const pracGrpLocked = (_docIsPrac && _docPracGroups.length === 1) ? _docPracGroups[0] : "";
+    const pracGrpChoices = (_docIsPrac && _docPracGroups.length > 1) ? _docPracGroups : [];
     // ATTENDANCE_FIX63 (Defect 4): a roster-management group
     // selection pointing at a group that no longer exists (just
     // deleted via an override) is cleared here — otherwise the
@@ -23313,11 +23398,17 @@ async function timCodesPollCheck() {
             <button data-timatt-grp="A" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.grp === 'A' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-700 border-slate-200'}">A — البنات</button>
             <button data-timatt-grp="B" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.grp === 'B' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-700 border-slate-200'}">B — العيال</button>
           </div>` : (pracGrpLocked ? `
-          <div class="w-full text-xs p-2 rounded-xl border border-indigo-200 bg-indigo-50 font-bold text-[#5B63F6]">المجموعة العملية ${pracGrpLocked} — مثبّتة لك من الإدارة (تحضير هذه المجموعة فقط)</div>` : `
+          <div class="w-full text-xs p-2 rounded-xl border border-indigo-200 bg-indigo-50 font-bold text-[#5B63F6]">المجموعة العملية ${pracGrpLocked} — مثبّتة لك من الإدارة (تحضير هذه المجموعة فقط)</div>` : (pracGrpChoices.length ? `
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap gap-1.5">
+              ${pracGrpChoices.map(g => `<button data-timatt-grp="${g}" type="button" class="text-xs font-bold px-3 py-2 rounded-xl border ${String(timAttUi.grp) === String(g) ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">المجموعة ${g}</button>`).join("")}
+            </div>
+            <p class="text-[10px] text-slate-400">مجموعاتك المحددة من الإدارة — اختر مجموعة واحدة وحضّرها كاملة، ثم «حفظ ورفع» قبل الانتقال للمجموعة التالية.</p>
+          </div>` : `
           <select id="timatt-grp-select" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
             <option value="">— اختر المجموعة —</option>
             ${groups.map(g => `<option value="${g}" ${String(g) === timAttUi.grp ? "selected" : ""}>المجموعة ${g}</option>`).join("")}
-          </select>`)}
+          </select>`))}
         </div>
       </div>
 
@@ -23506,7 +23597,7 @@ async function timCodesPollCheck() {
                     <div class="text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)}</div>
                   </div>
                   <div class="flex gap-1.5 shrink-0">
-                    <button data-timatt-mark="${esc(st.key)}|P" type="button" class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold ${mk === 'P' ? 'bg-emerald-600 text-white' : 'bg-white border border-emerald-300 text-emerald-700'}${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>حضور</button>
+                    <button data-timatt-mark="${esc(st.key)}|P" type="button" class="px-4 py-2 rounded-lg text-[11px] font-extrabold ${mk === 'P' ? 'bg-emerald-600 text-white' : 'bg-white border border-emerald-300 text-emerald-700'}${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>✓ حضور</button>
                     <button data-timatt-mark="${esc(st.key)}|A" type="button" class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold ${mk === 'A' ? 'bg-rose-600 text-white' : 'bg-white border border-rose-300 text-rose-700'}${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>غياب</button>
                   </div>
                 </div>`;
@@ -24052,7 +24143,7 @@ async function timCodesPollCheck() {
 
   // ---------------- binding ---------------------------------------------------
   function bindTimAttEvents() {
-    if (["student-portal", "doctor-portal", "progress"].indexOf(ui.activeView) !== -1) {
+    if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) {
       timAttRefresh(false);
       if (ui.activeView === "student-portal" && typeof timMyAttRefresh === "function") timMyAttRefresh(false);
     }
@@ -24643,6 +24734,293 @@ async function timCodesPollCheck() {
   }
 
   // =====================================================================
+  // =====================================================================
+  // ATTENDANCE SHEETS PORTAL — «📋 كشوف الحضور والغياب» (2026-12-07,
+  // owner): a NEW portal for Admin and Super Admin ONLY — never
+  // Representative, Doctor or Student. It lists every saved
+  // attendance/absence sheet, shows per-student totals (how many
+  // lectures each student attended, per subject), and lets Admin /
+  // Super Admin CORRECT a sheet when a mistake is found (toggle
+  // present/absent with the green check, then «حفظ ورفع»). Every
+  // student row is keyed by رقم القيد and shows the student's name +
+  // linked Google account status, so a saved sheet is tied to real
+  // accounts, not just names.
+  // Server: reuses tim_get_attendance (register scope —
+  // tim_attendance_register_scope.sql) and tim_save_attendance
+  // (correction rights — tim_attendance_fix63.sql). No new table or
+  // RPC was needed. Edit authority is enforced here (view guard +
+  // handler) and again server-side by tim_validate_code inside
+  // tim_save_attendance, so a hand-crafted call cannot bypass it.
+  // =====================================================================
+  const timAttSheetsPortal = { subject: "", kind: "prac", grp: "", query: "", sheetKey: "", studentReg: "" };
+
+  function timAttSheetsPortalCanView() {
+    try { return (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin")); } catch (e) { return false; }
+  }
+
+  function timAttSheetsPortalKey(sh) {
+    return [sh.subject, sh.kind, sh.grp, sh.lecture_key, sh.session_date].join("|");
+  }
+
+  // Pure: per-student totals from cloud sheets + roster students.
+  // students: [{key, name, id, group, gender}]; sheets: normalized
+  // timAttState.sheets; linkedByReg: {reg_id: googleEmail}.
+  // Returns [{reg_id, name, group, gender, linkedEmail, subjects:
+  // {subj: {present, total}}, present, total}].
+  function timAttSheetsPortalTotals(students, sheets, linkedByReg) {
+    const byKey = {};
+    const rows = [];
+    (students || []).forEach(st => {
+      const r = { reg_id: String(st.id || ""), name: st.name || "", group: st.group, gender: st.gender || "", key: st.key, linkedEmail: "", subjects: {}, present: 0, total: 0 };
+      if (r.reg_id && linkedByReg) r.linkedEmail = linkedByReg[r.reg_id] || "";
+      byKey[st.key] = r;
+      rows.push(r);
+    });
+    (sheets || []).forEach(sh => {
+      const subj = sh.subject;
+      const apply = (k, isP) => {
+        const r = byKey[k];
+        if (!r) return;
+        if (!r.subjects[subj]) r.subjects[subj] = { present: 0, total: 0 };
+        r.subjects[subj].total += 1;
+        r.total += 1;
+        if (isP) { r.subjects[subj].present += 1; r.present += 1; }
+      };
+      (sh.payload.present || []).forEach(k => apply(k, true));
+      (sh.payload.absent || []).forEach(k => apply(k, false));
+    });
+    return rows;
+  }
+
+  // Open one saved sheet for viewing / correction in the portal.
+  // Reuses the shared sheet editor (timAttSheetHtml +
+  // timAttBindSheetBox + timAttSaveSheet): Admin/Super Admin can
+  // toggle marks and save — the server only accepts the correction
+  // from an Admin/Super Admin code (tim_attendance_fix63.sql), and
+  // the UI never renders the editor for any other role (view guard
+  // + locked notice below).
+  function timAttSheetsPortalOpenSheet(sh) {
+    timAttUi.subject = sh.subject;
+    timAttUi.kind = sh.kind;
+    timAttUi.grp = String(sh.grp);
+    timAttUi.lectureKey = sh.lecture_key;
+    const marks = {};
+    (sh.payload.present || []).forEach(k => { marks[k] = "P"; });
+    (sh.payload.absent || []).forEach(k => { marks[k] = "A"; });
+    timAttUi.sheet = { subject: sh.subject, kind: sh.kind, grp: String(sh.grp), lectureKey: sh.lecture_key, lectureTitle: sh.payload.lectureTitle || "", date: sh.session_date, marks: marks, dirty: false, fromCloud: true };
+  }
+
+  function timAttSheetsPortalTotalsHtml(rows, query) {
+    const esc = escapeHtml;
+    const q = String(query || "").trim();
+    let list = rows || [];
+    if (q) {
+      const nq = (typeof timAttNormName === "function") ? timAttNormName(q) : q.toLowerCase();
+      list = list.filter(r => String(r.reg_id || "") === q || (typeof timAttNormName === "function" ? timAttNormName(r.name).indexOf(nq) !== -1 : String(r.name).indexOf(q) !== -1));
+    }
+    if (!list.length) return `<p class="text-[11px] text-slate-400">لا طلاب مطابقين — جرّب بحثاً آخر أو حدّث الكشوفات.</p>`;
+    return `
+    <div class="max-h-[480px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+      ${list.map(r => `
+        <button data-timatt-sheets-student="${esc(r.reg_id)}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 hover:bg-indigo-50/50">
+          <span class="min-w-0 flex-1">
+            <span class="block text-xs font-bold text-slate-700 truncate">${esc(r.name)}</span>
+            <span class="block text-[10px] text-slate-400"><span class="font-en" dir="ltr">${esc(r.reg_id || "—")}</span> • المجموعة ${esc(String(r.group == null ? "—" : r.group))} • ${esc(r.gender || "")}</span>
+            <span class="block text-[10px] ${r.linkedEmail ? "text-emerald-700" : "text-slate-400"}">${r.linkedEmail ? "🔗 مرتبط بإيميل Google: " + esc(r.linkedEmail) : "— حساب Google غير مرتبط بعد"}</span>
+          </span>
+          <span class="shrink-0 text-[11px] font-extrabold px-2.5 py-1 rounded-full ${r.total ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}">حضر ${r.present} من ${r.total}</span>
+          <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">التفاصيل ←</span>
+        </button>`).join("")}
+    </div>`;
+  }
+
+  function timAttSheetsPortalHtml() {
+    const esc = escapeHtml;
+    if (!timAttSheetsPortalCanView()) {
+      return `
+      <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-6 max-w-lg mx-auto text-center space-y-3">
+        <div class="text-3xl">🔒</div>
+        <h2 class="text-base font-extrabold text-rose-700">كشوف الحضور والغياب للأدمن والسوبر أدمن فقط</h2>
+        <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الاطلاع على الكشوفات وتصحيحها للأدمن والسوبر أدمن وحدهما. المندوب والطلاب والدكاترة لا يرون هذه البوابة.</p>
+      </div>`;
+    }
+    try { if (typeof timAttFetchSheets === "function") timAttFetchSheets(false); } catch (e) {}
+    try { if (typeof timAttFetchOverrides === "function") timAttFetchOverrides(false); } catch (e) {}
+    try { if (typeof timGoogleFetchCloudUsers === "function") timGoogleFetchCloudUsers(); } catch (e) {}
+    const sheets = (typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [];
+    const sheetsAvailable = (typeof timAttState !== "undefined") ? timAttState.sheetsAvailable : null;
+    const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [], groups: [] };
+    const students = roster.students || [];
+    const linkedByReg = {};
+    try { (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; }); } catch (e) {}
+    const subjects = Array.from(new Set(sheets.map(s => s.subject))).filter(Boolean).sort();
+    const groups = (roster.groups || []).slice().sort((a, b) => a - b);
+    const fSubj = timAttSheetsPortal.subject, fKind = timAttSheetsPortal.kind, fGrp = timAttSheetsPortal.grp;
+    const filteredSheets = sheets.filter(s =>
+      (!fSubj || s.subject === fSubj) && s.kind === fKind && (!fGrp || String(s.grp) === String(fGrp))
+    ).slice().sort((a, b) => (a.session_date < b.session_date ? 1 : -1));
+    const totals = timAttSheetsPortalTotals(students, sheets, linkedByReg);
+    const selSheet = timAttSheetsPortal.sheetKey ? sheets.find(s => timAttSheetsPortalKey(s) === timAttSheetsPortal.sheetKey) || null : null;
+    const selStudent = timAttSheetsPortal.studentReg ? totals.find(r => String(r.reg_id) === String(timAttSheetsPortal.studentReg)) || null : null;
+    let studentSheets = [];
+    if (selStudent) {
+      studentSheets = sheets.filter(s => (s.payload.present || []).indexOf(selStudent.key) !== -1 || (s.payload.absent || []).indexOf(selStudent.key) !== -1).slice().sort((a, b) => (a.session_date < b.session_date ? 1 : -1));
+    }
+    return `
+    <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 كشوف الحضور والغياب</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">كل كشوفات الحضور والغياب المحفوظة، وكم حضر كل طالب في كل مادة — وتصحيح أي كشف فيه خطأ (للأدمن والسوبر أدمن فقط). كل طالب مرتبط برقم قيده وحساب Google الخاص به.</p>
+        </div>
+        <button id="timatt-sheets-refresh" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🔄 تحديث الكشوفات</button>
+      </div>
+      ${sheetsAvailable === false ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة التحضير السحابي غير مفعّلة بعد على الخادم (بانتظار تشغيل ملف tim_attendance.sql في Supabase) — ستظهر الكشوفات هنا فور تفعيلها.</p>` : ""}
+      ${!students.length ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">قائمة الطلاب (الكشف) لم تُحمّل بعد — حدّث الصفحة أو تأكد من الاتصال، ثم أعد فتح البوابة.</p>` : ""}
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 mb-1">المادة</label>
+          <select id="timatt-sheets-subject" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
+            <option value="">كل المواد</option>
+            ${subjects.map(s => `<option value="${esc(s)}" ${s === fSubj ? "selected" : ""}>${esc(s)}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 mb-1">النوع</label>
+          <div class="flex gap-1.5">
+            <button data-timatt-sheets-kind="prac" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind === 'prac' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">عملي</button>
+            <button data-timatt-sheets-kind="theo" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind === 'theo' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">نظري</button>
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 mb-1">المجموعة</label>
+          <select id="timatt-sheets-grp" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
+            <option value="">كل المجموعات</option>
+            ${fKind === "theo"
+              ? `<option value="A" ${fGrp === "A" ? "selected" : ""}>A — البنات</option><option value="B" ${fGrp === "B" ? "selected" : ""}>B — العيال</option>`
+              : groups.map(g => `<option value="${g}" ${String(fGrp) === String(g) ? "selected" : ""}>المجموعة ${g}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 mb-1">بحث عن طالب (اسم أو رقم قيد)</label>
+          <input id="timatt-sheets-query" type="text" value="${esc(timAttSheetsPortal.query)}" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white" placeholder="مثال: محمد أو 27120034" />
+        </div>
+      </div>
+      <div class="pt-3 border-t border-slate-100 space-y-2">
+        <h4 class="text-xs font-extrabold text-slate-700">👨‍🎓 كم حضر كل طالب؟ (${totals.length} طالباً)</h4>
+        <p class="text-[11px] text-slate-500">اضغط على أي طالب لترى تفصيل حضوره في كل مادة والكشوفات التي سُجّل فيها — كل سطر مرتبط برقم قيده وحساب Google.</p>
+        <div id="timatt-sheets-totals-box">${timAttSheetsPortalTotalsHtml(totals, timAttSheetsPortal.query)}</div>
+      </div>
+      ${selStudent ? `
+      <div class="pt-3 border-t border-slate-100 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <h4 class="text-xs font-extrabold text-slate-700">📄 سجل ${esc(selStudent.name)} — <span class="font-en" dir="ltr">${esc(selStudent.reg_id || "—")}</span></h4>
+          <button data-timatt-sheets-back type="button" class="text-[11px] font-bold text-[#5B63F6] hover:underline">← رجوع للقائمة</button>
+        </div>
+        <p class="text-[11px] ${selStudent.linkedEmail ? "text-emerald-700" : "text-slate-400"}">${selStudent.linkedEmail ? "🔗 حساب Google المرتبط: " + esc(selStudent.linkedEmail) : "— حساب Google غير مرتبط بعد"}</p>
+        <div class="flex flex-wrap gap-1.5">
+          ${Object.keys(selStudent.subjects).length ? Object.keys(selStudent.subjects).sort().map(subj => `<span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">${esc(subj)}: حضر ${selStudent.subjects[subj].present} من ${selStudent.subjects[subj].total}</span>`).join("") : `<span class="text-[11px] text-slate-400">لم يُسجَّل له حضور أو غياب في أي كشف بعد.</span>`}
+        </div>
+        ${studentSheets.length ? `
+        <div class="rounded-xl border border-slate-200 divide-y divide-slate-100">
+          ${studentSheets.map(s => {
+            const isP = (s.payload.present || []).indexOf(selStudent.key) !== -1;
+            return `<button data-timatt-sheets-open="${esc(timAttSheetsPortalKey(s))}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 hover:bg-indigo-50/50">
+              <span class="min-w-0 flex-1"><span class="block text-xs font-bold text-slate-700">${esc(s.subject)} — ${esc(s.payload.lectureTitle || s.lecture_key)} (${esc(s.kind === "theo" ? "نظري " + s.grp : "عملي — المجموعة " + s.grp)})</span>
+              <span class="block text-[10px] text-slate-400">${esc(timAttDateLabel(s.session_date))}</span></span>
+              <span class="shrink-0 text-[11px] font-extrabold px-2.5 py-1 rounded-full ${isP ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}">${isP ? "✓ حاضر" : "✕ غائب"}</span>
+              <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">فتح الكشف ←</span>
+            </button>`;
+          }).join("")}
+        </div>` : ""}
+      </div>` : ""}
+      <div class="pt-3 border-t border-slate-100 space-y-2">
+        <h4 class="text-xs font-extrabold text-slate-700">🗂️ الكشوفات المحفوظة (${filteredSheets.length})</h4>
+        ${filteredSheets.length ? `
+        <div class="max-h-[380px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+          ${filteredSheets.map(s => {
+            const p = (s.payload.present || []).length, a = (s.payload.absent || []).length;
+            return `<button data-timatt-sheets-open="${esc(timAttSheetsPortalKey(s))}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 hover:bg-indigo-50/50 ${timAttSheetsPortal.sheetKey === timAttSheetsPortalKey(s) ? "bg-indigo-50" : ""}">
+              <span class="min-w-0 flex-1"><span class="block text-xs font-bold text-slate-700 truncate">${esc(s.subject)} — ${esc(s.payload.lectureTitle || s.lecture_key)}</span>
+              <span class="block text-[10px] text-slate-400">${esc(s.kind === "theo" ? "نظري " + s.grp : "عملي — المجموعة " + s.grp)} • ${esc(timAttDateLabel(s.session_date))} • حفظه: ${esc(s.payload.savedBy || "—")}</span></span>
+              <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-emerald-100 text-emerald-800">حاضر ${p}</span>
+              <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-rose-100 text-rose-800">غائب ${a}</span>
+              <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">فتح وتصحيح ←</span>
+            </button>`;
+          }).join("")}
+        </div>` : `<p class="text-[11px] text-slate-400">لا كشوفات محفوظة بهذا التصفية بعد — جرّب تصفية أخرى، أو احفظ أول كشف من بوابة الدكتور.</p>`}
+      </div>
+      ${selSheet ? (() => { timAttSheetsPortalOpenSheet(selSheet); return `
+      <div class="pt-3 border-t border-slate-100 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <h4 class="text-xs font-extrabold text-slate-700">✏️ تصحيح الكشف — ${esc(selSheet.subject)} (${esc(selSheet.kind === "theo" ? "نظري " + selSheet.grp : "عملي — المجموعة " + selSheet.grp)}) — ${esc(timAttDateLabel(selSheet.session_date))}</h4>
+          <button data-timatt-sheets-back type="button" class="text-[11px] font-bold text-[#5B63F6] hover:underline">← رجوع للكشوفات</button>
+        </div>
+        <p class="text-[11px] text-slate-500">عدّل العلامات بالضغط على ✓ (حاضر) أو غياب، ثم اضغط «💾 حفظ ورفع» — التصحيح يُحفظ في السحابة ويظهر لكل الطلاب فوراً. التصحيح للأدمن والسوبر أدمن فقط.</p>
+        <div id="timatt-sheet-box">${timAttSheetHtml()}</div>
+      </div>`; })() : ""}
+    </div>`;
+  }
+
+  function bindTimAttSheetsPortalStudentRows() {
+    document.querySelectorAll("[data-timatt-sheets-student]").forEach(b => b.addEventListener("click", () => {
+      if (!timAttSheetsPortalCanView()) return;
+      timAttSheetsPortal.studentReg = b.getAttribute("data-timatt-sheets-student");
+      timAttSheetsPortal.sheetKey = "";
+      renderApp();
+    }));
+  }
+
+  function bindTimAttSheetsPortalEvents() {
+    if (typeof ui === "undefined" || !ui || ui.activeView !== "attendance-sheets") return;
+    if (!timAttSheetsPortalCanView()) return;
+    const refreshBtn = document.getElementById("timatt-sheets-refresh");
+    if (refreshBtn) refreshBtn.addEventListener("click", async () => {
+      refreshBtn.disabled = true;
+      try { if (typeof timAttFetchSheets === "function") await timAttFetchSheets(true); } catch (e) {}
+      try { if (typeof timAttFetchOverrides === "function") await timAttFetchOverrides(true); } catch (e) {}
+      refreshBtn.disabled = false;
+      renderApp();
+    });
+    const subjSel = document.getElementById("timatt-sheets-subject");
+    if (subjSel) subjSel.addEventListener("change", () => { timAttSheetsPortal.subject = subjSel.value; timAttSheetsPortal.sheetKey = ""; renderApp(); });
+    document.querySelectorAll("[data-timatt-sheets-kind]").forEach(b => b.addEventListener("click", () => {
+      timAttSheetsPortal.kind = b.getAttribute("data-timatt-sheets-kind");
+      timAttSheetsPortal.grp = "";
+      timAttSheetsPortal.sheetKey = "";
+      renderApp();
+    }));
+    const grpSel = document.getElementById("timatt-sheets-grp");
+    if (grpSel) grpSel.addEventListener("change", () => { timAttSheetsPortal.grp = grpSel.value; timAttSheetsPortal.sheetKey = ""; renderApp(); });
+    const qInp = document.getElementById("timatt-sheets-query");
+    if (qInp) qInp.addEventListener("input", () => {
+      timAttSheetsPortal.query = qInp.value;
+      const box = document.getElementById("timatt-sheets-totals-box");
+      if (box) {
+        try {
+          const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [] };
+          const linkedByReg = {};
+          (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; });
+          const totals = timAttSheetsPortalTotals(roster.students || [], (typeof timAttState !== "undefined") ? timAttState.sheets : [], linkedByReg);
+          box.innerHTML = timAttSheetsPortalTotalsHtml(totals, timAttSheetsPortal.query);
+          bindTimAttSheetsPortalStudentRows();
+        } catch (e) {}
+      }
+    });
+    bindTimAttSheetsPortalStudentRows();
+    document.querySelectorAll("[data-timatt-sheets-open]").forEach(b => b.addEventListener("click", () => {
+      if (!timAttSheetsPortalCanView()) { showToast("كشوف الحضور والغياب للأدمن والسوبر أدمن فقط.", "error"); return; }
+      timAttSheetsPortal.sheetKey = b.getAttribute("data-timatt-sheets-open");
+      timAttSheetsPortal.studentReg = "";
+      renderApp();
+    }));
+    document.querySelectorAll("[data-timatt-sheets-back]").forEach(b => b.addEventListener("click", () => {
+      timAttSheetsPortal.sheetKey = "";
+      timAttSheetsPortal.studentReg = "";
+      renderApp();
+    }));
+  }
+
   // ATTENDANCE_CONTROL66 (assemble §66) — «🎛️ التحكم بالتحضير»:
   // an Admin / Super Admin control panel for the attendance cloud
   // (patched/tim_attendance_control66.sql), plus marking-permission
@@ -24763,7 +25141,7 @@ async function timCodesPollCheck() {
         if (sig !== timAttCtlState.flagsSig) {
           timAttCtlState.flagsSig = sig;
           timAttCtlState.flags = f;
-          if (["student-portal", "doctor-portal", "progress"].indexOf(ui.activeView) !== -1) renderApp();
+          if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
         }
       } else if (res.kind === "missing") {
         // Control SQL not run yet: stay silent, defaults = allowed.
@@ -25190,7 +25568,7 @@ async function timCodesPollCheck() {
 
   // ---------------- binding ---------------------------------------------------
   function bindTimAttControl66Events() {
-    if (["student-portal", "doctor-portal", "progress"].indexOf(ui.activeView) !== -1) {
+    if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) {
       timAttCtlFetchControl(false);
     }
     if (!timAttCtlCanControl()) return;
@@ -28422,7 +28800,7 @@ async function timCodesPollCheck() {
     // all saw — and could open — Settings.
     const allowedByRole = {
       "Super Admin": null,
-      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users"],
+      "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users", "attendance-sheets"],
       "Doctor": ["doctor-portal", "batch-vault", "library", "announcements"],
       "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users"],
       "Student": ["student-portal", "batch-vault", "library", "announcements"]
@@ -29031,6 +29409,7 @@ async function timCodesPollCheck() {
     "library": "المكتبة الأكاديمية (PDF)",
     "announcements": "التعاميم",
     "google-users": "المستخدمون (Google)",
+    "attendance-sheets": "كشوف الحضور والغياب",
     "students": "الطلاب والمجموعات A/B",
     "coordination": "مركز التنسيق والاعتماد",
     "reports": "التقارير والإحصائيات",
@@ -29065,6 +29444,7 @@ async function timCodesPollCheck() {
   function timViewBlockedForRole(view) {
     if (view === "about") return ui.role !== "Super Admin";
     if (view === "google-users") return ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative";
+    if (view === "attendance-sheets") return ui.role !== "Super Admin" && ui.role !== "Admin";
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
     // FIX 2026-12-07 (role bug — owner: "anyone who signs in with an
     // email becomes a Representative"): a Student/Doctor must see ONLY
@@ -30310,6 +30690,7 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "announcements") container.innerHTML = renderAnnouncementsView84();
     else if (ui.activeView === "google-users") container.innerHTML = timGoogleUsersPanelHtml();
+    else if (ui.activeView === "attendance-sheets") container.innerHTML = timAttSheetsPortalHtml();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
 
     bindViewEvents();
@@ -30322,6 +30703,7 @@ async function timCodesPollCheck() {
     bindTimLfEvents();
     bindDoctorPlansCloudEvents();
     bindTimAttEvents();
+    bindTimAttSheetsPortalEvents();
     bindTimAttControl66Events();
     bindDoctorAccounts67Events();
     bindTimGenRep68Events();
