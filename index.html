@@ -3969,7 +3969,11 @@ create policy "Authenticated write vault"
     // never show him another group's lectures.
     try {
       const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
-      if (lg && lg.prac) return { prac: String(lg.prac), theo: lg.theo === "B" ? "B" : "A" };
+      // LINKED 2026-12-07: groups are the cloud roster record's own —
+      // a missing value stays missing (shown as '—'), never a guessed
+      // device default ('1' / 'A'). Unlinked students keep the
+      // device-saved defaults below.
+      if (lg && (lg.prac || lg.theo || lg.batch)) return { prac: String(lg.prac || ""), theo: lg.theo || "" };
     } catch (e) {}
     let prac = "", theo = "";
     try {
@@ -11496,6 +11500,7 @@ create policy "Authenticated write vault"
     try { timGoogleSessionApplied = false; } catch (e) {}
     try { timGoogleLastApplied = { email: "", at: 0, role: "Student" }; } catch (e) {}
     try { if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity(); if (typeof extState !== "undefined" && extState && extState.studentProfile) { extState.studentProfile.googleEmail = ""; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
+    try { if (typeof timMyAttState !== "undefined" && timMyAttState) { timMyAttState.data = null; timMyAttState.kind = ""; timMyAttState.error = ""; timMyAttState.loading = false; timMyAttState.regId = ""; timMyAttState.retried = false; } } catch (e) {}
     try { if (typeof supabaseClient !== "undefined" && supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.signOut === "function") { supabaseClient.auth.signOut().catch(function () {}); } } catch (e) {}
     try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {}
   }
@@ -11555,6 +11560,25 @@ create policy "Authenticated write vault"
     } catch (e) { return "error"; }
   }
 
+  // THEO NORMALISER (2026-12-07): the cloud roster stores theo_group
+  // as a bare letter ('A' / 'B'), while older code writes the long
+  // label ('Group A – البنات'). Readers that tested only for the
+  // string 'Group B' read a bare 'B' as 'A' — a boy shown in the
+  // girls' group, with girls' lectures. This is the single source of
+  // truth for the theory group: bare letter, long label, gender, or
+  // practical group number (roster: girls 1–9 → A, boys 10–19 → B).
+  // Returns 'A', 'B', or '' (unknown — never guessed).
+  function timTheoLetter(v, pracGroup, gender) {
+    const t = String(v == null ? "" : v).trim();
+    if (t === "B" || /Group B/i.test(t) || /العيال/.test(t)) return "B";
+    if (t === "A" || /Group A/i.test(t) || /البنات/.test(t)) return "A";
+    if (gender === "ذكر") return "B";
+    if (gender === "أنثى") return "A";
+    const n = parseInt(String(pracGroup == null ? "" : pracGroup), 10);
+    if (!isNaN(n)) { if (n >= 1 && n <= 9) return "A"; if (n >= 10 && n <= 19) return "B"; }
+    return "";
+  }
+
   // Student record for one رقم القيد, from the EXISTING records only
   // (roster id / extState.students studentCode). Returns null when the
   // number is not in any record — no group is ever invented.
@@ -11564,7 +11588,8 @@ create policy "Authenticated write vault"
       const f = timGoogleFindStudentsByRegId(regId);
       if (f && f.matches && f.matches.length) {
         const m = f.matches[0];
-        return { name: m.name || "", id: String(m.id || regId), group: m.group || m.pracGroup || "", theoGroup: m.theoGroup || (m.gender === "أنثى" ? "Group A – البنات" : (m.gender === "ذكر" ? "Group B – العيال" : "")), batch: m.batch || "", gender: m.gender || "" };
+        const _tl = timTheoLetter(m.theoGroup || "", m.group || m.pracGroup || "", m.gender || "");
+        return { name: m.name || "", id: String(m.id || regId), group: m.group || m.pracGroup || "", theoGroup: _tl ? (_tl === "B" ? "Group B – العيال" : "Group A – البنات") : "", batch: m.batch || "", gender: m.gender || "" };
       }
     } catch (e) {}
     return null;
@@ -11581,12 +11606,13 @@ create policy "Authenticated write vault"
     try {
       const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
       const info = prof.studentId ? timGoogleStudentInfoByRegId(prof.studentId) : null;
-      const theo = (info && info.theoGroup) || prof.theoGroup || "";
+      const _tl = timTheoLetter((info && info.theoGroup) || prof.theoGroup || "", (info && info.group) || prof.studentGroup || prof.pracGroup || "", (info && info.gender) || prof.studentGender || "");
+      const theoLabel = _tl === "B" ? "Group B – العيال" : (_tl === "A" ? "Group A – البنات" : "");
       const prac = (info && info.group) || prof.studentGroup || prof.pracGroup || "";
       const batch = (info && info.batch) || prof.batch || "";
       const parts = [];
       if (batch) parts.push("الدفعة: " + batch);
-      if (theo) parts.push("المجموعة النظرية: " + theo);
+      if (theoLabel) parts.push("المجموعة النظرية: " + theoLabel);
       if (prac) parts.push("المجموعة العملية: " + prac);
       return parts.join(" • ");
     } catch (e) { return ""; }
@@ -11604,9 +11630,11 @@ create policy "Authenticated write vault"
       const info = (typeof timGoogleStudentInfoByRegId === "function") ? timGoogleStudentInfoByRegId(prof.studentId) : null;
       const name = (info && info.name) || prof.studentName || "";
       const prac = (info && info.group) || prof.studentGroup || prof.pracGroup || "";
-      const theoRaw = (info && info.theoGroup) || prof.theoGroup || "";
-      const theo = String(theoRaw).indexOf("Group B") !== -1 ? "B" : "A";
-      const theoLabel = theo === "B" ? "Group B – العيال" : "Group A – البنات";
+      // THEO 2026-12-07: never default a missing theory group to 'A'
+      // (girls). Derive it from the cloud record's theo_group letter,
+      // gender, or practical group number (1–9 → A, 10–19 → B).
+      const theo = timTheoLetter((info && info.theoGroup) || prof.theoGroup || "", prac, (info && info.gender) || prof.studentGender || "");
+      const theoLabel = theo === "B" ? "Group B – العيال" : (theo === "A" ? "Group A – البنات" : "");
       const batch = (info && info.batch) || prof.batch || "";
       const gender = (info && info.gender) || prof.studentGender || "";
       return { regId: String(prof.studentId), name: name, prac: String(prac), theo: theo, theoLabel: theoLabel, batch: batch, gender: gender };
@@ -12493,7 +12521,9 @@ create policy "Authenticated write vault"
         // CLOUD ROSTER: group = practical group, theo from theo_group/gender.
         p.studentGroup = match.group;
         p.pracGroup = Number(match.group) || p.pracGroup;
-        if (match.theoGroup) p.theoGroup = match.theoGroup;
+        const _ltl = timTheoLetter(match.theoGroup || "", match.group || "", match.gender || "");
+        if (_ltl) p.theoGroup = _ltl === "B" ? "Group B – العيال" : "Group A – البنات";
+        else if (match.theoGroup) p.theoGroup = match.theoGroup;
         else if (match.gender) p.theoGroup = match.gender === "أنثى" ? "Group A – البنات" : "Group B – العيال";
         if (match.batch) p.batch = match.batch;
         p.studentGender = match.gender;
@@ -22463,7 +22493,7 @@ async function timCodesPollCheck() {
     if (st.loading || (!st.data && !st.kind)) return `<p class="text-[11px] text-slate-500 p-2.5 rounded-xl bg-slate-50 border border-slate-200">⏳ جارٍ جلب ملخص حضورك…</p>`;
     if (st.kind === "missing") return `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة ملخص الحضور غير مفعّلة بعد على الخادم — ستظهر هنا فور تشغيل ملف tim_my_attendance.sql في Supabase.</p>`;
     if (st.kind === "notfound") return `<p class="text-[11px] text-rose-600 font-bold p-2.5 rounded-xl bg-rose-50 border border-rose-200">لم يتم العثور على سجل حضور برقم قيدك — تواصل مع الإدارة.</p>`;
-    if (st.kind === "offline" || st.kind === "error") return `<p class="text-[11px] text-slate-500 p-2.5 rounded-xl bg-slate-50 border border-slate-200">تعذّر جلب ملخص حضورك الآن (${esc(st.error || "")}) — تحقق من الاتصال وأعد فتح الصفحة.</p>`;
+    if (st.kind === "offline" || st.kind === "error") return `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"><p class="text-[11px] text-slate-500">تعذّر جلب ملخص حضورك الآن (${esc(st.error || "")}) — تحقق من الاتصال.</p><button id="tim-myatt-retry" type="button" class="text-[11px] font-extrabold text-white bg-[#5B63F6] hover:bg-[#4A51D6] px-3 py-1.5 rounded-xl shadow-sm">🔄 إعادة المحاولة</button></div>`;
     const d = st.data;
     if (!d) return `<p class="text-[11px] text-slate-400">لا يوجد سجل حضور محفوظ لك بعد — سيظهر هنا فور حفظ أول كشف يشملك.</p>`;
     const entries = Array.isArray(d.entries) ? d.entries : [];
@@ -22544,10 +22574,32 @@ async function timCodesPollCheck() {
     let regId = "";
     try { regId = (extState && extState.studentProfile && extState.studentProfile.studentId) || ""; } catch (e) {}
     if (!regId) { box.innerHTML = `<p class="text-[11px] text-slate-400">اربط رقم القيد أولاً لعرض ملخص حضورك.</p>`; return; }
-    if (!timMyAttState.data && !timMyAttState.loading) { timMyAttState.loading = true; box.innerHTML = timMyAttSummaryHtml(); }
+    if (timMyAttState.regId && timMyAttState.regId !== String(regId)) { timMyAttState.data = null; timMyAttState.kind = ""; timMyAttState.error = ""; timMyAttState.retried = false; }
+    if (!timMyAttState.data && !timMyAttState.loading) { box.innerHTML = timMyAttSummaryHtml(); }
     await timMyAttLoad(regId, force);
     const box2 = document.getElementById("tim-myatt-box");
-    if (box2) box2.innerHTML = timMyAttSummaryHtml();
+    if (box2) {
+      box2.innerHTML = timMyAttSummaryHtml();
+      // AUTO-LOAD 2026-12-07: the retry button lives inside the box
+      // (re-rendered here), so bind it here, not in bindTimAttEvents.
+      try {
+        const rb = document.getElementById("tim-myatt-retry");
+        if (rb) rb.addEventListener("click", function () { timMyAttRefresh(true); });
+      } catch (e) {}
+    }
+    // AUTO-LOAD 2026-12-07: one automatic retry after a transient
+    // failure (timeout / offline), so the card never sits dead after
+    // the page opened. Single shot only — no retry loop.
+    if (!timMyAttState.data && (timMyAttState.kind === "offline" || timMyAttState.kind === "error") && !timMyAttState.retried) {
+      timMyAttState.retried = true;
+      const rid = String(regId);
+      setTimeout(function () {
+        try {
+          if (document.getElementById("tim-myatt-box") && extState && extState.studentProfile && String(extState.studentProfile.studentId || "") === rid && !timMyAttState.data) timMyAttRefresh(true);
+        } catch (e) {}
+      }, 4000);
+    }
+    if (timMyAttState.data) timMyAttState.retried = false;
   }
 
   function renderTimAttStudentSection() {
