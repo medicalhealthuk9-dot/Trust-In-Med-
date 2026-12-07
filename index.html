@@ -14360,6 +14360,15 @@ create policy "Authenticated write vault"
               <p class="text-[11px] text-slate-400 mt-1">اتركه فارغاً للإبقاء على المجموعات الحالية. الدكتور يحضّر مجموعة واحدة في كل مرة من مجموعاته المحددة هنا.</p>
             </div>
             <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">نوع الدكتور — ماذا يدرّس؟ (للدكتور فقط)</label>
+              <select id="tim-gu-doctype" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+                <option value="">— بدون تغيير —</option>
+                <option value="theo">نظري</option>
+                <option value="prac">عملي</option>
+              </select>
+              <p class="text-[11px] text-slate-400 mt-1">النظري يحضّر قوائم البنات والعيال، والعملي يحضّر مجموعاته العملية مجموعة مجموعة.</p>
+            </div>
+            <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">رقم القيد المرتبط</label>
               <input id="tim-gu-regid" type="text" inputmode="numeric" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الربط الحالي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
               <label class="flex items-center gap-1.5 mt-1.5 font-bold text-slate-600"><input id="tim-gu-unlink" type="checkbox" class="w-4 h-4 accent-rose-600" /> إلغاء ربط رقم القيد (سيُطلب منه من جديد عند دخوله القادم)</label>
@@ -14490,6 +14499,8 @@ create policy "Authenticated write vault"
       if (jnEl) jnEl.value = u.jobNumber || "";
       const pgEl = document.getElementById("tim-gu-pracgroups");
       if (pgEl) { const _sel = timDoctorPracGroupsOf(u.pracGroup || ""); Array.from(pgEl.options || []).forEach(o => { o.selected = _sel.indexOf(String(o.value)) !== -1; }); }
+      const dtEl = document.getElementById("tim-gu-doctype");
+      if (dtEl) dtEl.value = u.doctorType || "";
       const unEl = document.getElementById("tim-gu-unlink");
       if (unEl) unEl.checked = false;
     };
@@ -14585,7 +14596,15 @@ create policy "Authenticated write vault"
       const _pgEl2 = document.getElementById("tim-gu-pracgroups");
       const _pgSel = _pgEl2 ? Array.from(_pgEl2.selectedOptions || []).map(o => String(o.value || "")).filter(Boolean).join(",") : null;
       const _pgChanged = (finalRole === "Doctor" && _pgSel !== null && _pgSel !== ((prev && prev.pracGroup) || ""));
-      if (!newRole && !linkChanged && !unlink && !_pgChanged && name === ((prev && prev.name) || "")) { showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد ثم احفظ.", "warning"); return; }
+      // DOCTOR-TYPE FIX 2026-12-07: the manage form now has a نوع
+      // الدكتور selector (tim-gu-doctype) — a promotion used to
+      // always default to نظري and the type could never be corrected
+      // from this form.
+      const _dtVal = ((document.getElementById("tim-gu-doctype") || {}).value || "");
+      const _dtNew = (_dtVal === "theo" || _dtVal === "prac") ? _dtVal : null;
+      const _finalDt = (finalRole === "Doctor") ? (_dtNew !== null ? _dtNew : ((prev && prev.doctorType) || "theo")) : "";
+      const _dtChanged = (finalRole === "Doctor" && _dtNew !== null && _dtNew !== ((prev && prev.doctorType) || ""));
+      if (!newRole && !linkChanged && !unlink && !_pgChanged && !_dtChanged && name === ((prev && prev.name) || "")) { showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد أو نوع الدكتور ثم احفظ.", "warning"); return; }
       let linkWarn = "";
       if (linkChanged && newLink) {
         try {
@@ -14620,7 +14639,10 @@ create policy "Authenticated write vault"
       // (_newJobNum already falls back to the stored number, so this
       // only fires when the doctor has no number at all.)
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
-      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: finalRole === "Doctor" ? ((prev && prev.doctorType) || "theo") : "", pracGroup: finalRole === "Doctor" ? ((_pgSel !== null) ? _pgSel : ((prev && prev.pracGroup) || "")) : "" });
+      await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? ((_pgSel !== null) ? _pgSel : ((prev && prev.pracGroup) || "")) : "" });
+      // Mirror a type change into the local doctor catalog (as the
+      // add form does), so the portal division follows immediately.
+      if (finalRole === "Doctor" && _dtChanged) { try { const _cat = (state.doctors || []).find(d => timGoogleNormEmail(d.googleEmail || "") === email); if (_cat) _cat.division = _dtNew; } catch (e) {} }
       renderApp();
       const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Student": "طالب", "Super Admin": "سوبر أدمن" }[finalRole] || finalRole;
       showToast("✓ تم حفظ التعديلات على " + email + " — الدور: " + roleAr + (finalRole === "Doctor" && subject ? " لمادة " + subject : "") + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + "." + linkWarn, linkWarn ? "warning" : "success");
@@ -22964,6 +22986,11 @@ async function timCodesPollCheck() {
   function timAttSaveSheet() {
     const sheet = timAttUi.sheet;
     if (!sheet) return;
+    // PRINT 2026-12-07: مندوب is print-only — he can never save or
+    // correct a sheet, even if an edit control were somehow reached
+    // (handler-level, not just hidden buttons). Doctors still save
+    // their own new sheets through this same function.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") { showToast("المندوب للطباعة فقط — تصحيح الكشوفات وحفظها للأدمن والسوبر أدمن.", "error"); return; }
     // ATTENDANCE_FIX63: a Doctor never even starts a save over an
     // already-saved sheet (the server refuses it too — this is the
     // friendly front door of the same rule).
@@ -23544,7 +23571,7 @@ async function timCodesPollCheck() {
     // the revocation notice (see the timAttSheetHtml patches, §66).
     if (typeof timAttCtlMarkingBlocked === "function" && timAttCtlMarkingBlocked()) return true;
     return !!sheet && !!sheet.fromCloud &&
-      (typeof ui !== "undefined" && ui && ui.role === "Doctor");
+      (typeof ui !== "undefined" && ui && (ui.role === "Doctor" || ui.role === "Representative"));
   }
 
   // The open sheet. Rendered into #timatt-sheet-box; re-rendered
@@ -24758,6 +24785,64 @@ async function timCodesPollCheck() {
     try { return (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin")); } catch (e) { return false; }
   }
 
+  // PRINT 2026-12-07: مندوب may VIEW + PRINT the sheets (read-only),
+  // never edit. Admin/Super Admin can view, print AND edit.
+  function timAttSheetsPortalCanPrint() {
+    try { return (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin" || ui.role === "Representative")); } catch (e) { return false; }
+  }
+
+  // PRINT 2026-12-07: one-click attendance report for مندوب/Admin/SA.
+  // Builds a clean printable report into #print-sheet-root (the app's
+  // existing print engine hides #app-shell in @media print) and calls
+  // window.print(). Per student: name, رقم القيد, group, per-subject
+  // "حضر X من Y", totals, linked Google account — plus an
+  // all-students summary. Read-only: it never edits anything.
+  function timAttSheetsPrintReport() {
+    if (!timAttSheetsPortalCanPrint()) { showToast("طباعة الكشوفات للأدمن والسوبر أدمن والمندوب فقط.", "error"); return; }
+    try {
+      const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [] };
+      const sheets = (typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [];
+      const linkedByReg = {};
+      try { (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; }); } catch (e) {}
+      const totals = timAttSheetsPortalTotals(roster.students || [], sheets, linkedByReg);
+      const subjects = Array.from(new Set(sheets.map(s => s.subject))).filter(Boolean).sort();
+      const totalPresent = totals.reduce((a, r) => a + r.present, 0);
+      const totalMarks = totals.reduce((a, r) => a + r.total, 0);
+      const dateStr = new Date().toLocaleDateString("ar", { year: "numeric", month: "long", day: "numeric" });
+      const root = document.getElementById("print-sheet-root");
+      if (!root) { showToast("تعذّرت الطباعة — حدّث الصفحة وحاول مرة أخرى.", "error"); return; }
+      const esc = escapeHtml;
+      const subjCell = (r, subj) => { const s = r.subjects[subj]; return s ? ("حضر " + s.present + " من " + s.total) : "—"; };
+      root.innerHTML = `
+      <div dir="rtl" style="font-family:inherit;color:#0F172A">
+        <h1 style="font-size:20px;font-weight:800;text-align:center;margin:0 0 2px">تقرير الحضور والغياب — Trust in Med</h1>
+        <p style="text-align:center;font-size:12px;color:#475569;margin:0 0 10px">الدفعة 11 — كلية الطب • ${esc(dateStr)} • عدد الطلاب: ${totals.length} • عدد الكشوفات المحفوظة: ${sheets.length} • مجموع علامات الحضور: ${totalPresent} من ${totalMarks}</p>
+        <table class="print-table" style="width:100%;border-collapse:collapse;font-size:11px">
+          <thead><tr>
+            <th style="border:1px solid #94A3B8;padding:5px">الطالب</th>
+            <th style="border:1px solid #94A3B8;padding:5px">رقم القيد</th>
+            <th style="border:1px solid #94A3B8;padding:5px">المجموعة</th>
+            ${subjects.map(s => `<th style="border:1px solid #94A3B8;padding:5px">${esc(s)}</th>`).join("")}
+            <th style="border:1px solid #94A3B8;padding:5px">المجموع</th>
+            <th style="border:1px solid #94A3B8;padding:5px">حساب Google</th>
+          </tr></thead>
+          <tbody>
+            ${totals.map(r => `<tr>
+              <td style="border:1px solid #CBD5E1;padding:5px;font-weight:700">${esc(r.name)}</td>
+              <td style="border:1px solid #CBD5E1;padding:5px" dir="ltr">${esc(r.reg_id || "—")}</td>
+              <td style="border:1px solid #CBD5E1;padding:5px">${esc(String(r.group == null ? "—" : r.group))}</td>
+              ${subjects.map(s => `<td style="border:1px solid #CBD5E1;padding:5px">${esc(subjCell(r, s))}</td>`).join("")}
+              <td style="border:1px solid #CBD5E1;padding:5px;font-weight:700">حضر ${r.present} من ${r.total}</td>
+              <td style="border:1px solid #CBD5E1;padding:5px;font-size:10px">${esc(r.linkedEmail || "غير مرتبط بعد")}</td>
+            </tr>`).join("") || `<tr><td colspan="${6 + subjects.length}" style="border:1px solid #CBD5E1;padding:8px;text-align:center">لا توجد كشوفات محفوظة بعد.</td></tr>`}
+          </tbody>
+        </table>
+        <p style="font-size:11px;color:#475569;margin-top:10px">ملخص عام: ${subjects.map(s => { let p = 0, t = 0; totals.forEach(r => { const x = r.subjects[s]; if (x) { p += x.present; t += x.total; } }); return esc(s) + ": حضر " + p + " من " + t; }).join(" • ") || "لا مواد مسجلة بعد."}</p>
+      </div>`;
+      setTimeout(() => window.print(), 150);
+    } catch (e) { showToast("تعذّرت الطباعة.", "error"); }
+  }
+
   function timAttSheetsPortalKey(sh) {
     return [sh.subject, sh.kind, sh.grp, sh.lecture_key, sh.session_date].join("|");
   }
@@ -24836,12 +24921,12 @@ async function timCodesPollCheck() {
 
   function timAttSheetsPortalHtml() {
     const esc = escapeHtml;
-    if (!timAttSheetsPortalCanView()) {
+    if (!timAttSheetsPortalCanPrint()) {
       return `
       <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-6 max-w-lg mx-auto text-center space-y-3">
         <div class="text-3xl">🔒</div>
-        <h2 class="text-base font-extrabold text-rose-700">كشوف الحضور والغياب للأدمن والسوبر أدمن فقط</h2>
-        <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الاطلاع على الكشوفات وتصحيحها للأدمن والسوبر أدمن وحدهما. المندوب والطلاب والدكاترة لا يرون هذه البوابة.</p>
+        <h2 class="text-base font-extrabold text-rose-700">كشوف الحضور والغياب للأدمن والسوبر أدمن والمندوب</h2>
+        <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الاطلاع والطباعة للأدمن والسوبر أدمن والمندوب (الطباعة فقط للمندوب)، وتصحيح الكشوفات للأدمن والسوبر أدمن وحدهما. الطلاب والدكاترة لا يرون هذه البوابة.</p>
       </div>`;
     }
     try { if (typeof timAttFetchSheets === "function") timAttFetchSheets(false); } catch (e) {}
@@ -24873,7 +24958,10 @@ async function timCodesPollCheck() {
           <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 كشوف الحضور والغياب</h3>
           <p class="text-[11px] text-slate-500 mt-0.5">كل كشوفات الحضور والغياب المحفوظة، وكم حضر كل طالب في كل مادة — وتصحيح أي كشف فيه خطأ (للأدمن والسوبر أدمن فقط). كل طالب مرتبط برقم قيده وحساب Google الخاص به.</p>
         </div>
-        <button id="timatt-sheets-refresh" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🔄 تحديث الكشوفات</button>
+        <div class="flex gap-2">
+          <button id="timatt-sheets-print" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🖨️ طباعة تقرير الحضور والغياب</button>
+          <button id="timatt-sheets-refresh" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🔄 تحديث الكشوفات</button>
+        </div>
       </div>
       ${sheetsAvailable === false ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة التحضير السحابي غير مفعّلة بعد على الخادم (بانتظار تشغيل ملف tim_attendance.sql في Supabase) — ستظهر الكشوفات هنا فور تفعيلها.</p>` : ""}
       ${!students.length ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">قائمة الطلاب (الكشف) لم تُحمّل بعد — حدّث الصفحة أو تأكد من الاتصال، ثم أعد فتح البوابة.</p>` : ""}
@@ -24945,12 +25033,12 @@ async function timCodesPollCheck() {
               <span class="block text-[10px] text-slate-400">${esc(s.kind === "theo" ? "نظري " + s.grp : "عملي — المجموعة " + s.grp)} • ${esc(timAttDateLabel(s.session_date))} • حفظه: ${esc(s.payload.savedBy || "—")}</span></span>
               <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-emerald-100 text-emerald-800">حاضر ${p}</span>
               <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-rose-100 text-rose-800">غائب ${a}</span>
-              <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">فتح وتصحيح ←</span>
+              <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">${timAttSheetsPortalCanView() ? "فتح وتصحيح ←" : "عرض الكشف ←"}</span>
             </button>`;
           }).join("")}
         </div>` : `<p class="text-[11px] text-slate-400">لا كشوفات محفوظة بهذا التصفية بعد — جرّب تصفية أخرى، أو احفظ أول كشف من بوابة الدكتور.</p>`}
       </div>
-      ${selSheet ? (() => { timAttSheetsPortalOpenSheet(selSheet); return `
+      ${selSheet ? (() => { if (!timAttSheetsPortalCanView()) return ""; timAttSheetsPortalOpenSheet(selSheet); return `
       <div class="pt-3 border-t border-slate-100 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <h4 class="text-xs font-extrabold text-slate-700">✏️ تصحيح الكشف — ${esc(selSheet.subject)} (${esc(selSheet.kind === "theo" ? "نظري " + selSheet.grp : "عملي — المجموعة " + selSheet.grp)}) — ${esc(timAttDateLabel(selSheet.session_date))}</h4>
@@ -24964,7 +25052,7 @@ async function timCodesPollCheck() {
 
   function bindTimAttSheetsPortalStudentRows() {
     document.querySelectorAll("[data-timatt-sheets-student]").forEach(b => b.addEventListener("click", () => {
-      if (!timAttSheetsPortalCanView()) return;
+      if (!timAttSheetsPortalCanPrint()) return;
       timAttSheetsPortal.studentReg = b.getAttribute("data-timatt-sheets-student");
       timAttSheetsPortal.sheetKey = "";
       renderApp();
@@ -24973,7 +25061,9 @@ async function timCodesPollCheck() {
 
   function bindTimAttSheetsPortalEvents() {
     if (typeof ui === "undefined" || !ui || ui.activeView !== "attendance-sheets") return;
-    if (!timAttSheetsPortalCanView()) return;
+    if (!timAttSheetsPortalCanPrint()) return;
+    const printBtn = document.getElementById("timatt-sheets-print");
+    if (printBtn) printBtn.addEventListener("click", () => { timAttSheetsPrintReport(); });
     const refreshBtn = document.getElementById("timatt-sheets-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", async () => {
       refreshBtn.disabled = true;
@@ -25009,7 +25099,7 @@ async function timCodesPollCheck() {
     });
     bindTimAttSheetsPortalStudentRows();
     document.querySelectorAll("[data-timatt-sheets-open]").forEach(b => b.addEventListener("click", () => {
-      if (!timAttSheetsPortalCanView()) { showToast("كشوف الحضور والغياب للأدمن والسوبر أدمن فقط.", "error"); return; }
+      if (!timAttSheetsPortalCanView()) { showToast("فتح الكشف وتصحيحه للأدمن والسوبر أدمن فقط — المندوب يطبع التقرير من زر الطباعة.", "error"); return; }
       timAttSheetsPortal.sheetKey = b.getAttribute("data-timatt-sheets-open");
       timAttSheetsPortal.studentReg = "";
       renderApp();
@@ -25767,8 +25857,16 @@ async function timCodesPollCheck() {
       if (b.division === "prac") { timAttUi.kind = "prac"; timAttUi.repKind = "prac"; }
       else if (b.division === "theo") { timAttUi.kind = "theo"; timAttUi.repKind = "theo"; }
       // §Google-Doctor: a practical doctor with an assigned group only
-      // ever opens that group's sheet.
-      if (b.division === "prac" && b.pracGroup) { timAttUi.grp = String(b.pracGroup); }
+      // ever opens that group's sheet. FIX 2026-12-07 (multi-group
+      // reset): only pin the group when exactly ONE group is assigned,
+      // or when the current selection is not one of the assigned
+      // groups — otherwise every render clobbered a doctor's chip
+      // choice back to the raw "5,6" string.
+      if (b.division === "prac" && b.pracGroup) {
+        const _assigned = timDoctorPracGroupsOf(b.pracGroup);
+        if (_assigned.length === 1) timAttUi.grp = String(_assigned[0]);
+        else if (_assigned.length > 1 && _assigned.indexOf(String(timAttUi.grp)) === -1) timAttUi.grp = String(_assigned[0]);
+      }
     }
     return filtered;
   }
@@ -28802,7 +28900,7 @@ async function timCodesPollCheck() {
       "Super Admin": null,
       "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users", "attendance-sheets"],
       "Doctor": ["doctor-portal", "batch-vault", "library", "announcements"],
-      "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users"],
+      "Representative": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users", "attendance-sheets"],
       "Student": ["student-portal", "batch-vault", "library", "announcements"]
     };
     if (ui.role === "Super Admin") {
@@ -29444,7 +29542,7 @@ async function timCodesPollCheck() {
   function timViewBlockedForRole(view) {
     if (view === "about") return ui.role !== "Super Admin";
     if (view === "google-users") return ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative";
-    if (view === "attendance-sheets") return ui.role !== "Super Admin" && ui.role !== "Admin";
+    if (view === "attendance-sheets") return ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative";
     if (ui.role !== "Student" && ui.role !== "Doctor") return false;
     // FIX 2026-12-07 (role bug — owner: "anyone who signs in with an
     // email becomes a Representative"): a Student/Doctor must see ONLY
