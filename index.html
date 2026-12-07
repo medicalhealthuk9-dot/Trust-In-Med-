@@ -26315,7 +26315,11 @@ async function timCodesPollCheck() {
   }
 
   function applyRoleSidebarScope() {
-    const locked = Boolean(extState.prodSecurity && extState.prodSecurity.lockedAndHidden);
+    // FIX 2026-12-07 (Settings SA-only — owner): the Settings
+    // (الإعدادات) section is visible ONLY to the Super Admin. The old
+    // carve-out below showed the Settings icon to EVERY role whenever
+    // the app was not locked, so Admin/Doctor/Representative/Student
+    // all saw — and could open — Settings.
     const allowedByRole = {
       "Super Admin": null,
       "Admin": ["master-schedule", "quick-entry", "progress", "dashboard", "labs", "doctors", "print-export", "batch-vault", "all-schedules", "library", "students", "coordination", "reports", "announcements", "google-users"],
@@ -26330,7 +26334,7 @@ async function timCodesPollCheck() {
     const allowed = allowedByRole[ui.role] || allowedByRole["Student"];
     document.querySelectorAll(".nav-btn").forEach(btn => {
       const v = btn.getAttribute("data-view");
-      if (v === "settings" && !locked) { btn.classList.remove("hidden"); return; }
+      if (v === "settings") { btn.classList.toggle("hidden", ui.role !== "Super Admin"); return; }
       btn.classList.toggle("hidden", !allowed.includes(v));
     });
     // HIDE_VIEWS: also hide in-page jump / quick-view buttons that
@@ -26346,6 +26350,11 @@ async function timCodesPollCheck() {
     // the visual half of the same rule.
     if (ui.role !== "Super Admin") {
       document.querySelectorAll('[data-nav-jump="about"], [data-quick-view="about"]').forEach(el => el.classList.add("hidden"));
+    }
+    // FIX 2026-12-07 (Settings SA-only): same for any in-page jump
+    // targeting Settings — non-SA roles never see a way into it.
+    if (ui.role !== "Super Admin") {
+      document.querySelectorAll('[data-nav-jump="settings"], [data-quick-view="settings"]').forEach(el => el.classList.add("hidden"));
     }
   }
 
@@ -26953,8 +26962,9 @@ async function timCodesPollCheck() {
     // reports, all-schedules, accounts) — i.e. the Representative's
     // workspace. Allowlist now matches applyRoleSidebarScope exactly:
     // own portal + batch-vault + library + announcements (+ settings,
-    // whose content is itself role-gated and which the sidebar already
-    // shows to every role when unlocked).
+    // which stays routable ONLY so a direct open renders the locked
+    // "الإعدادات للسوبر أدمن فقط" notice — the settings branch itself
+    // denies all content to non-SA roles).
     const home = ui.role === "Doctor" ? "doctor-portal" : "student-portal";
     return ["batch-vault", "library", "announcements", "settings", home].indexOf(view) === -1;
   }
@@ -28054,8 +28064,20 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "progress") container.innerHTML = renderProgressView() + renderProgressLedgerAdminTable() + renderLedgerReportsSection() + renderTimAttStaffSection("admin") + renderTimAttControl66Section();
     else if (ui.activeView === "print-export") container.innerHTML = renderPrintExportView();
     else if (ui.activeView === "settings") {
-      if (ui.role === "Student" || ui.role === "Doctor" || (extState.prodSecurity && extState.prodSecurity.lockedAndHidden && ui.role !== "Super Admin" && ui.role !== "Admin")) { // FIX65: Admin gets the full settings page — the codes form stays SA-validated inside renderProdSecurityCard(), the ledger card allows Admin/SA, the GitHub card stays Super-Admin-only
-        container.innerHTML = renderProdSecurityCard() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83(); // PDFFIX81 (§81): the sound toggle is per-device — every role reaches it
+      // FIX 2026-12-07 (Settings SA-only — owner): Settings is NEVER
+      // visible to anyone except the Super Admin — not even the limited
+      // page Students/Doctors used to get, and not the full page Admin
+      // used to get. Opening the view directly (any route) shows this
+      // locked notice instead of any settings content. NOTE: this also
+      // removes the per-device sound toggle from Settings for non-SA
+      // roles (it lived on this page); that is the owner's explicit call.
+      if (ui.role !== "Super Admin") {
+        container.innerHTML = `
+        <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-6 max-w-lg mx-auto text-center space-y-3">
+          <div class="text-3xl">🔒</div>
+          <h2 class="text-base font-extrabold text-rose-700">الإعدادات للسوبر أدمن فقط</h2>
+          <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الإعدادات والمزامنة وإدارة الرموز للسوبر أدمن وحده. إذا كنت تحتاج تغييراً في الإعدادات، اطلبه من المشرف العام.</p>
+        </div>`;
       } else {
         container.innerHTML = renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83(); // PDFFIX81 (§81): sound card in the full settings branch too
       }
@@ -28131,10 +28153,10 @@ async function timCodesPollCheck() {
       });
     });
 
-    document.getElementById("header-role-btn").addEventListener("click", () => { if (extState.prodSecurity && extState.prodSecurity.lockedAndHidden) { openProdGate(); } else if (extState.securityLock && extState.securityLock.superAdminLocked) { showAccessGate(ui.role); } else { ui.activeView = "settings"; renderApp(); } });
-    document.getElementById("header-sync-btn").addEventListener("click", () => { ui.activeView = "settings"; renderApp(); });
+    document.getElementById("header-role-btn").addEventListener("click", () => { if (extState.prodSecurity && extState.prodSecurity.lockedAndHidden) { openProdGate(); } else if (extState.securityLock && extState.securityLock.superAdminLocked) { showAccessGate(ui.role); } else if (ui.role === "Super Admin") { ui.activeView = "settings"; renderApp(); } else { showToast("🔒 الإعدادات للسوبر أدمن فقط.", "error"); } }); // FIX 2026-12-07 (Settings SA-only)
+    document.getElementById("header-sync-btn").addEventListener("click", () => { if (ui.role === "Super Admin") { ui.activeView = "settings"; renderApp(); } else { showToast("🔒 الإعدادات للسوبر أدمن فقط.", "error"); } }); // FIX 2026-12-07 (Settings SA-only)
     document.getElementById("tim-help-btn").addEventListener("click", openTimHelpGuide);
-    document.getElementById("switch-to-rep-quick").addEventListener("click", () => { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { ui.activeView = "settings"; renderApp(); } }); // SWITCHFIX80 (§80): the banner link opens the §79 gate switch — Settings refused Student/Doctor (owner)
+    document.getElementById("switch-to-rep-quick").addEventListener("click", () => { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else if (ui.role === "Super Admin") { ui.activeView = "settings"; renderApp(); } else { showToast("🔒 الإعدادات للسوبر أدمن فقط.", "error"); } }); // SWITCHFIX80 (§80): the banner link opens the §79 gate switch — Settings refused Student/Doctor (owner) — FIX 2026-12-07 (Settings SA-only)
     document.getElementById("clear-demo-banner-btn").addEventListener("click", clearScheduleData);
 
     const drawerBackdrop = document.getElementById("editor-drawer-backdrop");
