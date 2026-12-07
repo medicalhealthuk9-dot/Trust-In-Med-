@@ -11930,7 +11930,11 @@ create policy "Authenticated write vault"
     if (!norm) return null;
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.from("tim_google_users").select("email,role,subject,name,active,job_number,doctor_type,prac_group,linked_student_id").eq("job_number", norm).maybeSingle();
+        // FINAL FIX 2026-12-07: 6s timeout — this was the LAST untimed
+        // Supabase call in the Google flow; a stalled request used to
+        // hang the job-number login silently with no feedback.
+        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,job_number,doctor_type,prac_group,linked_student_id").eq("job_number", norm).maybeSingle(), 6000);
+        if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
         if (!res.error && res.data && String(res.data.role) === "Doctor" && res.data.active !== false) {
           return { email: res.data.email, role: "Doctor", subject: res.data.subject || "", name: res.data.name || "", active: true, jobNumber: res.data.job_number || "", doctorType: res.data.doctor_type || "", pracGroup: res.data.prac_group || "", linkedStudentId: res.data.linked_student_id || "" };
         }
