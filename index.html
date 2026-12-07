@@ -718,13 +718,13 @@
         <button id="prod-gate-submit" type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">دخول بالرمز ←</button>
       </form>
       <form id="prod-gate-jobnum-form" class="space-y-3 text-xs mt-3 border-t border-slate-100 pt-3">
-        <p class="font-extrabold text-[#5B63F6] text-center">👨‍⚕️ أو دخول الدكتور بالإيميل + رقم الوظيفة</p>
+        <p class="font-extrabold text-[#5B63F6] text-center">👨‍⚕️ الدخول برقم الوظيفة</p>
+        <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">اكتب رقم الوظيفة فقط — تفتح لك مادتك مباشرة، بدون إيميل.</p>
         <div class="grid grid-cols-1 gap-2">
-          <input id="prod-gate-jobemail" type="email" dir="ltr" placeholder="إيميل Google الخاص بالدكتور" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
           <input id="prod-gate-jobnum" type="text" inputmode="numeric" autocomplete="off" dir="ltr" placeholder="رقم الوظيفة" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en font-bold text-sm text-center" />
         </div>
         <div id="prod-gate-jobnum-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></div>
-        <button type="submit" class="w-full bg-white hover:bg-slate-50 text-[#5B63F6] border-2 border-[#5B63F6] font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول بالإيميل + رقم الوظيفة ←</button>
+        <button type="submit" class="w-full bg-white hover:bg-slate-50 text-[#5B63F6] border-2 border-[#5B63F6] font-extrabold text-sm py-2.5 rounded-xl shadow-sm">دخول برقم الوظيفة ←</button>
       </form>
     </details>
     <div id="prod-gate-switch-ctl79" class="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -14952,9 +14952,10 @@ create policy "Authenticated write vault"
 
   // Gate login by Google email + job number (no Google sign-in
   // needed): the pair is verified server-side (RPC
-  // tim_doctor_verify_job_email, cloud-only lookup fallback). A job
-  // number alone NEVER opens a doctor portal any more (2026-12-07,
-  // owner). Returns the doctor entry, null (wrong pair), or
+  // tim_doctor_verify_job_email, cloud-only lookup fallback).
+  // This email + job-number path stays working as an alternative
+  // to the job-number-only gate (2026-12-08, owner). Returns the
+  // doctor entry, null (wrong pair), or
   // { error: "unknown" | "throttled" }.
   async function timGoogleEnterDoctorByJobNumber(email, jobNum) {
     const v = await timGoogleVerifyDoctorPair(email, jobNum);
@@ -14970,6 +14971,90 @@ create policy "Authenticated write vault"
     // student identity from a previous sign-in on this device.
     try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
     const bound = timGoogleBindDoctor(entry, entry.name || "");
+    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
+    try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
+    timGateEnterSession("Doctor");
+    showToast("👨‍⚕️ أهلاً " + (entry.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || entry.subject || "") + ".", "success");
+    return entry;
+  }
+
+  // DOCTOR JOB-NUMBER-ONLY LOGIN (2026-12-08, owner): the doctor
+  // writes ONLY his job number — nothing else — because job numbers
+  // are never duplicated (one number = exactly one doctor). The
+  // cloud is AUTHORITATIVE: the number is looked up server-side
+  // (RPC tim_doctor_lookup_by_job_number — see
+  // tim_doctor_jobnum_only.sql, owner-only, NOT run yet) with a
+  // direct cloud SELECT by job_number as fallback while the RPC is
+  // not installed. The LOCAL users list is NEVER consulted here — a
+  // number that is only on this device opens nothing. When the
+  // cloud cannot be reached the check FAILS CLOSED ("unknown") and
+  // nothing opens. Brute force uses the SAME shared throttle as
+  // the pair check: 5 wrong tries per 10 minutes on this device
+  // (timJobNumThrottleCheck / timJobNumRecordFail), then refused.
+  // A job number alone opens ONLY that doctor's own subject page —
+  // never a student page, never an admin page, and never a doctor
+  // page without an assigned subject ("no-subject").
+  // Returns { ok: true, entry } | { ok: false } (wrong number) |
+  // { ok: "unknown" } (cloud unreachable / duplicate numbers —
+  // fail closed) | { ok: "throttled" }.
+  async function timGoogleLookupDoctorByJobNumber(jobNum) {
+    const norm = timGoogleNormJobNum(jobNum);
+    if (!norm) return { ok: false };
+    if (!timJobNumThrottleCheck()) return { ok: "throttled" };
+    if (!supabaseClient) return { ok: "unknown" };
+    const mapRow = function (d) {
+      if (!d) return null;
+      return { email: d.email, role: "Doctor", subject: d.subject || "", name: d.name || "", active: d.active !== false, jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "", linkedStudentId: "" };
+    };
+    try {
+      const rr = await timWithTimeout(supabaseClient.rpc("tim_doctor_lookup_by_job_number", { p_job_number: norm }), 6000);
+      if (rr && !rr.__timTimeout && !rr.error) {
+        // PostgREST returns a table RPC as an ARRAY of rows (a
+        // single object is also accepted, defensively).
+        const rows = Array.isArray(rr.data) ? rr.data : (rr.data ? [rr.data] : []);
+        if (rows.length > 1) return { ok: "unknown" }; // duplicate numbers in the cloud — ambiguous, fail closed
+        const d = rows[0];
+        if (d && String(d.role) === "Doctor" && d.active !== false) return { ok: true, entry: mapRow(d) };
+        timJobNumRecordFail();
+        return { ok: false };
+      }
+      if (rr && rr.error && !/PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) return { ok: "unknown" };
+      // PGRST202: the lookup RPC is not installed yet — fall through
+      // to the direct cloud select below.
+    } catch (e) { return { ok: "unknown" }; }
+    try {
+      let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,job_number,job_verified_at,doctor_type,prac_group,theo_groups").eq("job_number", norm), 6000);
+      if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,job_number,doctor_type,prac_group").eq("job_number", norm), 6000); // columns not added yet
+      if (!res || res.__timTimeout || res.error) return { ok: "unknown" };
+      const rows = Array.isArray(res.data) ? res.data : (res.data ? [res.data] : []);
+      if (rows.length > 1) return { ok: "unknown" }; // duplicate numbers — fail closed
+      const d = rows[0];
+      if (d && String(d.role) === "Doctor" && d.active !== false && timGoogleNormJobNum(d.job_number) === norm) return { ok: true, entry: mapRow(d) };
+      timJobNumRecordFail();
+      return { ok: false };
+    } catch (e2) { return { ok: "unknown" }; }
+  }
+
+  // Job-number-only entry: look the doctor up by his unique job
+  // number, then open HIS subject page directly. Returns the doctor
+  // entry, null (wrong number), or
+  // { error: "unknown" | "throttled" | "no-subject" }.
+  async function timGoogleEnterDoctorByJobNumberOnly(jobNum) {
+    const v = await timGoogleLookupDoctorByJobNumber(jobNum);
+    if (!v || v.ok === "throttled") return { error: "throttled" };
+    if (v.ok === "unknown") return { error: "unknown" };
+    if (!v.ok || !v.entry) return null;
+    const entry = v.entry;
+    if (!String(entry.subject || "").trim()) return { error: "no-subject" };
+    // The number itself was just proven against the cloud, so this
+    // counts as the first-time verification (same record as the
+    // email + job-number path: local first, cloud on Google sign-in).
+    try { await timGoogleMarkJobVerified(entry.email, entry); } catch (e) {}
+    // FIX 2026-12-07 (L4): a doctor session must not carry a stale
+    // student identity from a previous sign-in on this device.
+    try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
+    const bound = timGoogleBindDoctor(entry, entry.name || "");
+    if (!bound) return { error: "no-subject" };
     try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
     try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
     timGateEnterSession("Doctor");
@@ -16302,64 +16387,83 @@ create policy "Authenticated write vault"
       <form id="tim-google-add-form" class="tim-gloss-card rounded-2xl border-2 border-indigo-300 p-5 space-y-4 text-xs">
         <div>
           <h2 class="text-base font-extrabold text-[#5B63F6]">🔐 إدارة حسابات Google (للدكاترة والمشرفين فقط)</h2>
-          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. بعد دخول الطالب بإيميل Google يُطلب منه رقم القيد مرة واحدة لربط حسابه بصفحته الشخصية. لإضافة طالب مسبقاً بإيميله ورقم قيده استخدم لوحة «المستخدمون (Google)» تحت التعاميم — فيدخل صفحته الشخصية مباشرة دون أن يُطلب منه رقم القيد. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله. وللدكتور أدخل <strong>رقم وظيفته</strong> واختر نوعه (<strong>دكتور نظري</strong> أو <strong>دكتور عملي</strong>) — برقم الوظيفة يدخل إلى مادته فقط، بإيميله + رقم وظيفته معاً — ولا يكفي أحدهما وحده.</p>
+          <p class="text-slate-500">الطلاب يدخلون تلقائياً بأي إيميل Google إلى بوابة الطلاب — لا حاجة لإضافتهم هنا أبداً، ولا يُطلب منهم أي رمز. بعد دخول الطالب بإيميل Google يُطلب منه رقم القيد مرة واحدة لربط حسابه بصفحته الشخصية. لإضافة طالب مسبقاً بإيميله ورقم قيده استخدم لوحة «المستخدمون (Google)» تحت التعاميم — فيدخل صفحته الشخصية مباشرة دون أن يُطلب منه رقم القيد. أضف هنا الدكاترة والمشرفين فقط: الدكتور يحدَّد له المادة فيرفع محاضراتها ويحضّر فيها، وتفتح له صفحته فور دخوله. وللدكتور أدخل <strong>رقم وظيفته</strong> واختر نوعه (<strong>دكتور نظري</strong> أو <strong>دكتور عملي</strong>) — برقم الوظيفة وحده يدخل إلى مادته فقط، بدون إيميل.</p>
           <p class="text-[11px] text-indigo-600 font-semibold">يُحفظ الإيميل محلياً، ويُزامَن مع جدول tim_google_users في Supabase عند توفر الاتصال. تفعيل مزوّد Google نفسه يتم من لوحة Supabase — انظر GOOGLE_SIGNIN_SETUP_AR.md.</p>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="font-extrabold text-[#5B63F6] block mb-1">إيميل Google</label>
-            <input id="tg-email" type="email" dir="ltr" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
-          </div>
-          <div>
-            <label class="font-extrabold text-[#5B63F6] block mb-1">الاسم (اختياري)</label>
-            <input id="tg-name" type="text" placeholder="اسم الدكتور / المشرف" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
-          </div>
-          <div>
-            <label class="font-extrabold text-[#5B63F6] block mb-1">الدور</label>
-            <select id="tg-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
-              <option value="Doctor">👨‍⚕️ دكتور</option>
-              <option value="Admin">🛡️ أدمن</option>
-              <option value="Representative">🤝 مندوب</option>
-            </select>
-          </div>
-          <div>
-            <label class="font-extrabold text-[#5B63F6] block mb-1">المادة (للدكتور فقط — يختارها المشرف العام)</label>
-            <input id="tg-subject" type="text" list="tg-subject-list" placeholder="اختر المادة..." class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
-            <datalist id="tg-subject-list">${subjects.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>
-          </div>
-          <div>
-            <label class="font-extrabold text-[#5B63F6] block mb-1">رقم الوظيفة (للدكتور — مطلوب) *</label>
-            <input id="tg-jobnum" type="text" inputmode="numeric" dir="ltr" placeholder="مثال: 1024" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
-          </div>
-          <div>
-            <label class="font-extrabold text-[#5B63F6] block mb-1">نوع الدكتور — اضغط عملي أو نظري</label>
-            <div class="flex gap-2">
-              <button id="tg-type-prac" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300">🧪 عملي</button>
-              <button id="tg-type-theo" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-[#5B63F6] text-white border-[#5B63F6]">📖 نظري</button>
+        <div class="flex items-center gap-2">
+          <label class="font-extrabold text-[#5B63F6] shrink-0">الدور</label>
+          <select id="tg-role" class="p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+            <option value="Doctor">👨‍⚕️ دكتور</option>
+            <option value="Admin">🛡️ أدمن</option>
+            <option value="Representative">🤝 مندوب</option>
+          </select>
+          <span class="text-[11px] text-slate-400">للأدمن والمندوب تُخفى خطوات المادة ورقم الوظيفة ونوع التدريس — فهي للدكتور فقط.</span>
+        </div>
+        <div class="space-y-4">
+          <div class="flex items-start gap-2.5">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#5B63F6] text-white font-extrabold text-xs shrink-0 mt-2">1</span>
+            <div class="flex-1">
+              <label class="font-extrabold text-[#5B63F6] block mb-1">اسم الدكتور *</label>
+              <input id="tg-name" type="text" required placeholder="اكتب اسم الدكتور" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
             </div>
-            <input id="tg-doctype" type="hidden" value="theo" />
           </div>
-          <div id="tg-prac-panel" class="hidden">
-            <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعات العملية — اختر كل المجموعات أو مجموعات محددة فقط</label>
-            <div class="flex gap-2 mb-2">
-              <button id="tg-prac-all" type="button" class="text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[#5B63F6]">تحديد الكل (1–19)</button>
-              <button id="tg-prac-none" type="button" class="text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-600">إلغاء الكل</button>
+          <div id="tg-step-subject" class="flex items-start gap-2.5">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#5B63F6] text-white font-extrabold text-xs shrink-0 mt-2">2</span>
+            <div class="flex-1">
+              <label class="font-extrabold text-[#5B63F6] block mb-1">المادة التي سيدرّسها *</label>
+              <input id="tg-subject" type="text" list="tg-subject-list" placeholder="اكتب المادة أو اخترها..." class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
+              <datalist id="tg-subject-list">${subjects.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>
             </div>
-            <div class="grid grid-cols-4 sm:grid-cols-5 gap-1.5">
-              ${Array.from({ length: 19 }, (_, i) => `<label class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700"><input type="checkbox" data-tg-prac="${i + 1}" class="w-4 h-4 accent-[#5B63F6]" /> ${String(i + 1).padStart(2, "0")}</label>`).join("")}
-            </div>
-            <p class="text-[11px] text-slate-400 mt-1">بدون تحديد: يختار الدكتور المجموعة عند التحضير.</p>
           </div>
-          <div id="tg-theo-panel">
-            <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعة النظرية — اختر A أو B أو كليهما</label>
-            <div class="flex gap-2">
-              <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 font-extrabold text-rose-700"><input type="checkbox" data-tg-theo="A" class="w-4 h-4 accent-rose-600" /> A — البنات</label>
-              <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-sky-200 bg-sky-50 font-extrabold text-sky-700"><input type="checkbox" data-tg-theo="B" class="w-4 h-4 accent-sky-600" /> B — العيال</label>
+          <div id="tg-step-jobnum" class="flex items-start gap-2.5">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#5B63F6] text-white font-extrabold text-xs shrink-0 mt-2">3</span>
+            <div class="flex-1">
+              <label class="font-extrabold text-[#5B63F6] block mb-1">رقم الوظيفة — به يدخل الدكتور *</label>
+              <input id="tg-jobnum" type="text" inputmode="numeric" dir="ltr" placeholder="مثال: 1024" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+              <p class="text-[11px] text-slate-400 mt-1">رقم الوظيفة فريد — رقم واحد لدكتور واحد فقط، ولا يُقبل رقم مسجّل لدكتور آخر.</p>
+            </div>
+          </div>
+          <div class="flex items-start gap-2.5">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#5B63F6] text-white font-extrabold text-xs shrink-0 mt-2">4</span>
+            <div class="flex-1">
+              <label class="font-extrabold text-[#5B63F6] block mb-1">إيميل Google الخاص به *</label>
+              <input id="tg-email" type="email" dir="ltr" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
+            </div>
+          </div>
+          <div id="tg-step-type" class="flex items-start gap-2.5">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#5B63F6] text-white font-extrabold text-xs shrink-0 mt-2">5</span>
+            <div class="flex-1 space-y-3">
+              <div>
+                <label class="font-extrabold text-[#5B63F6] block mb-1">ماذا يدرّس؟ — اضغط عملي أو نظري *</label>
+                <div class="flex gap-2">
+                  <button id="tg-type-prac" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300">🧪 عملي</button>
+                  <button id="tg-type-theo" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-[#5B63F6] text-white border-[#5B63F6]">📖 نظري</button>
+                </div>
+                <input id="tg-doctype" type="hidden" value="theo" />
+              </div>
+              <div id="tg-prac-panel" class="hidden">
+                <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعات العملية — اختر كل المجموعات أو مجموعات محددة فقط</label>
+                <div class="flex gap-2 mb-2">
+                  <button id="tg-prac-all" type="button" class="text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[#5B63F6]">تحديد الكل (1–19)</button>
+                  <button id="tg-prac-none" type="button" class="text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-600">إلغاء الكل</button>
+                </div>
+                <div class="grid grid-cols-4 sm:grid-cols-5 gap-1.5">
+                  ${Array.from({ length: 19 }, (_, i) => `<label class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700"><input type="checkbox" data-tg-prac="${i + 1}" class="w-4 h-4 accent-[#5B63F6]" /> ${String(i + 1).padStart(2, "0")}</label>`).join("")}
+                </div>
+                <p class="text-[11px] text-slate-400 mt-1">بدون تحديد: يختار الدكتور المجموعة عند التحضير.</p>
+              </div>
+              <div id="tg-theo-panel">
+                <label class="font-extrabold text-[#5B63F6] block mb-1">المجموعة النظرية — اختر A أو B أو كليهما</label>
+                <div class="flex gap-2">
+                  <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 font-extrabold text-rose-700"><input type="checkbox" data-tg-theo="A" class="w-4 h-4 accent-rose-600" /> A — البنات</label>
+                  <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-sky-200 bg-sky-50 font-extrabold text-sky-700"><input type="checkbox" data-tg-theo="B" class="w-4 h-4 accent-sky-600" /> B — العيال</label>
+                </div>
+              </div>
             </div>
           </div>
         </div>
         <div class="flex justify-end gap-2">
-          <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">➕ إضافة الحساب</button>
+          <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-3 rounded-xl shadow-md text-sm">☁️ رفع على السحابة</button>
         </div>
         <div>
           <h3 class="font-extrabold text-sm text-[#5B63F6] mb-2">الحسابات المضافة (${users.length})</h3>
@@ -16404,6 +16508,17 @@ create policy "Authenticated write vault"
     const _tgPn = document.getElementById("tg-prac-none");
     if (_tgPn) _tgPn.addEventListener("click", () => { document.querySelectorAll("[data-tg-prac]").forEach(c => { c.checked = false; }); });
     timTgSyncTypePanels();
+    // ADD-DOCTOR-FORM 2026-12-08 (owner): the form is doctor-first
+    // (name → subject → job number → email → type → cloud upload).
+    // For Admin / Representative the doctor-only steps collapse —
+    // subject, job number and teaching type do not apply to them.
+    function timTgSyncRoleSteps() {
+      const isDoc = ((document.getElementById("tg-role") || {}).value || "Doctor") === "Doctor";
+      ["tg-step-subject", "tg-step-jobnum", "tg-step-type"].forEach(id => { const el = document.getElementById(id); if (el) el.classList.toggle("hidden", !isDoc); });
+    }
+    const _tgRole = document.getElementById("tg-role");
+    if (_tgRole) _tgRole.addEventListener("change", timTgSyncRoleSteps);
+    timTgSyncRoleSteps();
     const form = document.getElementById("tim-google-add-form");
     if (form) form.addEventListener("submit", async e => {
       e.preventDefault();
@@ -16419,6 +16534,7 @@ create policy "Authenticated write vault"
       const pracGroup = Array.from(document.querySelectorAll("[data-tg-prac]:checked") || []).map(o => String(o.getAttribute("data-tg-prac") || "")).filter(Boolean).join(",");
       const theoGroups = Array.from(document.querySelectorAll("[data-tg-theo]:checked") || []).map(o => String(o.getAttribute("data-tg-theo") || "")).filter(Boolean).join(",");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
+      if (!name) { showToast("اكتب اسم الدكتور أولاً (الخطوة 1).", "error"); return; }
       if (role === "Doctor" && !subject) { showToast("حدّد المادة للدكتور قبل الإضافة.", "error"); return; }
       if (role === "Doctor" && !jobNumber) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
       if (role === "Doctor" && jobNumber) {
@@ -16435,6 +16551,18 @@ create policy "Authenticated write vault"
       const _addEntry = { email: email, name: name, role: role, subject: subject, jobNumber: role === "Doctor" ? jobNumber : "", doctorType: role === "Doctor" ? doctorType : "", pracGroup: (role === "Doctor" && doctorType === "prac") ? pracGroup : "", theoGroups: (role === "Doctor" && doctorType === "theo") ? theoGroups : "", active: true };
       if (role === "Doctor") _addEntry.linkedStudentId = "";
       await timGoogleSaveUser(_addEntry);
+      // CLOUD-UPLOAD BUTTON 2026-12-08 (owner): "☁️ رفع على
+      // السحابة" must CONFIRM the row really reached the cloud — a
+      // direct read by email (no prune side effect, unlike
+      // timGoogleLookup). A failed check still keeps the local save
+      // but reports it honestly, so the owner re-uploads.
+      let _cloudOk = false;
+      try {
+        if (supabaseClient) {
+          const _chk = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,job_number").eq("email", email).maybeSingle(), 6000);
+          if (_chk && !_chk.__timTimeout && !_chk.error && _chk.data && timGoogleNormEmail(_chk.data.email) === email) _cloudOk = true;
+        }
+      } catch (e2) {}
       // Mirror the doctor into the ONE doctors list (state.doctors), so
       // the subject's default-doctor resolution and the doctors view
       // know him — no third list is created.
@@ -16454,7 +16582,8 @@ create policy "Authenticated write vault"
         } catch (e2) {}
       }
       renderApp();
-      showToast("✓ تمت إضافة " + email + (role === "Doctor" ? " كدكتور " + (doctorType === "theo" ? "نظري" : "عملي") + " لمادة " + subject + " (رقم الوظيفة " + jobNumber + ")" : " كـ" + role) + ".", "success");
+      if (_cloudOk) showToast("☁️ تم رفع " + email + (role === "Doctor" ? " كدكتور " + (doctorType === "theo" ? "نظري" : "عملي") + " لمادة " + subject + " (رقم الوظيفة " + jobNumber + ")" : " كـ" + role) + " إلى السحابة ✓.", "success");
+      else showToast("تم الحفظ على هذا الجهاز فقط — تعذّر التأكد من وصوله إلى السحابة، تحقق من الإنترنت ثم أعد الرفع.", "warning");
     });
     document.querySelectorAll("[data-google-del]").forEach(btn => btn.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") return;
@@ -31023,24 +31152,28 @@ async function timCodesPollCheck() {
       showToast("🎓 أهلاً بك في بوابة الطلاب", "success");
     });
 
-    // DOCTOR GATE FORM (2026-12-07, owner): the gate form needs
-    // the doctor's Google email AND his job number together — a job
-    // number alone never opens a doctor portal. (A Google sign-in
-    // asks for the job number only the first time; the gate form has
-    // no session, so it verifies the pair on every use.)
+    // DOCTOR GATE FORM — JOB NUMBER ONLY (2026-12-08, owner):
+    // the doctor writes ONLY his job number — no email — and the
+    // cloud looks the doctor up by that unique number, then opens
+    // HIS subject page directly. Verified server-side (RPC
+    // tim_doctor_lookup_by_job_number, cloud-only select fallback);
+    // a wrong number is refused, 5 wrong tries in 10 minutes are
+    // throttled on this device, and a job number alone NEVER opens
+    // a student/admin page — only that doctor's own page. The
+    // Google-sign-in first-time path (email + job number) stays
+    // working as an alternative.
     const jForm = document.getElementById("prod-gate-jobnum-form");
     if (jForm) jForm.addEventListener("submit", async e => {
       e.preventDefault();
-      const em = timGoogleNormEmail((document.getElementById("prod-gate-jobemail") || {}).value || "");
       const val = (document.getElementById("prod-gate-jobnum").value || "").trim();
       const err = document.getElementById("prod-gate-jobnum-err");
       if (err) err.classList.add("hidden");
-      if (!em) { if (err) { err.textContent = "أدخل إيميل Google الخاص بالدكتور أولاً."; err.classList.remove("hidden"); } return; }
       if (!val) { if (err) { err.textContent = "أدخل رقم الوظيفة أولاً."; err.classList.remove("hidden"); } return; }
-      const res = await timGoogleEnterDoctorByJobNumber(em, val);
+      const res = await timGoogleEnterDoctorByJobNumberOnly(val);
       if (res && res.error === "throttled") { if (err) { err.textContent = "محاولات كثيرة — انتظر 10 دقائق وحاول مرة أخرى."; err.classList.remove("hidden"); } return; }
       if (res && res.error === "unknown") { if (err) { err.textContent = "تعذّر التحقق — تحقق من الإنترنت وحاول مرة أخرى."; err.classList.remove("hidden"); } return; }
-      if (!res) { if (err) { err.textContent = "الإيميل أو رقم الوظيفة غير صحيح — تأكد منهما أو اطلب من المشرف العام."; err.classList.remove("hidden"); } return; }
+      if (res && res.error === "no-subject") { if (err) { err.textContent = "لم تُحدَّد مادة لهذا الدكتور بعد — اطلب من المشرف العام تحديد المادة."; err.classList.remove("hidden"); } return; }
+      if (!res) { if (err) { err.textContent = "رقم الوظيفة غير صحيح — تأكد من الرقم أو اطلب من المشرف العام."; err.classList.remove("hidden"); } return; }
     });
 
     try { if (typeof timGoogleBindGateButtons === "function") timGoogleBindGateButtons(); } catch (e) {}
