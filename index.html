@@ -11051,7 +11051,25 @@ create policy "Authenticated write vault"
     txt.textContent = label;
   }
 
+  let supabaseInitPromise = null;
   async function initSupabase(silent) {
+    // FIX 2026-12-07 (OAuth return stuck — ROOT CAUSE #1): initSupabase had
+    // no in-flight guard, so the boot handler and the Google restore (400 ms
+    // timer) could call it concurrently and create TWO GoTrue clients for
+    // the same storage key. Both race for the same Navigator Lock
+    // ("lock:sb-<ref>-auth-token", timeout -1 = wait forever) inside
+    // initialize()/getSession()/setSession(), so a slow first client can
+    // stall the second one indefinitely and every restore attempt returns
+    // false. Single-flight: exactly one client is ever created.
+    if (supabaseClient) return true;
+    if (supabaseInitPromise) { try { return await supabaseInitPromise; } catch (e) { return false; } }
+    supabaseInitPromise = initSupabaseInner(silent);
+    let ok = false;
+    try { ok = await supabaseInitPromise; } catch (e) { ok = false; }
+    if (!ok) supabaseInitPromise = null; // allow a later retry after failure
+    return ok;
+  }
+  async function initSupabaseInner(silent) {
     if (!supabaseCfg.url || !supabaseCfg.anonKey) {
       isSupabaseConnected = false;
       updateSyncBadge("local", "حفظ محلي");
@@ -11152,6 +11170,53 @@ create policy "Authenticated write vault"
   const TIM_GOOGLE_JOB_CONFIRMED_KEY = "trust_in_med_google_job_confirmed_v1";
   const TIM_GOOGLE_CFG_KEY = "trust_in_med_google_cfg_v1";
   const TIM_GOOGLE_ROLES = ["Student", "Doctor", "Admin", "Representative"];
+
+  // DIAG + JWT PATH 2026-12-07 (OAuth return stuck — ROOT CAUSE #2): the old
+  // restore depended ENTIRELY on GoTrue's async machinery (initialize() ->
+  // getSession() -> setSession()). In supabase-js 2.45.4 the GoTrue client
+  // auto-starts initialize() in its constructor; _initialize() calls
+  // _getSessionFromURL() which does a NETWORK _getUser() call, and on ANY
+  // error _initialize() calls _removeSession() — destroying the session.
+  // getSession()/setSession() then acquire the Navigator Lock (timeout -1
+  // = wait forever). If that chain stalls or fails, every restore attempt
+  // returned false and the retry button could never succeed. Entry below
+  // therefore does NOT wait for GoTrue: the OAuth return hash carries a
+  // Supabase-issued JWT access_token whose payload contains the user's
+  // email — decoded locally (no network, no library) and the role is
+  // applied straight away. The GoTrue session is still established
+  // best-effort in the background (for cloud lookups) but NEVER gates
+  // entry. No tokens are ever written to the diagnostics (email only).
+  function timGoogleDiag(step) {
+    try {
+      window.__timGoogleDiag = window.__timGoogleDiag || [];
+      window.__timGoogleDiag.push(new Date().toISOString().slice(11, 19) + " " + step);
+      if (window.__timGoogleDiag.length > 12) window.__timGoogleDiag.shift();
+      const el = document.getElementById("tim-google-status");
+      if (el) { el.textContent = "تشخيص الدخول: " + window.__timGoogleDiag.join(" | "); el.classList.remove("hidden"); }
+    } catch (e) {}
+  }
+  function timGoogleDecodeJwtEmail(token) {
+    try {
+      const parts = String(token || "").split(".");
+      if (parts.length !== 3) return "";
+      let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const obj = JSON.parse(decodeURIComponent(Array.prototype.map.call(atob(b64), function (c) { return "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2); }).join("")));
+      if (!obj || !obj.email) return "";
+      if (obj.exp && obj.exp * 1000 < Date.now()) return ""; // expired token — do not trust
+      return String(obj.email);
+    } catch (e) { return ""; }
+  }
+  function timGoogleEmailFromReturnHash() {
+    try {
+      const h = timGoogleReturnHash || "";
+      const m = h.match(/access_token=([^&]+)/);
+      if (m) { const em = timGoogleDecodeJwtEmail(decodeURIComponent(m[1])); if (em) return em; }
+      const idm = h.match(/id_token=([^&]+)/);
+      if (idm) { const em2 = timGoogleDecodeJwtEmail(decodeURIComponent(idm[1])); if (em2) return em2; }
+    } catch (e) {}
+    return "";
+  }
 
   function timGoogleNormEmail(email) { return String(email || "").trim().toLowerCase(); }
 
@@ -12030,15 +12095,30 @@ create policy "Authenticated write vault"
   }
   async function timGoogleRestoreSession() {
     if (timGoogleSessionApplied) return true;
-    if (timGoogleRestoreRunning) return false;
+    if (timGoogleRestoreRunning) { timGoogleDiag("الاستعادة تعمل بالفعل — انتظار"); return false; }
     timGoogleRestoreRunning = true;
+    // Watchdog: the restore must NEVER hang forever (a hung getSession on
+    // the Navigator Lock used to leave timGoogleRestoreRunning=true and
+    // every retry returned false instantly). After 15 s the flag resets.
+    const watchdog = setTimeout(() => { if (timGoogleRestoreRunning) { timGoogleRestoreRunning = false; timGoogleDiag("انتهت مهلة الاستعادة (15 ثانية) — أعيد المحاولة"); } }, 15000);
     try {
-      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      timGoogleDiag("البدء — فحص العودة من Google");
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) { timGoogleDiag("initSupabase خطأ: " + (e && e.message ? e.message : "؟")); } }
+      timGoogleDiag("العميل: " + (supabaseClient ? "جاهز" : "غير جاهز") + " | المكتبة: " + (window.supabase ? "محمّلة" : "غير محمّلة") + " | الهاش: " + (timGoogleReturnHash && timGoogleReturnHash.indexOf("access_token=") !== -1 ? "موجود" : "غير موجود"));
       if (!supabaseClient) return false;
-      // Force GoTrue's own init (URL-hash parsing) to finish before
-      // reading the session — getSession() alone can race it.
-      try { if (supabaseClient.auth && typeof supabaseClient.auth.initialize === "function") await supabaseClient.auth.initialize(); } catch (e) {}
-      // Keep the SIGNED_IN listener for sessions that arrive late.
+      // PATH 1 — email straight from the OAuth return JWT (no GoTrue, no network).
+      try {
+        const emJwt = timGoogleEmailFromReturnHash();
+        if (emJwt) {
+          timGoogleDiag("الإيميل من توكن Google: " + emJwt);
+          try { await timGoogleApplyRole(emJwt, ""); timGoogleSessionApplied = true; timGoogleDiag("تم الدخول — فُتحت البوابة"); return true; }
+          catch (e) { timGoogleDiag("ApplyRole خطأ: " + (e && e.message ? e.message : "؟")); try { timGoogleEnterGenericAfterGoogle(emJwt); return true; } catch (e2) {} }
+        } else if (timGoogleReturnHash && timGoogleReturnHash.indexOf("access_token=") !== -1) {
+          timGoogleDiag("التوكن موجود لكن لا يمكن قراءة الإيميل منه");
+        }
+      } catch (e) { timGoogleDiag("مسار التوكن خطأ: " + (e && e.message ? e.message : "؟")); }
+      // PATH 2 — GoTrue session (best effort, real errors shown).
+      try { if (supabaseClient.auth && typeof supabaseClient.auth.initialize === "function") await supabaseClient.auth.initialize(); } catch (e) { timGoogleDiag("initialize خطأ: " + (e && e.message ? e.message : "؟")); }
       try {
         if (!timGoogleAuthListenerBound && supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === "function") {
           timGoogleAuthListenerBound = true;
@@ -12054,35 +12134,38 @@ create policy "Authenticated write vault"
           });
         }
       } catch (e) {}
-      // Primary path: stored session (including the one GoTrue just
-      // parsed from the OAuth return hash).
       try {
         const res = await supabaseClient.auth.getSession();
+        const gErr = res && res.error ? (res.error.message || res.error.error_description || String(res.error)) : "";
         const user = res && res.data && res.data.session && res.data.session.user;
+        timGoogleDiag("getSession: " + (user && user.email ? ("جلسة لـ " + user.email) : ("لا جلسة" + (gErr ? " — خطأ: " + gErr : ""))));
         if (user && user.email) {
           const gate = document.getElementById("prod-access-gate");
           const gateOpen = gate && !gate.classList.contains("hidden");
           if (!gateOpen) { timGoogleSessionApplied = true; return true; }
           try { await timGoogleApplyRole(user.email, timGoogleUserDisplayName(user)); timGoogleSessionApplied = true; return true; }
-          catch (e) { timGoogleEnterGenericAfterGoogle(user.email); return true; }
+          catch (e) { timGoogleDiag("ApplyRole خطأ: " + (e && e.message ? e.message : "؟")); timGoogleEnterGenericAfterGoogle(user.email); return true; }
         }
-      } catch (e) {}
-      // Nuclear fallback: rebuild the session from the hash captured
-      // at parse time (GoTrue already cleared location.hash).
+      } catch (e) { timGoogleDiag("getSession خطأ: " + (e && e.message ? e.message : "؟")); }
+      // PATH 3 — rebuild the session from the captured hash (GoTrue setSession).
       try {
         const h = timGoogleReturnHash || "";
         const m = h.match(/access_token=([^&]+)/);
         const r = h.match(/refresh_token=([^&]+)/);
         if (m && r) {
           const setRes = await supabaseClient.auth.setSession({ access_token: decodeURIComponent(m[1]), refresh_token: decodeURIComponent(r[1]) });
+          const sErr = setRes && setRes.error ? (setRes.error.message || setRes.error.error_description || String(setRes.error)) : "";
           const u2 = setRes && setRes.data && setRes.data.session && setRes.data.session.user;
+          timGoogleDiag("setSession: " + (u2 && u2.email ? ("جلسة لـ " + u2.email) : ("فشل" + (sErr ? " — خطأ: " + sErr : ""))));
           if (u2 && u2.email) {
             try { await timGoogleApplyRole(u2.email, timGoogleUserDisplayName(u2)); } catch (e) { timGoogleEnterGenericAfterGoogle(u2.email); }
             timGoogleSessionApplied = true; return true;
           }
+        } else {
+          timGoogleDiag("setSession: لا يوجد توكن في الهاش");
         }
-      } catch (e) {}
-      // Last resort: remembered Google email on this device.
+      } catch (e) { timGoogleDiag("setSession خطأ: " + (e && e.message ? e.message : "؟")); }
+      // PATH 4 — remembered Google email on this device.
       try {
         const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
         if (raw) {
@@ -12090,13 +12173,16 @@ create policy "Authenticated write vault"
           if (sess && sess.email) {
             const gate = document.getElementById("prod-access-gate");
             if (gate && !gate.classList.contains("hidden")) {
-              try { await timGoogleApplyRole(sess.email, sess.name || ""); timGoogleSessionApplied = true; return true; } catch (e) {}
+              timGoogleDiag("جلسة محفوظة: " + sess.email);
+              try { await timGoogleApplyRole(sess.email, sess.name || ""); timGoogleSessionApplied = true; return true; } catch (e) { timGoogleDiag("ApplyRole (محفوظة) خطأ: " + (e && e.message ? e.message : "؟")); }
             }
           }
         }
       } catch (e) {}
+      timGoogleDiag("لا جلسة بعد — جرّب «إعادة المحاولة» أو ادخل كبوابة عامة");
       return false;
     } finally {
+      clearTimeout(watchdog);
       timGoogleRestoreRunning = false;
     }
   }
@@ -12110,7 +12196,7 @@ create policy "Authenticated write vault"
     if (timGoogleRetryShown || timGoogleSessionApplied) return;
     timGoogleRetryShown = true;
     const statusEl = document.getElementById("tim-google-status");
-    if (statusEl) { statusEl.textContent = "وصلت من Google لكن لم يُكمل الدخول بعد — اضغط «إعادة المحاولة» بالأسفل. إذا تكررت المشكلة، ادخل كبوابة طلاب عامة."; statusEl.classList.remove("hidden"); }
+    timGoogleDiag("وصلت من Google لكن لم يُكمل الدخول بعد — اضغط «إعادة المحاولة» بالأسفل. إذا تكررت المشكلة، ادخل كبوابة طلاب عامة.");
     const rb = document.getElementById("tim-google-retry-btn");
     if (rb) rb.classList.remove("hidden");
     try { showToast("لم يُكمل الدخول بعد — اضغط «إعادة المحاولة».", "warning"); } catch (e) {}
