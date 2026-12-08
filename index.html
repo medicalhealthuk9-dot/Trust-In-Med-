@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="9384c6bb29cc" />
+  <meta name="tim-build" content="1ba449ec7ac3" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -843,7 +843,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "9384c6bb29cc";
+  const TIM_BUILD_ID = "1ba449ec7ac3";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12717,6 +12717,34 @@ create policy "Authenticated write vault"
         const list = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
         if (list && list.length && list[0] && list[0].email) { timUnifiedEntryShowStored({ email: timGoogleNormEmail(list[0].email), linked: String(list[0].linkedStudentId || ""), name: String(list[0].name || ""), via: "returning-cache" }); return; }
       } catch (e) {}
+      // NEW-ACCOUNT 2026-12-08: no local marker at all, but a Google
+      // session may still be alive on this device — resolve the link
+      // from the CLOUD (no-prune read) and show the box in stored
+      // mode for that email. A new student whose markers were lost
+      // still enters by code only; a genuinely new device (no
+      // session) still gets the Google-first hint below. Self-healing:
+      // the returning cache + local row are rebuilt here so the next
+      // reopen needs no cloud call.
+      try {
+        if (typeof timGoogleLookupNoPrune === "function" && typeof supabaseClient !== "undefined" && supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.getSession === "function") {
+          const _gs = await Promise.race([supabaseClient.auth.getSession(), new Promise(function (res) { setTimeout(function () { res(null); }, 3000); })]);
+          const _sessEm = _gs && _gs.data && _gs.data.session && _gs.data.session.user && _gs.data.session.user.email;
+          if (_sessEm && _current()) {
+            const _em2 = timGoogleNormEmail(_sessEm);
+            const _lk2 = await timGoogleLookupNoPrune(_em2);
+            if (_lk2 && String(_lk2.linkedStudentId || "").trim() && _current()) {
+              let _hc2 = false;
+              try { _hc2 = await timGoogleStudentHasPersonalCode(_em2, String(_lk2.linkedStudentId).trim()); } catch (e2) {}
+              if (_hc2 === true && _current()) {
+                try { if (typeof timReturningLinksSave === "function") timReturningLinksSave(_em2, String(_lk2.linkedStudentId).trim(), String(_lk2.name || "")); } catch (e2) {}
+                try { if (typeof timGoogleSaveUser === "function") await timGoogleSaveUser({ email: _em2, name: String(_lk2.name || ""), role: "Student", linkedStudentId: String(_lk2.linkedStudentId).trim(), active: true }); } catch (e2) {}
+                timUnifiedEntryShowStored({ email: _em2, linked: String(_lk2.linkedStudentId).trim(), name: String(_lk2.name || ""), via: "cloud-session" });
+                return;
+              }
+            }
+          }
+        }
+      } catch (e) {}
       // New device — nothing stored: hide the box, show the
       // Google-first hint instead.
       box.classList.add("hidden");
@@ -12925,6 +12953,24 @@ create policy "Authenticated write vault"
         const rawS = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
         if (rawS) { const s = JSON.parse(rawS); if (s && s.email) { const em2 = timGoogleNormEmail(s.email); if (!cands[em2]) { const lr = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em2; }); if (lr && String(lr.linkedStudentId || "").trim()) cands[em2] = String(lr.linkedStudentId).trim(); } } }
       } catch (e) {}
+      // NEW-ACCOUNT 2026-12-08: a session marker whose local row has
+      // NO link (pruned, or never written) still names an account —
+      // ask the CLOUD for its link (no-prune read) so the repair can
+      // rebuild the row + cache for a new student whose markers were
+      // lost. A genuinely unlinked email gets nothing and stays out.
+      try {
+        const rawS2 = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+        if (rawS2) {
+          const s2 = JSON.parse(rawS2);
+          if (s2 && s2.email) {
+            const em3 = timGoogleNormEmail(s2.email);
+            if (!cands[em3] && typeof timGoogleLookupNoPrune === "function") {
+              const lk3 = await timGoogleLookupNoPrune(em3);
+              if (lk3 && String(lk3.linkedStudentId || "").trim()) cands[em3] = String(lk3.linkedStudentId).trim();
+            }
+          }
+        }
+      } catch (e) {}
       const emails = Object.keys(cands).slice(0, 5);
       for (let i = 0; i < emails.length; i++) {
         const em = emails[i];
@@ -13096,6 +13142,40 @@ create policy "Authenticated write vault"
     const copy = Object.assign({}, local);
     copy._fromLocal = true;
     return copy;
+  }
+
+  // NEW-ACCOUNT 2026-12-08: a SAFE cloud read by email — RPC first,
+  // then a direct SELECT (full -> reduced -> minimal columns). Same row
+  // mapping as timGoogleLookup, but it NEVER deletes a local row and
+  // NEVER falls back to local data. Background/version fetches (device
+  // trust, boot repair, bind fallback) must use THIS: the pruning
+  // lookup once deleted a new student's just-saved local row when the
+  // cloud row was momentarily invisible, and the later hash mirror then
+  // recreated a row WITHOUT the link.
+  async function timGoogleLookupNoPrune(email) {
+    const em = timGoogleNormEmail(email);
+    if (!em) return null;
+    const mapRow2 = function (d) {
+      if (!d) return null;
+      return { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "" };
+    };
+    if (supabaseClient) {
+      try {
+        const rpc = await timWithTimeout(supabaseClient.rpc("tim_google_lookup_self", {}), 6000);
+        if (rpc && !rpc.__timTimeout && !rpc.error && rpc.data && timGoogleNormEmail(rpc.data.email) === em) {
+          const mapped = mapRow2(rpc.data);
+          if (mapped) return mapped;
+        }
+      } catch (e) {}
+      try {
+        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,job_verified_at,doctor_type,prac_group,theo_groups").eq("email", em).maybeSingle(), 6000);
+        if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(), 6000);
+        if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(), 6000);
+        if (!res || res.__timTimeout || res.error || !res.data) return null;
+        return mapRow2(res.data);
+      } catch (e) { return null; }
+    }
+    return null;
   }
 
   // Save one entry locally AND to Supabase when possible. A cloud
@@ -13520,9 +13600,9 @@ create policy "Authenticated write vault"
       let cc = "";
       try {
         if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e2) {} }
-        if (supabaseClient && typeof timGoogleLookup === "function") {
+        if (supabaseClient && typeof timGoogleLookupNoPrune === "function") {
           const v = await Promise.race([
-            timGoogleLookup(em, { cloudOnly: true }),
+            timGoogleLookupNoPrune(em),
             new Promise(function (res) { setTimeout(function () { res(null); }, 5000); })
           ]);
           if (v && v.codeChangedAt) cc = String(v.codeChangedAt);
@@ -13541,6 +13621,40 @@ create policy "Authenticated write vault"
       return await timDeviceTrustSave(em, rid, hash, cc);
     } catch (e) { return false; }
   }
+
+  // NEW-ACCOUNT 2026-12-08: after a first code setup, save + VERIFY
+  // EVERY marker a second entry needs, in one place — returning cache,
+  // device trust, session marker (re-written when missing), local-row
+  // hash mirror, offline session (forced now, one retry). A new account
+  // must behave exactly like an already-registered one on reopen.
+  // Idempotent: every step tolerates already-saved state.
+  async function timNewAccountSaveMarkers(email, linked, name, code) {
+    try {
+      const em = timGoogleNormEmail(email);
+      const rid = String(linked || "").trim();
+      if (!em || !rid) return { ok: false, reason: "no-link" };
+      try { if (typeof timReturningLinksSave === "function") timReturningLinksSave(em, rid, name || ""); } catch (e) {}
+      if (code) { try { if (typeof timDeviceTrustRecord === "function") await timDeviceTrustRecord(em, rid, code); } catch (e) {} }
+      try {
+        let hasMarker = false;
+        try { const rawS = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); if (rawS) { const s = JSON.parse(rawS); if (s && timGoogleNormEmail(s.email) === em) hasMarker = true; } } catch (e2) {}
+        if (!hasMarker) { try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: em, role: "Student", subject: "", name: String(name || ""), at: new Date().toISOString(), generic: false })); } catch (e2) {} }
+      } catch (e) {}
+      try {
+        if (code && typeof timGoogleSha256Hex === "function") {
+          const h = await timGoogleSha256Hex(code);
+          if (h) { try { await timGoogleSaveUser({ email: em, personalCodeHash: h }); } catch (e2) {} }
+        }
+      } catch (e) {}
+      let savedOff = false;
+      try { if (typeof timOfflineSaveFromCurrentState === "function") savedOff = await timOfflineSaveFromCurrentState(); } catch (e) {}
+      if (!savedOff) {
+        try { await new Promise(function (res) { setTimeout(res, 1000); }); if (typeof timOfflineSaveFromCurrentState === "function") savedOff = await timOfflineSaveFromCurrentState(); } catch (e) {}
+      }
+      return { ok: true, offline: savedOff };
+    } catch (e) { return { ok: false, reason: "error" }; }
+  }
+
   // Called from timGateEnterSession() after an entry. Saves ONLY when
   // the entry was verified online with a personal Google account whose
   // identity is cloud-confirmed on this device. Code-only sessions,
@@ -14367,7 +14481,7 @@ create policy "Authenticated write vault"
       if (typeof timDeviceTrustRecord === "function") {
         let _rid = "";
         try { const _prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {}; _rid = String(_prof.studentId || "").trim(); } catch (e2) {}
-        if (!_rid) { try { const _lk = await timGoogleLookup(em); if (_lk && _lk.linkedStudentId) _rid = String(_lk.linkedStudentId).trim(); } catch (e3) {} }
+        if (!_rid) { try { const _lk = await timGoogleLookupNoPrune(em); if (_lk && _lk.linkedStudentId) _rid = String(_lk.linkedStudentId).trim(); } catch (e3) {} }
         if (_rid) await timDeviceTrustRecord(em, _rid, a);
       }
     } catch (e) {}
@@ -14378,8 +14492,18 @@ create policy "Authenticated write vault"
       if (typeof timReturningLinksSave === "function") {
         let _ridC = "";
         try { const _pc = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {}; _ridC = String(_pc.studentId || "").trim(); } catch (e2) {}
-        if (!_ridC) { try { const _lkC = await timGoogleLookup(em); if (_lkC && _lkC.linkedStudentId) _ridC = String(_lkC.linkedStudentId).trim(); } catch (e2) {} }
+        if (!_ridC) { try { const _lkC = await timGoogleLookupNoPrune(em); if (_lkC && _lkC.linkedStudentId) _ridC = String(_lkC.linkedStudentId).trim(); } catch (e2) {} }
         if (_ridC) timReturningLinksSave(em, _ridC, "");
+      }
+    } catch (e) {}
+    // NEW-ACCOUNT 2026-12-08: a code change must also leave every
+    // second-entry marker in place (doctors skip this — no رقم القيد).
+    try {
+      if (typeof timNewAccountSaveMarkers === "function") {
+        let _ridM = "";
+        try { const _pm = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {}; _ridM = String(_pm.studentId || "").trim(); } catch (e2) {}
+        if (!_ridM && typeof timGoogleLookupNoPrune === "function") { try { const _lkM = await timGoogleLookupNoPrune(em); if (_lkM && _lkM.linkedStudentId) _ridM = String(_lkM.linkedStudentId).trim(); } catch (e2) {} }
+        if (_ridM) await timNewAccountSaveMarkers(em, _ridM, "", a);
       }
     } catch (e) {}
     return { ok: true, msg: "تم تغيير رمز حسابك بنجاح — استخدم رمزك الجديد عند الدخول بالرمز." };
@@ -15449,7 +15573,21 @@ create policy "Authenticated write vault"
     } catch (e) {}
     let _hpc = "unknown";
     try { _hpc = await timGoogleStudentHasPersonalCode(em, linked); } catch (e) { _hpc = "unknown"; }
-    if (_hpc === true || _hpc === "unknown") { if (_allowPrompt2) timGooglePromptStudentId(em, name); return; }
+    // NEW-ACCOUNT 2026-12-08 (owner): a student who HAS a personal
+    // code must NEVER see the رقم القيد screen again — that screen can
+    // only refuse him ("رقم القيد no longer opens the page") and ask
+    // for Google + code. Send him straight to the ONE code box
+    // instead: hide the رقم القيد screen, select his stored email,
+    // focus the code field. "unknown" (cloud unreachable) takes the
+    // same road with an honest message — the code box still proves
+    // the code server-side before anything opens.
+    if (_hpc === true || _hpc === "unknown") {
+      try { if (typeof timGoogleHideRegIdScreen === "function") timGoogleHideRegIdScreen(); } catch (e2) {}
+      try { if (typeof timReturningFormSelect === "function") timReturningFormSelect(em); } catch (e2) {}
+      try { if (typeof timUnifiedEntryBind === "function") timUnifiedEntryBind(); } catch (e2) {}
+      if (_hpc === "unknown") { try { showToast("تعذّر التحقق من الرمز — تحقق من الإنترنت وحاول مرة أخرى.", "warning"); } catch (e2) {} }
+      return;
+    }
     // MANDATORY-CODE 2026-12-07 (owner: lost/stolen phone): a linked
     // student who has NO personal code yet (linked before this rule)
     // must create one BEFORE his page opens — one-time forced setup,
@@ -15882,6 +16020,11 @@ create policy "Authenticated write vault"
             if (h) { try { await timGoogleSaveUser({ email: em, personalCodeHash: h }); } catch (e3) {} }
           }
         } catch (e3) {}
+        // NEW-ACCOUNT 2026-12-08: save + verify EVERY second-entry
+        // marker now (returning cache, trust, session marker, local
+        // hash, offline session) — a new account must behave exactly
+        // like an already-registered one on reopen.
+        try { if (typeof timNewAccountSaveMarkers === "function") await timNewAccountSaveMarkers(em, rid, (typeof timGooglePendingCodeSetup !== "undefined" && timGooglePendingCodeSetup && timGooglePendingCodeSetup.name) || "", a); } catch (e3) {}
         if (n1) n1.value = ""; if (n2) n2.value = "";
         timGoogleHideCodeSetupScreen();
         const done = timGooglePendingCodeSetup.onDone;
