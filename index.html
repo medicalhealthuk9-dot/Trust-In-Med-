@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="1ba449ec7ac3" />
+  <meta name="tim-build" content="63b2507c0796" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -662,7 +662,7 @@
          from the browser menu; the manifest, service worker and the early
          beforeinstallprompt capture in <head> are kept. -->
     <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
-    <p class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
+    <p id="tim-google-signin-note" class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
     <!-- UNIFIED-ENTRY 2026-12-08 (owner — "اجعليهن 2 × 1"): ONE
          code-entry box for every returning student. The three old
          boxes (welcome-back, saved-page, returning form) asked the
@@ -843,7 +843,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "1ba449ec7ac3";
+  const TIM_BUILD_ID = "63b2507c0796";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12603,6 +12603,24 @@ create policy "Authenticated write vault"
   // code). First entry and new devices are unchanged.
   var timUnifiedEntryTypedOnly = false;
   var timUnifiedEntryBindSeq = 0;
+  // NO-GOOGLE-ON-REOPEN 2026-12-08 (owner — absolute): after the
+  // first entry, Google must NEVER be requested again on this device.
+  // When the unified box shows a stored, code-protected account, the
+  // Google button (+ its "preferred" note + the retry button) is
+  // hidden, so the ONLY prompt on the screen is the code field.
+  // Typed mode ("دخول بحساب آخر") and new devices show Google again.
+  // The retry button is only ever hidden here, never unhidden — it is
+  // shown solely by timGoogleShowRetry on an OAuth return.
+  function timGateGoogleVisible(show) {
+    try {
+      const b = document.getElementById("tim-google-signin-btn");
+      if (b) b.classList.toggle("hidden", !show);
+      const n = document.getElementById("tim-google-signin-note");
+      if (n) n.classList.toggle("hidden", !show);
+      const r = document.getElementById("tim-google-retry-btn");
+      if (r && !show) r.classList.add("hidden");
+    } catch (e) {}
+  }
   function timUnifiedEntryShowStored(who) {
     try {
       const box = document.getElementById("tim-second-entry-box");
@@ -12627,6 +12645,9 @@ create policy "Authenticated write vault"
       box.classList.remove("hidden");
       const hint = document.getElementById("tim-offline-hint");
       if (hint) hint.classList.add("hidden");
+      // NO-GOOGLE-ON-REOPEN: a stored account is showing — Google is
+      // not requested again on this device; only the code field asks.
+      try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(false); } catch (e2) {}
       return true;
     } catch (e) { return false; }
   }
@@ -12649,6 +12670,9 @@ create policy "Authenticated write vault"
       box.classList.remove("hidden");
       const hint = document.getElementById("tim-offline-hint");
       if (hint) hint.classList.add("hidden");
+      // Switching accounts ("دخول بحساب آخر"): Google is an option
+      // again for the other account / a first entry.
+      try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(true); } catch (e2) {}
       if (emEl) emEl.focus();
       return true;
     } catch (e) { return false; }
@@ -12748,6 +12772,8 @@ create policy "Authenticated write vault"
       // New device — nothing stored: hide the box, show the
       // Google-first hint instead.
       box.classList.add("hidden");
+      // New device — nothing stored: Google is the first-entry path.
+      try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(true); } catch (e2) {}
       try { const hint = document.getElementById("tim-offline-hint"); if (hint) { hint.classList.remove("hidden"); if (typeof timReturnHintUpdate === "function") timReturnHintUpdate(""); } } catch (e) {}
     } catch (e) {}
   }
@@ -16766,6 +16792,9 @@ create policy "Authenticated write vault"
   // session applied it shows the visible retry UI on the gate.
   function timGoogleShowRetry() {
     if (timGoogleRetryShown || timGoogleSessionApplied) return;
+    // NO-GOOGLE-ON-REOPEN: while the stored code box is the entry,
+    // never surface the "complete Google sign-in" retry button.
+    try { const _sb = document.getElementById("tim-second-entry-box"); if (_sb && !_sb.classList.contains("hidden") && typeof timReturningSelectedEmail !== "undefined" && timReturningSelectedEmail) return; } catch (e) {}
     timGoogleRetryShown = true;
     const statusEl = document.getElementById("tim-google-status");
     timGoogleDiag("وصلت من Google لكن لم يُكمل الدخول بعد — اضغط «إعادة المحاولة» بالأسفل. إذا تكررت المشكلة، ادخل بالرمز المعروف من شاشة الدخول.");
