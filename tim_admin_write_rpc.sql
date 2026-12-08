@@ -1,5 +1,10 @@
 -- =====================================================================
 -- Trust in Med — AUDIT2 2026-12-07 (F-01/C1): admin-write RPCs
+-- REFRESHED 2026-12-08 (cloud-save fix): self-contained — the column
+-- guards below mean this file can run ANY time, on its own; it no
+-- longer depends on tim_doctor_job_email.sql / tim_doctor_theo_groups.sql
+-- having run first. It only ADDS functions/columns; it changes nothing
+-- that already exists. Safe to re-run.
 -- =====================================================================
 -- WHY: tim_google_users still has `authenticated using (true)` policies
 -- and the client writes it directly (upsert/delete). ANY Gmail holder
@@ -8,6 +13,16 @@
 -- (tim_students, authenticated write) and the workspace
 -- (tim_workspace_state, any signed-in user). The client clamp only
 -- protects the APP's own path, never a direct API call.
+--
+-- AND (2026-12-08): the direct upsert does not even WORK for the
+-- owner — he works by access code with no GoTrue session, so the
+-- anon client is refused 42501 on every add/edit, and the app fell
+-- back to a local-only save while the forms claimed success. These
+-- RPCs are the fix: they are SECURITY DEFINER, granted to anon +
+-- authenticated, and prove the caller server-side with
+-- tim_validate_code(p_code) — the Super Admin / Admin access code
+-- the app already holds in memory for the session
+-- (window.__timSessionCode, never in web storage).
 --
 -- WHAT: five SECURITY DEFINER RPCs. Every one proves the caller's role
 -- SERVER-SIDE with tim_validate_code(p_code) — the Super Admin / Admin
@@ -26,15 +41,37 @@
 --   * Changing a doctor's job number clears job_verified_at, so the
 --     doctor must verify the NEW number on his next sign-in.
 --   * A job number must be unique across doctors (duplicate refused).
+--   * NEW 2026-12-08: tim_google_admin_upsert RETURNS the saved row
+--     ({ok, email, row}) so the client can VERIFY the write
+--     server-side (an anon re-read could never see the row under the
+--     authenticated-only SELECT policy). It also preserves a previous
+--     linked_student_id / job_number when the payload omits the key
+--     (an explicitly-sent empty value still clears it), and it
+--     writes theo_groups for theory doctors.
 --
--- RUN ORDER: after Stage 1 (tim_security_audit_fix.sql) and after
--- tim_doctor_job_email.sql. Idempotent (CREATE OR REPLACE).
--- AFTER RUNNING: migrate the client off direct upserts (timGoogleSaveUser
--- cloud upsert, panel delete, roster sync, workspace push, vault sync)
--- and THEN run the rewritten Stage 2, which revokes the direct policies.
--- Until that migration lands, these RPCs exist but the direct paths do
--- not disappear — C1 stays open. Do NOT run Stage 2 before migrating.
+-- RUN ORDER: run this file ONCE in the Supabase SQL Editor, any time.
+-- It is self-contained (column guards below). AFTER RUNNING, the
+-- client migration (index.html) uses these RPCs for admin adds/edits/
+-- deletes and roster sync. Until it runs, the migrated client fails
+-- LOUDLY with the exact instruction instead of a false local success.
+-- Do NOT run Stage 2 (tim_security_audit_stage2.sql) before the
+-- client migration is live AND verified — Stage 2 as shipped is still
+-- commented out and must be REWRITTEN first.
 -- =====================================================================
+
+-- ---- 0) Column guards: every column the RPCs below touch ----------
+-- (tim_doctor_job_email.sql / tim_doctor_theo_groups.sql add some of
+-- these, but they have not run yet — the guards make this file safe
+-- to run on its own, in any order. Idempotent.)
+alter table public.tim_google_users add column if not exists first_seen timestamptz;
+alter table public.tim_google_users add column if not exists last_seen timestamptz;
+alter table public.tim_google_users add column if not exists personal_code_hash text;
+alter table public.tim_google_users add column if not exists code_changed_at timestamptz;
+alter table public.tim_google_users add column if not exists job_number text;
+alter table public.tim_google_users add column if not exists job_verified_at timestamptz;
+alter table public.tim_google_users add column if not exists doctor_type text;
+alter table public.tim_google_users add column if not exists prac_group text;
+alter table public.tim_google_users add column if not exists theo_groups text;
 
 -- ---- helper: role matrix for one target row --------------------------
 create or replace function public.tim_admin_can_manage(
@@ -71,11 +108,13 @@ declare
   v_actor text;
   v_email text;
   v_prev  public.tim_google_users%rowtype;
+  v_saved public.tim_google_users%rowtype;
   v_has_prev boolean := false;
   v_role text;
   v_new_role text;
   v_link text;
   v_job  text;
+  v_theo text;
   v_dup  text;
 begin
   if p_code is null or length(btrim(p_code)) = 0 then
@@ -106,7 +145,14 @@ begin
   if not v_has_prev and v_actor = 'Representative' then
     return jsonb_build_object('ok', false, 'error', 'forbidden');
   end if;
-  v_link := nullif(btrim(coalesce(p_row ->> 'linked_student_id', '')), '');
+  -- linked_student_id: an OMITTED key preserves the previous link
+  -- (a partial update must never unlink a student by accident); an
+  -- explicitly-sent empty value clears it.
+  if (p_row ? 'linked_student_id') then
+    v_link := nullif(btrim(coalesce(p_row ->> 'linked_student_id', '')), '');
+  else
+    v_link := v_prev.linked_student_id;
+  end if;
   -- Linking a code-protected رقم القيد is refused outright.
   if v_link is not null and v_link is distinct from v_prev.linked_student_id then
     if exists (select 1 from public.tim_google_users g
@@ -116,7 +162,14 @@ begin
       return jsonb_build_object('ok', false, 'error', 'code_protected');
     end if;
   end if;
-  v_job := nullif(regexp_replace(btrim(coalesce(p_row ->> 'job_number', '')), '[\s-]', '', 'g'), '');
+  -- job_number: same preservation rule as the link above.
+  if (p_row ? 'job_number') then
+    v_job := nullif(regexp_replace(btrim(coalesce(p_row ->> 'job_number', '')), '[\s-]', '', 'g'), '');
+  else
+    v_job := v_prev.job_number;
+  end if;
+  -- theo_groups: theory-doctor assignment (A / B / A,B); null otherwise.
+  v_theo := nullif(btrim(coalesce(p_row ->> 'theo_groups', '')), '');
   if v_job is not null and coalesce(v_new_role, v_role) = 'Doctor' then
     select email into v_dup from public.tim_google_users
      where job_number is not null
@@ -129,7 +182,7 @@ begin
   insert into public.tim_google_users
     (email, role, subject, name, active, linked_student_id,
      first_seen, last_seen, code_changed_at, job_number,
-     job_verified_at, doctor_type, prac_group, updated_at)
+     job_verified_at, doctor_type, prac_group, theo_groups, updated_at)
   values
     (v_email,
      coalesce(v_new_role, v_role),
@@ -146,6 +199,9 @@ begin
           else v_prev.job_verified_at end,
      nullif(btrim(coalesce(p_row ->> 'doctor_type', '')), ''),
      nullif(btrim(coalesce(p_row ->> 'prac_group', '')), ''),
+     case when coalesce(v_new_role, v_role) = 'Doctor'
+               and coalesce(nullif(btrim(coalesce(p_row ->> 'doctor_type', '')), ''), v_prev.doctor_type) = 'theo'
+          then v_theo else null end,
      now())
   on conflict (email) do update set
     role = excluded.role,
@@ -158,10 +214,26 @@ begin
     job_verified_at = excluded.job_verified_at,
     doctor_type = excluded.doctor_type,
     prac_group = excluded.prac_group,
-    updated_at = now();
+    theo_groups = excluded.theo_groups,
+    updated_at = now()
+  returning * into v_saved;
   -- personal_code_hash is NEVER written by this RPC (codes only move
   -- through tim_google_set_personal_code, with current-code proof).
-  return jsonb_build_object('ok', true, 'email', v_email);
+  -- The saved row is returned so the client can VERIFY the write
+  -- server-side (an anon re-read could never see the row).
+  return jsonb_build_object('ok', true, 'email', v_email,
+    'row', jsonb_build_object(
+      'email', v_saved.email,
+      'role', v_saved.role,
+      'subject', v_saved.subject,
+      'name', v_saved.name,
+      'active', v_saved.active,
+      'linked_student_id', v_saved.linked_student_id,
+      'job_number', v_saved.job_number,
+      'job_verified_at', v_saved.job_verified_at,
+      'doctor_type', v_saved.doctor_type,
+      'prac_group', v_saved.prac_group,
+      'theo_groups', v_saved.theo_groups));
 end;
 $$;
 grant execute on function public.tim_google_admin_upsert(text, jsonb) to anon, authenticated;
@@ -321,3 +393,10 @@ begin
 end;
 $$;
 grant execute on function public.tim_workspace_save(text, text, jsonb) to anon, authenticated;
+
+-- ---- verification (read-only; Supabase shows only the last result) --
+select proname from pg_proc
+ where proname in ('tim_google_admin_upsert','tim_google_admin_delete',
+                   'tim_google_record_signin','tim_students_sync',
+                   'tim_workspace_save')
+ order by proname;

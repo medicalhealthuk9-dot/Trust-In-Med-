@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="63b2507c0796" />
+  <meta name="tim-build" content="3e9a093a5e7d" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -843,7 +843,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "63b2507c0796";
+  const TIM_BUILD_ID = "3e9a093a5e7d";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -4270,10 +4270,10 @@ create policy "Authenticated write vault"
       const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
       if (prev && prev.role === "Super Admin") { showToast("هذا الإيميل مسجّل كسوبر أدمن — لا يمكن تحويله إلى دكتور.", "error"); return false; }
       if (prev && prev.linkedStudentId) { showToast("هذا الإيميل مرتبط برقم قيد طالب — استخدم إيميلاً آخر للدكتور.", "error"); return false; }
-      const ok = await timGoogleSaveUser({ email: em, name: d.name || "", role: "Doctor", subject: (prev && prev.subject) || "", jobNumber: d.jobNumber || "", doctorType: d.division || "", pracGroup: (prev && prev.pracGroup) || "", theoGroups: (prev && prev.theoGroups) || "", linkedStudentId: "", active: d.active !== false }, true);
-      if (!ok) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — أُضيف في القوائم فقط، أعد المحاولة لاحقاً.", "warning"); return false; }
+      const _sync = await timGoogleAdminSaveUser({ email: em, name: d.name || "", role: "Doctor", subject: (prev && prev.subject) || "", jobNumber: d.jobNumber || "", doctorType: d.division || "", pracGroup: (prev && prev.pracGroup) || "", theoGroups: (prev && prev.theoGroups) || "", linkedStudentId: "", active: d.active !== false });
+      if (!_sync.ok) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — " + timGoogleAdminRpcErrorText(_sync.error), "warning"); return false; }
       return true;
-    } catch (e) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — أُضيف في القوائم فقط.", "warning"); return false; }
+    } catch (e) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — لم يُحفظ شيء، أعد المحاولة لاحقاً.", "warning"); return false; }
   }
 
   // ADD-FLOW 2026-12-08 (owner): assigning a subject to a doctor also
@@ -4288,7 +4288,8 @@ create policy "Authenticated write vault"
       const em = timGoogleNormEmail(d.googleEmail);
       const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
       if (!prev || prev.role !== "Doctor") return false;
-      await timGoogleSaveUser({ email: em, name: prev.name || d.name || "", role: "Doctor", subject: subjectName, jobNumber: prev.jobNumber || d.jobNumber || "", doctorType: prev.doctorType || d.division || "", pracGroup: prev.pracGroup || "", theoGroups: prev.theoGroups || "", active: true }, true);
+      const _syncS = await timGoogleAdminSaveUser({ email: em, name: prev.name || d.name || "", role: "Doctor", subject: subjectName, jobNumber: prev.jobNumber || d.jobNumber || "", doctorType: prev.doctorType || d.division || "", pracGroup: prev.pracGroup || "", theoGroups: prev.theoGroups || "", active: true });
+      if (!_syncS.ok) return false;
       return true;
     } catch (e) { return false; }
   }
@@ -13290,6 +13291,162 @@ create policy "Authenticated write vault"
     return true;
   }
 
+  // CLOUD-SAVE 2026-12-08 (owner): admin writes (add doctor/student,
+  // edit student, promote, delete) MUST reach the cloud — a local-only
+  // save is never success. The direct PostgREST upsert in
+  // timGoogleSaveUser is RLS-blocked for the anon client (the
+  // tim_google_users policies are authenticated-only), and the owner
+  // works by access code with no GoTrue session — so every admin add
+  // used to "save locally" while the forms claimed success. These
+  // helpers write through the SECURITY DEFINER RPC
+  // tim_google_admin_upsert, proved by the in-memory Admin/Super
+  // Admin code (window.__timSessionCode — the same retention the
+  // schedule publish already uses), and VERIFY by the row the RPC
+  // itself returns. No session code (Google-signed-in Admin) falls
+  // back to the legacy direct save, then verifies by re-read.
+  function timGoogleAdminRpcErrorText(err) {
+    if (!err) return "";
+    if (err === "rpc_missing") return "دوال الحفظ الإدارية غير مشغَّلة في السحابة بعد — شغّل ملف tim_admin_write_rpc.sql في Supabase مرة واحدة ثم أعد المحاولة.";
+    if (err === "code_required") return "انتهت جلسة الإدارة — أعد الدخول برمز السوبر أدمن أو الأدمن من البوابة ثم أعد المحاولة.";
+    if (err === "forbidden") return "صلاحياتك لا تسمح بهذا التعديل.";
+    if (err === "email_required") return "أدخل إيميل Google صحيحاً.";
+    if (err === "bad_role") return "الدور المطلوب غير صحيح.";
+    if (err === "no_google_super_admin") return "لا يمكن جعل إيميل Google سوبر أدمن.";
+    if (err === "code_protected") return "رقم القيد هذا محمي برمز شخصي — لا يمكن ربطه لحساب آخر إلا بإثبات الرمز.";
+    if (err === "job_number_taken") return "رقم الوظيفة هذا مسجَّل لدكتور آخر — أدخل رقماً مختلفاً.";
+    if (err === "regid_taken") return "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل.";
+    if (err === "not_found") return "الحساب غير موجود في السحابة.";
+    if (err === "cloud_unavailable") return "تعذّر الوصول إلى السحابة — تحقق من الإنترنت وحاول مرة أخرى. لم يُحفظ شيء.";
+    if (err === "verify_failed") return "وصل الحفظ إلى السحابة لكن تعذّر التأكد منه — أعد تحميل اللوحة وتأكد من ظهور الحساب قبل المتابعة.";
+    return "تعذّر الحفظ في السحابة — لم يُحفظ شيء. تحقق من الإنترنت وحاول مرة أخرى.";
+  }
+
+  // One admin write through the RPC. Returns {ok:true,row} or {ok:false,error}.
+  async function timGoogleAdminUpsertRpc(code, clean) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      if (!code) return { ok: false, error: "code_required" };
+      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "", first_seen: clean.firstSeen || "", last_seen: clean.lastSeen || "", code_changed_at: clean.codeChangedAt || "", job_number: clean.jobNumber || "", job_verified_at: clean.jobVerifiedAt || "", doctor_type: clean.doctorType || "", prac_group: clean.pracGroup || "", theo_groups: clean.theoGroups || "" };
+      const res = await timWithTimeout(supabaseClient.rpc("tim_google_admin_upsert", { p_code: code, p_row: row }), 8000);
+      if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = res.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      const saved = d.row || null;
+      if (!saved || timGoogleNormEmail(saved.email) !== clean.email) return { ok: false, error: "verify_failed" };
+      if (String(saved.role || "") !== String(clean.role || "")) return { ok: false, error: "verify_failed" };
+      if (String(saved.linked_student_id || "") !== String(clean.linkedStudentId || "")) return { ok: false, error: "verify_failed" };
+      if (timGoogleNormJobNum(saved.job_number || "") !== timGoogleNormJobNum(clean.jobNumber || "")) return { ok: false, error: "verify_failed" };
+      return { ok: true, row: saved };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // Admin save: cloud FIRST, verified, then the local cache. On ANY
+  // failure returns {ok:false, error} and saves NOTHING locally.
+  // Never carries a personal-code hash (the admin RPC refuses it by
+  // design — code resets keep their own server-verified path).
+  async function timGoogleAdminSaveUser(entry) {
+    try {
+      if (!entry || !entry.email) return { ok: false, error: "email_required" };
+      if (entry.personalCodeHash) return { ok: false, error: "forbidden" };
+      const em = timGoogleNormEmail(entry.email);
+      if (!em) return { ok: false, error: "email_required" };
+      const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
+      const newLink = ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || "");
+      if (newLink && newLink !== ((prev && prev.linkedStudentId) || "")) {
+        try {
+          const _c = await timGoogleClaimRegId(em, newLink);
+          if (!_c.ok) return { ok: false, error: _c.reason === "taken" ? "regid_taken" : "cloud_unavailable" };
+        } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+      }
+      const jobNum = timGoogleNormJobNum(("jobNumber" in entry && entry.jobNumber) ? entry.jobNumber : ((prev && prev.jobNumber) || ""));
+      const jobChanged = jobNum !== timGoogleNormJobNum(prev && prev.jobNumber);
+      const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: newLink, group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: (prev && prev.firstSeen) || new Date().toISOString(), lastSeen: new Date().toISOString(), codeChangedAt: (prev && prev.codeChangedAt) || "", personalCodeHash: (prev && prev.personalCodeHash) || "", hasPersonalCode: !!((prev && prev.hasPersonalCode)), jobNumber: jobNum, jobVerifiedAt: jobChanged ? "" : ((prev && prev.jobVerifiedAt) || ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: ("pracGroup" in entry) ? String(entry.pracGroup || "") : ((prev && prev.pracGroup) || ""), theoGroups: ("theoGroups" in entry) ? String(entry.theoGroups || "") : ((prev && prev.theoGroups) || ""), updated_at: new Date().toISOString() };
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (code) {
+        const r = await timGoogleAdminUpsertRpc(code, clean);
+        if (!r.ok) return r;
+        const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
+        list.push(clean);
+        timGoogleSaveUsersLocal(list);
+        return { ok: true, row: r.row };
+      }
+      // No session code (Google-signed-in Admin): legacy direct save,
+      // then VERIFY by re-read — a local-only save is never success.
+      // timGoogleSaveUser writes the local cache even when the cloud
+      // fails, so snapshot it first and restore on ANY failure.
+      const beforeLocal = timGoogleLoadUsers();
+      const saved = await timGoogleSaveUser(entry, true);
+      if (!saved) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "cloud_unavailable" }; }
+      try {
+        const back = await timGoogleLookupNoPrune(em);
+        if (!back) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
+        if (String(back.role || "") !== String(clean.role || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
+        if (String(back.linkedStudentId || "") !== String(clean.linkedStudentId || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
+        return { ok: true, row: back };
+      } catch (e) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // Admin delete via the RPC (same proof/fallback rules as the save).
+  // Returns {ok:true} or {ok:false,error}; the local row is removed
+  // only after the cloud confirms (RPC path).
+  async function timGoogleAdminDeleteUser(email) {
+    try {
+      const em = timGoogleNormEmail(email);
+      if (!em) return { ok: false, error: "email_required" };
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (code) {
+        if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+        if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+        const res = await timWithTimeout(supabaseClient.rpc("tim_google_admin_delete", { p_code: code, p_email: em }), 8000);
+        if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+        if (res.error) {
+          const m = String((res.error && res.error.message) || "");
+          if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+          return { ok: false, error: "cloud_unavailable" };
+        }
+        const d = res.data || {};
+        if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+        timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
+        return { ok: true };
+      }
+      // Legacy direct delete writes the local cache first, so snapshot
+      // it and restore if the cloud delete did not stick.
+      const beforeDel = timGoogleLoadUsers();
+      await timGoogleDeleteUser(em);
+      const back = await timGoogleLookupNoPrune(em);
+      if (back) { timGoogleSaveUsersLocal(beforeDel); return { ok: false, error: "verify_failed" }; }
+      return { ok: true };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // One roster chunk through tim_students_sync. Returns {ok, saved, error}.
+  async function timGoogleRosterSyncRpc(rows) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) return { ok: false, error: "code_required" };
+      const res = await timWithTimeout(supabaseClient.rpc("tim_students_sync", { p_code: code, p_rows: rows }), 10000);
+      if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = res.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      if (Number(d.saved || 0) !== rows.length) return { ok: false, error: "verify_failed" };
+      return { ok: true, saved: Number(d.saved || 0) };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
   // SHA-256 of "tim::" + code, hex — the SAME hash the server computes
   // in tim_hash_code (tim_access_codes.sql). Plaintext codes are NEVER
   // stored anywhere; only this hash is saved.
@@ -15347,8 +15504,14 @@ create policy "Authenticated write vault"
     const rows = Object.keys(byId).map(k => byId[k]);
     if (!rows.length) return { ok: false, msg: "لا توجد قائمة طلاب على هذا الجهاز لمزامنتها — افتح التطبيق من الجهاز الذي فيه قائمة الطلاب." };
     try {
+      const _code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       for (let i = 0; i < rows.length; i += 100) {
         const chunk = rows.slice(i, i + 100);
+        if (_code) {
+          const rr = await timGoogleRosterSyncRpc(chunk);
+          if (!rr.ok) return { ok: false, msg: "تعذّرت المزامنة السحابية — " + timGoogleAdminRpcErrorText(rr.error) };
+          continue;
+        }
         const res = await timWithTimeout(supabaseClient.from("tim_students").upsert(chunk, { onConflict: "reg_id" }), 10000);
         if (!res || res.__timTimeout || res.error) return { ok: false, msg: "تعذّرت المزامنة السحابية — تأكد أن ملف tim_students_cloud.sql شُغّل في Supabase. (" + ((res && res.error && res.error.message) || "خطأ غير معروف") + ")" };
       }
@@ -15364,6 +15527,12 @@ create policy "Authenticated write vault"
     const g = String(group || "");
     const row = { reg_id: id, name: String(name || ""), group_name: g, theo_group: (/Group A|البنات/.test(g)) ? "Group A – البنات" : (/Group B|العيال/.test(g)) ? "Group B – العيال" : "", prac_group: (/^\\d{1,2}$/.test(g.trim())) ? g.trim() : null, batch: "", gender: (/البنات/.test(g)) ? "أنثى" : (/العيال/.test(g)) ? "ذكر" : null };
     try {
+      const _code2 = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (_code2) {
+        const rr2 = await timGoogleRosterSyncRpc([row]);
+        if (!rr2.ok) return { ok: false, msg: "تعذّر الحفظ في السحابة — " + timGoogleAdminRpcErrorText(rr2.error) };
+        return { ok: true, msg: "✓ تمت إضافة الطالب إلى قائمة الطلاب السحابية." };
+      }
       const res = await timWithTimeout(supabaseClient.from("tim_students").upsert(row, { onConflict: "reg_id" }), 10000);
       if (!res || res.__timTimeout || res.error) return { ok: false, msg: "تعذّر الحفظ في السحابة — تأكد أن ملف tim_students_cloud.sql شُغّل في Supabase. (" + ((res && res.error && res.error.message) || "خطأ غير معروف") + ")" };
       return { ok: true, msg: "✓ تمت إضافة الطالب إلى قائمة الطلاب السحابية." };
@@ -17327,8 +17496,8 @@ create policy "Authenticated write vault"
     }
     // 2) Google row: name + link.
     if (nameChanged || linkChanged) {
-      const okRow = await timGoogleSaveUser({ email: em, name: newName, role: "Student", subject: "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true });
-      if (!okRow) { say("تعذّر حفظ التعديلات — لم يُربط رقم القيد.", true); return false; }
+      const okRow = await timGoogleAdminSaveUser({ email: em, name: newName, role: "Student", subject: "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true });
+      if (!okRow.ok) { say("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(okRow.error), true); return false; }
       if (nameChanged) changes.push("الاسم: " + curName + " ← " + newName);
       if (linkChanged) changes.push(newLink ? ("رقم القيد: " + curReg + " ← " + newLink) : ("إلغاء ربط رقم القيد " + curReg));
     }
@@ -17455,7 +17624,8 @@ create policy "Authenticated write vault"
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
       const label = ((target && target.name) ? target.name + " — " : "") + em;
       if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
-      await timGoogleDeleteUser(em);
+      const _del = await timGoogleAdminDeleteUser(em);
+      if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
       renderApp();
       showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
     }));
@@ -17467,7 +17637,8 @@ create policy "Authenticated write vault"
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
       const rc = timGoogleRoleChangeAllowed(ui.role, "Representative");
       if (!rc.ok) { showToast(rc.reason, "error"); return; }
-      await timGoogleSaveUser({ email: em, name: (prev && prev.name) || "", role: "Representative", subject: "", linkedStudentId: (prev && prev.linkedStudentId) || "", active: true });
+      const _rep = await timGoogleAdminSaveUser({ email: em, name: (prev && prev.name) || "", role: "Representative", subject: "", linkedStudentId: (prev && prev.linkedStudentId) || "", active: true });
+      if (!_rep.ok) { showToast("تعذّر رفع الصلاحية في السحابة — " + timGoogleAdminRpcErrorText(_rep.error), "error"); return; }
       renderApp();
       showToast("✓ تم رفع صلاحية " + em + " إلى مندوب.", "success");
     }));
@@ -17597,8 +17768,8 @@ create policy "Authenticated write vault"
       // (_newJobNum already falls back to the stored number, so this
       // only fires when the doctor has no number at all.)
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
-      const _savedP = await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "" });
-      if (!_savedP) { showToast("تعذّر حفظ التعديلات — لم يُربط رقم القيد.", "error"); return; }
+      const _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "" });
+      if (!_savedP.ok) { showToast("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(_savedP.error), "error"); return; }
       // REGID-BINDING 2026-12-07: an unlink is logged (who, which
       // email, which رقم القيد) so it can always be traced.
       if (unlink && linkChanged) { try { if (typeof logAudit === "function") logAudit("إلغاء ربط رقم القيد", email + " — كان مرتبطاً برقم القيد " + ((prev && prev.linkedStudentId) || "") + " — بواسطة " + actor); } catch (e) {} }
@@ -17642,8 +17813,8 @@ create policy "Authenticated write vault"
         const _claimA = await timGoogleClaimRegId(email, regId);
         if (!_claimA.ok) { showToast(_claimA.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
       } catch (e2) { showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
-      const _savedA = await timGoogleSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
-      if (!_savedA) { showToast("تعذّر حفظ الطالب — لم يُربط رقم القيد.", "error"); return; }
+      const _savedA = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
+      if (!_savedA.ok) { showToast("تعذّر حفظ الطالب في السحابة — " + timGoogleAdminRpcErrorText(_savedA.error), "error"); return; }
       // Pre-added students have NOT signed in yet — keep first/last
       // sign-in blank (timGoogleSaveUser defaults them to now).
       try { const lst = timGoogleLoadUsers(); const it = lst.find(x => timGoogleNormEmail(x.email) === email); if (it) { it.firstSeen = ""; it.lastSeen = ""; timGoogleSaveUsersLocal(lst); } } catch (e2) {}
@@ -17858,19 +18029,13 @@ create policy "Authenticated write vault"
       // the cloud.
       const _addEntry = { email: email, name: name, role: role, subject: subject, jobNumber: role === "Doctor" ? jobNumber : "", doctorType: role === "Doctor" ? doctorType : "", pracGroup: (role === "Doctor" && doctorType === "prac") ? pracGroup : "", theoGroups: (role === "Doctor" && doctorType === "theo") ? theoGroups : "", active: true };
       if (role === "Doctor") _addEntry.linkedStudentId = "";
-      await timGoogleSaveUser(_addEntry);
-      // CLOUD-UPLOAD BUTTON 2026-12-08 (owner): "☁️ رفع على
-      // السحابة" must CONFIRM the row really reached the cloud — a
-      // direct read by email (no prune side effect, unlike
-      // timGoogleLookup). A failed check still keeps the local save
-      // but reports it honestly, so the owner re-uploads.
-      let _cloudOk = false;
-      try {
-        if (supabaseClient) {
-          const _chk = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,job_number").eq("email", email).maybeSingle(), 6000);
-          if (_chk && !_chk.__timTimeout && !_chk.error && _chk.data && timGoogleNormEmail(_chk.data.email) === email) _cloudOk = true;
-        }
-      } catch (e2) {}
+      const _savedD = await timGoogleAdminSaveUser(_addEntry);
+      if (!_savedD.ok) { showToast("تعذّر إضافة الحساب في السحابة — " + timGoogleAdminRpcErrorText(_savedD.error), "error"); return; }
+      // CLOUD-SAVE 2026-12-08: the row is already verified in the
+      // cloud by timGoogleAdminSaveUser (the RPC returns the saved
+      // row). The old anon re-read below could never see the row
+      // (authenticated-only SELECT policy), so it always reported
+      // failure — deleted.
       // Mirror the doctor into the ONE doctors list (state.doctors), so
       // the subject's default-doctor resolution and the doctors view
       // know him — no third list is created.
@@ -17890,8 +18055,7 @@ create policy "Authenticated write vault"
         } catch (e2) {}
       }
       renderApp();
-      if (_cloudOk) showToast("☁️ تم رفع " + email + (role === "Doctor" ? " كدكتور " + (doctorType === "theo" ? "نظري" : "عملي") + " لمادة " + subject + " (رقم الوظيفة " + jobNumber + ")" : " كـ" + role) + " إلى السحابة ✓.", "success");
-      else showToast("تم الحفظ على هذا الجهاز فقط — تعذّر التأكد من وصوله إلى السحابة، تحقق من الإنترنت ثم أعد الرفع.", "warning");
+      showToast("☁️ تم رفع " + email + (role === "Doctor" ? " كدكتور " + (doctorType === "theo" ? "نظري" : "عملي") + " لمادة " + subject + " (رقم الوظيفة " + jobNumber + ")" : " كـ" + role) + " إلى السحابة ✓.", "success");
     });
     document.querySelectorAll("[data-google-del]").forEach(btn => btn.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") return;
@@ -17901,7 +18065,8 @@ create policy "Authenticated write vault"
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
       const label = ((target && target.name) ? target.name + " — " : "") + em;
       if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
-      await timGoogleDeleteUser(em);
+      const _del = await timGoogleAdminDeleteUser(em);
+      if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
       renderApp();
       showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
     }));
@@ -17910,7 +18075,8 @@ create policy "Authenticated write vault"
       const em = btn.getAttribute("data-google-toggle");
       const entry = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
       if (!entry) return;
-      await timGoogleSaveUser({ email: entry.email, name: entry.name, role: entry.role, subject: entry.subject, active: entry.active === false ? true : false });
+      const _tog = await timGoogleAdminSaveUser({ email: entry.email, name: entry.name, role: entry.role, subject: entry.subject, active: entry.active === false ? true : false });
+      if (!_tog.ok) { showToast("تعذّر تغيير حالة الحساب في السحابة — " + timGoogleAdminRpcErrorText(_tog.error), "error"); return; }
       renderApp();
       showToast(entry.active === false ? "تم تفعيل الحساب." : "تم إيقاف الحساب.", "success");
     }));
