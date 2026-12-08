@@ -77,6 +77,32 @@
 --      or the FIX-1 gates silently drop — put later changes in a NEW
 --      file appended here.)
 --
+--  13. tim_accounts_fix2.sql               (FIX 2, 2026-12-09 — NEW, run
+--      once: tim_codes_info, admin personal-code reset, canonical
+--      users list + JWT list, Rep save RPC, JWT schedule/report readers,
+--      SA attendance path, roster sync v2 (stale-guard + preserve-on-
+--      null gender), code-proven lookup, delete published report,
+--      delete-doctor-everywhere, and the missing grants for
+--      tim_save_results / tim_validate_student_code. Prerequisites:
+--      every file above, incl. #8 and #12. NEVER re-run an earlier
+--      file afterwards or the FIX-2 gates silently drop — put later
+--      changes in a NEW file appended here.)
+--
+--  14. tim_schedule_for_me_fix.sql         (FIX 2 companion, 2026-12-09
+--      — NEW, run LAST, once, AFTER #13: redefines ONLY the
+--      access-code schedule reader tim_get_schedule_for_me. The
+--      scoped file's version did `prac_group between 1 and 19` on
+--      the TEXT column tim_students.prac_group, which is a hard
+--      Postgres error 42883 for EVERY known student — the client
+--      schedule fetch (index.html L2475) silently returned no
+--      schedule at all. This file parses the digits first, then
+--      range-checks. Found by the Fix 2 pglite harness, 2026-12-09.)
+--
+--  NOTE (C1): tim_codes_info.sql never existed as a file — the RPC is
+--  defined inside tim_accounts_fix2.sql (#13). The comments in
+--  index.html / tim_security70.sql / tim_card_rule_fix75.sql that
+--  point at "tim_codes_info.sql" mean this file.
+--
 -- RUN-STATUS CORRECTIONS (verified live in Supabase 2026-12-08, after
 -- the audits — the audit reports' "not run" claims below are stale):
 --   * tim_published_schedule_scoped.sql — RAN 2026-12-08 01:14

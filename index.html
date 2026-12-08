@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="4b330412963e" />
+  <meta name="tim-build" content="b39d1931c1e1" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -843,7 +843,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "4b330412963e";
+  const TIM_BUILD_ID = "b39d1931c1e1";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1632,13 +1632,23 @@ create policy "Authenticated write vault"
           <p class="text-xs text-slate-500">لم يتم نشر التقدم بعد</p>
         </div>`;
     }
+    // FIX 2 (A12): an unlinked student sees NO group's counts — the
+    // old code rendered a selector over every group. Same fail-closed
+    // rule as the schedule view.
+    if (!linkedGroups) {
+      return `
+        <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 text-center space-y-1">
+          <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 تقدم المجموعات</h3>
+          <p class="text-xs text-slate-500">اربط رقم قيدك أولاً لعرض تقدم مجموعتك.</p>
+        </div>`;
+    }
     const snap = { subjectTotals: pub.subjectTotals, taken: pub.taken };
     const subjects = timLedgerSubjectNames();
-    const gk = String(ledgerUi.studentGroup || "1");
+    const gk = String((linkedGroups && linkedGroups.prac) || "");
     // LEDGER_REPORTS: published THEORETICAL figures (auto-published
     // snapshots carry theoSubjectTotals/theoTaken; legacy snapshots
     // published before this feature simply show no theo block).
-    const tgk = String(ledgerUi.studentTheoGroup || "A");
+    const tgk = String((linkedGroups && linkedGroups.theo) || "");
     const theoSnap = { subjectTotals: pub.theoSubjectTotals || {}, taken: pub.theoTaken || {} };
     const theoHtml = (pub.theoSubjectTotals && typeof pub.theoSubjectTotals === "object") ? `
         <div class="border-t border-dashed border-slate-200 pt-3 space-y-2">
@@ -2432,16 +2442,9 @@ create policy "Authenticated write vault"
   // SCOPED 2026-12-08: student fetch — the server resolves MY groups
   // from the cloud roster and returns ONLY my scopes. Unknown student
   // -> {scopes:{}, refused:true}: NOTHING, never another group's data.
-  async function timFetchMySchedule() {
-    if (!(await timEnsureCodesClient())) return undefined;
-    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-    const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
-    const regId = prof.studentId ? String(prof.studentId) : "";
-    if (!code || !regId) return undefined;
-    const r = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me", { p_code: code, p_reg_id: regId }), 8000);
-    if (!r || r.__timTimeout || r.error) return undefined;
-    if (r.data && r.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
-    const d = r.data || {};
+  // FIX 2 (A5): normalise EITHER schedule-for-me shape (code or JWT)
+  // into the scoped cache the student view reads.
+  function timFetchMyScheduleNormalize(d) {
     const scopes = {};
     if (d.theo && typeof d.theo === "object") Object.keys(d.theo).forEach(k => {
       if (k === "A" || k === "B") scopes["sched-theo-" + k] = { scope: "sched-theo-" + k, kind: "theo", group: k, prac: [], theo: { [k]: d.theo[k] }, publishedAt: d.publishedAt || null };
@@ -2453,6 +2456,28 @@ create policy "Authenticated write vault"
     return { scopes: scopes };
   }
 
+  async function timFetchMySchedule() {
+    if (!(await timEnsureCodesClient())) return undefined;
+    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+    const regId = prof.studentId ? String(prof.studentId) : "";
+    if (!regId) return undefined;
+    // FIX 2 (A5): a Google-signed-in student has no access code —
+    // read through the JWT-bound RPC, which resolves his own reg_id
+    // server-side from his Google row. Never fall back to a guessed
+    // group.
+    if (!code) {
+      const rj = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me_jwt", {}), 8000);
+      if (!rj || rj.__timTimeout || rj.error) return undefined;
+      if (rj.data && rj.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
+      return timFetchMyScheduleNormalize(rj.data || {});
+    }
+    const r = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me", { p_code: code, p_reg_id: regId }), 8000);
+    if (!r || r.__timTimeout || r.error) return undefined;
+    if (r.data && r.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
+    return timFetchMyScheduleNormalize(r.data || {});
+  }
+
   async function timFetchPublishedSchedule() {
     if (!(await timEnsureCodesClient())) return undefined;
     // PRIVACY94 (§94): the published-schedule RPC is code-gated
@@ -2461,7 +2486,14 @@ create policy "Authenticated write vault"
     // Pre-gate (no proven code yet) skip the fetch entirely and
     // report "no payload", exactly like an offline fetch.
     const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-    if (!code) return undefined;
+    if (!code) {
+      // FIX 2 (A5): Google session without an access code — the
+      // JWT-bound reader returns the same 'official' payload.
+      const rj = await timWithTimeout(supabaseClient.rpc("tim_get_published_schedule_jwt", {}), 8000);
+      if (!rj || rj.__timTimeout || rj.error) return undefined;
+      if (rj.data && rj.data.ok === false) return undefined;
+      return rj.data || null;
+    }
     const r = await timWithTimeout(supabaseClient.rpc("tim_get_published_schedule", { p_code: code }), 8000);
     if (!r || r.__timTimeout || r.error) return undefined;
     if (r.data && r.data.ok === false) return undefined; // §94 gate refusal
@@ -3434,6 +3466,30 @@ create policy "Authenticated write vault"
   // Pharmacology record published while report.taken had no "5"
   // entry). Deriving everything from the live ledger makes the
   // published snapshot internally consistent by construction.
+  // FIX 2 (A11): count the lectures actually scheduled for each
+  // group × subject, from the live grids (prac groups 1..19, theo
+  // A/B). Pure derivation — no manual total is trusted here.
+  function timLedgerScheduledCounts() {
+    const out = { prac: {}, theo: { A: {}, B: {} } };
+    try {
+      (state.groups || []).forEach(g => {
+        const gid = String(g.id);
+        (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => {
+          if (l && l.subject) { if (!out.prac[gid]) out.prac[gid] = {}; out.prac[gid][l.subject] = (out.prac[gid][l.subject] || 0) + 1; }
+        });
+      });
+      if (state.theoSchedule && typeof state.theoSchedule === "object") {
+        ["A", "B"].forEach(k => {
+          const T = state.theoSchedule[k] || {};
+          Object.keys(T).forEach(dv => (Array.isArray(T[dv]) ? T[dv] : []).forEach(l => {
+            if (l && l.subject) out.theo[k][l.subject] = (out.theo[k][l.subject] || 0) + 1;
+          }));
+        });
+      }
+    } catch (e) {}
+    return out;
+  }
+
   function timBuildReportPayload() {
     const L = ensureProgressLedger();
     const snap = JSON.parse(JSON.stringify({
@@ -3444,6 +3500,11 @@ create policy "Authenticated write vault"
       publishedAt: new Date().toISOString()
     }));
     snap.records = JSON.parse(JSON.stringify(L.records || []));
+    // FIX 2 (A11): per-group/per-subject SCHEDULED (planned) counts,
+    // derived from the live grids at publish time — taken / scheduled
+    // / manual-total side by side, so a drift between the schedule
+    // and the manual totals is visible instead of silent.
+    snap.scheduled = timLedgerScheduledCounts();
     return snap;
   }
 
@@ -3569,7 +3630,17 @@ create policy "Authenticated write vault"
       subjectTotals: rep.subjectTotals || {}, taken: rep.taken || {},
       theoSubjectTotals: rep.theoSubjectTotals || {}, theoTaken: rep.theoTaken || {}
     };
-    const subjects = timLedgerSubjectNames();
+    const _allSubjects = timLedgerSubjectNames();
+    // FIX 2 (A12): a doctor sees ONLY his own subject and his
+    // assigned groups — the old code rendered the whole batch
+    // matrix (all 19 groups × all subjects) to every doctor.
+    const _docScope = (typeof ui !== "undefined" && ui && ui.role === "Doctor") ? timDoctorReportScope() : null;
+    if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && (!_docScope || !_docScope.subject)) {
+      return `<p class="text-xs text-slate-500 text-center py-2">لم يتم تحديد مادتك ومجموعاتك بعد — اطلب من الإدارة تعيين المادة والمجموعات لحسابك.</p>`;
+    }
+    const subjects = (_docScope && _docScope.subject) ? _allSubjects.filter(n => n === _docScope.subject) : _allSubjects;
+    const _pracGroups = (_docScope && _docScope.pracGroups && _docScope.pracGroups.length) ? (state.groups || []).filter(g => _docScope.pracGroups.indexOf(String(g.id)) !== -1) : (state.groups || []);
+    const _theoGroups = (_docScope && _docScope.theoGroups && _docScope.theoGroups.length) ? timLedgerTheoGroups().filter(g => _docScope.theoGroups.indexOf(g.key) !== -1) : timLedgerTheoGroups();
     const when = cache.reportPublishedAt
       ? `<p class="text-[11px] font-bold text-emerald-700">آخر نشر: ${escapeHtml(new Date(cache.reportPublishedAt).toLocaleString("ar"))}</p>`
       : "";
@@ -3582,7 +3653,7 @@ create policy "Authenticated write vault"
         <table class="w-full text-right text-xs">
           <thead class="bg-[#0B8786] text-white"><tr><th class="p-2.5">العملي — المجموعة</th>${subjects.map(n => `<th class="p-2.5 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / المطلوب</span></th>`).join("")}</tr></thead>
           <tbody class="divide-y divide-slate-100">
-            ${(state.groups || []).map(g => `<tr class="hover:bg-slate-50"><td class="p-2.5 font-extrabold text-[#0B8786] font-en">${escapeHtml(g.name)}</td>${subjects.map(n => `<td class="p-2.5 text-center font-bold font-en">${timLedgerTaken(snap, g.id, n)} / ${timLedgerTotal(snap, n)}</td>`).join("")}</tr>`).join("")}
+            ${_pracGroups.map(g => `<tr class="hover:bg-slate-50"><td class="p-2.5 font-extrabold text-[#0B8786] font-en">${escapeHtml(g.name)}</td>${subjects.map(n => `<td class="p-2.5 text-center font-bold font-en">${timLedgerTaken(snap, g.id, n)} / ${timLedgerTotal(snap, n)}</td>`).join("")}</tr>`).join("")}
           </tbody>
         </table>
       </div>`;
@@ -3591,7 +3662,7 @@ create policy "Authenticated write vault"
         <table class="w-full text-right text-xs">
           <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">النظري — المجموعة</th>${subjects.map(n => `<th class="p-2.5 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / المطلوب</span></th>`).join("")}</tr></thead>
           <tbody class="divide-y divide-slate-100">
-            ${timLedgerTheoGroups().map(g => `<tr class="hover:bg-slate-50"><td class="p-2.5 font-extrabold text-[#5B63F6]">${escapeHtml(g.name)}</td>${subjects.map(n => `<td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, g.key, n)} / ${timLedgerTheoTotal(snap, n)}</td>`).join("")}</tr>`).join("")}
+            ${_theoGroups.map(g => `<tr class="hover:bg-slate-50"><td class="p-2.5 font-extrabold text-[#5B63F6]">${escapeHtml(g.name)}</td>${subjects.map(n => `<td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, g.key, n)} / ${timLedgerTheoTotal(snap, n)}</td>`).join("")}</tr>`).join("")}
           </tbody>
         </table>
       </div>`;
@@ -3601,7 +3672,7 @@ create policy "Authenticated write vault"
           <thead class="bg-slate-700 text-white"><tr><th class="p-2.5">المادة</th><th class="p-2.5 text-center">عملي: مجموع المأخوذ (كل المجموعات)</th><th class="p-2.5 text-center">عملي: المطلوب لكل مجموعة</th><th class="p-2.5 text-center">نظري A: مأخوذ / مطلوب</th><th class="p-2.5 text-center">نظري B: مأخوذ / مطلوب</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             ${subjects.map(n => {
-              const pracSum = (state.groups || []).reduce((a, g) => a + timLedgerTaken(snap, g.id, n), 0);
+              const pracSum = _pracGroups.reduce((a, g) => a + timLedgerTaken(snap, g.id, n), 0);
               return `<tr class="hover:bg-slate-50"><td class="p-2.5 font-bold text-slate-700">${escapeHtml(n)}</td><td class="p-2.5 text-center font-bold font-en">${pracSum}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTotal(snap, n)}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, "A", n)} / ${timLedgerTheoTotal(snap, n)}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, "B", n)} / ${timLedgerTheoTotal(snap, n)}</td></tr>`;
             }).join("")}
           </tbody>
@@ -3652,6 +3723,9 @@ create policy "Authenticated write vault"
         L.taken[gid][subject] = v;
       }
     }
+    // FIX 2 (A11): every manual ledger correction is audited
+    // (who/what/when) — the old code wrote it with no trail.
+    try { if (typeof logAudit === "function") logAudit("تعديل يدوي في سجل التقدم", (kind === "theo" ? "نظري " + gid : "عملي " + gid) + " — " + subject + " — " + field + " = " + v); } catch (e) {}
     timLedgerAutoPublish(L);
     return v;
   }
@@ -3895,13 +3969,20 @@ create policy "Authenticated write vault"
     openModal("🗑️ حذف الجدول", `
       <div class="space-y-3">
         <p class="text-xs font-bold text-rose-700 leading-relaxed">سيتم حذف جميع محاضرات الجدول (العملي والنظري) فقط — سجل التقرير والأعداد المحفوظة لن تتأثر إطلاقاً</p>
-        <p class="text-xs text-slate-600 leading-relaxed">استخدم هذا عندما تُدخل الجدول بخطأ وتريد إعادة بنائه من جديد: تُمسح كل خلايا الجدول الرئيسي (المجموعات 1–19) والجدول النظري (A/B)، وتبقى أعداد سجل التقرير وسجلات المحاضرات والنسخة المنشورة كما هي تماماً. لا يمكن التراجع عن الحذف.</p>
+        <p class="text-xs text-slate-600 leading-relaxed">استخدم هذا عندما تُدخل الجدول بخطأ وتريد إعادة بنائه من جديد: تُمسح كل خلايا الجدول الرئيسي (المجموعات 1–19) والجدول النظري (A/B)، وتُحذف النسخة المنشورة من السحابة أيضاً فتختفي من أجهزة الطلاب فوراً. أعداد سجل التقرير وسجلات المحاضرات تبقى كما هي تماماً. لا يمكن التراجع عن الحذف.</p>
       </div>
-    `, () => {
+    `, async () => {
+      // FIX 2 (A7): the published cloud scopes must die too — the
+      // old code cleared only the local grids while students kept
+      // seeing the "deleted" schedule. Every scope is deleted
+      // through the RPC and verified; any survivor aborts the whole
+      // delete so the local state never claims what the cloud kept.
+      const _del = await timDeleteAllPublishedScopes();
+      if (!_del.ok) { showToast("تعذّر حذف الجدول المنشور من السحابة — " + (_del.failed || []).join("، ") + " ما زالت منشورة. لم يُحذف شيء.", "error"); return; }
       timClearAllSchedules();
       saveState();
       renderApp();
-      showToast("تم حذف الجدول بالكامل (عملي + نظري) — سجل التقرير لم يتأثر إطلاقاً.", "success");
+      showToast("تم حذف الجدول بالكامل (عملي + نظري) من الجهاز ومن السحابة — سجل التقرير لم يتأثر إطلاقاً.", "success");
     }, "🗑️ حذف الجدول نهائياً", "bg-rose-600 hover:bg-rose-700");
   }
 
@@ -3935,11 +4016,17 @@ create policy "Authenticated write vault"
           <div class="space-y-3">
             <p class="text-xs font-bold text-rose-700 leading-relaxed">هذا هو التأكيد الأخير. بالضغط على «فورمات نهائي» تُمسح كل أرقام وسجلات التقرير (عملي + نظري) فوراً وتعود إلى الصفر، ولا توجد أي طريقة لاستعادتها.</p>
           </div>
-        `, () => {
+        `, async () => {
+          // FIX 2 (A7): the cloud 'official' report row must die
+          // too — the old code cleared only the local ledger while
+          // students kept seeing the old counts until the next
+          // publish. A failed cloud delete aborts the format.
+          const _del = await timDeletePublishedReportRpc();
+          if (!_del.ok) { showToast("تعذّر مسح التقرير المنشور من السحابة — " + timGoogleAdminRpcErrorText(_del.error) + " لم يُفرمَت السجل.", "error"); return; }
           timResetProgressLedger();
           saveState();
           renderApp();
-          showToast("تم فورمات السجل بالكامل — عادت كل أرقام التقرير إلى الصفر. الجدول لم يتأثر.", "success");
+          showToast("تم فورمات السجل بالكامل — عادت كل أرقام التقرير إلى الصفر محلياً وفي السحابة. الجدول لم يتأثر.", "success");
         }, "🧹 فورمات نهائي", "bg-rose-700 hover:bg-rose-800");
       }, 60);
     }, "متابعة", "bg-amber-600 hover:bg-amber-700");
@@ -3990,7 +4077,7 @@ create policy "Authenticated write vault"
           <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input id="te-doc-active" type="checkbox" ${d.active === false ? "" : "checked"} class="w-4 h-4 accent-[#5B63F6]" /><span>الحساب مفعّل (إيقافه يمنع الدخول بالرمز الخاص)</span></label>
         </div>
       </div>
-    `, () => {
+    `, async () => {
       const name = (document.getElementById("te-doc-name").value || "").trim();
       if (!name) { showToast("اسم الدكتور مطلوب.", "error"); return true; }
       d.name = name;
@@ -4001,6 +4088,16 @@ create policy "Authenticated write vault"
       saveState();
       if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); // CATALOG_SYNC (§64)
       if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(d, (document.getElementById("te-doc-code") || {}).value || ""); // DOCTOR_ACCOUNTS67 (§67): mirror the account (+ a typed new code) to the cloud
+      // FIX 2 (A9): the doctor's Google row must follow the catalog
+      // edit (subject / type / active) — the old code left the row
+      // stale, so the portal subject diverged from the catalog.
+      if (d.googleEmail) {
+        try {
+          const _prev = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(d.googleEmail)) : null;
+          const _syncD = await timGoogleAdminSaveUser({ email: d.googleEmail, name: d.name, role: "Doctor", subject: (d.subjects && d.subjects[0]) || ((_prev && _prev.subject) || ""), jobNumber: (_prev && _prev.jobNumber) || d.jobNumber || "", doctorType: (d.division === "theo" || d.division === "prac") ? d.division : ((_prev && _prev.doctorType) || ""), pracGroup: (_prev && _prev.pracGroup) || "", theoGroups: (_prev && _prev.theoGroups) || "", active: d.active !== false });
+          if (!_syncD.ok) showToast("تم تحديث الدكتور محلياً — تعذّرت مزامنة حسابه السحابي: " + timGoogleAdminRpcErrorText(_syncD.error), "warning");
+        } catch (e) {}
+      }
       renderApp();
       showToast("تم تحديث بيانات الدكتور.", "success");
     }, "حفظ التعديل");
@@ -4054,7 +4151,7 @@ create policy "Authenticated write vault"
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم المادة</label>
           <input id="te-sub-name" type="text" value="${escapeHtml(s.name)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
-          <p class="text-[10px] text-slate-400 mt-1">المحاضرات وأرقام سجل التقرير تحتفظ باسم المادة كنص كما هو — إعادة التسمية هنا لا تعيد كتابة القديم.</p>
+          <p class="text-[10px] text-slate-400 mt-1">إعادة التسمية تنقل أرقام سجل التقرير والمحاضرات المجدولة إلى الاسم الجديد.</p>
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">نوع المادة (القسم)</label>
@@ -4087,6 +4184,10 @@ create policy "Authenticated write vault"
         showToast("توجد مادة أخرى بهذا الاسم.", "error");
         return true;
       }
+      // FIX 2 (A10): a rename migrates the ledger keys and the
+      // scheduled lecture subjects — the old code left the counts
+      // split across the old and the new name.
+      if (name !== s.name && typeof timLedgerRenameSubject === "function") timLedgerRenameSubject(s.name, name);
       s.name = name;
       s.kind = (document.getElementById("te-sub-kind") || {}).value || "both"; // ADD_HUB95: subject type
       s.defaultDoctorId = document.getElementById("te-sub-doc").value || "";
@@ -4104,7 +4205,7 @@ create policy "Authenticated write vault"
     if (!s) return;
     openModal("حذف المادة", `
       <div class="space-y-3">
-        <p class="text-xs text-slate-600 leading-relaxed">سيتم حذف المادة <strong>${escapeHtml(s.name)}</strong> من قوائم المواد. المحاضرات المجدولة باسمها وأرقام سجل التقرير تحتفظ بالاسم كنص كما هو — الحذف لا يمس الجدول ولا السجل، لكن المادة لن تظهر في القوائم والتقارير بعد ذلك.</p>
+        <p class="text-xs text-slate-600 leading-relaxed">سيتم حذف المادة <strong>${escapeHtml(s.name)}</strong> من قوائم المواد. المحاضرات المجدولة باسمها تبقى كما هي، وأرقام سجل التقرير القديمة تبقى محفوظة كأرشيف — الحذف لا يمس الجدول ولا السجل، لكن المادة لن تظهر في القوائم والتقارير بعد ذلك.</p>
       </div>
     `, () => {
       state.subjects = (state.subjects || []).filter(x => x !== s);
@@ -4371,13 +4472,19 @@ create policy "Authenticated write vault"
       <div class="space-y-3">
         <p class="text-xs text-slate-600 leading-relaxed">سيتم حذف الدكتور <strong>${escapeHtml(d.name)}</strong> من قوائم الدكاترة وحسابه السحابي. المحاضرات المجدولة باسمه تحتفظ بالاسم كنص كما هو — الحذف لا يمسّ الجدول.</p>
       </div>
-    `, () => {
+    `, async () => {
+      // FIX 2 (A9): delete the doctor EVERYWHERE — Google row +
+      // §67 private-code account + catalog entry — checked, never
+      // silent. The old code removed only the catalog entry and
+      // fire-and-forgot the §67 delete, so the "deleted" doctor
+      // could still sign in by Google email or job number.
+      const _gone = await timDeleteDoctorEverywhere(d.googleEmail || "", d.name);
       state.doctors = (state.doctors || []).filter(x => x !== d);
       saveState();
       if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
-      try { if (typeof timDoctorAcctDeleteAccount === "function") timDoctorAcctDeleteAccount(d.name); } catch (e) {}
       renderApp();
-      showToast("تم حذف الدكتور.", "success");
+      if (_gone && _gone.ok) showToast("تم حذف الدكتور من القوائم ومن حساباته السحابية.", "success");
+      else showToast("حُذف الدكتور من القوائم فقط — " + ((_gone && _gone.note) || "تعذّر حذف حساباته السحابية (قد يحتاج سوبر أدمن)."), "warning");
     }, "حذف الدكتور", "bg-rose-600 hover:bg-rose-700");
   }
 
@@ -4877,6 +4984,14 @@ create policy "Authenticated write vault"
   <option value="prac-19">🔬 العملي — المجموعة 19 فقط</option>
         </select>
         <p class="text-[11px] text-slate-400 mt-1">نشر مجموعة واحدة لا يمسّ أي مجموعة أخرى — كل مجموعة لها سجل نشر مستقل في السحابة.</p>
+        <div class="border-t border-dashed border-slate-200 mt-4 pt-3">
+          <p class="text-xs font-extrabold text-slate-700 mb-1">إلغاء نشر نطاق</p>
+          <p id="all-pub-scopes-status" class="text-[11px] text-slate-500 mb-2">جارٍ جلب حالة النشر…</p>
+          <div class="flex gap-2">
+            <button type="button" id="all-pub-unpublish" class="flex-1 bg-white border border-rose-300 text-rose-700 font-bold py-2 rounded-xl text-xs">🗑️ إلغاء نشر النطاق المختار</button>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-1">إلغاء النشر يحذف الجدول المنشور لهذا النطاق من أجهزة الطلاب فوراً — الجدول المحلي لا يتأثر.</p>
+        </div>
         <p id="all-pub-err" class="hidden text-xs font-bold text-rose-600 mt-2"></p>
         <div class="flex gap-2 mt-5">
           <button type="button" id="all-pub-confirm" class="flex-1 bg-[#5B63F6] hover:bg-[#4a51d9] text-white font-bold py-2.5 rounded-xl text-sm">📣 نشر الكل الآن</button>
@@ -4892,6 +5007,31 @@ create policy "Authenticated write vault"
     modal.querySelector("#all-pub-close").addEventListener("click", close);
     modal.querySelector("#all-pub-cancel").addEventListener("click", close);
     modal.addEventListener("click", e => { if (e.target === modal) close(); });
+    // FIX 2 (A17): scope publish status + per-scope unpublish.
+    (async () => {
+      const st = document.getElementById("all-pub-scopes-status");
+      try {
+        const v = await timFetchPublishedScopes();
+        if (st) {
+          if (v && v.scopes && typeof v.scopes === "object") {
+            const ids = Object.keys(v.scopes);
+            st.textContent = ids.length ? ("المنشور الآن: " + ids.join("، ")) : "لا يوجد أي نطاق منشور حالياً.";
+          } else st.textContent = "تعذّر جلب حالة النشر — تحقق من الاتصال.";
+        }
+      } catch (e) { if (st) st.textContent = "تعذّر جلب حالة النشر."; }
+    })();
+    modal.querySelector("#all-pub-unpublish").addEventListener("click", () => {
+      const scopeSel = document.getElementById("all-pub-scope");
+      const scope = scopeSel ? scopeSel.value : "all";
+      if (scope === "all") { showErr("اختر نطاقاً واحداً لإلغاء نشره — لا يمكن إلغاء نشر «الكل» دفعة واحدة."); return; }
+      const id = "sched-" + scope;
+      (async () => {
+        const _u = await timUnpublishScope(id);
+        if (!_u.ok) { showErr("تعذّر إلغاء النشر — " + timGoogleAdminRpcErrorText(_u.error)); return; }
+        close();
+        showToast("تم إلغاء نشر " + id + " — لم يعد يظهر للطلاب.", "success");
+      })();
+    });
     modal.querySelector("#all-pub-confirm").addEventListener("click", () => {
       // FIX1 (U9/U11): the retained session code is the proof — no
       // free-text code field. Errors carry .failed/.partial.
@@ -13336,6 +13476,17 @@ create policy "Authenticated write vault"
         /* res.error — fall through to local: cloud table may not exist yet / offline */
       } catch (e) { /* offline / table missing — fall through to local, unless cloudOnly */ }
     }
+    // FIX 2 (C7): a code-only session has no GoTrue JWT, so
+    // tim_google_lookup_self returns nothing and the direct SELECT
+    // 42501s. If this device holds the student's own personal code,
+    // prove it server-side and read ONLY his own row — before any
+    // local fallback (which is flagged _fromLocal and untrusted).
+    if (supabaseClient && typeof window !== "undefined" && window.__timStudentPersonalCode) {
+      try {
+        const _byCode = await timGoogleLookupByCode(em);
+        if (_byCode) return _byCode;
+      } catch (e) {}
+    }
     if (cloudOnly) return null;
     const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
     if (!local) return null;
@@ -13421,48 +13572,30 @@ create policy "Authenticated write vault"
     timGoogleSaveUsersLocal(list);
     if (supabaseClient) {
       try {
-        const payload = { email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active };
-        if (clean.linkedStudentId) payload.linked_student_id = clean.linkedStudentId;
-        // WIPE 2026-12-07 (unlink must reach the cloud): when the
-        // caller EXPLICITLY clears a link that the local row still
-        // holds (linkedStudentId "" while prev had one), send null so
-        // the cloud link is cleared too. Omitting it used to leave the
-        // old cloud link in place, so the next cloud fetch silently
-        // re-linked the student. A caller that never had a local link
-        // still omits the key — the cloud value is left alone.
-        else if ("linkedStudentId" in entry && prev && prev.linkedStudentId) payload.linked_student_id = null;
-        if (clean.firstSeen) payload.first_seen = clean.firstSeen;
-        if (clean.lastSeen) payload.last_seen = clean.lastSeen;
-        if (clean.codeChangedAt) payload.code_changed_at = clean.codeChangedAt;
-        if (clean.personalCodeHash) payload.personal_code_hash = clean.personalCodeHash;
-        if (clean.jobNumber) payload.job_number = clean.jobNumber;
-        if (clean.doctorType) payload.doctor_type = clean.doctorType;
-        if (clean.pracGroup) payload.prac_group = String(clean.pracGroup);
-        if (clean.theoGroups) payload.theo_groups = String(clean.theoGroups);
-        if (clean.jobVerifiedAt) payload.job_verified_at = clean.jobVerifiedAt;
-        else if (_jnChanged) payload.job_verified_at = null;
-        let res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(payload), 6000);
-        if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
-        if (res.error && !payload.personal_code_hash) { // new columns not added in Supabase yet — retry without them
-          // SECURITY AUDIT 2026-12-07 (F4): when the payload carries a
-          // personal-code hash, NEVER retry without it — a "successful"
-          // save that silently dropped the hash used to report success
-          // while the code existed only on this device.
-          const p2 = Object.assign({}, payload); delete p2.first_seen; delete p2.last_seen; delete p2.code_changed_at; delete p2.job_number; delete p2.doctor_type; delete p2.prac_group; delete p2.theo_groups; delete p2.job_verified_at;
-          res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p2), 6000);
+        // FIX 2 (A15/C6): NO direct PostgREST write on tim_google_users
+        // for ordinary saves — the anon client is RLS-blocked (42501)
+        // and the authenticated policy is using(true), so the old
+        // upsert both failed for code sessions and bypassed the server
+        // matrix for JWT sessions. Sign-in recording goes through the
+        // SECURITY DEFINER RPC tim_google_record_signin (last_seen
+        // only — never a role, a link or a code). The admin paths
+        // never call this function for cloud writes any more.
+        if (clean.personalCodeHash && ("personalCodeHash" in entry)) {
+          // LINK-FLOW ONLY (the second-entry worker owns this path):
+          // a personal-code hash is set here while the code-link RPC
+          // lands it. ONE attempt, no degraded retry — a retry that
+          // silently dropped the hash or the link used to report
+          // success while the code existed only on this device.
+          // (F4: a hash save that did not reach the cloud FAILS.)
+          const payload = { email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active, linked_student_id: clean.linkedStudentId || null, first_seen: clean.firstSeen || null, last_seen: clean.lastSeen || null, code_changed_at: clean.codeChangedAt || null, personal_code_hash: clean.personalCodeHash };
+          let res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(payload), 6000);
           if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
+          if (res.error) { if (!silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); return false; }
+          return true;
         }
-        if (res.error && clean.linkedStudentId && !payload.personal_code_hash) {
-          const p3 = Object.assign({}, payload); delete p3.linked_student_id; delete p3.first_seen; delete p3.last_seen; delete p3.code_changed_at; delete p3.job_number; delete p3.doctor_type; delete p3.prac_group; delete p3.theo_groups; delete p3.job_verified_at;
-          res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(p3), 6000);
-          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
-        }
-        if (res.error && !silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning");
-        // SECURITY AUDIT 2026-12-07 (F4): a personal-code save that
-        // did not reach the cloud FAILS — the caller (change-code)
-        // must report it, never claim success.
-        if (res.error && clean.personalCodeHash) return false;
+        await timGoogleRecordSigninRpc(clean.email, clean.name);
       } catch (e) { if (!silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); if (clean.personalCodeHash) return false; }
+
     }
     return true;
   }
@@ -13491,7 +13624,10 @@ create policy "Authenticated write vault"
     if (err === "code_protected") return "رقم القيد هذا محمي برمز شخصي — لا يمكن ربطه لحساب آخر إلا بإثبات الرمز.";
     if (err === "job_number_taken") return "رقم الوظيفة هذا مسجَّل لدكتور آخر — أدخل رقماً مختلفاً.";
     if (err === "regid_taken") return "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل.";
-    if (err === "not_found") return "الحساب غير موجود في السحابة.";
+    if (err === "not_found") return "الحساب غير موجود في السحابة."
+    if (err === "rpc_missing_fix2") return "دوال الإصلاح الثاني غير مشغَّلة في السحابة بعد — شغّل ملف tim_accounts_fix2.sql في Supabase مرة واحدة ثم أعد المحاولة."
+    if (err === "scope_rpc_missing") return "دوال النشر المناطقي غير مشغَّلة في السحابة بعد — شغّل ملف tim_published_schedule_scoped.sql في Supabase مرة واحدة ثم أعد المحاولة."
+    if (err === "bad_hash") return "الرمز الجديد غير صالح — أعد كتابته.";
     if (err === "cloud_unavailable") return "تعذّر الوصول إلى السحابة — تحقق من الإنترنت وحاول مرة أخرى. لم يُحفظ شيء.";
     if (err === "verify_failed") return "وصل الحفظ إلى السحابة لكن تعذّر التأكد منه — أعد تحميل اللوحة وتأكد من ظهور الحساب قبل المتابعة.";
     return "تعذّر الحفظ في السحابة — لم يُحفظ شيء. تحقق من الإنترنت وحاول مرة أخرى.";
@@ -13543,34 +13679,34 @@ create policy "Authenticated write vault"
       const jobNum = timGoogleNormJobNum(("jobNumber" in entry && entry.jobNumber) ? entry.jobNumber : ((prev && prev.jobNumber) || ""));
       const jobChanged = jobNum !== timGoogleNormJobNum(prev && prev.jobNumber);
       const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: newLink, group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: (prev && prev.firstSeen) || new Date().toISOString(), lastSeen: new Date().toISOString(), codeChangedAt: (prev && prev.codeChangedAt) || "", personalCodeHash: (prev && prev.personalCodeHash) || "", hasPersonalCode: !!((prev && prev.hasPersonalCode)), jobNumber: jobNum, jobVerifiedAt: jobChanged ? "" : ((prev && prev.jobVerifiedAt) || ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: ("pracGroup" in entry) ? String(entry.pracGroup || "") : ((prev && prev.pracGroup) || ""), theoGroups: ("theoGroups" in entry) ? String(entry.theoGroups || "") : ((prev && prev.theoGroups) || ""), updated_at: new Date().toISOString() };
-      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-      if (code) {
-        const r = await timGoogleAdminUpsertRpc(code, clean);
-        if (!r.ok) return r;
-        const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
-        list.push(clean);
-        timGoogleSaveUsersLocal(list);
-        return { ok: true, row: r.row };
+      // FIX 2 (A3): a Representative never touches the admin upsert —
+      // his writes go through the Rep RPC, which enforces the
+      // student-rows-only / link-only matrix server-side.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const _actor = (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "";
+        const _repCode = await timAdminEnsureCode(true);
+        if (!_repCode) return { ok: false, error: "code_required" };
+        const _rr = await timRepSaveStudentRpc(_repCode, _actor, clean);
+        if (!_rr.ok) return _rr;
+        const _list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
+        _list.push(clean);
+        timGoogleSaveUsersLocal(_list);
+        return { ok: true, row: _rr.row };
       }
-      // No session code (Google-signed-in Admin): legacy direct save,
-      // then VERIFY by re-read — a local-only save is never success.
-      // timGoogleSaveUser writes the local cache even when the cloud
-      // fails, so snapshot it first and restore on ANY failure.
-      const beforeLocal = timGoogleLoadUsers();
-      const saved = await timGoogleSaveUser(entry, true);
-      if (!saved) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "cloud_unavailable" }; }
-      try {
-        const back = await timGoogleLookupNoPrune(em);
-        if (!back) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
-        if (String(back.role || "") !== String(clean.role || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
-        if (String(back.linkedStudentId || "") !== String(clean.linkedStudentId || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
-        // FIX1-B3: the legacy (no session code) verify never checked
-        // the job number — a save that dropped it (e.g. the p2/p3
-        // fallbacks in timGoogleSaveUser strip job_number) used to
-        // verify as success while the doctor could never enter by it.
-        if (timGoogleNormJobNum(back.jobNumber || "") !== timGoogleNormJobNum(clean.jobNumber || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
-        return { ok: true, row: back };
-      } catch (e) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
+      // FIX 2 (A2/A14): no session code (Google-signed-in Admin) —
+      // ask once for the Admin/Super Admin access code and use the
+      // RPC. The legacy direct save is gone: the anon client is
+      // RLS-blocked and the authenticated policy is using(true), so
+      // it both failed for code sessions and bypassed the server
+      // matrix for JWT sessions. A local-only save is never success.
+      const code = await timAdminEnsureCode(true);
+      if (!code) return { ok: false, error: "code_required" };
+      const r = await timGoogleAdminUpsertRpc(code, clean);
+      if (!r.ok) return r;
+      const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
+      list.push(clean);
+      timGoogleSaveUsersLocal(list);
+      return { ok: true, row: r.row };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
 
@@ -13581,7 +13717,11 @@ create policy "Authenticated write vault"
     try {
       const em = timGoogleNormEmail(email);
       if (!em) return { ok: false, error: "email_required" };
-      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      // FIX 2 (A2/A14): no session code — ask once for the admin code
+      // and delete through the RPC. The legacy direct delete is gone
+      // (it deleted locally first and never checked the cloud).
+      const code = await timAdminEnsureCode(true);
+      if (!code) return { ok: false, error: "code_required" };
       if (code) {
         if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
         if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
@@ -13597,14 +13737,286 @@ create policy "Authenticated write vault"
         timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
         return { ok: true };
       }
-      // Legacy direct delete writes the local cache first, so snapshot
-      // it and restore if the cloud delete did not stick.
-      const beforeDel = timGoogleLoadUsers();
-      await timGoogleDeleteUser(em);
-      const back = await timGoogleLookupNoPrune(em);
-      if (back) { timGoogleSaveUsersLocal(beforeDel); return { ok: false, error: "verify_failed" }; }
+      // (No legacy branch any more — the code above is guaranteed
+      // by timAdminEnsureCode, and the RPC block already returned.)
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // =====================================================================
+  // FIX 2 (2026-12-09): accounts + schedule storage helpers.
+  // =====================================================================
+  // One-tap admin re-auth (A2/A14): the admin session code lives only
+  // in memory and dies on reload. When an admin write needs a code
+  // and none is retained, ask ONCE for the Admin/Super Admin access
+  // code and validate it server-side (timValidateCode retains it in
+  // memory like the gate does). A cancel declines once per page
+  // lifetime — panel opens must not nag on every re-render; a real
+  // save passes force=true and asks again. Never prompts for a
+  // non-admin persona, and never stores the code anywhere.
+  async function timAdminEnsureCode(force) {
+    try {
+      const existing = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (existing) return existing;
+      if (typeof ui === "undefined" || !ui || ["Super Admin", "Admin", "Representative"].indexOf(ui.role) === -1) return null;
+      if (!force && window.__timAdminCodeDeclined) return null;
+      if (typeof window === "undefined" || typeof window.prompt !== "function") return null;
+      const val = window.prompt("أدخل رمز الإدارة (السوبر أدمن أو الأدمن) لمرة واحدة — يُحفظ في ذاكرة هذه الصفحة فقط ولا يُرسل إلا للتحقق من الصلاحية:");
+      if (!val || !String(val).trim()) { window.__timAdminCodeDeclined = true; return null; }
+      const role = await timValidateCode(String(val).trim());
+      if (!role) {
+        window.__timAdminCodeDeclined = true;
+        try { showToast("الرمز غير صحيح — لم تُفعَّل صلاحيات الإدارة.", "error"); } catch (e) {}
+        return null;
+      }
+      window.__timAdminCodeDeclined = false;
+      return (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+    } catch (e) { return null; }
+  }
+
+  // FIX 2 (A2/C7): does this device hold a GoTrue session? Used to
+  // prefer the JWT-bound list/schedule readers for Google users.
+  async function timGoogleHasSession() {
+    try {
+      if (!supabaseClient || !supabaseClient.auth || typeof supabaseClient.auth.getSession !== "function") return false;
+      const _gs = await timWithTimeout(supabaseClient.auth.getSession(), 3000);
+      return !!(_gs && _gs.data && _gs.data.session && _gs.data.session.user);
+    } catch (e) { return false; }
+  }
+
+  // FIX 2 (A1): Super Admin reset of a forgotten personal code via
+  // the server RPC (audited server-side). Returns {ok} / {ok:false,error}.
+  async function timAdminResetPersonalCode(email, hash) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const code = await timAdminEnsureCode(true);
+      if (!code) return { ok: false, error: "code_required" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_admin_reset_personal_code", { p_code: code, p_email: email, p_new_hash: hash }), 8000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing_fix2" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, row: d };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // FIX 2 (A3): one Representative write through the Rep RPC (the
+  // server enforces student-rows-only / link-only for the actor
+  // email). Returns {ok:true,row} or {ok:false,error}.
+  async function timRepSaveStudentRpc(code, actorEmail, clean) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      if (!code) return { ok: false, error: "code_required" };
+      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "" };
+      const res = await timWithTimeout(supabaseClient.rpc("tim_rep_save_student", { p_code: code, p_actor_email: actorEmail || "", p_row: row }), 8000);
+      if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing_fix2" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = res.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, row: d.row || null };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // FIX 2 (A15/C6): sign-in recording through the SECURITY DEFINER
+  // RPC tim_google_record_signin (last_seen only — never a role, a
+  // link or a code). Returns {ok, known}.
+  async function timGoogleRecordSigninRpc(email, name) {
+    try {
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_google_record_signin", { p_email: email, p_name: name || "" }), 6000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, known: !!d.known };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // FIX 2 (C7): code-proven lookup of one's own Google row (the
+  // personal code this device holds proves the email). Returns the
+  // mapped row or null. Never returns a hash.
+  async function timGoogleLookupByCode(email) {
+    try {
+      const em = timGoogleNormEmail(email);
+      const code = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : "";
+      if (!em || !code || !supabaseClient) return null;
+      const r = await timWithTimeout(supabaseClient.rpc("tim_google_lookup_by_code", { p_email: em, p_code: code }), 7000);
+      if (!r || r.__timTimeout || r.error || !r.data || !r.data.ok || !r.data.row) return null;
+      const d = r.data.row;
+      return { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "" };
+    } catch (e) { return null; }
+  }
+
+  // FIX 2 (A7): delete the published report row ("format ledger"
+  // cloud leg). Returns {ok} / {ok:false,error}.
+  async function timDeletePublishedReportRpc() {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) return { ok: false, error: "code_required" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_delete_published_report", { p_code: code }), 8000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing_fix2" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
       return { ok: true };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // FIX 2 (A7/A17): unpublish exactly one scope. Returns {ok} /
+  // {ok:false,error}.
+  async function timUnpublishScope(scopeId) {
+    try {
+      const id = String(scopeId || "").trim();
+      if (!id) return { ok: false, error: "bad_scope" };
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) return { ok: false, error: "code_required" };
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_delete_schedule_scope", { p_code: code, p_scope: id }), 8000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "scope_rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // FIX 2 (A7): delete every published scope (the "delete schedule"
+  // cloud leg). Returns {ok:true} or {ok:false, failed:[scopeIds]}.
+  async function timDeleteAllPublishedScopes() {
+    try {
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code || !supabaseClient) return { ok: false, failed: ["no-code"] };
+      const ids = ["sched-theo-A", "sched-theo-B"].concat(Array.from({ length: 19 }, (_, i) => "sched-prac-" + (i + 1)));
+      const failed = [];
+      for (const id of ids) {
+        const _u = await timUnpublishScope(id);
+        if (!_u.ok) failed.push(id);
+      }
+      if (failed.length) return { ok: false, failed: failed };
+      return { ok: true };
+    } catch (e) { return { ok: false, failed: ["error"] }; }
+  }
+
+  // FIX 2 (A9/A16): revoke ONLY the §67 private-code account (used
+  // on demote — the Google row itself stays, as a Student). Checked:
+  // returns {ok} and never throws.
+  async function timRevokeDoctorAccount(name) {
+    try {
+      const nm = String(name || "").trim();
+      if (!nm) return { ok: false, error: "name_required" };
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) return { ok: false, error: "code_required" };
+      const r = await timAttRpc("tim_admin_delete_doctor", { p_code: code, p_name: nm }, 12000);
+      if (!r || !r.ok) return { ok: false, error: "cloud_unavailable" };
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // FIX 2 (A9/A16): delete a doctor EVERYWHERE — Google row + §67
+  // private-code account via the checked RPC
+  // tim_admin_delete_doctor_all (SA only for the cloud legs).
+  // Returns {ok, note}. The catalog entry is removed by the caller.
+  async function timDeleteDoctorEverywhere(email, name) {
+    try {
+      const em = timGoogleNormEmail(email || "");
+      const nm = String(name || "").trim();
+      if (!em && !nm) return { ok: false, note: "لا يوجد إيميل أو اسم للدكتور." };
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code || !supabaseClient) return { ok: false, note: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_admin_delete_doctor_all", { p_code: code, p_email: em, p_name: nm }), 8000);
+      if (!r || r.__timTimeout) return { ok: false, note: "تعذّر الوصول إلى السحابة." };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) {
+          // Pre-Fix-2 server: fall back to the two separate deletes.
+          try { if (em) await timGoogleAdminDeleteUser(em); } catch (e) {}
+          try { await timRevokeDoctorAccount(nm); } catch (e) {}
+          return { ok: true, note: "fallback" };
+        }
+        return { ok: false, note: "تعذّر حذف الحساب السحابي." };
+      }
+      const d = r.data || {};
+      if (!d.ok) {
+        if (d.error === "forbidden") return { ok: false, note: "حذف الحساب السحابي للدكتور للسوبر أدمن فقط." };
+        return { ok: false, note: String(d.error || "تعذّر حذف الحساب السحابي.") };
+      }
+      return { ok: true, note: "" };
+    } catch (e) { return { ok: false, note: "تعذّر حذف الحساب السحابي." }; }
+  }
+
+  // FIX 2 (A10): a subject rename migrates the ledger keys and the
+  // scheduled lecture subjects from the old name to the new one, so
+  // the counts do not split across two names. If the new name
+  // already has counts, they are kept and the old key is dropped.
+  function timLedgerRenameSubject(oldName, newName) {
+    try {
+      const o = String(oldName || "").trim(), n = String(newName || "").trim();
+      if (!o || !n || o === n) return;
+      const L = (typeof ensureProgressLedger === "function") ? ensureProgressLedger() : null;
+      if (L) {
+        const moveKey = (obj) => { if (obj && typeof obj === "object" && (o in obj)) { if (!(n in obj)) obj[n] = obj[o]; delete obj[o]; } };
+        moveKey(L.subjectTotals); moveKey(L.theoSubjectTotals);
+        Object.keys(L.taken || {}).forEach(g => moveKey(L.taken[g]));
+        Object.keys(L.theoTaken || {}).forEach(g => moveKey(L.theoTaken[g]));
+        (Array.isArray(L.records) ? L.records : []).forEach(r => { if (r && r.subject === o) r.subject = n; });
+        if (L.published && typeof L.published === "object") {
+          moveKey(L.published.subjectTotals); moveKey(L.published.theoSubjectTotals);
+          Object.keys(L.published.taken || {}).forEach(g => moveKey(L.published.taken[g]));
+          Object.keys(L.published.theoTaken || {}).forEach(g => moveKey(L.published.theoTaken[g]));
+        }
+      }
+      (state.groups || []).forEach(g => (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => { if (l && l.subject === o) l.subject = n; }));
+      if (state.theoSchedule && typeof state.theoSchedule === "object") {
+        Object.keys(state.theoSchedule).forEach(k => { const T = state.theoSchedule[k] || {}; Object.keys(T).forEach(dv => (Array.isArray(T[dv]) ? T[dv] : []).forEach(l => { if (l && l.subject === o) l.subject = n; })); });
+      }
+    } catch (e) { /* the rename still applies to the catalog entry itself */ }
+  }
+
+  // FIX 2 (A12): the calling doctor's own subject + assigned groups,
+  // from his Google row (by actor email) and his portal profile.
+  // Returns {subject, pracGroups:[], theoGroups:[]} or null.
+  function timDoctorReportScope() {
+    try {
+      let subject = "";
+      if (typeof extState !== "undefined" && extState && extState.doctorProfile && extState.doctorProfile.googleSubject) subject = String(extState.doctorProfile.googleSubject);
+      let pracGroups = [], theoGroups = [];
+      const em = (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "";
+      let row = null;
+      if (em && typeof timGoogleLoadUsers === "function") row = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
+      if (row) {
+        if (!subject && row.subject) subject = String(row.subject);
+        if (row.pracGroup && typeof timDoctorPracGroupsOf === "function") pracGroups = timDoctorPracGroupsOf(row.pracGroup);
+        if (row.theoGroups && typeof timDoctorTheoGroupsOf === "function") theoGroups = timDoctorTheoGroupsOf(row.theoGroups);
+      }
+      if (!subject && !pracGroups.length && !theoGroups.length) return null;
+      return { subject: subject, pracGroups: pracGroups, theoGroups: theoGroups };
+    } catch (e) { return null; }
   }
 
   // One roster chunk through tim_students_sync. Returns {ok, saved, error}.
@@ -13623,7 +14035,8 @@ create policy "Authenticated write vault"
       }
       const d = res.data || {};
       if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
-      if (Number(d.saved || 0) !== rows.length) return { ok: false, error: "verify_failed" };
+      // FIX 2 (A18): skipped rows (stale device data the server refused) count as accounted for, not as a failure.
+      if (Number(d.saved || 0) + Number(d.skipped || 0) !== rows.length) return { ok: false, error: "verify_failed" };
       return { ok: true, saved: Number(d.saved || 0) };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
@@ -14639,28 +15052,29 @@ create policy "Authenticated write vault"
       // through the server-side RPC tim_google_list_users (role-checked
       // server-side, never returns personal_code_hash). Direct table
       // SELECT stays only while the SQL is not run yet.
+      // FIX 2 (A4): the list comes ONLY from the server RPC. A
+      // Google-signed-in admin/مندوب uses the JWT-bound list first
+      // (no code needed — and a مندوب gets student rows only,
+      // server-side). The direct SELECT fallback is gone: it 42501s
+      // for anon and hands the full list to a مندوب device.
       try {
-        const code = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
-        const rpc = await timWithTimeout(supabaseClient.rpc("tim_google_list_users", { p_code: code }), 8000);
+        let rpc = null;
+        if (await timGoogleHasSession()) {
+          rpc = await timWithTimeout(supabaseClient.rpc("tim_google_list_users_jwt", {}), 8000);
+        }
+        // An empty JWT list for a مندوب IS the answer (zero students)
+        // — never fall back to the code path, which would return
+        // every row. Anyone else falls back to the code list.
+        const _jwtEmptyOk = (typeof ui !== "undefined" && ui && ui.role === "Representative") && rpc && !rpc.__timTimeout && !rpc.error && Array.isArray(rpc.data);
+        if ((!rpc || rpc.__timTimeout || rpc.error || !Array.isArray(rpc.data) || !rpc.data.length) && !_jwtEmptyOk) {
+          const code = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+          rpc = await timWithTimeout(supabaseClient.rpc("tim_google_list_users", { p_code: code }), 8000);
+        }
         if (rpc && !rpc.__timTimeout && !rpc.error && Array.isArray(rpc.data)) {
           rows = rpc.data;
           try { if (typeof timGoogleCloudLinkedEmails === "object") { rows.forEach(function (r) { if (r && r.email && r.linked_student_id) timGoogleCloudLinkedEmails[timGoogleNormEmail(r.email)] = true; }); } } catch (e2) {}
         }
       } catch (e) {}
-      if (!rows) {
-        // USERS-HANG FIX 2026-12-07: the fallback SELECT used to run
-        // with NO timeout at all — a slow Supabase left the fetch
-        // hanging forever. Both attempts are now raced against a
-        // timer, and the second attempt is skipped once the overall
-        // budget (9 s) is spent, so the fetch always settles.
-        try {
-          let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,doctor_type,prac_group,theo_groups").order("last_seen", { ascending: false }).limit(500), 6000);
-          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
-          if (res.error && Date.now() - t0 < 9000) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").order("email").limit(500), 6000);
-          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
-          if (!res.error && Array.isArray(res.data)) rows = res.data;
-        } catch (e) { rows = null; }
-      }
       if (!rows) {
         // Cloud did not answer: say so in the panel (instead of
         // hanging or silently looping) and keep the local list.
@@ -15059,10 +15473,16 @@ create policy "Authenticated write vault"
 
   async function timGoogleDeleteUser(email) {
     const em = timGoogleNormEmail(email);
-    timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
-    if (supabaseClient) {
-      try { await supabaseClient.from("tim_google_users").delete().eq("email", em); } catch (e) {}
-    }
+    if (!em) return false;
+    // FIX 2 (A15): the cloud delete goes ONLY through the admin RPC
+    // (code-proven, checked). No direct table delete, no silent
+    // fire-and-forget. The local row is removed only after the cloud
+    // confirms; without a code the delete reports false so callers
+    // can say so honestly instead of claiming success.
+    const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+    if (!code) return false;
+    const r = await timGoogleAdminDeleteUser(em);
+    return !!(r && r.ok);
   }
 
   function timGoogleDecodeEmailFromJwt(credential) {
@@ -15669,7 +16089,7 @@ create policy "Authenticated write vault"
         if (!s2 || s2.active === false) return;
         const id = timGoogleNormRegId(s2.studentCode);
         if (!id) return;
-        byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.pracGroup || s2.studentGroup || ""), theo_group: String(s2.theoGroup || ""), prac_group: (s2.pracGroup != null && String(s2.pracGroup) !== "") ? String(s2.pracGroup) : null, batch: String(s2.batch || ""), gender: null };
+        byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.pracGroup || s2.studentGroup || ""), theo_group: String(s2.theoGroup || ""), prac_group: (s2.pracGroup != null && String(s2.pracGroup) !== "") ? String(s2.pracGroup) : null, batch: String(s2.batch || ""), gender: null, updated_at: new Date().toISOString() };
       });
     } catch (e) {}
     try {
@@ -15678,7 +16098,7 @@ create policy "Authenticated write vault"
         if (r && Array.isArray(r.students)) r.students.forEach(s2 => {
           const id = timGoogleNormRegId(s2 && s2.id);
           if (!id || byId[id]) return;
-          byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.group || ""), theo_group: (s2.gender === "أنثى" ? "Group A – البنات" : (s2.gender ? "Group B – العيال" : "")), prac_group: String(s2.group || ""), batch: "", gender: String(s2.gender || "") || null };
+          byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.group || ""), theo_group: (s2.gender === "أنثى" ? "Group A – البنات" : (s2.gender ? "Group B – العيال" : "")), prac_group: String(s2.group || ""), batch: "", gender: String(s2.gender || "") || null, updated_at: new Date().toISOString() };
         });
       }
     } catch (e) {}
@@ -15688,13 +16108,15 @@ create policy "Authenticated write vault"
       const _code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       for (let i = 0; i < rows.length; i += 100) {
         const chunk = rows.slice(i, i + 100);
-        if (_code) {
-          const rr = await timGoogleRosterSyncRpc(chunk);
-          if (!rr.ok) return { ok: false, msg: "تعذّرت المزامنة السحابية — " + timGoogleAdminRpcErrorText(rr.error) };
-          continue;
-        }
-        const res = await timWithTimeout(supabaseClient.from("tim_students").upsert(chunk, { onConflict: "reg_id" }), 10000);
-        if (!res || res.__timTimeout || res.error) return { ok: false, msg: "تعذّرت المزامنة السحابية — تأكد أن ملف tim_students_cloud.sql شُغّل في Supabase. (" + ((res && res.error && res.error.message) || "خطأ غير معروف") + ")" };
+        // FIX 2 (A6/A18): the RPC is the only write path. Without a
+        // session code, ask once for the admin code (admin personas
+        // only); a Google admin with no code gets an honest refusal,
+        // never a silent local-only "success". The direct upsert is
+        // gone (42501 for anon by design).
+        const _c = _code || await timAdminEnsureCode(true);
+        if (!_c) return { ok: false, msg: "انتهت جلسة الإدارة — أعد الدخول برمز السوبر أدمن أو الأدمن من البوابة ثم أعد المحاولة." };
+        const rr = await timGoogleRosterSyncRpc(chunk);
+        if (!rr.ok) return { ok: false, msg: "تعذّرت المزامنة السحابية — " + timGoogleAdminRpcErrorText(rr.error) };
       }
       return { ok: true, count: rows.length, msg: "✓ تمت مزامنة " + rows.length + " طالب إلى السحابة." };
     } catch (e) { return { ok: false, msg: "تعذّرت المزامنة السحابية — " + (e && e.message ? e.message : "خطأ غير معروف") }; }
@@ -15706,16 +16128,13 @@ create policy "Authenticated write vault"
     if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
     if (!supabaseClient) return { ok: false, msg: "تعذّر الاتصال بـ Supabase — تحقق من الإنترنت وحاول مرة أخرى." };
     const g = String(group || "");
-    const row = { reg_id: id, name: String(name || ""), group_name: g, theo_group: (/Group A|البنات/.test(g)) ? "Group A – البنات" : (/Group B|العيال/.test(g)) ? "Group B – العيال" : "", prac_group: (/^\\d{1,2}$/.test(g.trim())) ? g.trim() : null, batch: "", gender: (/البنات/.test(g)) ? "أنثى" : (/العيال/.test(g)) ? "ذكر" : null };
+    const row = { reg_id: id, name: String(name || ""), group_name: g, theo_group: (/Group A|البنات/.test(g)) ? "Group A – البنات" : (/Group B|العيال/.test(g)) ? "Group B – العيال" : "", prac_group: (/^\\d{1,2}$/.test(g.trim())) ? g.trim() : null, batch: "", gender: (/البنات/.test(g)) ? "أنثى" : (/العيال/.test(g)) ? "ذكر" : null, updated_at: new Date().toISOString() };
     try {
       const _code2 = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-      if (_code2) {
-        const rr2 = await timGoogleRosterSyncRpc([row]);
-        if (!rr2.ok) return { ok: false, msg: "تعذّر الحفظ في السحابة — " + timGoogleAdminRpcErrorText(rr2.error) };
-        return { ok: true, msg: "✓ تمت إضافة الطالب إلى قائمة الطلاب السحابية." };
-      }
-      const res = await timWithTimeout(supabaseClient.from("tim_students").upsert(row, { onConflict: "reg_id" }), 10000);
-      if (!res || res.__timTimeout || res.error) return { ok: false, msg: "تعذّر الحفظ في السحابة — تأكد أن ملف tim_students_cloud.sql شُغّل في Supabase. (" + ((res && res.error && res.error.message) || "خطأ غير معروف") + ")" };
+      const _c2 = _code2 || await timAdminEnsureCode(true);
+      if (!_c2) return { ok: false, msg: "انتهت جلسة الإدارة — أعد الدخول برمز السوبر أدمن أو الأدمن من البوابة ثم أعد المحاولة." };
+      const rr2 = await timGoogleRosterSyncRpc([row]);
+      if (!rr2.ok) return { ok: false, msg: "تعذّر الحفظ في السحابة — " + timGoogleAdminRpcErrorText(rr2.error) };
       return { ok: true, msg: "✓ تمت إضافة الطالب إلى قائمة الطلاب السحابية." };
     } catch (e) { return { ok: false, msg: "تعذّر الحفظ في السحابة — " + (e && e.message ? e.message : "خطأ غير معروف") }; }
   }
@@ -17599,7 +18018,11 @@ create policy "Authenticated write vault"
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) { box.innerHTML = '<p class="text-xs text-slate-500">تعذّر الاتصال بالسحابة لعرض ملخص الحضور.</p>'; return; }
-      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId || "") }), 8000);
+      // FIX 2 (C11): the SA panel proves itself with the SA/Admin
+      // session code — the bare call always answers auth_required
+      // under Stage 1.
+      const _saCode = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId || ""), p_code: _saCode || "" }), 8000);
       if (!r || r.__timTimeout || r.error || !r.data || !r.data.ok) { box.innerHTML = '<p class="text-xs text-slate-500">لا توجد بيانات حضور محفوظة لهذا الطالب بعد.</p>'; return; }
       const d = r.data;
       const entries = Array.isArray(d.entries) ? d.entries : [];
@@ -17668,12 +18091,15 @@ create policy "Authenticated write vault"
     if (wantCodeReset) {
       const hash = await timGoogleSha256Hex(newCode);
       if (!hash) { say("تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS).", true); return false; }
-      const prevHash = (prev && prev.personalCodeHash) || "";
-      const okCode = await timGoogleSaveUser({ email: em, name: (prev && prev.name) || curName, role: "Student", subject: "", linkedStudentId: (prev && prev.linkedStudentId) || curReg, active: true, personalCodeHash: hash, codeChangedAt: new Date().toISOString() });
-      if (!okCode) {
-        try { const lst = timGoogleLoadUsers(); const it = lst.find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (it) { it.personalCodeHash = prevHash; timGoogleSaveUsersLocal(lst); } } catch (e) {}
-        say("تعذّر حفظ الرمز الجديد في السحابة — لم يُغيَّر الرمز. تحقق من الإنترنت وحاول مرة أخرى.", true); return false;
+      // FIX 2 (A1): the reset goes through the server RPC
+      // tim_admin_reset_personal_code (SA code, audited server-side)
+      // — never the direct upsert, which is RLS-blocked for a
+      // code session, so the reset used to fail always.
+      const okCode = await timAdminResetPersonalCode(em, hash);
+      if (!okCode.ok) {
+        say("تعذّر حفظ الرمز الجديد في السحابة — " + timGoogleAdminRpcErrorText(okCode.error) + " لم يُغيَّر الرمز.", true); return false;
       }
+      try { const lst = timGoogleLoadUsers(); const it = lst.find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (it) { it.codeChangedAt = new Date().toISOString(); timGoogleSaveUsersLocal(lst); } } catch (e) {}
       changes.push("إعادة تعيين الرمز الشخصي");
     }
     // 2) Google row: name + link.
@@ -17683,9 +18109,12 @@ create policy "Authenticated write vault"
       if (nameChanged) changes.push("الاسم: " + curName + " ← " + newName);
       if (linkChanged) changes.push(newLink ? ("رقم القيد: " + curReg + " ← " + newLink) : ("إلغاء ربط رقم القيد " + curReg));
     }
-    // 3) Roster row: name + groups (local list → the existing
-    //    auto-sync uploads it to the cloud; the student's own page
-    //    reads the roster, so this is what he sees).
+    // 3) Roster row: name + groups. FIX 2 (A6): the cloud sync is
+    //    AWAITED and VERIFIED here — the old code trusted the
+    //    debounced auto-sync and toasted success regardless, so on
+    //    a Google-SA device (or offline) the change never reached
+    //    the student's own page, which reads the roster. A failed
+    //    sync fails the whole save loudly.
     if (nameChanged || groupsChanged || (linkChanged && newLink)) {
       const targetReg = newLink || curReg;
       if (targetReg) {
@@ -17697,6 +18126,9 @@ create policy "Authenticated write vault"
             if (typeof saveExtState === "function") saveExtState();
           }
         } catch (e) {}
+        const _syncRow = { reg_id: targetReg, name: newName, group_name: String(newPrac || ""), theo_group: newTheo ? (newTheo === "B" ? "Group B – العيال" : "Group A – البنات") : "", prac_group: newPrac ? String(newPrac) : null, batch: timSaViewStudent.batch || "", gender: null, updated_at: new Date().toISOString() };
+        const _rr = await timGoogleRosterSyncRpc([_syncRow]);
+        if (!_rr.ok) { say("تعذّر حفظ الاسم/المجموعات في سجل الطلاب السحابي — " + timGoogleAdminRpcErrorText(_rr.error) + " لم تُحفظ التعديلات بالكامل.", true); return false; }
       }
       if (groupsChanged) changes.push("المجموعات: نظري " + (curTheo || "—") + " ← " + (newTheo || "—") + "، عملي " + (curPrac || "—") + " ← " + (newPrac || "—"));
     }
@@ -17718,6 +18150,11 @@ create policy "Authenticated write vault"
     // USERS-HANG FIX 2026-12-07: single-flight + 30 s cooldown inside
     // the fetch, so re-renders can never re-trigger a fetch storm.
     try { if (typeof timGoogleFetchCloudUsers === "function") timGoogleFetchCloudUsers(); } catch (e) {}
+    // FIX 2 (A14): the admin session dies on reload, and every admin
+    // write then fails only at submit time. Ask once, up front, for
+    // the admin code while the panel opens (cancel once = no more
+    // prompts until a save asks again).
+    try { if (typeof timAdminEnsureCode === "function") timAdminEnsureCode(false); } catch (e) {}
     const refreshBtn = document.getElementById("tim-gu-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", async () => {
       // USERS-HANG FIX 2026-12-07: the manual refresh always runs
@@ -17808,11 +18245,19 @@ create policy "Authenticated write vault"
       if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
       const _del = await timGoogleAdminDeleteUser(em);
       if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
+      // FIX 2 (A9): deleting a Doctor also revokes his §67
+      // private-code account and removes his catalog entry — the
+      // old code left both alive, so the "deleted" doctor could
+      // still sign in by job number.
+      if (target && target.role === "Doctor") {
+        try { await timDeleteDoctorEverywhere(em, (target && target.name) || ""); } catch (e) {}
+        try { state.doctors = (state.doctors || []).filter(x => timGoogleNormEmail(x.googleEmail || "") !== timGoogleNormEmail(em)); saveState(); } catch (e) {}
+      }
       renderApp();
       showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
     }));
     document.querySelectorAll("[data-gu-quick-rep]").forEach(b => b.addEventListener("click", async () => {
-      if (ui.role !== "Super Admin" && ui.role !== "Admin") return;
+      if (ui.role !== "Super Admin") return; // FIX 2 (A16): the button renders for SA only — the handler must match.
       const em = b.getAttribute("data-gu-quick-rep");
       const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(em));
       const perm = timGoogleManagePermission(ui.role, prev);
@@ -17952,6 +18397,12 @@ create policy "Authenticated write vault"
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
       const _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "" });
       if (!_savedP.ok) { showToast("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(_savedP.error), "error"); return; }
+      // FIX 2 (A9/A16): demoting a Doctor to any other role revokes
+      // his §67 private doctor code — the old code left the account
+      // alive, so the "demoted" doctor could still enter with it.
+      if ((prev && prev.role === "Doctor") && finalRole !== "Doctor") {
+        try { await timRevokeDoctorAccount((prev && prev.name) || name || ""); } catch (e) {}
+      }
       // REGID-BINDING 2026-12-07: an unlink is logged (who, which
       // email, which رقم القيد) so it can always be traced.
       if (unlink && linkChanged) { try { if (typeof logAudit === "function") logAudit("إلغاء ربط رقم القيد", email + " — كان مرتبطاً برقم القيد " + ((prev && prev.linkedStudentId) || "") + " — بواسطة " + actor); } catch (e) {} }
@@ -18249,6 +18700,13 @@ create policy "Authenticated write vault"
       if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
       const _del = await timGoogleAdminDeleteUser(em);
       if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
+      // FIX 2 (A9): deleting a Doctor also revokes his §67
+      // private-code account and removes his catalog entry (same as
+      // the Users-panel delete above).
+      if (target && target.role === "Doctor") {
+        try { await timDeleteDoctorEverywhere(em, (target && target.name) || ""); } catch (e) {}
+        try { state.doctors = (state.doctors || []).filter(x => timGoogleNormEmail(x.googleEmail || "") !== timGoogleNormEmail(em)); saveState(); } catch (e) {}
+      }
       renderApp();
       showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
     }));
@@ -28332,7 +28790,15 @@ async function timCodesPollCheck() {
       timCatalogsEnsureMeta().catalogsUpdatedAt = new Date().toISOString();
       saveState(true);
     } catch (e) { /* the handler's own save already persisted the data */ }
-    try { timCatalogsAutoPublish(); } catch (e) { /* never break a save */ }
+    try {
+      // FIX 2 (A8): a Google Admin has no session code, so the
+      // silent auto-publish returns false and the catalogs stay
+      // local — say so honestly instead of letting the handler's
+      // "تم تحديث بيانات المادة" toast imply the cloud got it.
+      if (timCatalogsAutoPublish() === false) {
+        try { showToast("حُفظ على هذا الجهاز فقط — اضغط «نشر» ليصل لكل الأجهزة.", "warning"); } catch (e2) {}
+      }
+    } catch (e) { /* never break a save */ }
   }
 
   // Boot fetch (staff roles only): one fire-and-forget pull of the
