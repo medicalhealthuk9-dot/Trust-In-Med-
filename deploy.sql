@@ -76,6 +76,12 @@
 --      scoped schedule file. NEVER re-run an earlier file afterwards
 --      or the FIX-1 gates silently drop — put later changes in a NEW
 --      file appended here.)
+--      FIX 2026-12-09: the first live run FAILED at §1 (42P01:
+--      tim_results_uploads does not exist — #5 never ran live).
+--      Fixed: §1 now creates tim_results_uploads when absent
+--      (hardening definition) and guards every ALTER with an
+--      existence check (pglite-verified, both schema variants +
+--      re-run). Re-run #12–#15 in order.
 --
 --  13. tim_accounts_fix2.sql               (FIX 2, 2026-12-09 — NEW, run
 --      once: tim_codes_info, admin personal-code reset, canonical
@@ -121,6 +127,13 @@
 --   * tim_grants_rerun.sql — RAN.
 --   * tim_doctor_jobnum_only.sql — RAN.
 --   * tim_code_login_link.sql — RAN.
+--   * tim_results_hardening.sql (#5) — NOT RUN live (confirmed
+--     2026-12-09 by the #12 failure: tim_results_uploads does not
+--     exist). Do NOT run #5 after #12: it would redefine
+--     tim_save_results to the pre-Fix-1 2-arg form (C17). The
+--     fixed #12 creates tim_results_uploads itself, so #5's table
+--     is covered; #5's tim_get_my_results hardening, if still
+--     wanted, must go in a NEW file (never by running #5).
 --
 -- (This file contains no executable statements by design — it is the
 -- run-order record. The probes above are comments, not SQL to run.)

@@ -68,6 +68,12 @@
 -- as deploy.sql C17). Put later changes in a NEW file.
 -- Idempotent: CREATE OR REPLACE + ADD COLUMN IF NOT EXISTS +
 -- DROP FUNCTION IF EXISTS (exact signatures only) throughout.
+-- FIX 2026-12-09: §1 no longer assumes tim_results_uploads (or
+-- any other table) exists — the first live run failed with
+-- 42P01 because tim_results_hardening.sql never ran, so that
+-- table was absent. §1 now creates tim_results_uploads when
+-- absent (hardening definition) and guards every other ALTER
+-- with an existence check; re-running this file is safe.
 -- No data is deleted; pre-existing rows keep NULL uploader fields.
 -- =====================================================================
 
@@ -328,32 +334,82 @@ $$;
 -- ---------------------------------------------------------------------
 -- 1) Uploader-identity columns (ADD COLUMN IF NOT EXISTS throughout)
 -- ---------------------------------------------------------------------
-alter table public.tim_lecture_files
-  add column if not exists uploaded_by_name text,
-  add column if not exists uploaded_by_email text,
-  add column if not exists uploaded_by_job_number text;
+-- FIX 2026-12-09: the owner's first run of this file FAILED here
+-- with "ERROR: 42P01: relation public.tim_results_uploads does not
+-- exist". ADD COLUMN IF NOT EXISTS does NOT guard a MISSING TABLE
+-- — ALTER TABLE on an absent table is a hard error that aborts the
+-- whole file. Every ALTER below is therefore existence-guarded
+-- (to_regclass), and tim_results_uploads — the audit table this
+-- file's tim_save_results inserts into (§5) — is CREATED first
+-- with tim_results_hardening.sql's exact definition when absent
+-- (that file never ran live, so the table does not exist there).
+-- If the hardening file ran, CREATE TABLE IF NOT EXISTS is a
+-- no-op and only the two new columns are added; if it runs later,
+-- it is a no-op too. The other five tables are owned by earlier
+-- files (deploy.sql #1–#11); a missing one is skipped with a
+-- NOTICE instead of aborting the file — the RPCs that need it
+-- fail closed at call time, as before.
+do $$
+begin
+  if to_regclass('public.tim_lecture_files') is not null then
+    alter table public.tim_lecture_files
+      add column if not exists uploaded_by_name text,
+      add column if not exists uploaded_by_email text,
+      add column if not exists uploaded_by_job_number text;
+  else
+    raise notice 'tim_upload_identity: tim_lecture_files absent — uploader columns skipped';
+  end if;
 
-alter table public.tim_student_results
-  add column if not exists uploaded_by_role text,
-  add column if not exists uploaded_by_name text,
-  add column if not exists uploaded_by_email text;
+  if to_regclass('public.tim_student_results') is not null then
+    alter table public.tim_student_results
+      add column if not exists uploaded_by_role text,
+      add column if not exists uploaded_by_name text,
+      add column if not exists uploaded_by_email text;
+  else
+    raise notice 'tim_upload_identity: tim_student_results absent — uploader columns skipped';
+  end if;
 
-alter table public.tim_results_uploads
-  add column if not exists uploaded_by_name text,
-  add column if not exists uploaded_by_email text;
+  -- Audit table for results uploads: create when absent (exact
+  -- tim_results_hardening.sql definition), then add the identity
+  -- columns. RPC-only by design: RLS on, no policies.
+  create table if not exists public.tim_results_uploads (
+    id bigserial primary key,
+    uploaded_by_role text not null,
+    exam_name text,
+    rows_saved int not null default 0,
+    rows_skipped int not null default 0,
+    uploaded_at timestamptz not null default now()
+  );
+  alter table public.tim_results_uploads enable row level security;
+  alter table public.tim_results_uploads
+    add column if not exists uploaded_by_name text,
+    add column if not exists uploaded_by_email text;
 
-alter table public.tim_attendance_sheets
-  add column if not exists saved_by_name text,
-  add column if not exists saved_by_email text;
+  if to_regclass('public.tim_attendance_sheets') is not null then
+    alter table public.tim_attendance_sheets
+      add column if not exists saved_by_name text,
+      add column if not exists saved_by_email text;
+  else
+    raise notice 'tim_upload_identity: tim_attendance_sheets absent — saver columns skipped';
+  end if;
 
-alter table public.tim_published_schedule
-  add column if not exists published_by_name text,
-  add column if not exists published_by_email text;
+  if to_regclass('public.tim_published_schedule') is not null then
+    alter table public.tim_published_schedule
+      add column if not exists published_by_name text,
+      add column if not exists published_by_email text;
+  else
+    raise notice 'tim_upload_identity: tim_published_schedule absent — publisher columns skipped';
+  end if;
 
-alter table public.tim_doctor_plans
-  add column if not exists published_by_role text,
-  add column if not exists published_by_name text,
-  add column if not exists published_by_email text;
+  if to_regclass('public.tim_doctor_plans') is not null then
+    alter table public.tim_doctor_plans
+      add column if not exists published_by_role text,
+      add column if not exists published_by_name text,
+      add column if not exists published_by_email text;
+  else
+    raise notice 'tim_upload_identity: tim_doctor_plans absent — publisher columns skipped';
+  end if;
+end $$;
 
 -- Vault table: create it here (with the identity columns) if the
 -- §16-era creation never ran; otherwise just add the columns.

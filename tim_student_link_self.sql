@@ -41,7 +41,19 @@
 -- =====================================================================
 
 -- ---- 0) Column guard --------------------------------------------------
-alter table public.tim_google_users add column if not exists unlinked_at timestamptz;
+-- FIX 2026-12-09: same failure class as tim_upload_identity.sql
+-- (#12, 42P01 on a missing table): ADD COLUMN IF NOT EXISTS does
+-- NOT guard a missing table. Guard the ALTER so the file runs
+-- even if tim_google_users was never created — the RPCs below
+-- then fail closed at call time instead of aborting the run.
+do $$
+begin
+  if to_regclass('public.tim_google_users') is not null then
+    alter table public.tim_google_users add column if not exists unlinked_at timestamptz;
+  else
+    raise notice 'tim_student_link_self: tim_google_users absent — unlinked_at skipped';
+  end if;
+end $$;
 
 -- ---- 1) JWT-bound self-link (first entry / code setup) ----------------
 create or replace function public.tim_google_link_self(p_reg_id text)
