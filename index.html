@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b39d1931c1e1" />
+  <meta name="tim-build" content="f9e11df0bb43" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -843,7 +843,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "b39d1931c1e1";
+  const TIM_BUILD_ID = "f9e11df0bb43";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12828,6 +12828,54 @@ create policy "Authenticated write vault"
         if (_lr) { _rpcAnswered = true; linked = _lr.linked; name = name || _lr.name; }
       } catch (e) {}
     }
+    // SECOND-ENTRY-FIX3 (owner — the loop): the RPC answered with a
+    // row but an EMPTY link. That does NOT always mean "no link" — a
+    // link that was never persisted server-side (pre-fix first entry)
+    // looks identical to a genuinely unlinked account. The code was
+    // just proven server-side for this email, so self-heal: persist
+    // the device cache's link with the proven code. An admin unlink
+    // (unlinked_at) refuses server-side, so a revoked account can
+    // never re-link itself this way — it still gets the honest
+    // Google re-link message below.
+    // SECOND-ENTRY-FIX3 (round 3): the heal must also run when the
+    // CLOUD itself answered with an empty link. With a live GoTrue
+    // session the lookup answers directly (cloudAnswered=true), so
+    // the RPC block above is skipped — but an empty cloud link + a
+    // device cache link is the same ambiguity (never-persisted vs
+    // admin-unlinked), and the heal re-checks it server-side either
+    // way. No cache link → no heal → the honest no-link error below.
+    if (!linked && (_rpcAnswered || cloudAnswered)) {
+      try {
+        const _ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
+        const _cached = _ret && String(_ret.linkedStudentId || "").trim();
+        if (_cached) {
+          let _healed = false;
+          // Google-proven re-link: a live GoTrue session for THIS
+          // email proves the Google identity, so the JWT-bound
+          // link_self RPC may run — it clears an admin unlink marker
+          // by design (the student re-linked via Google). The
+          // session email MUST match the code email, or the RPC
+          // would link the session owner's row instead.
+          try {
+            if (typeof timGoogleSessionEmail === "function") {
+              const _se = await timGoogleSessionEmail();
+              if (_se && timGoogleNormEmail(_se) === ok.email && typeof timGoogleLinkSelfRpc === "function") {
+                const _hs = await timGoogleLinkSelfRpc(_cached);
+                if (_hs && _hs.ok) _healed = true;
+              }
+            }
+          } catch (e2) {}
+          // Code-only self-heal: no live session — the code-bound RPC
+          // refuses when an admin unlinked the account, so an admin
+          // unlink still holds on a shared phone.
+          if (!_healed && typeof timGoogleLinkByCodeRpc === "function") {
+            const _heal = await timGoogleLinkByCodeRpc(ok.email, code, _cached);
+            if (_heal && _heal.ok) _healed = true;
+          }
+          if (_healed) { linked = _cached; name = name || _ret.name || ""; }
+        }
+      } catch (e) {}
+    }
     if (!linked && !cloudAnswered && !_rpcAnswered) {
       try {
         const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
@@ -13088,8 +13136,15 @@ create policy "Authenticated write vault"
           if (_det) _det.open = true;
         }
       } catch (e2) {}
-      box.classList.add("hidden");
-      // New device — nothing stored: Google is the first-entry path.
+      // SECOND-ENTRY-FIX3 (owner — "never ask Google again"): no
+      // stored account must NOT hide the code box — the typed email +
+      // code form lives INSIDE this box, so hiding it left a wiped /
+      // new device with NO code-only entry at all (Google was the
+      // only path). Show the box in TYPED mode instead: the student
+      // types email + code once (server-proven, cloud-resolved) and
+      // every marker is rebuilt on success. Google stays visible for
+      // a genuine first entry.
+      timUnifiedEntryShowTyped();
       try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(true); } catch (e2) {}
       try { const hint = document.getElementById("tim-offline-hint"); if (hint) { hint.classList.remove("hidden"); if (typeof timReturnHintUpdate === "function") timReturnHintUpdate(""); } } catch (e) {}
     } catch (e) {}
@@ -13581,16 +13636,17 @@ create policy "Authenticated write vault"
         // only — never a role, a link or a code). The admin paths
         // never call this function for cloud writes any more.
         if (clean.personalCodeHash && ("personalCodeHash" in entry)) {
-          // LINK-FLOW ONLY (the second-entry worker owns this path):
-          // a personal-code hash is set here while the code-link RPC
-          // lands it. ONE attempt, no degraded retry — a retry that
-          // silently dropped the hash or the link used to report
-          // success while the code existed only on this device.
-          // (F4: a hash save that did not reach the cloud FAILS.)
-          const payload = { email: clean.email, role: clean.role, subject: clean.subject || null, name: clean.name || null, active: clean.active, linked_student_id: clean.linkedStudentId || null, first_seen: clean.firstSeen || null, last_seen: clean.lastSeen || null, code_changed_at: clean.codeChangedAt || null, personal_code_hash: clean.personalCodeHash };
-          let res = await timWithTimeout(supabaseClient.from("tim_google_users").upsert(payload), 6000);
-          if (!res || res.__timTimeout) res = { error: { message: "timeout" } };
-          if (res.error) { if (!silentCloud) showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية لحسابات Google.", "warning"); return false; }
+          // SECOND-ENTRY-FIX3 (A15 cleanup): the hash itself is already
+          // authoritative server-side (tim_google_set_personal_code
+          // RPC) — this mirror only keeps the LOCAL row's flag, and the
+          // link is persisted by timGoogleLinkSelfRpc below. The old
+          // direct PostgREST upsert is gone: it 42501'd for anon
+          // sessions and bypassed the server matrix for JWT sessions.
+          // (No direct write on tim_google_users remains anywhere
+          // except the time-boxed legacy fallback inside
+          // timGoogleLinkSelfRpc, which fires only while deploy #15 is
+          // unrun and only with a live GoTrue session.)
+          if (clean.linkedStudentId) { try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(clean.linkedStudentId); } catch (e2) {} }
           return true;
         }
         await timGoogleRecordSigninRpc(clean.email, clean.name);
@@ -13703,6 +13759,12 @@ create policy "Authenticated write vault"
       if (!code) return { ok: false, error: "code_required" };
       const r = await timGoogleAdminUpsertRpc(code, clean);
       if (!r.ok) return r;
+      // SECOND-ENTRY-FIX3: an unlink must be marked server-side
+      // (unlinked_at) so the code-bound self-heal can never silently
+      // undo an admin unlink — that student re-links via Google only.
+      if (clean.linkedStudentId === "" && prev && String(prev.linkedStudentId || "").trim()) {
+        try { if (typeof timGoogleNoteUnlinkRpc === "function") await timGoogleNoteUnlinkRpc(code, em); } catch (e2) {}
+      }
       const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
       list.push(clean);
       timGoogleSaveUsersLocal(list);
@@ -14171,7 +14233,33 @@ create policy "Authenticated write vault"
           if (_lc && _lc.ok) {
             if (_lc.active === false) return { ok: false, reason: "revoked" };
             if (String(_lc.role || "") !== String(rec.role || "")) return { ok: false, reason: "revoked" };
-            if (String(rec.role || "") === "Student" && String(_lc.linked || "").trim() !== String(rec.linkedStudentId || "").trim()) return { ok: false, reason: "revoked" };
+            if (String(rec.role || "") === "Student" && String(_lc.linked || "").trim() !== String(rec.linkedStudentId || "").trim()) {
+              // SECOND-ENTRY-FIX3: the cloud link is empty but the
+              // saved record carries one — the same never-persisted
+              // link as in timSecondEntryVerify. The typed code just
+              // proved this email: self-heal it server-side; an admin
+              // unlink refuses server-side and stays "revoked".
+              if (!String(_lc.linked || "").trim() && String(rec.linkedStudentId || "").trim()) {
+                try {
+                  let _healed2 = false;
+                  try {
+                    if (typeof timGoogleSessionEmail === "function") {
+                      const _se2 = await timGoogleSessionEmail();
+                      if (_se2 && timGoogleNormEmail(_se2) === timGoogleNormEmail(rec.email) && typeof timGoogleLinkSelfRpc === "function") {
+                        const _hs2 = await timGoogleLinkSelfRpc(String(rec.linkedStudentId).trim());
+                        if (_hs2 && _hs2.ok) _healed2 = true;
+                      }
+                    }
+                  } catch (e3) {}
+                  if (!_healed2 && typeof timGoogleLinkByCodeRpc === "function") {
+                    const _hb2 = await timGoogleLinkByCodeRpc(rec.email, _typedCode, String(rec.linkedStudentId).trim());
+                    if (_hb2 && _hb2.ok) _healed2 = true;
+                  }
+                  if (_healed2) return { ok: true };
+                } catch (e2) {}
+              }
+              return { ok: false, reason: "revoked" };
+            }
             return { ok: true };
           }
           if (_lc && _lc.reason === "no-row" && typeof timOfflineCheckCode === "function") {
@@ -15362,6 +15450,108 @@ create policy "Authenticated write vault"
       if (!ld) return { ok: false, reason: "no-row" };
       return { ok: true, linked: String(ld.linked_student_id || "").trim(), name: String(ld.name || ""), role: String(ld.role || ""), active: ld.active !== false };
     } catch (e) { return { ok: false, reason: "rpc-unavailable" }; }
+  }
+
+
+  // SECOND-ENTRY-FIX3 2026-12-09 (owner — code proven, link missing):
+  // persist the student's رقم القيد link server-side. The link used to
+  // reach the cloud ONLY as a side effect of the hash-mirror direct
+  // upsert (JWT-only, silently ignored on failure), so a student whose
+  // GoTrue session was dead at link time had NO cloud link — and every
+  // later code-only entry failed with "no-link" even though the code
+  // was proven. These RPCs (tim_student_link_self.sql, deploy #15)
+  // write ONLY the link, never a role or a hash.
+  async function timGoogleLinkSelfRpc(regId) {
+    try {
+      const rid = String(regId || "").trim();
+      if (!rid) return { ok: false, error: "regid_required" };
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_google_link_self", { p_reg_id: rid }), 7000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) {
+          // SQL not run yet: legacy fallback — direct upsert of the LINK
+          // ONLY, JWT-bound by the live session (anon 42501s and fails
+          // closed). Fires only while deploy #15 is unrun; after the run
+          // the RPC above always answers and this never runs.
+          try {
+            const _gs = await timWithTimeout(supabaseClient.auth.getSession(), 3000);
+            const _jwtEm = _gs && _gs.data && _gs.data.session && _gs.data.session.user && _gs.data.session.user.email;
+            if (_jwtEm) {
+              const _up = await timWithTimeout(supabaseClient.from("tim_google_users").upsert({ email: timGoogleNormEmail(_jwtEm), linked_student_id: rid }), 6000);
+              if (_up && !_up.error) return { ok: true, linked: rid, via: "legacy" };
+            }
+          } catch (e2) {}
+          return { ok: false, error: "rpc_missing" };
+        }
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, linked: String(d.linked || rid) };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+  // Code-bound self-heal: the code just proved this email; persist the
+  // cached link server-side. Refuses when an admin unlinked the account
+  // (unlinked_at) — that student must re-link via Google.
+  async function timGoogleLinkByCodeRpc(email, code, regId) {
+    try {
+      const em = timGoogleNormEmail(email);
+      const val = String(code || "").trim();
+      const rid = String(regId || "").trim();
+      if (!em || !val || !rid) return { ok: false, error: "bad_request" };
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_google_link_by_code", { p_email: em, p_code: val, p_reg_id: rid }), 7000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, linked: String(d.linked || rid) };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+  // Admin unlink marker (deploy #15): marks an admin unlink server-side
+  // so the code-bound self-heal can never silently undo it.
+  async function timGoogleNoteUnlinkRpc(code, email) {
+    try {
+      const em = timGoogleNormEmail(email);
+      if (!em || !code) return { ok: false, error: "bad_request" };
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_google_note_unlink", { p_code: String(code), p_email: em }), 7000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+
+  // SECOND-ENTRY-FIX3 (Google re-link): the live GoTrue session's
+  // email, or "" — used to tell a Google-proven re-link (session
+  // alive for THIS email: the JWT-bound link_self RPC may run, and
+  // it clears an admin unlink marker by design) from a code-only
+  // re-link (no session: only the code-bound RPC, which refuses on
+  // unlinked_at). Never throws.
+  async function timGoogleSessionEmail() {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient || !supabaseClient.auth || typeof supabaseClient.auth.getSession !== "function") return "";
+      const _gs = await timWithTimeout(supabaseClient.auth.getSession(), 3000);
+      const _u = _gs && _gs.data && _gs.data.session && _gs.data.session.user;
+      return (_u && _u.email) ? String(_u.email) : "";
+    } catch (e) { return ""; }
   }
 
   // ---- Doctor's own subject details card (§Google-Doctor, 2026-12-07) ----
@@ -16723,6 +16913,11 @@ create policy "Authenticated write vault"
       const _saved = await timGoogleSaveUser({ email: em, name: match.name || displayName || (entry && entry.name) || "", role: "Student", subject: "", linkedStudentId: String(match.id), active: true });
       if (!_saved) return false; // backstop refused (e.g. race) — do not enter
     } catch (e) { return false; }
+    // SECOND-ENTRY-FIX3: persist the link server-side NOW (JWT-bound
+    // RPC). Best-effort here — entry still proceeds on the local link
+    // (code setup re-tries the persist), but a silent local-only link
+    // is what broke every later code-only entry.
+    try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(String(match.id)); } catch (e2) {}
     return true;
   }
 
@@ -16902,6 +17097,11 @@ create policy "Authenticated write vault"
               if (_dtR && _dtR.ok) {
                 timGoogleApplyLinkedStudent(timGooglePendingId.email, val, (_dtR.cloud && _dtR.cloud.name) || timGooglePendingId.name || "", "");
                 timGoogleHideRegIdScreen();
+                // SECOND-ENTRY-FIX3: this direct entry re-links the
+                // student — persist the link server-side too
+                // (JWT-bound; clears an admin unlink marker), so the
+                // NEXT code-only entry does not hit the empty link.
+                try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(val); } catch (e2b) {}
                 timGateEnterSession("Student");
                 try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e2) {}
                 return;
@@ -16938,7 +17138,7 @@ create policy "Authenticated write vault"
           pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", async () => {
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
-            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { try { const _dtP = await timDeviceTrustValid(timGooglePendingId.email, m.id); if (_dtP && _dtP.ok) { timGoogleApplyLinkedStudent(timGooglePendingId.email, m.id, m.name || timGooglePendingId.name || "", ""); timGoogleHideRegIdScreen(); timGateEnterSession("Student"); try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {} return; } } catch (e3) {} showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.", true); return; } } catch (e) {}
+            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { try { const _dtP = await timDeviceTrustValid(timGooglePendingId.email, m.id); if (_dtP && _dtP.ok) { timGoogleApplyLinkedStudent(timGooglePendingId.email, m.id, m.name || timGooglePendingId.name || "", ""); timGoogleHideRegIdScreen(); try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(m.id); } catch (e3b) {} timGateEnterSession("Student"); try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {} return; } } catch (e3) {} showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.", true); return; } } catch (e) {}
             const _ok2 = await timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
             if (_ok2) timGoogleHideRegIdScreen(); else timGoogleShowRegIdScreen();
           }));

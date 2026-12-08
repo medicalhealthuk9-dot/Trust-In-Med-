@@ -88,6 +88,17 @@
 --      file afterwards or the FIX-2 gates silently drop — put later
 --      changes in a NEW file appended here.)
 --
+--  15. tim_student_link_self.sql          (SECOND-ENTRY-FIX3, 2026-12-09
+--      — NEW, run once, AFTER #12-#14: JWT-bound self-link
+--      (tim_google_link_self), code-proven self-heal
+--      (tim_google_link_by_code) + admin unlink marker
+--      (tim_google_note_unlink, unlinked_at column). Until it runs,
+--      the client uses its legacy JWT-bound upsert fallback (link
+--      persists whenever a GoTrue session is alive at link time) and
+--      the self-heal cannot run. NEVER re-run an earlier file
+--      afterwards or the gates silently drop — put later changes in
+--      a NEW file appended here.)
+
 --  14. tim_schedule_for_me_fix.sql         (FIX 2 companion, 2026-12-09
 --      — NEW, run LAST, once, AFTER #13: redefines ONLY the
 --      access-code schedule reader tim_get_schedule_for_me. The
