@@ -31,7 +31,8 @@
 --                                             run AFTER #2 — it redefines
 --                                             tim_doctor_verify_job_email
 --                                             with the limit)
---   8. tim_admin_write_rpc.sql               (AUDIT2 — NEW, not run)
+--   8. tim_admin_write_rpc.sql               (AUDIT2 — RAN 2026-12-08 23:31,
+--                                             all 5 functions verified live)
 --   9. (CLIENT MIGRATION — push the new index.html first, verify the
 --      panels use the RPCs, and ONLY then...)
 --  10. tim_security_audit_stage2.sql          (DO NOT RUN YET — as shipped
@@ -67,6 +68,22 @@
 --                                             to run before or after #2-#8;
 --                                             the app falls back to the
 --                                             device cache until it runs.)
+--
+--  12. tim_upload_identity.sql              (FIX 1, 2026-12-08 — NEW, run
+--      LAST, once: uploader identity on lectures/attendance/results/
+--      schedules/plans/vault, vault RPC, audit-log RPC, workspace
+--      read RPC. Prerequisites: every file above, incl. #8 and the
+--      scoped schedule file. NEVER re-run an earlier file afterwards
+--      or the FIX-1 gates silently drop — put later changes in a NEW
+--      file appended here.)
+--
+-- RUN-STATUS CORRECTIONS (verified live in Supabase 2026-12-08, after
+-- the audits — the audit reports' "not run" claims below are stale):
+--   * tim_published_schedule_scoped.sql — RAN 2026-12-08 01:14
+--     (6 functions exist).
+--   * tim_grants_rerun.sql — RAN.
+--   * tim_doctor_jobnum_only.sql — RAN.
+--   * tim_code_login_link.sql — RAN.
 --
 -- (This file contains no executable statements by design — it is the
 -- run-order record. The probes above are comments, not SQL to run.)

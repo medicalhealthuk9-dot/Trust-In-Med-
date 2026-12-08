@@ -787,7 +787,7 @@
     <div class="text-center space-y-1.5">
       <div class="text-4xl">👨‍⚕️</div>
       <h2 class="text-lg font-extrabold text-[#5B63F6]">رقم الوظيفة الخاص بك</h2>
-      <p class="text-xs text-slate-500 leading-relaxed">أهلاً بك يا دكتور! للتأكد من هويتك أدخل <strong>رقم الوظيفة</strong> المسجل لك — يُطلب منك في أول دخول فقط — بعدها تدخل بإيميلك مباشرة، ثم تفتح لك <strong>مادتك وحدها</strong>.</p>
+      <p class="text-xs text-slate-500 leading-relaxed">أهلاً بك يا دكتور! للتأكد من هويتك أدخل <strong>رقم الوظيفة</strong> المسجل لك — بعدها تفتح لك <strong>مادتك وحدها</strong>، وتدخل في المرات التالية برقم الوظيفة فقط من شاشة الدخول، بدون إيميل.</p>
     </div>
     <form id="tim-google-jobnum-form" class="space-y-3 text-xs">
       <div>
@@ -2364,12 +2364,28 @@ create policy "Authenticated write vault"
     if (!(await timEnsureCodesClient())) {
       throw new Error("النشر يتطلب اتصالاً بالإنترنت للوصول إلى السحابة. اتصل بالإنترنت ثم حاول مرة أخرى — لم يتم نشر أي شيء.");
     }
-    const r = await timWithTimeout(supabaseClient.rpc("tim_publish_schedule", {
-      p_code: (code || "").trim(),
-      p_payload: payload
-    }), 12000);
+    // FIX1 (U11): actor hint + pre-Fix-1 fallback (3→2 args).
+    const _call = async (withActor) => {
+      const _args = { p_code: (code || "").trim(), p_payload: payload };
+      if (withActor) _args.p_actor_email = timSessionActorEmail();
+      return await timWithTimeout(supabaseClient.rpc("tim_publish_schedule", _args), 12000);
+    };
+    let r;
+    try { r = await _call(true); }
+    catch (e) {
+      if (/PGRST202|does not exist|Could not find the function/i.test((e && e.message) || "")) r = await _call(false);
+      else throw e;
+    }
     if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
-    if (r.error) throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    if (r.error) {
+      // A "function not found" here means the Fix-1 call missed —
+      // retry once with the old 2-arg signature before failing.
+      if (/PGRST202|does not exist|Could not find the function/i.test((r.error.message || "") + " " + (r.error.code || ""))) {
+        r = await _call(false);
+        if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
+        if (r.error) throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+      } else throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    }
     const data = r.data;
     if (!data || data.ok !== true) {
       throw new Error((data && data.error) || "رمز النشر غير صحيح أو غير مخوّل — يلزم رمز الأدمن أو السوبر أدمن.");
@@ -2386,13 +2402,28 @@ create policy "Authenticated write vault"
     }
     const v = timValidateScopeFragment(fragment);
     if (!v.ok) throw new Error("نطاق نشر غير صالح: " + (v.error || ""));
-    const r = await timWithTimeout(supabaseClient.rpc("tim_publish_schedule_scope", {
-      p_code: (code || "").trim(),
-      p_scope: fragment.scope,
-      p_payload: fragment
-    }), 12000);
+    // FIX1 (U11): actor hint + pre-Fix-1 fallback (4→3 args).
+    const _call = async (withActor) => {
+      const _args = { p_code: (code || "").trim(), p_scope: fragment.scope, p_payload: fragment };
+      if (withActor) _args.p_actor_email = timSessionActorEmail();
+      return await timWithTimeout(supabaseClient.rpc("tim_publish_schedule_scope", _args), 12000);
+    };
+    let r;
+    try { r = await _call(true); }
+    catch (e) {
+      if (/PGRST202|does not exist|Could not find the function/i.test((e && e.message) || "")) r = await _call(false);
+      else throw e;
+    }
     if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
-    if (r.error) throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    if (r.error) {
+      // A "function not found" here means the Fix-1 call missed —
+      // retry once with the old 3-arg signature before failing.
+      if (/PGRST202|does not exist|Could not find the function/i.test((r.error.message || "") + " " + (r.error.code || ""))) {
+        r = await _call(false);
+        if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
+        if (r.error) throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+      } else throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    }
     const data = r.data;
     if (!data || data.ok !== true) throw new Error((data && data.error) || "رمز النشر غير صحيح أو غير مخوّل.");
     return data;
@@ -3542,6 +3573,10 @@ create policy "Authenticated write vault"
     const when = cache.reportPublishedAt
       ? `<p class="text-[11px] font-bold text-emerald-700">آخر نشر: ${escapeHtml(new Date(cache.reportPublishedAt).toLocaleString("ar"))}</p>`
       : "";
+    // FIX1 (U11): who published the report — from the publishers map
+    // saved by timPublishAllToCloud (tim_get_published_scopes).
+    const _pubBy = (typeof state !== "undefined" && state && state.meta && state.meta.publishedSchedulePublishers && state.meta.publishedSchedulePublishers.official) ? state.meta.publishedSchedulePublishers.official : null;
+    const whenBy = (_pubBy && (_pubBy.published_by_name || _pubBy.published_by)) ? `<p class="text-[11px] font-bold text-slate-500">نشره: ${escapeHtml(String(_pubBy.published_by_name || _pubBy.published_by || ""))}</p>` : "";
     const pracTable = `
       <div class="overflow-x-auto">
         <table class="w-full text-right text-xs">
@@ -3573,7 +3608,7 @@ create policy "Authenticated write vault"
         </table>
       </div>`;
     return `
-      ${when}
+      ${when}${whenBy}
       <div class="space-y-3">
         ${pracTable}
         ${theoTable}
@@ -4596,7 +4631,40 @@ create policy "Authenticated write vault"
       const jobNumber = (document.getElementById("tim-addhub-doc-jobnum") || {}).value || "";
       const d = timAddHubAddDoctor(name, kind, email, jobNumber, (document.getElementById("tim-addhub-doc-notes") || {}).value || "", !document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked);
       if (!d) return;
-      await timAddHubDoctorGoogleSync(d);
+      // FIX1-B1 (2026-12-09, job-number bug 222222): the cloud sync
+      // result is HONOURED now — a failed sync used to fall through
+      // to the success toast below while the cloud row (the one the
+      // job-number lookup reads) never existed. No success is claimed
+      // unless the row is in the cloud AND findable by job number.
+      // (The sync itself already toasts the reason on failure.)
+      const _synced = await timAddHubDoctorGoogleSync(d);
+      if (!_synced) {
+        timAddHubUi.lastPlaced = null;
+        timAddHubUi.action = null;
+        renderApp();
+        return;
+      }
+      // Re-read verification through the EXACT path the doctor will
+      // use: job-number-only lookup. A definitive miss means the row
+      // is not findable by its number — report it NOW, at add time,
+      // instead of letting the doctor discover it at the gate.
+      try {
+        const _chk = await timGoogleLookupDoctorByJobNumber(d.jobNumber);
+        if (_chk && _chk.ok === false) {
+          timAddHubUi.lastPlaced = null;
+          timAddHubUi.action = null;
+          renderApp();
+          showToast("⚠️ حُفظ حساب الدكتور لكن تعذّر العثور عليه برقم الوظيفة " + d.jobNumber + " في السحابة — لن يستطيع الدخول به حتى تُحل المشكلة. أعد المحاولة أو راجع لوحة «المستخدمون (Google)» للتأكد من ظهور الحساب ورقم الوظيفة.", "error");
+          return;
+        }
+        if (_chk && _chk.ok === true && _chk.entry && timGoogleNormEmail(_chk.entry.email) !== timGoogleNormEmail(d.googleEmail)) {
+          timAddHubUi.lastPlaced = null;
+          timAddHubUi.action = null;
+          renderApp();
+          showToast("⚠️ رقم الوظيفة " + d.jobNumber + " مسجَّل في السحابة لإيميل آخر (" + _chk.entry.email + ") — لن يفتح هذا الدكتور. غيّر رقم الوظيفة إلى رقم غير مستخدم.", "error");
+          return;
+        }
+      } catch (e) {}
       timAddHubUi.lastPlaced = null;
       timAddHubUi.action = null;
       renderApp();
@@ -4610,7 +4678,10 @@ create policy "Authenticated write vault"
       const name = (document.getElementById("tim-addhub-sub-name") || {}).value || "";
       const s = timAddHubAddSubject(name, kind, (document.getElementById("tim-addhub-sub-doc") || {}).value || "", (document.getElementById("tim-addhub-sub-lab") || {}).value || "");
       if (!s) return;
-      await timAddHubSubjectDoctorSync(s.name, s.defaultDoctorId);
+      // FIX1-B2: the subject→doctor cloud sync result is honoured —
+      // a failed sync used to be hidden behind the success toast.
+      // (No doctor assigned → nothing to sync → not a failure.)
+      const _subSynced = s.defaultDoctorId ? await timAddHubSubjectDoctorSync(s.name, s.defaultDoctorId) : true;
       let placed = null;
       const placeEl = document.getElementById("tim-addhub-place");
       if (placeEl && placeEl.checked) {
@@ -4620,7 +4691,7 @@ create policy "Authenticated write vault"
       timAddHubUi.lastPlaced = placed;
       timAddHubUi.action = null;
       renderApp();
-      showToast(placed ? "تمت إضافة المادة وربطها بالدكتور وترتيبها في الجدول." : "تمت إضافة المادة وربطها بالدكتور — ونُشرت للطلاب.", "success");
+      showToast(_subSynced ? (placed ? "تمت إضافة المادة وربطها بالدكتور وترتيبها في الجدول." : "تمت إضافة المادة وربطها بالدكتور — ونُشرت للطلاب.") : "⚠️ أُضيفت المادة محلياً لكن ربطها بالدكتور لم يصل إلى السحابة — الدكتور قد لا يرى مادته حتى تتم المزامنة. أعد المحاولة من بطاقة «إضافة مادة».", _subSynced ? "success" : "warning");
     });
     document.querySelectorAll("[data-action='tim-addhub-del-doc']").forEach(btn => {
       btn.addEventListener("click", () => timAddHubDeleteDoctor(btn.getAttribute("data-id")));
@@ -4677,6 +4748,14 @@ create policy "Authenticated write vault"
     // a concurrent duplicate.
     if (typeof timLedgerCloudPub === "object" && timLedgerCloudPub) timLedgerCloudPub.busy = true;
     try {
+      // FIX1 (U11): SCOPES FIRST, report row LAST, then VERIFY.
+      // Failure contract (deviation from REPORT.md §3.10, documented
+      // in the Fix-1 report): failures THROW an Error carrying
+      // .succeeded / .failed / .ok=false — the other callers (ledger
+      // kick, staged publish, catalog kick) rely on throw-on-failure,
+      // and a returned {ok:false} would be a silent success for them.
+      const _code = ((code || "").trim()) || timGetAnySessionCode();
+      if (!_code) throw new Error("انتهت الجلسة — سجّل دخولك من جديد.");
       const sel = (scope === "theo-A" || scope === "theo-B") ? { kind: "theo", group: scope.slice(-1) }
         : (/^prac-\d+$/.test(scope || "") ? { kind: "prac", group: parseInt(scope.slice(5), 10) } : null);
       const scopesToPublish = sel ? [sel]
@@ -4693,17 +4772,56 @@ create policy "Authenticated write vault"
       // legacy schedule keys so the whole-schedule payload stops
       // existing anywhere in the cloud.
       delete merged.prac; delete merged.theo; delete merged.publishedAt;
-      await timPublishScheduleRpc(code, merged); // report row only — NO prac/theo keys anymore
-      // One RPC per scope; each scope is its own cloud row.
+      // 1) Scopes first — one RPC per scope; a failed scope stops
+      // the publish before the report row can claim it.
       let cache = state.publishedScheduleCache && state.publishedScheduleCache.scopes ? state.publishedScheduleCache : timEmptyScopeCache();
       const _snap59 = (typeof timStagePendingSnapshot === "function") ? timStagePendingSnapshot() : null;
       const grids = { prac: _snap59 ? (_snap59.groups || []) : state.groups,
                       theo: _snap59 ? (_snap59.theo || {}) : state.theoSchedule };
+      const succeeded = [], failed = [];
       for (const s of scopesToPublish) {
         const frag = timBuildScopeFragment(s.kind, s.group, grids);
         if (!frag) continue;
-        await timPublishScopeRpc(code, frag);
-        cache = timMergeScopeIntoCache(cache, frag);
+        try {
+          await timPublishScopeRpc(_code, frag);
+          succeeded.push(s);
+          cache = timMergeScopeIntoCache(cache, frag);
+        } catch (e) { failed.push({ scope: s, error: (e && e.message) || "unknown" }); }
+      }
+      if (failed.length) {
+        const err = new Error("تعذّر نشر " + failed.length + " من " + scopesToPublish.length + " نطاقاً — لم يُنشر التقرير.");
+        err.ok = false; err.succeeded = succeeded; err.failed = failed;
+        throw err;
+      }
+      // 2) Report row last — it must never claim a publish whose
+      // scopes did not land.
+      await timPublishScheduleRpc(_code, merged); // report row only — NO prac/theo keys anymore
+      // 3) Verify — re-read the published scopes; a mismatch is a
+      // failed publish, not a success.
+      try {
+        const verify = await timFetchPublishedScopes();
+        if (verify && verify.scopes && typeof verify.scopes === "object") {
+          const missing = [];
+          for (const s of scopesToPublish) {
+            const id = "sched-" + (s.kind === "theo" ? "theo-" + s.group : "prac-" + s.group);
+            if (!verify.scopes[id]) missing.push(s);
+          }
+          if (missing.length) {
+            const err = new Error("التحقق فشل: " + missing.length + " نطاقاً غير ظاهر في السحابة بعد النشر.");
+            err.ok = false; err.partial = true; err.succeeded = succeeded; err.failed = missing.map(s => ({ scope: s, error: "verify-missing" }));
+            throw err;
+          }
+          if (verify.publishers) {
+            if (typeof state !== "undefined" && state && state.meta) state.meta.publishedSchedulePublishers = verify.publishers;
+          }
+        }
+      } catch (e3) {
+        if (e3 && e3.ok === false) throw e3; // verification failure above
+        // The verification read itself failed (network) — the publish
+        // may have succeeded; do not claim success, do not claim failure.
+        const err = new Error("نُشر الجدول لكن تعذّر التحقق من السحابة — أعد فتح شاشة الجدول للتأكد.");
+        err.ok = false; err.partial = true; err.succeeded = succeeded; err.failed = [];
+        throw err;
       }
       state.publishedScheduleCache = cache;
       state.publishedReportCache = { report: report, reportPublishedAt: merged.reportPublishedAt };
@@ -4732,9 +4850,7 @@ create policy "Authenticated write vault"
       <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 relative" dir="rtl">
         <button type="button" id="all-pub-close" class="absolute top-4 left-4 text-slate-400 hover:text-slate-600 text-xl font-bold">✕</button>
         <h3 class="text-lg font-extrabold text-slate-800 mb-1">📣 نشر الكل للطلاب والدكاترة</h3>
-        <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً، ويصل التحديث فوراً إلى أجهزة الطلاب والدكاترة. أدخل كود الإدارة أو المشرف العام للتأكيد.</p>
-        <label class="block text-xs font-bold text-slate-600 mb-1">كود النشر (إدارة / مشرف عام)</label>
-        <input id="all-pub-code" type="password" autocomplete="off" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[#5B63F6]" placeholder="••••••••" />
+        <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً، ويصل التحديث فوراً إلى أجهزة الطلاب والدكاترة. النشر يتم برمز الجلسة الحالية — بدون كتابة رمز جديد. (إن انتهت الجلسة، سجّل دخولك من جديد.)</p>
         <label class="block text-xs font-bold text-slate-600 mb-1 mt-3">نطاق النشر</label>
         <select id="all-pub-scope" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
   <option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>
@@ -4776,18 +4892,18 @@ create policy "Authenticated write vault"
     modal.querySelector("#all-pub-close").addEventListener("click", close);
     modal.querySelector("#all-pub-cancel").addEventListener("click", close);
     modal.addEventListener("click", e => { if (e.target === modal) close(); });
-    const codeInput = modal.querySelector("#all-pub-code");
-    if (codeInput) codeInput.focus();
     modal.querySelector("#all-pub-confirm").addEventListener("click", () => {
-      const code = (codeInput ? codeInput.value : "").trim();
-      if (!code) { showErr("أدخل كود النشر أولاً."); return; }
+      // FIX1 (U9/U11): the retained session code is the proof — no
+      // free-text code field. Errors carry .failed/.partial.
+      const code = timGetAnySessionCode();
+      if (!code) { showErr("انتهت الجلسة — سجّل دخولك من جديد."); return; }
       const scopeSel = document.getElementById("all-pub-scope");
       const scope = scopeSel ? scopeSel.value : "all";
       (async () => {
         try {
           await timPublishAllToCloud(code, scope);
           close();
-          showToast("تم النشر — الجدول والتقرير وصلا للطلاب والدكاترة", "success");
+          showToast("تم النشر — الجدول والتقرير وصلا للطلاب والدكاترة، وتم التحقق من السحابة", "success");
         } catch (err) { showErr(err && err.message ? err.message : String(err)); }
       })();
     });
@@ -6462,7 +6578,12 @@ create policy "Authenticated write vault"
       // DRIVE82 (§82): where this file's bytes live. Pre-§82 list
       // responses lack the fields — default to 'supabase'.
       storage_backend: String(x.storage_backend || "supabase"),
-      drive_file_id: String(x.drive_file_id || "")
+      drive_file_id: String(x.drive_file_id || ""),
+      // FIX1 (U4): uploader identity (tim_upload_identity.sql appends
+      // these to the list output; pre-Fix-1 servers omit them → "").
+      uploaded_by_role: String(x.uploaded_by_role || ""),
+      uploaded_by_name: String(x.uploaded_by_name || ""),
+      uploaded_by_email: String(x.uploaded_by_email || "")
     }));
   }
 
@@ -6522,21 +6643,47 @@ create policy "Authenticated write vault"
       p_start_time: m.startTime || "",
       p_file_name: m.fileName || "lecture.pdf",
       p_mime: m.mime || "application/pdf",
-      p_data_base64: dataBase64 || ""
+      p_data_base64: dataBase64 || "",
+      // FIX1 (U1): division + target group ride ALWAYS (nulls
+      // allowed) together with the actor hint, so the call is 13
+      // keys against the Fix-1 server. PostgREST matches an RPC by
+      // its exact argument set — an 11-key call (10 + actor, no
+      // division) would match NEITHER the 13-arg canonical nor the
+      // 10-arg wrapper. The actor email is a HINT only; the server
+      // resolves the uploader name from the bound account / code
+      // claim / Google row.
+      p_division: m.division || null,
+      p_target_group: m.targetGroup || null,
+      p_actor_email: timSessionActorEmail()
     };
-    // REPCLOUD90 (§90): the division/target ride ONLY when the
-    // caller states one — and then BOTH keys are sent (nulls
-    // included). PostgREST matches an RPC by its exact argument
-    // set: a bare 10-key call keeps hitting the pre-§90 function
-    // (and, once tim_lecture_division90.sql runs, its legacy
-    // wrapper), while an 11-key call would match NEITHER
-    // signature. A 12-key call against a pre-§90 server fails
-    // as "missing" and the caller toasts that honestly.
-    if (m.division || m.targetGroup) {
-      lfArgs90.p_division = m.division || null;
-      lfArgs90.p_target_group = m.targetGroup || null;
+    // REPCLOUD90 (§90) + FIX1 (U1): the division/target ride ALWAYS
+    // now (nulls included) together with the actor hint, so the call
+    // is 13 keys against the Fix-1 server. PostgREST matches an RPC
+    // by its exact argument set: an 11-key call (10 + actor, no
+    // division) would match NEITHER the 13-arg canonical nor the
+    // 10-arg wrapper. A 13-key call against a pre-Fix-1 server fails
+    // as "missing" and the caller retries once without the actor
+    // hint (12 keys when a division was stated, else 10 keys —
+    // the old exact signatures); if that still misses, the caller
+    // toasts that honestly.
+    let res = await timLfRpc("tim_upload_lecture_file", lfArgs90, 120000); // AUDIT2 2026-12-07 (§96): 6 MB base64 upload needs the same 120 s window as download.
+    // FIX1 (U1): pre-Fix-1 server — retry ONCE without the actor hint
+    // AND without the division keys (10 keys, or 12 when the caller
+    // stated a division/target group — the old exact signatures).
+    if (!res.ok && res.kind === "missing") {
+      const argsRetry = {
+        p_code: lfArgs90.p_code, p_subject: lfArgs90.p_subject,
+        p_title: lfArgs90.p_title, p_doctor: lfArgs90.p_doctor,
+        p_batch: lfArgs90.p_batch, p_target_date: lfArgs90.p_target_date,
+        p_start_time: lfArgs90.p_start_time, p_file_name: lfArgs90.p_file_name,
+        p_mime: lfArgs90.p_mime, p_data_base64: lfArgs90.p_data_base64
+      };
+      if (m.division || m.targetGroup) {
+        argsRetry.p_division = m.division || null;
+        argsRetry.p_target_group = m.targetGroup || null;
+      }
+      res = await timLfRpc("tim_upload_lecture_file", argsRetry, 120000);
     }
-    const res = await timLfRpc("tim_upload_lecture_file", lfArgs90, 120000); // AUDIT2 2026-12-07 (§96): 6 MB base64 upload needs the same 120 s window as download.
     if (!res.ok) return res;
     const d = res.data;
     if (!d || d.ok !== true) {
@@ -6663,6 +6810,9 @@ create policy "Authenticated write vault"
       }
       // offline / error: keep whatever is cached, say nothing.
     } catch (e) { /* best-effort only */ }
+    // FIX1 (U3): retry local-only lectures when the library refreshes
+    // online (best-effort; failures stay local-only with retry button).
+    try { await timLfOutboxRetry(); } catch (e2) {}
     timLfState.fetching = false;
     return timLfItems();
   }
@@ -6735,16 +6885,18 @@ create policy "Authenticated write vault"
 
   // ---- doctor upload orchestration ------------------------------------
   async function timLfDoctorUpload(file, meta) {
-    if (!file) return;
+    if (!file) return { ok: false, reason: "no-file" };
     if (file.size > TIM_LF_MAX_BYTES) {
       showToast("⚠️ الملف أكبر من 6MB — حُفظ على هذا الجهاز فقط ولم يُرفع إلى السحابة.", "warning");
-      return;
+      return { ok: false, reason: "too-big" };
     }
     let code = null;
     if (typeof timGetDoctorSessionCode === "function") code = timGetDoctorSessionCode();
     if (!code && typeof timGetSessionCode === "function") code = timGetSessionCode();
-    if (!code) { timLfPromptCodeAndUpload(file, meta); return; }
-    await timLfDoUpload(code, file, meta);
+    // FIX1 (U9): no free-text code prompt — the retained session
+    // code is the proof; without one the user must sign in again.
+    if (!code) { showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error"); return { ok: false, reason: "no-code" }; }
+    return await timLfDoUpload(code, file, meta);
   }
 
   async function timLfDoUpload(code, file, meta) {
@@ -6754,34 +6906,32 @@ create policy "Authenticated write vault"
       b64 = await timLfBlobToBase64(file);
     } catch (e) {
       showToast("تعذّرت قراءة الملف — حُفظ على هذا الجهاز فقط.", "error");
-      return;
+      return { ok: false, kind: "error", error: "read-failed" };
     }
     const res = await timLfUpload(code, meta, b64);
     if (res.ok) {
+      // FIX1 (U3): success is claimed ONLY on the cloud result, and
+      // the local record is marked uploaded (matched by localId, else
+      // by fileName+size — the mirror hook may run before the base
+      // handler saves the record). The fingerprint stops any later
+      // retry/outbox run from writing the same lecture twice.
+      timLfMarkLocalCloud(meta && meta.localId, res.id || (res.data && res.data.id), meta && (meta.fileName || file.name), file && file.size);
+      timLfNoteUploaded(meta && (meta.fileName || file.name), file && file.size);
       showToast("تم رفع الملف إلى السحابة — سيصل لكل الطلاب", "success");
       timLfRefresh(true);
     } else {
       showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(res) + ") — الملف محفوظ على هذا الجهاز فقط.", "warning");
     }
+    return res;
   }
 
-  // The doctor code is the upload proof (same modal pattern as the
-  // publish flow). Shown only when no gate code was retained.
+  // FIX1 (U9): the free-text code prompt is REMOVED — a code typed
+  // into a modal is not a session proof. Uploads use the retained
+  // session code only; without one the user must sign in again.
+  // Kept as a safe stub so stale callers degrade honestly.
   function timLfPromptCodeAndUpload(file, meta) {
-    openModal("☁️ رفع ملف المحاضرة إلى السحابة", `
-      <div class="space-y-3">
-        <p class="text-xs text-slate-600 leading-relaxed">الملف <strong>${escapeHtml(file.name)}</strong> حُفظ على هذا الجهاز. لرفعه إلى السحابة ليصل إلى <strong>جميع الطلاب على كل الأجهزة</strong>، أدخل رمز الدكتور (أو الأدمن / السوبر أدمن) — يتحقق الخادم من الرمز قبل الرفع.</p>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز الرفع</label>
-          <input id="timlf-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
-        </div>
-      </div>
-    `, () => {
-      const el = document.getElementById("timlf-code");
-      const code = el ? el.value.trim() : "";
-      if (!code) { showToast("أدخل الرمز أولاً — أو أغلق النافذة وسيبقى الملف على هذا الجهاز فقط.", "warning"); return true; }
-      timLfDoUpload(code, file, meta);
-    }, "☁️ رفع الآن", "bg-indigo-600 hover:bg-indigo-700");
+    showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error");
+    return Promise.resolve({ ok: false, reason: "no-code" });
   }
 
   // ---- open / download --------------------------------------------------
@@ -7847,6 +7997,7 @@ create policy "Authenticated write vault"
             ${f.batch ? `<div>👥 <strong>الدفعة:</strong> ${escapeHtml(f.batch)}</div>` : ''}
             ${f.target_date ? `<div>📅 <strong>تاريخ المحاضرة:</strong> ${escapeHtml(f.target_date)}${f.start_time ? ' • <span class="font-en" dir="ltr">' + escapeHtml(f.start_time) + '</span>' : ''}</div>` : ''}
             ${f.created_at ? `<div>☁️ <strong>رُفع إلى السحابة:</strong> ${escapeHtml(String(f.created_at).slice(0, 10))}</div>` : ''}
+            ${(f.uploaded_by_name || f.uploaded_by_role) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ''}
           </div>
         </div>
         <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
@@ -8067,8 +8218,14 @@ create policy "Authenticated write vault"
           const file = fileInp && fileInp.files && fileInp.files[0];
           if (!file) return;
           const val = id => { const el = document.getElementById(id); return el ? el.value : ""; };
-          const docName = (extState.doctorProfile && extState.doctorProfile.doctorName)
-            || (state.doctors[0] ? state.doctors[0].name : "دكتور المادة");
+          // FIX1 (U5): an unbound Doctor session mirrors nothing —
+          // the old state.doctors[0] fallback uploaded as another doctor.
+          const _bDoc = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+          if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && !_bDoc) return;
+          const _selDoc = (document.getElementById("dp-doctor-sel") || {}).value || "";
+          const docName = (typeof ui !== "undefined" && ui && ui.role === "Doctor")
+            ? _bDoc.name
+            : (_selDoc || (extState.doctorProfile && extState.doctorProfile.doctorName) || "دكتور المادة");
           // PUBLISH-SCOPE 2026-12-07: the cloud mirror must refuse
           // out-of-scope targets too — the local plan was already
           // refused above, but a stale or tampered form must never
@@ -8077,6 +8234,9 @@ create policy "Authenticated write vault"
             const _sc = timDoctorPublishTargetAllowed(val("dp-group"), val("dp-type"));
             if (!_sc.ok) { showToast(_sc.reason || "هذا الهدف خارج نطاقك.", "error"); return; }
           }
+          // FIX1 (U3): never mirror a file we already uploaded (the
+          // hook can fire before the base handler saves the record).
+          if (typeof timLfWasUploaded === "function" && timLfWasUploaded(file.name, file.size)) return;
           timLfDoctorUpload(file, {
             subject: val("dp-subject"),
             title: val("dp-topic"),
@@ -11188,6 +11348,11 @@ create policy "Authenticated write vault"
   // doctor the server overwrites this with his account name
   // anyway — provenance cannot be spoofed.)
   function timRepCloudUploaderName90(formDoctor) {
+    // FIX1 (U4): the author name is a REAL name (bound doctor, Google
+    // row, or the form value) — NEVER a role label ("المندوب" /
+    // "الإدارة" / "المشرف الأعلى" / "دكتور المادة") standing in as
+    // the author's name. An unresolvable name is "" (the server
+    // records the uploader from the code claim instead).
     const fd = String(formDoctor || "").trim();
     if (fd) return fd;
     try {
@@ -11196,11 +11361,11 @@ create policy "Authenticated write vault"
         const dn = (typeof extState !== "undefined" && extState && extState.doctorProfile)
           ? (extState.doctorProfile.doctorName || "") : "";
         if (String(dn).trim()) return String(dn).trim();
-        return "دكتور المادة";
+        return "";
       }
-      if (role === "Representative") return "المندوب";
-      if (role === "Admin") return "الإدارة";
-      if (role === "Super Admin") return "المشرف الأعلى";
+      const nm = (typeof timSessionActorName === "function") ? timSessionActorName() : "";
+      if (nm) return nm;
+      return "";
     } catch (e) {}
     return "";
   }
@@ -12772,6 +12937,17 @@ create policy "Authenticated write vault"
       } catch (e) {}
       // New device — nothing stored: hide the box, show the
       // Google-first hint instead.
+      // FIX1-B4: but a RETURNING code account (role code / job number)
+      // has no provable stored identity for the unified box — the
+      // known-code + job-number section must still be VISIBLE, not
+      // hidden behind a collapsed tap: open it when any returning
+      // marker exists on this device.
+      try {
+        if (typeof timGateHasReturningMarker === "function" && timGateHasReturningMarker()) {
+          const _det = document.getElementById("prod-gate-code-details");
+          if (_det) _det.open = true;
+        }
+      } catch (e2) {}
       box.classList.add("hidden");
       // New device — nothing stored: Google is the first-entry path.
       try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(true); } catch (e2) {}
@@ -13388,6 +13564,11 @@ create policy "Authenticated write vault"
         if (!back) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
         if (String(back.role || "") !== String(clean.role || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
         if (String(back.linkedStudentId || "") !== String(clean.linkedStudentId || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
+        // FIX1-B3: the legacy (no session code) verify never checked
+        // the job number — a save that dropped it (e.g. the p2/p3
+        // fallbacks in timGoogleSaveUser strip job_number) used to
+        // verify as success while the doctor could never enter by it.
+        if (timGoogleNormJobNum(back.jobNumber || "") !== timGoogleNormJobNum(clean.jobNumber || "")) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
         return { ok: true, row: back };
       } catch (e) { timGoogleSaveUsersLocal(beforeLocal); return { ok: false, error: "verify_failed" }; }
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
@@ -16531,6 +16712,7 @@ create policy "Authenticated write vault"
     if (!bound) return { error: "no-subject" };
     try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
     try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
+    try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry("Doctor"); } catch (e2) {} // FIX1-B4: returning-code marker (display only)
     timGateEnterSession("Doctor");
     showToast("👨‍⚕️ أهلاً " + (entry.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || entry.subject || "") + ".", "success");
     return entry;
@@ -18716,6 +18898,7 @@ create policy "Authenticated write vault"
       const prev = timResultsLoadLocal().filter(r => !(r.exam_name === examName && rows.some(n => n.reg_id === r.reg_id && String(n.subject || "") === String(r.subject || ""))));
       timResultsSaveLocal(prev.concat(rows.map(r => ({ reg_id: r.reg_id, exam_name: r.exam_name, subject: r.subject || "", result: r.result, score: r.score, uploaded_at: new Date().toISOString() }))));
       let cloudMsg = "";
+      let cloudUploader = "";
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (supabaseClient) {
         let cloudOk = true, cloudErr = "";
@@ -18727,8 +18910,15 @@ create policy "Authenticated write vault"
         let rpcTried = false, rpcMissing = false;
         try {
           rpcTried = true;
-          const sr = await timWithTimeout(supabaseClient.rpc("tim_save_results", { p_code: saCode, p_rows: rows }), 30000);
-          if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) { cloudOk = true; }
+          // FIX1 (U10): the actor email hint — the server records who
+          // uploaded the results. Pre-Fix-1 server (2-arg function):
+          // the 3-key call misses — retry ONCE with the old signature.
+          const _srArgs = { p_code: saCode, p_rows: rows, p_actor_email: timSessionActorEmail() };
+          let sr = await timWithTimeout(supabaseClient.rpc("tim_save_results", _srArgs), 30000);
+          if (sr && sr.error && /PGRST202|Could not find the function/i.test((sr.error.message || "") + " " + (sr.error.code || ""))) {
+            sr = await timWithTimeout(supabaseClient.rpc("tim_save_results", { p_code: saCode, p_rows: rows }), 30000);
+          }
+          if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) { cloudOk = true; if (sr.data.uploaded_by_name) cloudUploader = sr.data.uploaded_by_name; }
           else if (sr && sr.error && /PGRST202|Could not find the function/i.test((sr.error.message || "") + " " + (sr.error.code || ""))) { rpcMissing = true; }
           else { cloudOk = false; cloudErr = (sr && sr.error && sr.error.message) || "تعذّر الحفظ في السحابة"; }
         } catch (e) { cloudOk = false; cloudErr = (e && e.message) || "تعذّر الحفظ في السحابة"; }
@@ -18743,6 +18933,18 @@ create policy "Authenticated write vault"
       }
       const savedStu = new Set(rows.map(r => r.reg_id)).size;
       setStatus("✓ تم حفظ " + rows.length + " نتيجة لـ " + savedStu + " طالب لاختبار «" + examName + "»." + cloudMsg, true);
+      // FIX1 (U10): log who uploaded the results, and stamp the
+      // local mirror rows with the uploader name for "نتيجتي".
+      try { logAudit("RESULTS_UPLOAD", "رفع نتائج «" + examName + "» — " + rows.length + " نتيجة لـ " + savedStu + " طالب" + (cloudUploader ? " — بواسطة: " + cloudUploader : "")); } catch (e) {}
+      try {
+        const _upName = cloudUploader || timSessionActorName() || "";
+        if (_upName) {
+          const _loc = timResultsLoadLocal();
+          let _changed = false;
+          _loc.forEach(r => { if (r && r.exam_name === examName && !r.uploadedByName) { r.uploadedByName = _upName; _changed = true; } });
+          if (_changed) timResultsSaveLocal(_loc);
+        }
+      } catch (e2) {}
       showToast("✓ تم حفظ " + rows.length + " نتيجة لـ " + savedStu + " طالب.", "success");
       timExamResultsPending = null;
       const prevEl = document.getElementById("tim-results-preview");
@@ -18786,7 +18988,7 @@ create policy "Authenticated write vault"
     const byKey = {};
     cloudRows.concat(localRows).forEach(r => {
       const k = ((typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim()) + "|" + String(r.exam_name || "") + "|" + String(r.subject || "");
-      if (!byKey[k]) byKey[k] = { reg_id: (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || ""), exam_name: String(r.exam_name || ""), subject: String(r.subject || ""), result: String(r.result || ""), score: (r.score == null ? null : r.score), uploaded_at: r.uploaded_at || "" };
+      if (!byKey[k]) byKey[k] = { reg_id: (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || ""), exam_name: String(r.exam_name || ""), subject: String(r.subject || ""), result: String(r.result || ""), score: (r.score == null ? null : r.score), uploaded_at: r.uploaded_at || "", uploadedByName: r.uploaded_by_name || r.uploadedByName || "" };
     });
     const rows = Object.keys(byKey).map(k => byKey[k]);
     rows.sort((a, b) => String(b.uploaded_at || "").localeCompare(String(a.uploaded_at || "")) || String(a.exam_name || "").localeCompare(String(b.exam_name || "")) || String(a.subject || "").localeCompare(String(b.subject || "")));
@@ -18810,6 +19012,7 @@ create policy "Authenticated write vault"
       <div class="p-3 rounded-xl bg-white border border-emerald-200">
         <div class="font-extrabold text-emerald-700">${escapeHtml(g.exam)}</div>
         <div class="text-slate-500 text-[11px] mb-1">${g.date ? escapeHtml(String(g.date).slice(0, 10)) : ""}</div>
+        ${g.items[0] && g.items[0].uploadedByName ? `<div class="text-slate-500 text-[11px] mb-1">رفعها: ${escapeHtml(g.items[0].uploadedByName)}</div>` : ""}
         <table class="w-full text-sm"><tbody>
           ${g.items.map(it => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${escapeHtml(it.subject || "النتيجة")}</td><td class="p-2 text-left font-extrabold text-[#5B63F6]">${escapeHtml(it.result)}${it.score != null ? ` <span class="text-xs text-slate-500 font-en" dir="ltr">(${escapeHtml(String(it.score))})</span>` : ""}</td></tr>`).join("")}
         </tbody></table>
@@ -18823,19 +19026,38 @@ create policy "Authenticated write vault"
       if (!silent) showToast("لديك مسودة غير محفوظة من الذكاء الاصطناعي — احفظها أو تجاهلها قبل المزامنة.", "warning");
       return;
     }
-    if (!supabaseClient || !isSupabaseConnected) {
+    // FIX1 (U15): workspace sync goes ONLY through the code-gated
+    // RPCs (tim_workspace_save / tim_workspace_load) — never a
+    // direct table upsert (the old path wrote updated_by as a role
+    // label and bypassed every server check). A retained session
+    // code is required; without one the sync is refused honestly.
+    if (!supabaseClient) { try { await timEnsureCodesClient(); } catch (e) {} }
+    if (!supabaseClient) {
       if (!silent) showToast("يرجى ربط Supabase أولاً من شاشة الإعدادات.", "warning");
+      return;
+    }
+    const _wsCode = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    if (!_wsCode) {
+      try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("error", "فشل الرفع"); }
+      if (!silent) showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error");
       return;
     }
     try {
       updateSyncBadge("syncing", "جاري الرفع...");
-      const { error } = await supabaseClient.from("tim_workspace_state").upsert({
-        id: "batch_11_official",
-        payload: state,
-        updated_by: state.meta.repName || ui.role,
-        updated_at: new Date().toISOString()
+      const _wsRes = await timLfRpc("tim_workspace_save", {
+        p_code: _wsCode,
+        p_id: "batch_11_official",
+        p_payload: state,
+        p_actor_email: timSessionActorEmail()
       });
-      if (error) throw error;
+      if (!_wsRes || !_wsRes.ok) {
+        if (_wsRes && _wsRes.kind === "missing") {
+          try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("error", "فشل الرفع"); }
+          if (!silent) showToast("وظيفة حفظ مساحة العمل غير مهيأة في السحابة بعد — شغّل ملف tim_upload_identity.sql في Supabase أولاً.", "error");
+          return;
+        }
+        throw new Error((_wsRes && _wsRes.error) || "تعذّر الحفظ في السحابة.");
+      }
       // GATEFIX 2026-12-07: re-apply the §70 stable badge instead of leaving
       // the transient «تمت المزامنة» label permanent.
       try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("online", "تمت المزامنة"); }
@@ -18848,26 +19070,31 @@ create policy "Authenticated write vault"
   }
 
   async function pullFromSupabase() {
-    if (!supabaseClient || !isSupabaseConnected) {
+    // FIX1 (U15): workspace read goes ONLY through the code-gated
+    // RPC (tim_workspace_load) — never a direct table select.
+    const _wsCode = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    if (!_wsCode) { showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error"); return; }
+    if (!supabaseClient) { try { await timEnsureCodesClient(); } catch (e) {} }
+    if (!supabaseClient) {
       showToast("يرجى ربط Supabase أولاً من شاشة الإعدادات.", "warning");
       return;
     }
     try {
       updateSyncBadge("syncing", "جاري الجلب...");
-      const { data, error } = await supabaseClient
-        .from("tim_workspace_state")
-        .select("payload")
-        .eq("id", "batch_11_official")
-        .maybeSingle();
-      if (error) throw error;
-      if (data && data.payload && Array.isArray(data.payload.groups)) {
+      const _wsRes = await timLfRpc("tim_workspace_load", { p_code: _wsCode, p_id: "batch_11_official" });
+      if (!_wsRes || !_wsRes.ok) {
+        if (_wsRes && _wsRes.kind === "missing") { showToast("وظيفة قراءة مساحة العمل غير مهيأة في السحابة بعد — شغّل ملف tim_upload_identity.sql في Supabase أولاً.", "error"); return; }
+        throw new Error((_wsRes && _wsRes.error) || "تعذّر الجلب.");
+      }
+      const data = _wsRes.data || {};
+      if (data.found && data.payload && Array.isArray(data.payload.groups)) {
         state = data.payload;
         saveState(true);
         renderApp();
         // GATEFIX 2026-12-07: re-apply the §70 stable badge instead of leaving
         // the transient «متصل ومحدّث» label permanent.
         try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("online", "متصل ومحدّث"); }
-        showToast("تم جلب أحدث نسخة للجدول من Supabase.", "success");
+        showToast("تم جلب أحدث نسخة للجدول من Supabase." + (data.updated_by ? " (آخر حفظ بواسطة: " + data.updated_by + ")" : ""), "success");
       } else {
         try { timSec70BadgeApply(); } catch (e) { updateSyncBadge("online", "متصل سحابياً"); }
         showToast("لا توجد بيانات محفوظة في السحابة بعد.", "info");
@@ -20477,17 +20704,14 @@ create policy "Authenticated write vault"
     if (sbPull) sbPull.addEventListener("click", pullFromSupabase);
     const sbSql = document.getElementById("sb-show-sql");
     if (sbSql) sbSql.addEventListener("click", () => {
-      openModal("كود SQL لإنشاء جدول المزامنة في Supabase", `
-        <p class="text-xs text-slate-600 mb-2">انسخ هذا الكود وشغّله داخل <strong>SQL Editor</strong> في مشروع Supabase:</p>
-        <textarea id="sql-copy-area" readonly rows="10" dir="ltr" class="w-full text-[11px] font-mono p-2.5 rounded-xl bg-slate-900 text-emerald-300 border border-slate-700">${escapeHtml(SQL_SCHEMA)}</textarea>
-      `, () => {
-        const area = document.getElementById("sql-copy-area");
-        if (area) {
-          area.select();
-          try { navigator.clipboard.writeText(SQL_SCHEMA); } catch (e) { document.execCommand("copy"); }
-          showToast("تم نسخ كود SQL بنجاح.", "success");
-        }
-      }, "نسخ الكود");
+      // FIX1 (U15): no SQL is needed in the app any more — workspace
+      // sync uses the code-gated RPCs (tim_workspace_save/load).
+      // The old SQL_SCHEMA text is kept as dead code only (it is
+      // retired; do not run it — the FIX-1 SQL file in the repo root
+      // is the one the owner runs once in Supabase).
+      openModal("مزامنة مساحة العمل", `
+        <p class="text-xs text-slate-600 leading-relaxed">مزامنة مساحة العمل تتم الآن عبر وظائف سحابية محمية بالرمز — لا حاجة لأي كود SQL هنا. إن ظهرت رسالة «وظيفة غير مهيأة»، شغّل ملف <span class="font-en font-bold">tim_upload_identity.sql</span> (في جذر المستودع) مرة واحدة في SQL Editor داخل Supabase.</p>
+      `, () => {}, "إغلاق");
     });
 
     const btnExpJson = document.getElementById("btn-export-json");
@@ -20501,6 +20725,13 @@ create policy "Authenticated write vault"
     });
     const inpImpJson = document.getElementById("input-import-json");
     if (inpImpJson) inpImpJson.addEventListener("change", e => {
+      // FIX1 (U14): a JSON import rewrites the whole app state —
+      // only Super Admin / Admin may do it, and it is logged + stamped.
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") {
+        showToast("استيراد البيانات متاح للمشرف العام والأدمن فقط.", "error");
+        e.target.value = "";
+        return;
+      }
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
@@ -20508,7 +20739,14 @@ create policy "Authenticated write vault"
         try {
           const parsed = JSON.parse(ev.target.result);
           if (!parsed || !Array.isArray(parsed.groups) || parsed.groups.length !== 19) { showToast("ملف JSON غير صالح.", "error"); return; }
-          state = parsed; saveState(); renderApp(); showToast("تم استيراد النسخة الاحتياطية.", "success");
+          state = parsed;
+          if (state && state.meta) {
+            state.meta.importedBy = (typeof timSessionActorName === "function" && timSessionActorName()) || ui.role;
+            state.meta.importedAt = new Date().toISOString();
+          }
+          saveState(); renderApp();
+          try { logAudit("IMPORT_JSON", "استيراد بيانات من ملف JSON بواسطة " + ui.role); } catch (e2) {}
+          showToast("تم استيراد النسخة الاحتياطية.", "success");
         } catch (err) { showToast("تعذر قراءة الملف.", "error"); }
       };
       reader.readAsText(file);
@@ -20806,6 +21044,14 @@ create policy "Authenticated write vault"
     });
     if (extState.auditLog.length > 250) extState.auditLog = extState.auditLog.slice(0, 250);
     saveExtState();
+    // FIX1 (U14): best-effort mirror to the cloud audit log
+    // (tim_log_audit) — fire-and-forget, never blocks the caller.
+    try {
+      const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      if (code && typeof supabaseClient !== "undefined" && supabaseClient && typeof timLfRpc === "function") {
+        timLfRpc("tim_log_audit", { p_code: code, p_action: String(action || ""), p_details: String(details || ""), p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" }).catch(function () {});
+      }
+    } catch (e2) {}
   }
 
   function getRolePerms(roleName) {
@@ -21558,20 +21804,20 @@ create policy "Authenticated write vault"
               <input id="lib-title" type="text" required placeholder="عنوان الملف / المحاضرة" class="text-xs p-2 rounded-xl border border-slate-300" />
               <select id="lib-subject" required class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
                 <option value="">— اختر المادة —</option>
-                ${state.subjects.map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join("")}
+                ${(typeof timDoctorAcctPortalSubjects === "function" && ui.role === "Doctor" ? timDoctorAcctPortalSubjects(state.subjects) : state.subjects).map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join("")}
               </select>
               <select id="lib-category" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
                 ${filesCfg.folders.map(fl => `<option value="${escapeHtml(fl)}">${escapeHtml(fl)}</option>`).join("")}
               </select>
-              <select id="lib-doctor" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
-                <option value="">— الدكتور / صاحب الملف —</option>
-                ${state.doctors.map(d => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}</option>`).join("")}
+              <select id="lib-doctor" ${ui.role === "Doctor" ? "disabled" : ""} class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
+                ${ui.role === "Doctor" ? `<option value="${escapeHtml(timLibDoctorName90())}">${escapeHtml(timLibDoctorName90() || "— الدكتور / صاحب الملف —")}</option>` : `<option value="">— الدكتور / صاحب الملف —</option>
+                ${state.doctors.map(d => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}</option>`).join("")}`}
               </select>
               <select id="lib-target-group" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
-                <option value="All">جميع الطلاب (الدفعة 11)</option>
+                ${ui.role === "Doctor" ? (function () { const b = timBoundDoctor(); const opts = []; if (b) { (b.pracGroups || []).forEach(g => opts.push(`<option value="Practical Group ${String(g).padStart(2, "0")}">Practical Group ${String(g).padStart(2, "0")}</option>`)); (b.theoGroups || []).forEach(t => opts.push(`<option value="Group ${t} – ${t === "A" ? "البنات" : "العيال"}">Group ${t} – ${t === "A" ? "البنات" : "العيال"}</option>`)); } return opts.length ? opts.join("") : `<option value="">— لا توجد مجموعات مربوطة —</option>`; })() : `<option value="All">جميع الطلاب (الدفعة 11)</option>
                 <option value="Group A – البنات">Group A – البنات</option>
                 <option value="Group B – العيال">Group B – العيال</option>
-                ${Array.from({ length: 19 }, (_, i) => `<option value="Practical Group ${String(i + 1).padStart(2, "0")}">Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}
+                ${Array.from({ length: 19 }, (_, i) => `<option value="Practical Group ${String(i + 1).padStart(2, "0")}">Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}`}
               </select>
               <select id="lib-link-activity" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
                 <option value="">— ربط بمحاضرة محددة (اختياري) —</option>
@@ -21623,12 +21869,15 @@ create policy "Authenticated write vault"
                   <div>👨‍⚕️ <strong>الدكتور:</strong> ${escapeHtml(f.doctor || "—")}</div>
                   <div>👥 <strong>المستهدف:</strong> ${escapeHtml(f.targetGroup || "All")} • ${f.published ? '<span class="text-emerald-700 font-bold">منشور</span>' : '<span class="text-amber-700 font-bold">خاص بالإدارة</span>'}</div>
                   <div>📅 <strong>تاريخ الرفع:</strong> ${escapeHtml((f.uploadedAt || "").slice(0, 10))}</div>
+                  ${(f.uploadedByName || f.uploadedByRole) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ""}
+                  ${f.cloudStatus === "local-only" ? `<div class="text-amber-700 font-bold">⚠️ محفوظ على هذا الجهاز فقط — لم يصل إلى السحابة بعد</div>` : (f.cloudStatus === "pending" ? `<div class="text-slate-500">⏳ تتم مزامنة السحابة…</div>` : "")}
                 </div>
               </div>
               <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5">
                 <div class="flex gap-1.5">
                   <button data-open-pdf="${f.id}" type="button" class="px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">فتح داخل التطبيق</button>
                   ${canDownload ? `<button data-dl-pdf="${f.id}" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold">تنزيل</button>` : ''}
+                  ${f.cloudStatus === "local-only" ? `<button data-timlf-retry="${f.id}" type="button" class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold">🔄 إعادة الرفع</button>` : ''}
                 </div>
                 <div class="flex gap-1.5">
                   ${canUpload && !f.deleted ? `<button data-toggle-pub="${f.id}" type="button" class="text-[11px] font-bold text-indigo-700 hover:underline">${f.published ? 'إخفاء' : 'نشر'}</button>` : ''}
@@ -22484,6 +22733,33 @@ create policy "Authenticated write vault"
         deleted: false,
         uploadedAt: new Date().toISOString()
       };
+      // FIX1 (U2/U5): a Doctor uploads ONLY as his bound name, and
+      // only his own subjects / groups (the selects are pinned, but
+      // the handler enforces it too — a form value is not a proof).
+      if (ui.role === "Doctor") {
+        const _b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        if (!_b) { showToast("النشر يتطلب حساب دكتور مربوط — سجّل دخولك برقم الوظيفة أو بـ Google أولاً.", "error"); return; }
+        meta.doctor = _b.name || "";
+        const _allowedSubj = (typeof timDoctorAcctPortalSubjects === "function") ? timDoctorAcctPortalSubjects(state.subjects).map(s => s.name) : [];
+        if (_allowedSubj.length && _allowedSubj.indexOf(meta.subject) < 0) { showToast("لا يمكنك رفع محاضرة لمادة خارج مادتك.", "error"); return; }
+        const _tg = String(meta.targetGroup || "");
+        if (_tg.indexOf("Practical Group") === 0) {
+          const _n = parseInt(_tg.replace(/[^0-9]/g, ""), 10);
+          if ((_b.pracGroups || []).indexOf(_n) < 0 && (_b.pracGroups || []).indexOf(String(_n)) < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
+        } else if (_tg.indexOf("Group A") === 0) {
+          if ((_b.theoGroups || []).indexOf("A") < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
+        } else if (_tg.indexOf("Group B") === 0) {
+          if ((_b.theoGroups || []).indexOf("B") < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
+        } else {
+          showToast("اختر المجموعة المستهدفة من مجموعاتك.", "error"); return;
+        }
+      }
+      // FIX1 (U2/U3): the library file now ALSO uploads to the cloud
+      // (it used to save local-only while the toast claimed success).
+      // The toast follows the CLOUD result only.
+      meta.cloudStatus = "pending";
+      const _div = /Practical Group/.test(String(meta.targetGroup || "")) ? "prac" : (/Group [AB]/.test(String(meta.targetGroup || "")) ? "theo" : "");
+      meta._timLfCloudMeta = { subject: meta.subject, title: meta.title, doctor: meta.doctor, targetGroup: meta.targetGroup, division: _div, batch: "", targetDate: "", startTime: "", fileName: meta.fileName, mime: meta.mimeType };
       extState.libraryFiles.unshift(meta);
       if (linkedActId) {
         const act = extState.activities.find(a => a.id === linkedActId);
@@ -22491,8 +22767,12 @@ create policy "Authenticated write vault"
       }
       logAudit("UPLOAD_PDF", "رفع ملف حقيقي: " + meta.title + " (" + file.name + ")");
       saveExtState();
+      let _up = null;
+      try { _up = await timLfDoctorUpload(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id })); } catch (e2) { _up = { ok: false }; }
+      if (!_up || !_up.ok) { meta.cloudStatus = "local-only"; saveExtState(); }
       renderApp();
-      showToast("تم رفع وحفظ الملف بنجاح في المكتبة الأكاديمية!", "success");
+      if (_up && _up.ok) showToast("تم رفع وحفظ الملف في المكتبة والسحابة!", "success");
+      else showToast("تم الحفظ على هذا الجهاز — تتم مزامنة السحابة… (سيُعاد الرفع تلقائياً أو من زر «إعادة الرفع»)", "info");
     });
 
     const libSearch = document.getElementById("lib-search");
@@ -22512,6 +22792,21 @@ create policy "Authenticated write vault"
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = meta.fileName; a.click();
       URL.revokeObjectURL(url);
+    }));
+    // FIX1 (U3): retry a local-only lecture (re-uploads from the
+    // IndexedDB blob through the normal cloud path).
+    document.querySelectorAll("[data-timlf-retry]").forEach(b => b.addEventListener("click", async () => {
+      const id = b.getAttribute("data-timlf-retry");
+      const f = extState.libraryFiles.find(x => x.id === id);
+      if (!f) return;
+      const blob = await idbGetBlob(id);
+      if (!blob) { showToast("تعذّر العثور على الملف محلياً لإعادة رفعه.", "error"); return; }
+      const file = (typeof File !== "undefined") ? new File([blob], f.fileName || "lecture.pdf", { type: f.mimeType || "application/pdf" }) : blob;
+      const meta = f._timLfCloudMeta || { subject: f.subject || "", title: f.title || f.fileName || "", doctor: f.doctor || "", targetGroup: f.targetGroup || "", fileName: f.fileName || "", mime: f.mimeType || "application/pdf" };
+      const up = await timLfDoUpload(file, Object.assign({}, meta, { localId: f.id }));
+      if (up && up.ok) { timLfMarkLocalCloud(f.id, up.data && up.data.id, f.fileName, f.sizeBytes); }
+      else { timLfSetCloudStatus(f.id, "local-only"); }
+      renderApp();
     }));
     document.querySelectorAll("[data-toggle-pub]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-toggle-pub"));
@@ -23861,10 +24156,10 @@ create policy "Authenticated write vault"
               <p class="text-xs text-slate-500">تعرّف على محاضراتك غداً، قرر الموضوع الذي ستشرحه للدفعة والمجموعة المحددة، وارفع ملف PDF المحاضرة ليصل للطلاب فوراً</p>
             </div>
             <div class="flex items-center gap-2">
-              ${(typeof timBoundDoctor === "function" && timBoundDoctor() && typeof ui !== "undefined" && ui && ui.role === "Doctor") ? `<span class="text-xs font-extrabold text-[#5B63F6] bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2">👨‍⚕️ ${escapeHtml(timBoundDoctor().name)} — حسابك الخاص</span>${(timBoundDoctor() && timBoundDoctor().mode === "card") ? ` <button data-doc69-switch type="button" class="text-[11px] font-extrabold text-[#5B63F6] bg-white border border-indigo-300 rounded-xl px-2.5 py-1 hover:bg-indigo-50">🔄 تبديل البطاقة</button>` : ""}` : `<select id="dp-doctor-sel" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-extrabold text-[#5B63F6]">
+              ${(typeof timBoundDoctor === "function" && timBoundDoctor() && typeof ui !== "undefined" && ui && ui.role === "Doctor") ? `<span class="text-xs font-extrabold text-[#5B63F6] bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2">👨‍⚕️ ${escapeHtml(timBoundDoctor().name)} — حسابك الخاص</span>${(timBoundDoctor() && timBoundDoctor().mode === "card") ? ` <button data-doc69-switch type="button" class="text-[11px] font-extrabold text-[#5B63F6] bg-white border border-indigo-300 rounded-xl px-2.5 py-1 hover:bg-indigo-50">🔄 تبديل البطاقة</button>` : ""}` : ((typeof ui !== "undefined" && ui && ui.role === "Doctor") ? `<span class="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">النشر يتطلب حساب دكتور مربوط — سجّل دخولك برقم الوظيفة أو بـ Google أولاً.</span>` : `<select id="dp-doctor-sel" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-extrabold text-[#5B63F6]">
                 <option value="">— اختر اسم الدكتور —</option>
                 ${state.doctors.map(d => `<option value="${escapeHtml(d.name)}" ${prof.doctorName === d.name ? "selected" : ""}>${escapeHtml(d.name)}</option>`).join("")}
-              </select>`}
+              </select>`)}
             </div>
           </div>
 
@@ -23987,6 +24282,7 @@ create policy "Authenticated write vault"
             <div class="p-3 rounded-xl bg-rose-50/50 border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
                 <div class="font-extrabold text-[#5B63F6]">${escapeHtml(p.subject)} — ${escapeHtml(p.topic)}</div>
+                ${timDpPlanPublisher(p.doctor) ? `<div class="text-slate-500 mt-0.5">نشره: ${escapeHtml(timDpPlanPublisher(p.doctor))}</div>` : ''}
                 <div class="text-slate-600 mt-0.5">${escapeHtml(p.batch)} • ${escapeHtml(p.targetGroup)} • ${escapeHtml(p.lectureDate)} (${escapeHtml(DAY_AR_MAP[p.day] || p.day)}) • ${escapeHtml(p.startTime)}–${escapeHtml(p.endTime)}</div>
               </div>
               <div class="flex items-center gap-2">
@@ -24135,7 +24431,15 @@ create policy "Authenticated write vault"
     const dpForm = document.getElementById("dp-publish-form");
     if (dpForm) dpForm.addEventListener("submit", async e => {
       e.preventDefault();
-      const docName = extState.doctorProfile.doctorName || (state.doctors[0] ? state.doctors[0].name : "دكتور المادة");
+      // FIX1 (U5): the publishing doctor is the BOUND doctor only
+      // for a Doctor session; Admins/Super Admins publish for the
+      // doctor chosen in the form. The old state.doctors[0] fallback
+      // silently published as another doctor.
+      const _selDoc = (document.getElementById("dp-doctor-sel") || {}).value || "";
+      const docName = (typeof ui !== "undefined" && ui && ui.role === "Doctor")
+        ? (((typeof timBoundDoctor === "function") && timBoundDoctor() && timBoundDoctor().name) ? timBoundDoctor().name : "")
+        : (_selDoc || extState.doctorProfile.doctorName || "");
+      if (!docName) { showToast((ui.role === "Doctor") ? "النشر يتطلب حساب دكتور مربوط — سجّل دخولك برقم الوظيفة أو بـ Google أولاً." : "اختر الدكتور أولاً.", "error"); return; }
       const batch = document.getElementById("dp-batch").value;
       const targetGroup = document.getElementById("dp-group").value;
       const subject = document.getElementById("dp-subject").value;
@@ -24186,7 +24490,9 @@ create policy "Authenticated write vault"
           sizeBytes: file.size,
           subject, category: "محاضرات نظري", doctor: docName, targetGroup,
           description: "مرفوع من بوابة الدكتور للدفعة: " + batch + " (" + lectureDate + ")",
-          published: true, version: 1, deleted: false, uploadedAt: new Date().toISOString()
+          published: true, version: 1, deleted: false, uploadedAt: new Date().toISOString(),
+          cloudStatus: "pending",
+          _timLfCloudMeta: { subject: subject, title: subject + " – " + topic, doctor: docName, batch: batch, targetDate: lectureDate, startTime: startTime, division: (typeof timDivFromValue87 === "function") ? (timDivFromValue87(activityType) || "") : "", targetGroup: targetGroup, fileName: file.name, mime: file.type || "application/pdf" }
         });
       }
 
@@ -24207,7 +24513,7 @@ create policy "Authenticated write vault"
       saveExtState();
       if (isGithubConfigured() && ghCfg.autoPush) githubPushAllData(true);
       renderApp();
-      showToast("تم نشر محاضرة الغد بنجاح وتظهر الآن في بوابة الطالب والمكتبة!", "success");
+      showToast("تم نشر محاضرة الغد بنجاح — تُزامَن نسختها السحابية الآن.", "success");
     });
 
     document.querySelectorAll("[data-dp-del]").forEach(b => b.addEventListener("click", () => {
@@ -24246,12 +24552,19 @@ create table if not exists public.tim_vault_files (
   version int default 1,
   storage_path text,
   public_url text,
-  uploaded_at timestamptz default now()
+  uploaded_at timestamptz default now(),
+  uploaded_by_role text,
+  uploaded_by_name text,
+  uploaded_by_email text
 );
 alter table public.tim_vault_files enable row level security;
 create policy "Vault read" on public.tim_vault_files for select using (auth.uid() is not null);
 create policy "Vault write" on public.tim_vault_files for all using (auth.uid() is not null) with check (auth.uid() is not null);
--- Create Storage Bucket named: trustinmed-vault (PRIVATE bucket, never public; files are served only through the app with signed access; uploads/deletes require authentication)`;
+-- Create Storage Bucket named: trustinmed-vault (PRIVATE bucket, never public; files are served only through the app with signed access; uploads/deletes require authentication)
+-- FIX1 (U13): the upload now goes ONLY through the code-gated RPC
+-- tim_upload_vault_file (tim_upload_identity.sql, Super Admin code
+-- only) — run that file once in Supabase; the direct Storage/table
+-- path in the app is retired.`;
 
   function loadSharedVault() {
     try {
@@ -24566,6 +24879,8 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
                   <div class="text-[11px] text-slate-600 mt-1.5 space-y-0.5">
                     ${f.doctor ? `<div>👨‍⚕️ ${escapeHtml(f.doctor)}</div>` : ''}
                     ${f.author ? `<div>✍️ ${escapeHtml(f.author)}</div>` : ''}
+                    ${f.uploadedByName ? `<div>👤 رفعه: ${escapeHtml(f.uploadedByName)}</div>` : ''}
+                    ${f.cloudStatus === "local-only" ? `<div class="text-amber-700 font-bold">⚠️ محفوظ على هذا الجهاز فقط — لم يصل إلى السحابة بعد</div>` : ''}
                     <div class="flex flex-wrap gap-1.5 pt-1">
                       ${isCached ? '<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">🟢 متاح بدون إنترنت</span>' : '<span class="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">☁️ سحابي</span>'}
                       ${nObj && nObj.page ? `<span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">🔖 ص ${nObj.page}</span>` : ''}
@@ -24586,6 +24901,7 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
                     </div>
                     <div class="flex gap-2">
                       <button data-bv-note="${f.id}" type="button" class="text-[11px] font-bold text-indigo-700 hover:underline">🔖 ملاحظة</button>
+                      ${f.cloudStatus === "local-only" ? `<button data-bv-retry="${f.id}" type="button" class="text-[11px] font-bold text-amber-600 hover:underline">🔄 إعادة الرفع</button>` : ''}
                       ${ui.role === "Super Admin" ? `<button data-bv-del="${f.id}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline">حذف</button>` : ''}
                     </div>
                   </div>
@@ -24596,6 +24912,35 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
         </div>
       </div>
     `;
+  }
+
+  // FIX1 (U13): vault upload goes ONLY through the code-gated RPC
+  // (tim_upload_vault_file) — never a direct Storage upload or a
+  // direct table upsert. Returns {ok, id, size_bytes, ...} or a
+  // tagged failure ({ok:false, kind:"missing"} when the SQL is unrun).
+  async function timVaultUploadRpc(meta, dataBase64) {
+    const code = timGetSessionCode();
+    if (!code) return { ok: false, reason: "no-code" };
+    const pMeta = {
+      // FIX1 (U13): forward the FULL meta — the SQL reads title,
+      // subject, category, doctor, author, batch, description and
+      // id from p_meta too (camelCase); sending only the 5 upload
+      // keys would store the row with an empty title/subject.
+      id: meta.id || "",
+      title: meta.title || meta.fileName || "",
+      fileName: meta.fileName, subject: meta.subject || "", category: meta.category || "",
+      doctor: meta.doctor || "", author: meta.author || "", batch: meta.batch || "",
+      description: meta.description || "",
+      lecNum: meta.lecNum, highYield: !!meta.highYield,
+      storagePath: meta.storagePath || "", publicUrl: meta.publicUrl || ""
+    };
+    const res = await timLfRpc("tim_upload_vault_file", {
+      p_code: code,
+      p_meta: pMeta,
+      p_data_base64: dataBase64,
+      p_actor_email: timSessionActorEmail()
+    });
+    return res;
   }
 
   function bindBatchVaultEvents() {
@@ -24669,7 +25014,7 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
       const batch = document.getElementById("bv-up-batch").value;
       const highYield = document.getElementById("bv-up-hy").checked;
 
-      let cnt = 0;
+      let cnt = 0, cloudCnt = 0;
       for (const file of files) {
         if (!file.name.toLowerCase().endsWith(".pdf")) continue;
         try { const h = await file.slice(0, 5).text(); if (!h.startsWith("%PDF-")) { showToast(file.name + " ليس PDF صالحاً.", "error"); continue; } } catch (err) {}
@@ -24680,44 +25025,76 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
           const ghUrl = await githubUploadPdfFile(file, subject, id);
           if (ghUrl) publicUrl = ghUrl;
         }
-        if (!publicUrl && isSupabaseConnected && supabaseClient) {
-          try {
-            storagePath = batch.replace(/\s+/g, "_") + "/" + subject.replace(/\s+/g, "_") + "/" + id + "_" + file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-            const { error: uErr } = await supabaseClient.storage.from(vaultUi.bucket).upload(storagePath, file, { contentType: "application/pdf", upsert: true });
-            if (!uErr) {
-              const pub = supabaseClient.storage.from(vaultUi.bucket).getPublicUrl(storagePath);
-              publicUrl = pub && pub.data ? pub.data.publicUrl : "";
-            }
-          } catch (err) {}
-        }
+        // FIX1 (U13): NO direct Storage upload — the vault bytes go
+        // through the code-gated RPC below (tim_upload_vault_file).
+        // (The GitHub copy above is kept as a backup link only.)
         const meta = {
           id, title: (files.length === 1 && customTitle) ? customTitle : file.name.replace(/\.pdf$/i, ""),
           fileName: file.name, subject, category, lecNum, doctor, author, batch, highYield,
-          sizeBytes: file.size, version: 1, storagePath, publicUrl, uploadedAt: new Date().toISOString()
+          sizeBytes: file.size, version: 1, storagePath, publicUrl, uploadedAt: new Date().toISOString(),
+          cloudStatus: "pending"
         };
+        // FIX1 (U13): vault cloud upload is RPC-ONLY (Super Admin
+        // code). Until tim_upload_identity.sql runs, the RPC is
+        // missing and the file stays local-only (honest, not
+        // silently cloud-less).
+        let vaultCloudOk = false;
+        try {
+          const dataBase64 = await timLfBlobToBase64(file);
+          const up = await timVaultUploadRpc(meta, dataBase64);
+          if (up && up.ok) {
+            vaultCloudOk = true;
+            meta.cloudStatus = "uploaded";
+            meta.cloudId = (up.data && up.data.id) ? up.data.id : meta.id;
+            meta.uploadedByName = (up.data && up.data.uploaded_by_name) || timSessionActorName() || meta.author || "";
+            meta.uploadedByRole = (up.data && up.data.uploaded_by_role) || "Super Admin";
+            meta.uploadedByEmail = (up.data && up.data.uploaded_by_email) || timSessionActorEmail() || "";
+            if (up.data && up.data.public_url) meta.publicUrl = up.data.public_url;
+            if (up.data && up.data.storage_path) meta.storagePath = up.data.storage_path;
+          } else {
+            meta.cloudStatus = "local-only";
+          }
+        } catch (err) { meta.cloudStatus = "local-only"; }
         timVault.files.unshift(meta);
-        if (isSupabaseConnected && supabaseClient) {
-          try {
-            await supabaseClient.from("tim_vault_files").upsert({
-              id: meta.id, title: meta.title, file_name: meta.fileName, subject: meta.subject,
-              category: meta.category, lec_num: meta.lecNum, doctor: meta.doctor, author: meta.author,
-              batch: meta.batch, high_yield: meta.highYield, size_bytes: meta.sizeBytes, version: 1,
-              storage_path: meta.storagePath, public_url: meta.publicUrl, uploaded_at: meta.uploadedAt
-            });
-          } catch (err) {}
-        }
+        if (vaultCloudOk) cloudCnt++;
         cnt++;
       }
       saveTimVault();
-      logAudit("VAULT_UPLOAD", "رفع " + cnt + " ملف PDF إلى منصة الدفعة (" + subject + ")");
+      logAudit("VAULT_UPLOAD", "رفع " + cnt + " ملف PDF إلى منصة الدفعة (" + subject + ")" + (cloudCnt ? " — وصل إلى السحابة: " + cloudCnt : " — لم يصل أي ملف إلى السحابة (محلي فقط)"));
       if (isGithubConfigured() && ghCfg.autoPush) githubPushAllData(true);
       renderApp();
-      showToast("تم رفع وحفظ " + cnt + " ملف PDF (جاهز بدون إنترنت" + (isSupabaseConnected ? " + السحابة" : "") + ")!", "success");
+      // FIX1 (U13): the toast follows the cloud result — a local-only
+      // save is never announced as a cloud upload.
+      if (cloudCnt === cnt && cnt > 0) showToast("تم رفع وحفظ " + cnt + " ملف PDF إلى السحابة!", "success");
+      else if (cloudCnt > 0) showToast("تم حفظ " + cnt + " ملف PDF — وصل إلى السحابة: " + cloudCnt + "، والباقي محفوظ على هذا الجهاز فقط.", "warning");
+      else showToast("تم حفظ " + cnt + " ملف PDF على هذا الجهاز فقط — لم يصل إلى السحابة. أعد الرفع من زر «إعادة الرفع» بعد تشغيل ملف SQL في Supabase.", "warning");
     });
 
     document.querySelectorAll("[data-bv-fav]").forEach(b => b.addEventListener("click", () => { const id = b.getAttribute("data-bv-fav"); timVault.favorites[id] = !timVault.favorites[id]; saveTimVault(); renderApp(); }));
     document.querySelectorAll("[data-bv-study]").forEach(b => b.addEventListener("click", () => { timVault.studyStatus[b.getAttribute("data-bv-study")] = b.getAttribute("data-val"); saveTimVault(); renderApp(); }));
     document.querySelectorAll("[data-bv-read]").forEach(b => b.addEventListener("click", () => { const f = timVault.files.find(x => x.id === b.getAttribute("data-bv-read")); if (f) vaultOpenPdf(f); }));
+    // FIX1 (U13): retry a local-only vault file through the RPC.
+    document.querySelectorAll("[data-bv-retry]").forEach(b => b.addEventListener("click", async () => {
+      const id = b.getAttribute("data-bv-retry");
+      const f = timVault.files.find(x => x.id === id);
+      if (!f) return;
+      const blob = await vaultGetBlob(id);
+      if (!blob) { showToast("تعذّر العثور على الملف محلياً لإعادة رفعه.", "error"); return; }
+      const dataBase64 = await timLfBlobToBase64(blob);
+      const up = await timVaultUploadRpc(f, dataBase64);
+      if (up && up.ok) {
+        f.cloudStatus = "uploaded";
+        f.uploadedByName = (up.data && up.data.uploaded_by_name) || f.uploadedByName || "";
+        f.uploadedByRole = (up.data && up.data.uploaded_by_role) || f.uploadedByRole || "";
+        saveTimVault();
+        renderApp();
+        showToast("تم رفع الملف إلى السحابة!", "success");
+      } else if (up && up.kind === "missing") {
+        showToast("وظيفة رفع المنصة غير مهيأة في السحابة بعد — شغّل ملف tim_upload_identity.sql في Supabase أولاً.", "error");
+      } else {
+        showToast("تعذّر رفع الملف إلى السحابة — بقي محفوظاً على هذا الجهاز.", "error");
+      }
+    }));
     document.querySelectorAll("[data-bv-dl]").forEach(b => b.addEventListener("click", async () => {
       const f = timVault.files.find(x => x.id === b.getAttribute("data-bv-dl"));
       if (!f) return;
@@ -25418,6 +25795,209 @@ function timGetAnySessionCode() {
   return window.__timSessionCode || window.__timDoctorCode || window.__timStudentCode || null;
 }
 
+  // =====================================================================
+  // FIX 1 (2026-12-09, gaps U1-U15): upload identity + session actor.
+  // =====================================================================
+  // The session actor — who is actually proving their identity right
+  // now — from the retained session code (never from a free-text box
+  // and never from a role label). Email comes only from the bound
+  // doctor account (67), the Google session, or the stored code link.
+  function timSessionActorEmail() {
+    try {
+      const d = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (d && d.email) return timGoogleNormEmail(d.email);
+      if (typeof extState !== "undefined" && extState && extState.doctorProfile && extState.doctorProfile.googleEmail) return timGoogleNormEmail(extState.doctorProfile.googleEmail);
+      if (typeof timSecondEntryResolve === "function") {
+        const rec = timSecondEntryResolve();
+        if (rec && rec.email) return timGoogleNormEmail(rec.email);
+      }
+      if (typeof timGoogleLoadUsers === "function" && typeof localStorage !== "undefined") {
+        const sess = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null");
+        if (sess && sess.email) return timGoogleNormEmail(sess.email);
+      }
+    } catch (e) {}
+    return "";
+  }
+  function timSessionActorName() {
+    try {
+      const d = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (d && d.name) return String(d.name);
+      if (typeof extState !== "undefined" && extState && extState.doctorProfile && extState.doctorProfile.doctorName) return String(extState.doctorProfile.doctorName);
+      if (typeof timGoogleLoadUsers === "function") {
+        const em = timSessionActorEmail();
+        if (em) { const u = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === em); if (u && u.name) return String(u.name); }
+      }
+    } catch (e) {}
+    return "";
+  }
+  function timSessionActorRole() {
+    try { if (typeof ui !== "undefined" && ui && ui.role) return String(ui.role); } catch (e) {}
+    return "";
+  }
+  // An RPC call is "missing" when the server has no such function —
+  // i.e. tim_upload_identity.sql has not been run yet by the owner.
+  // Callers fall back to the pre-Fix-1 signature in that case.
+  function timFx1IsMissing(res) {
+    return !!(res && (res.kind === "missing" || (typeof res.error === "string" && /PGRST202|does not exist|not found|schema cache/i.test(res.error))));
+  }
+  // Uploader label for lecture cards: a real name, else a role-agnostic
+  // fallback — NEVER a generic role label like "المندوب" as the author.
+  // Reads both the cloud shape (uploaded_by_name) and the local shape
+  // (uploadedByName / authorName).
+  function timLfUploaderLabel(f) {
+    try {
+      const name = (f && (f.uploaded_by_name || f.uploadedByName || f.authorName)) ? String(f.uploaded_by_name || f.uploadedByName || f.authorName).trim() : "";
+      if (name) return name;
+      const role = (f && (f.uploaded_by_role || f.uploadedByRole)) ? String(f.uploaded_by_role || f.uploadedByRole) : "";
+      if (role === "Super Admin") return "المشرف العام";
+      if (role === "Admin") return "الإدارة";
+      if (role === "Doctor") return "الدكتور";
+      if (role === "Representative") return "المندوب";
+      return "—";
+    } catch (e) { return "—"; }
+  }
+  // Outbox / retry bookkeeping: a lecture whose cloud row we already
+  // wrote must not be written twice (the mirror hook may fire before
+  // the base handler saves the local record, and a retry re-sends).
+  const _timLfUploadedKeys = new Map();
+  function timLfNoteUploaded(fileName, size) {
+    try { _timLfUploadedKeys.set(String(fileName || "") + "|" + String(size || ""), Date.now()); } catch (e) {}
+  }
+  function timLfWasUploaded(fileName, size) {
+    try {
+      const at = _timLfUploadedKeys.get(String(fileName || "") + "|" + String(size || ""));
+      return !!(at && (Date.now() - at) < 10 * 60 * 1000);
+    } catch (e) { return false; }
+  }
+  // Mark the local copy of a lecture with its cloud state (id + row id),
+  // matching by local id, else by fileName+size (the mirror hook may
+  // run before the base handler saves the record).
+  function timLfMarkLocalCloud(localId, cloudId, fileName, size) {
+    try {
+      const list = (typeof extState !== "undefined" && extState && extState.libraryFiles) ? extState.libraryFiles : [];
+      let f = null;
+      if (localId) f = list.find(x => x && x.id === localId) || null;
+      if (!f && fileName) f = list.find(x => x && String(x.fileName || "") === String(fileName) && Number(x.sizeBytes || 0) === Number(size || 0)) || null;
+      if (!f) return false;
+      f.cloudStatus = "uploaded";
+      f.cloudId = cloudId || f.cloudId || null;
+      if (typeof saveExtState === "function") saveExtState();
+      return true;
+    } catch (e) { return false; }
+  }
+  function timLfSetCloudStatus(localId, status) {
+    try {
+      const list = (typeof extState !== "undefined" && extState && extState.libraryFiles) ? extState.libraryFiles : [];
+      const f = list.find(x => x && x.id === localId);
+      if (!f) return false;
+      f.cloudStatus = status;
+      if (typeof saveExtState === "function") saveExtState();
+      return true;
+    } catch (e) { return false; }
+  }
+  // Retry every local-only lecture when the library refreshes online.
+  // A file whose fingerprint says "already uploaded" is NOT re-sent —
+  // its local record is just marked uploaded (the mirror hook may
+  // have uploaded it before the base handler saved the record).
+  let _timLfOutboxRunning = false;
+  async function timLfOutboxRetry() {
+    if (_timLfOutboxRunning) return;
+    _timLfOutboxRunning = true;
+    try {
+      if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) return;
+      const list = (typeof extState !== "undefined" && extState && extState.libraryFiles) ? extState.libraryFiles : [];
+      const pending = list.filter(f => f && (f.cloudStatus === "local-only" || f.cloudStatus === "pending"));
+      for (const f of pending) {
+        try {
+          if (timLfWasUploaded(f.fileName, f.sizeBytes)) { timLfMarkLocalCloud(f.id, null, f.fileName, f.sizeBytes); continue; }
+          const blob = await idbGetBlob(f.id);
+          if (!blob) continue;
+          const file = (typeof File !== "undefined") ? new File([blob], f.fileName || "lecture.pdf", { type: f.mimeType || "application/pdf" }) : blob;
+          const meta = f._timLfCloudMeta || { subject: f.subject || "", title: f.title || f.fileName || "", doctor: f.doctor || "", targetGroup: f.targetGroup || "", fileName: f.fileName || "", mime: f.mimeType || "application/pdf" };
+          const res = await timLfDoctorUpload(file, Object.assign({}, meta, { localId: f.id }));
+          if (res && res.ok) { if (typeof renderApp === "function") renderApp(); }
+        } catch (e2) {}
+      }
+    } catch (e) {} finally { _timLfOutboxRunning = false; }
+  }
+  // Schedule publishers map (tim_get_published_scopes). null unless the
+  // server actually answered — an unrun SQL must not fake a result.
+  async function timFetchPublishedScopes() {
+    try {
+      if (!supabaseClient) return null;
+      const code = timGetAnySessionCode();
+      if (!code) return null;
+      const res = await timLfRpc("tim_get_published_scopes", { p_code: code });
+      if (!res || !res.ok || !res.data) return null;
+      return res.data;
+    } catch (e) { return null; }
+  }
+  // Doctor-plan publishers (tim_get_doctor_plans_meta). Returns the
+  // meta map {doctorName: {published_by_role, published_by_name, ...}}
+  // or null — the client reads data.meta (NOT a "publishers" key).
+  async function timDpFetchPlansMeta() {
+    try {
+      if (!supabaseClient) return null;
+      const code = timGetAnySessionCode();
+      if (!code) return null;
+      const res = await timDpRpc("tim_get_doctor_plans_meta", { p_code: code });
+      if (!res || !res.ok || !res.data || !res.data.meta) return null;
+      return res.data.meta;
+    } catch (e) { return null; }
+  }
+  function timDpPlanPublisher(doctorName) {
+    try {
+      const meta = (typeof state !== "undefined" && state && state.meta && state.meta.doctorPlansPublishers) ? state.meta.doctorPlansPublishers : null;
+      if (!meta || !doctorName) return "";
+      const row = meta[String(doctorName)] || null;
+      if (!row) return "";
+      return String(row.published_by_name || row.published_by || "");
+    } catch (e) { return ""; }
+  }
+  // Bound-doctor name for the library form (never a role label).
+  function timLibDoctorName90() {
+    try {
+      const d = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (d && d.name) return String(d.name);
+      if (typeof extState !== "undefined" && extState && extState.doctorProfile && extState.doctorProfile.doctorName) return String(extState.doctorProfile.doctorName);
+    } catch (e) {}
+    return "";
+  }
+  // =====================================================================
+  // FIX1-B4 (2026-12-09, returning code accounts): a DISPLAY-ONLY
+  // marker that a code entry (role code / job number) succeeded on
+  // this device. It grants nothing and proves nothing — it only tells
+  // the gate "this device entered by code before", so the known-code
+  // + job-number section opens by itself instead of hiding behind a
+  // tap. Student personal-code accounts already have their own markers.
+  // =====================================================================
+  const TIM_RETURNING_CODE_KEY = "trust_in_med_returning_code_v1";
+  function timGateRememberCodeEntry(role) {
+    try { localStorage.setItem(TIM_RETURNING_CODE_KEY, JSON.stringify({ role: String(role || ""), at: new Date().toISOString() })); } catch (e) {}
+  }
+  function timGateHasReturningCodeMarker() {
+    try {
+      const raw = localStorage.getItem(TIM_RETURNING_CODE_KEY);
+      if (!raw) return false;
+      const rec = JSON.parse(raw);
+      return !!(rec && rec.at);
+    } catch (e) { return false; }
+  }
+  function timGateHasReturningMarker() {
+    try {
+      if (timGateHasReturningCodeMarker()) return true;
+      if (localStorage.getItem(TIM_GOOGLE_SESSION_KEY)) return true;
+      if (localStorage.getItem(TIM_DEVICE_TRUST_KEY)) return true;
+      if (localStorage.getItem(TIM_OFFLINE_SESSION_KEY)) return true;
+      if (typeof timReturningLinksLoad === "function") {
+        const links = timReturningLinksLoad();
+        if (links && links.length) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+
 const timValidateCodeImpl44 = timValidateCode;
 timValidateCode = async function (code) {
   const role = await timValidateCodeImpl44(code);
@@ -25919,6 +26499,12 @@ async function timCodesPollCheck() {
           lectureTitle: String(p.lectureTitle || ""),
           sessionDate: String(p.sessionDate || x.session_date || ""),
           savedBy: String(p.savedBy || ""),
+          // FIX1 (U6): the server-stamped uploader name/email ride
+          // the payload; the actorEmail hint itself is NEVER stored
+          // locally (this normalize builds a fresh payload object,
+          // so actorEmail is dropped here by construction).
+          savedByName: String(p.savedByName || ""),
+          savedByEmail: String(p.savedByEmail || ""),
           savedAt: String(p.savedAt || ""),
           regIds: (p.regIds && typeof p.regIds === "object" && !Array.isArray(p.regIds)) ? p.regIds : {},
           rows: Array.isArray(p.rows) ? p.rows : []
@@ -26174,7 +26760,14 @@ async function timCodesPollCheck() {
       lectureTitle: String(sheet.lectureTitle || ""),
       sessionDate: String(sheet.date || ""),
       savedBy: (typeof ui !== "undefined" && ui && ui.role) ? ui.role : "",
-      savedAt: new Date().toISOString()
+      savedAt: new Date().toISOString(),
+      // FIX1 (U6): the actor email hint — the server resolves the
+      // uploader name from the bound account / code claim / Google
+      // row and stamps savedByName/savedByEmail into the payload.
+      // The client-resolved name is a display convenience only; the
+      // server value wins on the next fetch.
+      actorEmail: timSessionActorEmail(),
+      savedByName: timSessionActorName()
     };
   }
 
@@ -26270,6 +26863,15 @@ async function timCodesPollCheck() {
     // (handler-level, not just hidden buttons). Doctors still save
     // their own new sheets through this same function.
     if (typeof ui !== "undefined" && ui && ui.role === "Representative") { showToast("المندوب للطباعة فقط — تصحيح الكشوفات وحفظها للأدمن والسوبر أدمن.", "error"); return; }
+    // FIX1 (U7): a Doctor saves attendance ONLY for his bound subject
+    // and his assigned groups — the server re-checks, the client
+    // refuses early with an honest message.
+    if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+      const _b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (!_b) { showToast("حفظ التحضير يتطلب حساب دكتور مربوط — سجّل دخولك برقم الوظيفة أو بـ Google أولاً.", "error"); return; }
+      if (_b.subjects.length && _b.subjects.indexOf(sheet.subject) < 0) { showToast("لا يمكنك حفظ تحضير لمادة خارج مادتك.", "error"); return; }
+      if (sheet.kind === "prac" && _b.pracGroups.length && sheet.grp && _b.pracGroups.indexOf(Number(sheet.grp)) < 0 && _b.pracGroups.indexOf(String(sheet.grp)) < 0) { showToast("لا يمكنك حفظ تحضير لمجموعة خارج مجموعاتك.", "error"); return; }
+    }
     // ATTENDANCE_FIX63: a Doctor never even starts a save over an
     // already-saved sheet (the server refuses it too — this is the
     // friendly front door of the same rule).
@@ -26283,20 +26885,10 @@ async function timCodesPollCheck() {
     if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && timAttLectureAlreadyUploaded(sheet)) { showToast("تم رفع هذا الكشف من قبل — التحضير مرفوع مسبقاً، لا يمكن رفعه مرتين. أنشئ محاضرة جديدة لتحضير جديد.", "error"); return; }
     const code = timAttStaffCode();
     if (code) { timAttDoSaveSheet(code); return; }
-    openModal("☁️ حفظ ورفع كشف التحضير", `
-      <div class="space-y-3">
-        <p class="text-xs text-slate-600 leading-relaxed">سيُحفظ كشف <strong>${escapeHtml(sheet.subject)}</strong> (${sheet.kind === "theo" ? "نظري " + escapeHtml(sheet.grp) : "عملي — المجموعة " + escapeHtml(sheet.grp)}) — ${escapeHtml(timAttLectureLabel({ n: parseInt(String(sheet.lectureKey).replace("L", ""), 10) || 0, title: sheet.lectureTitle }))} بتاريخ ${escapeHtml(sheet.date)} في السحابة ويظهر <strong>فوراً لكل الطلاب</strong>. أدخل رمزك (دكتور / أدمن / سوبر أدمن) للتأكيد.</p>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز الحفظ</label>
-          <input id="timatt-save-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
-        </div>
-      </div>
-    `, () => {
-      const el = document.getElementById("timatt-save-code");
-      const c = el ? el.value.trim() : "";
-      if (!c) { showToast("أدخل الرمز أولاً — أو أغلق النافذة وستبقى العلامات على هذه الصفحة فقط دون نشر.", "warning"); return true; }
-      timAttDoSaveSheet(c);
-    }, "💾 حفظ ورفع", "bg-indigo-600 hover:bg-indigo-700");
+    // FIX1 (U9): no free-text code prompt — saving needs a retained
+    // session code; without one the user must sign in again.
+    showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error");
+    return;
   }
 
   // ---------------- student record ---------------------------------------
@@ -27985,6 +28577,15 @@ async function timCodesPollCheck() {
         }
       } else if (res.kind === "missing") timDpState.available = false;
     } catch (e) {}
+    // FIX1 (U12): refresh the publishers map (who published whose
+    // plans) alongside the plans themselves.
+    try {
+      const _meta = await timDpFetchPlansMeta();
+      if (_meta) {
+        if (typeof state !== "undefined" && state && state.meta) state.meta.doctorPlansPublishers = _meta;
+        try { if (typeof saveState === "function") saveState(); } catch (e2) {}
+      }
+    } catch (e3) {}
     timDpState.fetching = false;
   }
 
@@ -27997,7 +28598,12 @@ async function timCodesPollCheck() {
   }
 
   async function timDpPublishPlans(code, doctor, plans) {
-    const res = await timDpRpc("tim_publish_doctor_plans", { p_code: (code || "").trim(), p_doctor: doctor || "", p_plans: Array.isArray(plans) ? plans : [] }, 15000);
+    // FIX1 (U12): actor hint + pre-Fix-1 fallback (4→3 args).
+    const args = { p_code: (code || "").trim(), p_doctor: doctor || "", p_plans: Array.isArray(plans) ? plans : [], p_actor_email: timSessionActorEmail() };
+    let res = await timDpRpc("tim_publish_doctor_plans", args, 15000);
+    if (!res.ok && res.kind === "missing") {
+      res = await timDpRpc("tim_publish_doctor_plans", { p_code: (code || "").trim(), p_doctor: doctor || "", p_plans: Array.isArray(plans) ? plans : [] }, 15000);
+    }
     if (!res.ok) return res;
     const d = res.data;
     if (!d || d.ok !== true) return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم النشر — تحقق من الرمز." };
@@ -28013,8 +28619,10 @@ async function timCodesPollCheck() {
 
   async function timDpDoPublish(code, doctor) {
     const res = await timDpPublishPlans(code, doctor, timDpPlansForDoctor(doctor));
-    if (res.ok) { timDpRefresh(true); return; }
-    if (res.kind === "missing") return; // SQL not run yet — stay silent (pre-§65 behaviour)
+    if (res.ok) { showToast("تم نشر خطط محاضرات الغد إلى السحابة!", "success"); timDpRefresh(true); return; }
+    // FIX1 (U12): a missing RPC is no longer silent — the plans are
+    // local-only and the user is told why.
+    if (res.kind === "missing") { showToast("وظيفة نشر الخطط غير مهيأة في السحابة بعد — شغّل ملف tim_upload_identity.sql في Supabase أولاً. الخطط محفوظة على هذا الجهاز فقط.", "warning"); return; }
     showToast("تعذّرت مزامنة خطط محاضرات الغد إلى السحابة (" + timDpReasonText(res) + ") — الخطط محفوظة على هذا الجهاز وستظهر للطلاب عند نجاح المزامنة.", "warning");
   }
 
@@ -28023,30 +28631,35 @@ async function timCodesPollCheck() {
     let code = null;
     if (typeof timGetDoctorSessionCode === "function") code = timGetDoctorSessionCode();
     if (!code && typeof timGetSessionCode === "function") code = timGetSessionCode();
-    if (!code) { timDpPromptCodeAndPublish(doctor); return; }
+    // FIX1 (U9): no free-text code prompt — the retained session
+    // code is the proof; without one the user must sign in again.
+    if (!code) { showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error"); return; }
     timDpDoPublish(code, doctor);
   }
 
   function timDpPublishCurrentPlans() {
     try {
-      const doctor = (extState.doctorProfile && extState.doctorProfile.doctorName) || (state.doctors && state.doctors[0] ? state.doctors[0].name : "");
+      // FIX1 (U12): the plans are the BOUND doctor's only — an
+      // unbound Doctor session (or a stale profile name) publishes
+      // nothing. Admins/Super Admins publish for the profile doctor.
+      let doctor = "";
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+        const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        doctor = (b && b.name) ? b.name : "";
+      } else {
+        doctor = (extState.doctorProfile && extState.doctorProfile.doctorName) || "";
+      }
+      if (!doctor) return;
       timDpPublishForDoctor(doctor);
     } catch (e) {}
   }
 
+  // FIX1 (U9): the free-text code prompt is REMOVED — plans publish
+  // with the retained session code only. Kept as a safe stub so
+  // stale callers degrade honestly.
   function timDpPromptCodeAndPublish(doctor) {
-    openModal("رمز الدخول — مزامنة خطط الغد", `
-      <div class="space-y-3">
-        <p class="text-xs font-semibold text-slate-600 leading-6">لنشر خطط محاضرات الغد إلى السحابة (ليشاهدها الطلاب على أجهزتهم) أدخل رمز الدخول الخاص بالدكتور أو الإدارة. الخطط محفوظة على هذا الجهاز بكل الأحوال.</p>
-        <input id="timdp-code" type="password" dir="ltr" class="w-full border-2 border-slate-200 focus:border-[#5B63F6] rounded-xl px-3 py-2.5 text-sm font-bold outline-none" placeholder="رمز الدخول" />
-      </div>
-    `, async () => {
-      const inp = document.getElementById("timdp-code");
-      const code = inp ? inp.value.trim() : "";
-      if (!code) { showToast("أدخل رمز الدخول أولاً.", "warning"); return false; }
-      await timDpDoPublish(code, doctor);
-      return true;
-    }, "نشر إلى السحابة", "bg-[#5B63F6] hover:bg-[#4a51d9] text-white");
+    showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error");
+    return Promise.resolve({ ok: false, reason: "no-code" });
   }
 
   function bindDoctorPlansCloudEvents() {
@@ -28344,7 +28957,7 @@ async function timCodesPollCheck() {
             const p = (s.payload.present || []).length, a = (s.payload.absent || []).length;
             return `<button data-timatt-sheets-open="${esc(timAttSheetsPortalKey(s))}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 hover:bg-indigo-50/50 ${timAttSheetsPortal.sheetKey === timAttSheetsPortalKey(s) ? "bg-indigo-50" : ""}">
               <span class="min-w-0 flex-1"><span class="block text-xs font-bold text-slate-700 truncate">${esc(s.subject)} — ${esc(s.payload.lectureTitle || s.lecture_key)}</span>
-              <span class="block text-[10px] text-slate-400">${esc(s.kind === "theo" ? "نظري " + s.grp : "عملي — المجموعة " + s.grp)} • ${esc(timAttDateLabel(s.session_date))} • حفظه: ${esc(s.payload.savedBy || "—")}</span></span>
+              <span class="block text-[10px] text-slate-400">${esc(s.kind === "theo" ? "نظري " + s.grp : "عملي — المجموعة " + s.grp)} • ${esc(timAttDateLabel(s.session_date))} • حفظه: ${esc(s.payload.savedByName || s.payload.savedBy || "—")}</span></span>
               <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-emerald-100 text-emerald-800">حاضر ${p}</span>
               <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-rose-100 text-rose-800">غائب ${a}</span>
               <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">${timAttSheetsPortalCanView() ? "فتح وتصحيح ←" : "عرض الكشف ←"}</span>
@@ -32508,6 +33121,7 @@ async function timCodesPollCheck() {
         // code; record the validation so Settings can require a validated
         // Super Admin session for the codes-management form.
         timGateSwitchPreEnter79(false); // GATESWITCH79 (§79): switch mode only — clear the old session + leave switch mode first (a no-op at boot)
+        try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry(role); } catch (e2) {} // FIX1-B4: returning-code marker (display only)
         timGateEnterSession(role); // ROLESWITCH76 (§76): the gate entry lives in ONE shared function now (role_switch76.js) — this call IS the block it replaced, verbatim.
         return;
       }
@@ -32521,6 +33135,7 @@ async function timCodesPollCheck() {
         try { bound67 = await timDoctorAcctTryLogin(val); } catch (e) { bound67 = null; }
         if (bound67) {
           timGateSwitchPreEnter79(true); // GATESWITCH79 (§79): switch mode only — §67 already bound the new identity, so the clearing keeps it (a no-op at boot)
+          try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry("Doctor"); } catch (e2) {} // FIX1-B4: returning-code marker (display only)
           timGateEnterSession("Doctor", bound67.name); // ROLESWITCH76 (§76): shared gate entry (bound variant) — see role_switch76.js.
           return;
         }
