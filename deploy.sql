@@ -115,6 +115,30 @@
 --      schedule at all. This file parses the digits first, then
 --      range-checks. Found by the Fix 2 pglite harness, 2026-12-09.)
 --
+--  16. tim_student_plans_fix5.sql           (FIX 5, 2026-12-10 — NEW,
+--      run once, AFTER tim_announcements_my.sql (Fix 3) AND
+--      tim_fx1_target_multi.sql (Fix 2): redefines ONLY
+--      tim_list_my_doctor_plans so a code-only / Google-only student
+--      receives ONLY his own groups' doctor plans (server-side
+--      ANY-key group filter; same proof, same return shape).
+--      Until it runs, the old RPC keeps answering all plans and the
+--      client-side filter is the only protection — the portal says so.
+--      NEVER re-run an earlier file afterwards or the FIX-5 gate
+--      silently drops — put later changes in a NEW file appended here.)
+--
+--  OWNER SQL STILL TO RUN (from the student audit — the client now
+--  names each file honestly instead of failing silently):
+--   * tim_rate_limit.sql (#7) — online code-guessing lockout; until
+--     it runs, wrong-code refusal relies on the RPC timeout only.
+--   * tim_results_hardening.sql (#5) — do NOT run #5 itself (it would
+--     redefine tim_save_results to the pre-Fix-1 form, C17); its
+--     tim_get_my_results duplicate-reg_id hardening, if still wanted,
+--     must go in a NEW file.
+--   * tim_grants_rerun.sql — re-run if رقم القيد verification ever
+--     reports "تعذّر التحقق" on a fresh device (anon grants on
+--     tim_students / tim_google_users).
+--   * tim_doctor_job_email.sql (#2) — still not run (see #2 above).
+--
 --  NOTE (C1): tim_codes_info.sql never existed as a file — the RPC is
 --  defined inside tim_accounts_fix2.sql (#13). The comments in
 --  index.html / tim_security70.sql / tim_card_rule_fix75.sql that

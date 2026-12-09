@@ -2349,7 +2349,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // Returns ONLY the student's own groups. Unknown group -> empty arrays.
   // NEVER falls back to the first group, NEVER defaults to 1 / A.
   function timFilterScopesForStudent(cache, student) {
-    const out = { prac: [], theo: {}, publishedAt: null, empty: true };
+    const out = { prac: [], theo: {}, publishedAt: null, empty: true, missing: !!(cache && cache.missing) };
     if (!cache || typeof cache !== "object" || !timStudentHasGroup(student)) return out;
     const scopes = (cache.scopes && typeof cache.scopes === "object") ? cache.scopes : {};
     let latest = null;
@@ -2548,6 +2548,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!code || !_isAdminCode) {
       const rj = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me_jwt", {}), 8000);
       if (rj && !rj.__timTimeout && !rj.error && rj.data && rj.data.ok !== false) return timFetchMyScheduleNormalize(rj.data || {});
+      // PHASE 2 FIX 5 (student #22): a missing RPC is NOT "offline"
+      // and NOT "not published" — remember it, so the portal can say
+      // honestly that the schedule feature is not activated on the
+      // server (run tim_my_schedule_lecture_files.sql) instead of
+      // showing yesterday's schedule as current, or "not published"
+      // for something that WAS published.
+      let _schedMissing = false;
+      const _isMissingErr = e => e && /PGRST202|does not exist|Could not find the function/i.test(((e.message || "") + " " + (e.code || "")));
+      if (rj && rj.error && _isMissingErr(rj.error)) _schedMissing = true;
       // PHASE2-B 2026-12-09 (student row 17): a CODE-ONLY student has
       // no JWT either, so the JWT reader refuses him too. Fall back to
       // the code-proven reader tim_get_my_schedule (same shape as
@@ -2560,8 +2569,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (rm.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
           return timFetchMyScheduleNormalize(rm.data || {});
         }
+        if (rm && rm.error && _isMissingErr(rm.error)) _schedMissing = true;
       }
       if (rj && rj.data && rj.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
+      if (_schedMissing) return { scopes: {}, empty: true, missing: true };
       return undefined;
     }
     const r = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me", { p_code: code, p_reg_id: regId }), 8000);
@@ -2640,6 +2651,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (linkedGroups) { s.pracGroup = linkedGroups.prac; s.theoGroup = linkedGroups.theo; }
     const rawCache = state.publishedScheduleCache;
     const cache = rawCache ? timFilterScopesForStudent(rawCache, linkedGroups) : null;
+    // PHASE 2 FIX 5 (student #22): the server answered "this RPC does
+    // not exist" — the feature is not activated, which is NOT the same
+    // as "not published". Say which file the Super Admin must run.
+    if (cache && cache.missing) {
+      return `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-center font-bold">⚠️ ميزة الجدول المنشور غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_my_schedule_lecture_files.sql في Supabase ثم أعد فتح الصفحة.</p>`;
+    }
     if (!cache || cache.empty) {
       return `<p class="text-xs text-slate-500 text-center py-2">لم يتم نشر الجدول بعد</p>`;
     }
@@ -2729,6 +2746,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const s = timSchedPubUi();
     if (s.fetching) return;
     if (!document.getElementById("sched-pub-body")) return;
+    // PHASE 2 FIX 5 (student #19/#21): the personal-page lecture list
+    // is now derived from this cache, so a re-render here must repaint
+    // it too — but only when the payload actually changed (signature
+    // guard), or every render would refetch forever. A 15 s throttle
+    // applies once a cache exists; the first load always fetches.
+    try {
+      const _now = Date.now();
+      if (state.publishedScheduleCache && window.__timFix5SchedLastOk && (_now - window.__timFix5SchedLastOk) < 15000) return;
+    } catch (e) {}
     s.fetching = true;
     try {
       // SCOPED 2026-12-08: drop any old-shape (whole-payload) cache —
@@ -2746,15 +2772,38 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const legacy = await timFetchPublishedSchedule();
         if (legacy && typeof legacy === "object" && typeof timApplyPublishedCatalogs === "function") timApplyPublishedCatalogs(legacy);
       } catch (e) { /* catalogs: offline — local lists stay */ }
-      const mine = await timFetchMySchedule(); // {scopes} or {scopes:{}, refused:true} or undefined
-      try { window.__timFix3SchedStale = (mine === undefined); } catch (e) {}
+      const mine = await timFetchMySchedule(); // {scopes} or {scopes:{}, refused:true} or {scopes:{}, missing:true} or undefined
+      try { window.__timFix3SchedStale = (mine === undefined); window.__timFix5SchedState = (mine === undefined) ? "stale" : (mine && mine.missing) ? "missing" : "ok"; } catch (e) {}
       if (mine && typeof mine === "object") {
         const prev = state.publishedScheduleCache ? JSON.stringify(state.publishedScheduleCache) : "";
-        if (JSON.stringify(mine) !== prev) { state.publishedScheduleCache = mine; saveState(true); }
+        const sig = JSON.stringify(mine);
+        if (sig !== prev) {
+          state.publishedScheduleCache = mine; saveState(true);
+          try { window.__timFix5SchedLastOk = Date.now(); } catch (e2) {}
+        }
         const body = document.getElementById("sched-pub-body");
         if (body) { body.innerHTML = timSchedPubBodyHtml(); timBindSchedPubSelects(); }
+        // FIX 5 (#19): the lecture list reads this same cache — repaint
+        // the whole portal once per new payload so a fresh device shows
+        // its cloud lectures instead of the stale local list.
+        try {
+          if (sig !== window.__timFix5SchedSig && typeof ui !== "undefined" && ui && ui.activeView === "student-portal" && typeof renderApp === "function") {
+            window.__timFix5SchedSig = sig;
+            renderApp();
+          } else if (sig !== window.__timFix5SchedSig) { window.__timFix5SchedSig = sig; }
+        } catch (e2) {}
+      } else {
+        // FIX 5 (#21): the fetch failed (offline / RPC error) — the
+        // stale flag alone never showed, because nothing re-rendered
+        // the card. Repaint the body so the amber "saved copy may be
+        // old" note appears instead of yesterday's schedule looking
+        // current. The cached scopes stay, labelled stale.
+        try {
+          const body = document.getElementById("sched-pub-body");
+          if (body) { body.innerHTML = timSchedPubBodyHtml(); timBindSchedPubSelects(); }
+        } catch (e2) {}
       }
-    } catch (e) { try { window.__timFix3SchedStale = true; } catch (e2) {} /* offline: the local scoped cache (if any) stays on screen, labelled stale */ }
+    } catch (e) { try { window.__timFix3SchedStale = true; window.__timFix5SchedState = "stale"; } catch (e2) {} /* offline: the local scoped cache (if any) stays on screen, labelled stale */ }
     s.fetching = false;
   }
 
@@ -5906,6 +5955,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // panel opens (best-effort; the refreshers no-op off-portal).
       try { if (typeof timRefreshPublishedSchedule === "function") { const _r1 = timRefreshPublishedSchedule(); if (_r1 && typeof _r1.catch === "function") _r1.catch(function () {}); } } catch (e) {}
       try { if (typeof timRefreshPublishedReport === "function") { const _r2 = timRefreshPublishedReport(); if (_r2 && typeof _r2.catch === "function") _r2.catch(function () {}); } } catch (e) {}
+      // FIX 5 (#25): the plan answers read the merged plan list — refresh
+      // the cloud plans too, or the assistant says "no lectures" for a
+      // plan published from another device.
+      try { if (typeof timDpRefresh === "function") timDpRefresh(false); } catch (e) {}
       if (!timAssistantUi.msgs.length) {
         const greet = (typeof timAssistantGreetingV2 === "function") ? timAssistantGreetingV2(nextRole) : ("أهلاً 👋 " + timAssistantHelp());
         timAssistantUi.msgs.push({ from: "bot", text: greet });
@@ -7266,6 +7319,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // the session code (any proven role code, or a bound doctor's
     // private code via timGetAnySessionCode). Pre-gate (no proven
     // code yet) stay silent and keep whatever is cached.
+    // PHASE 2 FIX 5 (student #17): a STUDENT never takes the unfiltered
+    // shared-code path below — even when he holds a shared code in
+    // memory, his list comes from the student-scoped RPC (the server
+    // filters to his own groups). The unfiltered RPCs return every
+    // group's files for any valid role code; a client-side filter alone
+    // cannot protect the bytes or the persisted cache.
+    const _isStudent5 = (typeof ui !== "undefined" && ui && ui.role === "Student");
     let code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
     if (!code && typeof ui !== "undefined" && ui && ui.role === "Doctor") {
       // PHASE 2 FIX 4 (row 28): a doctor whose session code died
@@ -7273,7 +7333,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // misleading "sign in first" while he IS signed in.
       code = await timDoctorEnsureSessionCode();
     }
-    if (!code) {
+    if (!code || _isStudent5) {
       // PHASE2-B 2026-12-09 (student row 18): lecture files were locked
       // for EVERY student without a shared code. A linked student now
       // lists through the student-scoped RPC instead — the Google JWT
@@ -7293,6 +7353,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (_resB.kind === "missing") return _resB;
         if (!_resB.ok) return _resB;
       }
+      // FIX 5: a student with no linked رقم القيد has no groups — he
+      // sees NOTHING (fail closed), never the unfiltered list. The
+      // portal tells him to link his number first.
+      if (_isStudent5) return { ok: true, items: [] };
       if (typeof ui !== "undefined" && ui && ui.role === "Doctor") return { ok: false, kind: "locked", error: (typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "انتهت الجلسة — أعد الدخول برقم الوظيفة." };
       return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
     }
@@ -7435,6 +7499,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // Drive — fetch them via the function (the RPC would return
     // only a byte-less pointer for such a row).
     const item82 = timLfItems().find(x => x.id === id);
+    // PHASE 2 FIX 5 (student #17): a student never downloads bytes
+    // for a file outside his own groups — check the known list item
+    // BEFORE any fetch (drive or RPC). An unknown id still goes to
+    // the scoped RPC, which checks server-side; a KNOWN out-of-scope
+    // id is refused here without touching the network. This also
+    // covers a cache poisoned before Fix 5 by a shared-code session.
+    const _isStudentG = (typeof ui !== "undefined" && ui && ui.role === "Student");
+    if (_isStudentG && item82) {
+      try {
+        if (typeof timLfOwnGroupItems === "function" && timLfOwnGroupItems([item82]).length === 0) {
+          return { ok: false, kind: "rejected", error: "الملف غير موجود في السحابة." };
+        }
+      } catch (e) {}
+    }
     if (item82 && item82.storage_backend === "drive") return timLfDriveFetch82(id);
     // PRIVACY94 (§94): the byte fetch is code-gated server-side too.
     const code94 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
@@ -7442,7 +7520,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // student has no session code — fetch through the student-scoped
     // RPC, which proves the reg_id (JWT or personal code) and checks
     // the file's target against his own groups server-side.
-    if (!code94) {
+    // FIX 5 (#17): the scoped RPC is used for EVERY student, even
+    // when a shared code is in memory — the unfiltered
+    // tim_get_lecture_file checks no target group at all.
+    if (!code94 || _isStudentG) {
       const _profG = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
       const _regG = _profG && _profG.studentId ? String(_profG.studentId) : "";
       const _pcG = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
@@ -7456,6 +7537,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         }
         return { ok: true, fileName: _dG.file_name || "lecture.pdf", mimeType: _dG.mime_type || "application/pdf", dataBase64: _dG.data_base64 };
       }
+      if (_isStudentG) return { ok: false, kind: "rejected", error: "اربط رقم القيد أولاً لعرض ملفات مجموعتك." };
     }
     // §96 (2026-12-06) — ROOT CAUSE of «تعذّر جلب الملف من السحابة»
     // for FRESH lectures: the fetch timeout was 30 s per attempt,
@@ -7527,6 +7609,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const res = await timLfList();
       if (res.ok) {
         timLfState.available = true;
+        try { window.__timFix5LfState = "ok"; } catch (e) {}
         const sig = JSON.stringify(res.items);
         if (sig !== timLfState.lastSig) {
           // PDFFIX81 (§81): ids absent from the previous cache are
@@ -7547,6 +7630,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         }
       } else if (res.kind === "missing") {
         timLfState.available = false;
+        try { window.__timFix5LfState = "missing"; } catch (e) {}
       } else if (res.kind === "locked") {
         // PHASE2-C (D6 follow-up): locked means no identity was
         // proven yet, so nothing was even attempted server-side —
@@ -7554,9 +7638,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // or the first Library open after a code-only entry would
         // render an empty cloud list until the window expires.
         timLfState.lastFetchAt = 0;
+        try { window.__timFix5LfState = "locked"; } catch (e) {}
+      } else {
+        // PHASE 2 FIX 5 (#29): offline / rejected / error used to be
+        // total silence — a failed refresh looked like "nothing new".
+        // The sections now label the stale list instead.
+        try { window.__timFix5LfState = "error"; } catch (e) {}
       }
       // offline / error: keep whatever is cached, say nothing.
-    } catch (e) { /* best-effort only */ }
+    } catch (e) { try { window.__timFix5LfState = "error"; } catch (e2) {} /* best-effort only */ }
     // FIX1 (U3): retry local-only lectures when the library refreshes
     // online (best-effort; failures stay local-only with retry button).
     try { await timLfOutboxRetry(); } catch (e2) {}
@@ -9749,7 +9839,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       if (typeof ui === "undefined" || !ui || ui.role !== "Student") return items;
       const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
-      if (!li) return items;
+      // PHASE 2 FIX 5 (student #17): an unlinked student has no groups
+      // — fail CLOSED to an empty list. The old code returned the
+      // whole list unfiltered here, so a Google-signed-in but unlinked
+      // student (and, on a shared device, the next user) saw every
+      // group's files in the portal and in the Library.
+      if (!li) return [];
       const pracLabel = "Practical Group " + String(li.prac).padStart(2, "0");
       const own = [pracLabel, li.theoLabel].filter(Boolean);
       return (items || []).filter(f => {
@@ -9763,7 +9858,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           ? timMultiGroupVisibleForStudent(tg, own)
           : own.indexOf(tg) !== -1;
       });
-    } catch (e) { return items; }
+    } catch (e) {
+      // Fail closed for students even on an unexpected error — never
+      // hand back the unfiltered list as a fallback.
+      try { if (typeof ui !== "undefined" && ui && ui.role === "Student") return []; } catch (e2) {}
+      return items;
+    }
   }
 
   function renderTimLfLibrarySection() {
@@ -9906,7 +10006,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---- render: Student Portal «محاضرات غداً» cloud files -----------------
   function renderTimLfStudentCloudSection() {
-    if (timLfState.available === false) return ""; // SQL not run yet
+    // PHASE 2 FIX 5 (student #22/#17/#13): this section is never
+    // silently hidden any more — "SQL not run yet" and "link your
+    // number first" are honest notes, not an empty page, and an
+    // offline/failed refresh is labelled instead of looking current.
+    if (timLfState.available === false) {
+      return `<div class="tim-gloss-card rounded-2xl border border-amber-200 p-4 text-xs text-amber-700 font-bold">☁️ ملفات المحاضرات السحابية غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_my_schedule_lecture_files.sql في Supabase.</div>`;
+    }
+    const _li5 = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+    if ((typeof ui !== "undefined" && ui && ui.role === "Student") && !_li5) {
+      return `<div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 text-xs text-slate-600 font-bold">☁️ ملفات محاضرات الدكاترة تظهر هنا حسب مجموعتك فقط — اربط رقم قيدك أولاً من صفحتك الشخصية لعرض ملفات مجموعتك.</div>`;
+    }
+    const _lfNote5 = (typeof navigator !== "undefined" && navigator && navigator.onLine === false)
+      ? `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">📴 دون اتصال — هذه قائمة ملفات محفوظة قد تكون قديمة؛ الملفات المحذوفة من السحابة تختفي عند الاتصال بالإنترنت.</p>`
+      : ((typeof window !== "undefined" && window.__timFix5LfState === "error")
+        ? `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">⚠️ تعذّر تحديث قائمة الملفات من السحابة الآن — المعروض قد يكون قديماً.</p>` : "");
     // OPENFIX96 (§96): the §85 rule now applies HERE too — this
     // older cloud list was the one renderer §85 never converted:
     // it still read timLfVisibleCloudItems(), so the moment a
@@ -9946,9 +10060,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       items = items.filter(f => f.target_date === info.isoDate);
       title = "☁️ ملفات محاضرات " + (tab === "today" ? "اليوم" : "غداً") + " من الدكاترة (" + escapeHtml(info.isoDate) + ")";
     }
-    if (!items.length) return "";
+    if (!items.length) {
+      // Not fetched yet this session — the binder is fetching; stay
+      // silent until the first answer lands, then say so honestly.
+      if (!timLfState.lastFetchAt) return "";
+      return `<div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 space-y-2">${_lfNote5}<h3 class="text-sm font-extrabold text-sky-800">${title}</h3><p class="text-xs text-slate-500">لا توجد ملفات محاضرات سحابية لمجموعتك في هذا اليوم بعد — عندما يرفع دكتور ملف محاضرة من بوابته، يظهر هنا ويصل إلى كل الأجهزة.</p></div>`;
+    }
     return `
       <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 space-y-3">
+        ${_lfNote5}
         <h3 class="text-sm font-extrabold text-sky-800">${title} (${items.length})</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           ${items.map(f => timLfCardHtml(f, { noDelete: true })).join("")}
@@ -11593,6 +11713,34 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timLibDbPut83(rec) { return timLibDbReq83("readwrite", s => s.put(rec)).then(() => true); }
   function timLibDbDel83(id) { return timLibDbReq83("readwrite", s => s.delete(id)).then(() => true); }
 
+  // PHASE 2 FIX 5 (student #30 — sign-out wipe): delete EVERY locally
+  // saved lecture blob (§83 IndexedDB) and drop the in-memory index
+  // at once, so the next person on a shared device finds no lecture
+  // file of the previous student. Best-effort and async — sign-out
+  // also drops the in-memory index synchronously and reloads, so a
+  // slow clear can never resurrect a file into the new session: the
+  // index is rebuilt from the store on next boot, and the store is
+  // being cleared. The store is also deleted wholesale when the
+  // clear itself fails (deleteDatabase fallback).
+  async function timLibWipeAll83() {
+    try { timLib83State.records = []; timLib83State.savedIds = {}; timLib83State.downloading = {}; } catch (e) {}
+    try {
+      if (!timLibIdbAvailable83()) return false;
+      try {
+        await timLibDbReq83("readwrite", s => s.clear());
+        return true;
+      } catch (e) {
+        try {
+          await new Promise(res => {
+            const req = indexedDB.deleteDatabase(TIM_LIB83_DB);
+            req.onsuccess = () => res(true); req.onerror = () => res(false); req.onblocked = () => res(false);
+          });
+          return true;
+        } catch (e2) { return false; }
+      }
+    } catch (e) { return false; }
+  }
+
   // ---- local index (in-memory mirror of the store) ----------------------
   function timLibRefreshIndex83() {
     if (timLib83State.indexLoading) return timLib83State.indexLoading;
@@ -11738,7 +11886,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!timLibIdbAvailable83()) return;                                  // no IndexedDB → today's behaviour
         if (typeof timLfGet !== "function" || typeof timLfItems !== "function") return;
         await timLibRefreshIndex83();
-        const items = timLfItems();
+        // PHASE 2 FIX 5 (student #18): the background save only ever
+        // keeps the student's OWN groups' files — the raw list used to
+        // include every group's files in a shared-code session, and
+        // their bytes were permanently saved on the device. For
+        // non-students the filter is a no-op (it returns the list).
+        const items = (typeof timLfOwnGroupItems === "function") ? timLfOwnGroupItems(timLfItems()) : timLfItems();
         for (const item of items) {
           if (!item || !item.id) continue;
           if (timLib83State.savedIds[item.id] || timLib83State.downloading[item.id]) continue; // never twice
@@ -15546,7 +15699,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try {
         const _claim = await timGoogleClaimRegId(em, clean.linkedStudentId);
         if (!_claim.ok) {
-          if (!silentCloud) showToast(_claim.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error");
+          if (!silentCloud) showToast(_claim.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد في السحابة — تحقق من الإنترنت، وإن تكرّر أخبر المشرف العام بتشغيل ملف tim_grants_rerun.sql في Supabase.", "error");
           return false;
         }
       } catch (e) { if (!silentCloud) showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return false; }
@@ -16436,6 +16589,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // code_changed_at is NOT newer than the trust's version — a code
   // changed on another device voids the trust (re-verify once).
   // Sign-out / unlink / code change all delete the trust.
+  // PHASE 2 FIX 5 (student #10 — stale-comment fix): trust NEVER
+  // bypasses the code box on REOPEN — timGoogleAutoEnterStored
+  // refuses every code-protected row, so reopen always shows the
+  // code box. Trust only skips the رقم القيد prompt INSIDE a live
+  // Google sign-in, and the offline code check.
   const TIM_DEVICE_TRUST_KEY = "trust_in_med_device_trust_v1";
   function timDeviceTrustInput(rec) {
     return "tim-device-trust-v1::" + String(rec.email || "") + "|" + String(rec.linkedStudentId || "") + "|" + String(rec.codeHash || "") + "|" + String(rec.codeChangedAt || "");
@@ -16905,6 +17063,45 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // on a shared device is answered from the previous admin's
     // unpublished local numbers labelled "published".
     try { if (typeof state !== "undefined" && state) { state.publishedScheduleCache = null; state.publishedReportCache = null; if (state.progressLedger) state.progressLedger.published = null; if (typeof saveState === "function") saveState(); } } catch (e) {}
+    // PHASE 2 FIX 5 (student #30 — sign-out must wipe ALL student
+    // caches): Fix 4 cleared page-memory roster/sheets only. The
+    // lecture cloud cache (file metadata, persisted by saveState),
+    // the doctor-plan list + its tombstone keys, the local library
+    // metadata, the announcements list, and the §83 IndexedDB lecture
+    // blobs all survived sign-out — on a shared device the next
+    // student inherited them. They are all wiped here.
+    // DELIBERATELY KEPT, with reasons:
+    //  * tim_returning_links_v1 — the owner's second-entry design:
+    //    email → رقم القيد → name only; it grants nothing alone and
+    //    re-entry still needs the personal code, proven server-side.
+    //  * state.groups / extState.activities — the college's own
+    //    schedule content, not a session; wiping them would destroy
+    //    unpublished admin work on a shared device. They are safe now:
+    //    Fix 5 renders lectures from the cloud cache (own groups
+    //    only), collectStudentLectures returns nothing for an unlinked
+    //    visitor, and every local fallback is labelled local-only.
+    //  * the batch vault (TrustInMedVaultDB) — shared college PDFs,
+    //    not per-student data; only its in-memory blob map is dropped.
+    try {
+      if (typeof state !== "undefined" && state) {
+        state.lectureCloudCache = [];
+        if (typeof timLfState !== "undefined" && timLfState) { timLfState.lastSig = ""; timLfState.lastFetchAt = 0; timLfState.available = null; }
+        if (typeof saveState === "function") saveState();
+      }
+    } catch (e) {}
+    try {
+      if (typeof extState !== "undefined" && extState) {
+        extState.doctorTomorrowPlans = [];
+        extState.timDpSyncedKeys = [];
+        extState.libraryFiles = [];
+        if (typeof saveExtState === "function") saveExtState();
+      }
+    } catch (e) {}
+    try { if (typeof timDpState !== "undefined" && timDpState) { timDpState.lastFetchAt = 0; timDpState.available = null; } } catch (e) {}
+    try { if (typeof timLibWipeAll83 === "function") { const _w = timLibWipeAll83(); if (_w && typeof _w.catch === "function") _w.catch(function () {}); } } catch (e) {}
+    try { if (typeof timAnn84State !== "undefined" && timAnn84State) { timAnn84State.items = []; timAnn84State.sig = ""; timAnn84State.loaded = false; timAnn84State.lastFetchAt = 0; } } catch (e) {}
+    try { if (typeof _vaultMemBlobs !== "undefined" && _vaultMemBlobs && typeof _vaultMemBlobs.clear === "function") _vaultMemBlobs.clear(); } catch (e) {}
+    try { window.__timFix5LecturesSource = ""; window.__timFix5LecturesPublishedAt = ""; window.__timFix5SchedSig = ""; window.__timFix5SchedLastOk = 0; window.__timFix5PlansMissing = false; window.__timFix5LfState = ""; } catch (e) {}
     try { if (typeof timDoctorAcctState !== "undefined" && timDoctorAcctState) timDoctorAcctState.bound = null; } catch (e) {}
     try { window.__timBoundDoctor = null; } catch (e) {}
     try {
@@ -19291,7 +19488,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       const _claim = await timGoogleClaimRegId(em, match.id);
       if (!_claim.ok) {
-        try { showToast(_claim.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); } catch (e) {}
+        try { showToast(_claim.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد في السحابة — تحقق من الإنترنت، وإن تكرّر أخبر المشرف العام بتشغيل ملف tim_grants_rerun.sql في Supabase.", "error"); } catch (e) {}
         return false;
       }
     } catch (e) { try { showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); } catch (e2) {} return false; }
@@ -19584,6 +19781,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // is unreachable. Never "not found" for a number that may live
         // in the cloud when the local list is the only source and empty.
         const found = await timGoogleFindStudentsByRegIdCloud(val);
+        // PHASE 2 FIX 5 (student #2): record WHERE the number was
+        // verified — the pick screen below shows it, so a cloud
+        // verification is never silently a local-list verification.
+        try { window.__timFix5RegIdSource = found.cloudUsed ? "cloud" : (found.cloudError ? "local-fallback" : "local"); } catch (e) {}
         // STEP 2 — personal code REPLACES رقم القيد as a credential:
         // once this student has a personal code, رقم القيد alone must
         // never open his page — not for him, not for anyone else.
@@ -19640,7 +19841,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (errEl) errEl.classList.add("hidden");
         if (pickEl) {
           pickEl.classList.remove("hidden");
-          pickEl.innerHTML = "<p class=\"text-xs font-bold text-slate-700\">هذا الرقم مسجّل لأكثر من طالب — اختر اسمك:</p>" + found.matches.map((m, i) => `<button type="button" data-tim-regpick="${i}" class="w-full text-right p-2.5 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50 text-xs font-bold text-[#5B63F6]">${escapeHtml(m.name)} — المجموعة العملية ${escapeHtml(String(m.group || m.pracGroup || "—"))}${m.gender ? " • " + escapeHtml(m.gender) : ""}</button>`).join("");
+          pickEl.innerHTML = "<p class=\"text-[11px] font-bold " + (found.cloudUsed ? "text-emerald-700" : "text-amber-700") + "\">" + (found.cloudUsed ? "✓ تم التحقق من رقم القيد من السحابة." : "⚠️ تعذّر الوصول إلى السحابة — تم التحقق من القائمة المحفوظة على هذا الجهاز.") + "</p><p class=\"text-xs font-bold text-slate-700\">هذا الرقم مسجّل لأكثر من طالب — اختر اسمك:</p>" + found.matches.map((m, i) => `<button type="button" data-tim-regpick="${i}" class="w-full text-right p-2.5 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50 text-xs font-bold text-[#5B63F6]">${escapeHtml(m.name)} — المجموعة العملية ${escapeHtml(String(m.group || m.pracGroup || "—"))}${m.gender ? " • " + escapeHtml(m.gender) : ""}</button>`).join("");
           pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", async () => {
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
@@ -20069,6 +20270,24 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         new Promise(resolve => setTimeout(() => resolve(null), 5000))
       ]);
       if (!verified) return; // timed out / offline — leave the entry as-is
+      // PHASE 2 FIX 5 (student #31): the old code returned whenever
+      // the cloud link was NON-EMPTY — it never compared it with the
+      // link this device entered with. If an admin re-linked the
+      // email to a DIFFERENT رقم القيد, direct entry kept showing the
+      // old student's page until a fresh lookup path re-checked it.
+      // A mismatch is treated exactly like an empty link: drop the
+      // stale identity and show the رقم القيد prompt.
+      if ((verified.linkedStudentId || "").trim() && (verified.linkedStudentId || "").trim() !== String(enteredLink || "").trim()) {
+        try {
+          const sessRaw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
+          const sess = sessRaw ? JSON.parse(sessRaw) : null;
+          if (!sess || timGoogleNormEmail(sess.email) !== timGoogleNormEmail(email)) return; // session moved on
+        } catch (e2) { return; }
+        try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e2) {}
+        try { if (typeof timGooglePromptStudentId === "function") timGooglePromptStudentId(email, ""); } catch (e2) {}
+        try { if (typeof renderApp === "function") renderApp(); } catch (e2) {}
+        return;
+      }
       if ((verified.linkedStudentId || "").trim()) return; // the link is real
       try {
         const sessRaw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
@@ -22290,7 +22509,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const variants = [norm];
     const nz = norm.replace(/^0+/, "") || "0";
     if (nz !== norm) variants.push(nz);
-    let cloudRows = [], cloudError = false;
+    let cloudRows = [], cloudError = false, rpcMissing = false;
     if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
     if (supabaseClient) {
       // SECURITY AUDIT 2026-12-07 (F7): results are read through the
@@ -22303,9 +22522,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const rr = await timWithTimeout(supabaseClient.rpc("tim_get_my_results", { p_reg_id: norm, p_code: (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null }), 6000);
         if (rr && !rr.__timTimeout && !rr.error && Array.isArray(rr.data)) cloudRows = rr.data || [];
         else if (rr && rr.error && /PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) {
+          // PHASE 2 FIX 5 (student #24): the RPC is missing — the
+          // direct SELECT below is dead after the RLS revoke, so
+          // without this flag a missing RPC looked like "no results".
+          // The flag survives only when the SELECT cannot answer.
+          rpcMissing = true;
           const res = await timWithTimeout(supabaseClient.from("tim_student_results").select("reg_id,exam_name,subject,result,score,uploaded_at").in("reg_id", variants).order("uploaded_at", { ascending: false }), 6000);
           if (!res || res.__timTimeout || res.error) cloudError = true;
-          else cloudRows = res.data || [];
+          else { cloudRows = res.data || []; if (cloudRows.length) rpcMissing = false; }
         } else cloudError = true;
       } catch (e) { cloudError = true; }
     } else cloudError = true;
@@ -22326,14 +22550,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
     const rows = Object.keys(byKey).map(k => byKey[k]);
     rows.sort((a, b) => String(b.uploaded_at || "").localeCompare(String(a.uploaded_at || "")) || String(a.exam_name || "").localeCompare(String(b.exam_name || "")) || String(a.subject || "").localeCompare(String(b.subject || "")));
-    return { rows: rows, cloudError: cloudError };
+    return { rows: rows, cloudError: cloudError, rpcMissing: rpcMissing };
   }
 
   // "نتيجتي": one card per exam, one table row per subject
   // (المادة + النتيجة/الدرجة). Rows with no subject show as
   // "النتيجة" — the old single-result layout.
-  function timResultsMineHtml(rows, cloudError) {
+  function timResultsMineHtml(rows, cloudError, rpcMissing) {
     const cloudNote = cloudError ? `<div class="text-[11px] text-amber-700 font-bold">تعذّر الوصول للسحابة الآن — تُعرض النتائج المحفوظة على هذا الجهاز فقط.</div>` : "";
+    // PHASE 2 FIX 5 (student #24): the results RPC is not deployed —
+    // say so by name instead of "no results published yet".
+    if (rpcMissing && !rows.length) return `<div class="text-xs text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ ميزة النتائج غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_student_results.sql في Supabase، ثم أعد فتح الصفحة.</div>`;
     if (!rows.length) return `<div class="text-xs text-slate-600 font-bold">لا توجد نتائج منشورة لك بعد — إذا أُعلنت نتائج اختبار ولم تظهر هنا، اسأل المشرف العام.</div>` + cloudNote;
     const groups = [];
     const byExam = {};
@@ -27180,6 +27407,156 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // Helper: collect all lectures for a student on a target day ('today' | 'tomorrow' | 'week')
+  // =====================================================================
+  // PHASE 2 FIX 5 (student portal, #19 — cloud lectures):
+  // the personal-page lecture list used to read ONLY device-local state
+  // (state.groups / extState.activities / doctorTomorrowPlans), so a
+  // fresh/wiped device showed 0 lectures while the published schedule
+  // card next to it was full. The schedule part now comes from the
+  // scoped published-schedule cache (timFetchMySchedule — the student's
+  // own prac + theo scopes, proven by JWT / personal code), and the
+  // doctor-plan part from the cloud-merged plans (timDpRefresh).
+  // Local state is only a labelled fallback while the cloud has not
+  // answered yet — never presented as complete. Pure except for the
+  // state reads; unit-tested by student-portal-fix5.test.js.
+  // =====================================================================
+  // Groups for a profile argument (never the device profile — the
+  // Super Admin student view calls these with ANOTHER student's
+  // profile, and the device profile there is the admin's own).
+  function timFix5ProfileGroups(profile) {
+    try {
+      const prac = (profile && profile.pracGroup !== undefined && profile.pracGroup !== null && String(profile.pracGroup).trim() !== "") ? String(profile.pracGroup) : "";
+      const theo = (typeof timTheoLetter === "function") ? (timTheoLetter((profile && profile.theoGroup) || "", (profile && profile.pracGroup) || "", (profile && profile.studentGender) || "") || "") : "";
+      return { prac: prac, theo: theo, batch: (profile && profile.batch) || "" };
+    } catch (e) { return { prac: "", theo: "", batch: "" }; }
+  }
+
+  function timFix5CloudLectures(profile, tabMode) {
+    const out = [];
+    try {
+      if (!profile || !profile.studentId) return out;
+      const cache = (typeof state !== "undefined" && state) ? state.publishedScheduleCache : null;
+      if (!cache || !cache.scopes) return out;
+      const groups = timFix5ProfileGroups(profile);
+      if (!groups.prac && groups.theo !== "A" && groups.theo !== "B") return out;
+      const filtered = (typeof timFilterScopesForStudent === "function") ? timFilterScopesForStudent(cache, groups) : null;
+      if (!filtered || filtered.empty) return out;
+      const todayInfo = getOffsetDayInfo(0);
+      const tomorrowInfo = getOffsetDayInfo(1);
+      const targetDay = tabMode === "today" ? todayInfo.engDay : tabMode === "tomorrow" ? tomorrowInfo.engDay : null;
+      const at = filtered.publishedAt || "";
+      const mk = (day, lec, activityType) => ({
+        source: "☁️ الجدول المنشور",
+        day: day,
+        subject: lec.subject,
+        activityType: activityType,
+        doctor: lec.doctor || "غير محدد",
+        startTime: lec.startTime,
+        endTime: lec.endTime,
+        location: [lec.lab, lec.floor].filter(Boolean).join(" – ") || "—",
+        status: lec.status,
+        topic: lec.title || "",
+        prep: "",
+        pdfFileId: lec.pdfFileId || "",
+        notes: "",
+        cloud: true,
+        publishedAt: at
+      });
+      (Array.isArray(filtered.prac) ? filtered.prac : []).forEach(g => {
+        if (!g || (targetDay && g.day !== targetDay)) return;
+        (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => { if (l && l.subject) out.push(mk(g.day, l, "Practical Lectures")); });
+      });
+      const theoKey = groups.theo;
+      if ((theoKey === "A" || theoKey === "B") && filtered.theo && filtered.theo[theoKey]) {
+        const t = filtered.theo[theoKey];
+        Object.keys(t).forEach(dv => {
+          if (targetDay && dv !== targetDay) return;
+          (Array.isArray(t[dv]) ? t[dv] : []).forEach(l => { if (l && l.subject) out.push(mk(dv, l, "Theoretical Lectures")); });
+        });
+      }
+    } catch (e) {}
+    return out.sort((a, b) => (parseTimeToMinutes(a.startTime) || 0) - (parseTimeToMinutes(b.startTime) || 0));
+  }
+
+  // Where did the personal-page lecture list come from? The renderer
+  // and the PDF export both read this — a list is never shown as
+  // complete while it is still local-only.
+  // kinds: cloud | cloud-stale | cloud-empty | missing | loading |
+  //        local-offline | local-stale | nolink
+  function timFix5LecturesSource(profile) {
+    try {
+      if (!profile || !profile.studentId) return { kind: "nolink", publishedAt: "" };
+      const cache = (typeof state !== "undefined" && state) ? state.publishedScheduleCache : null;
+      if (cache && cache.missing) return { kind: "missing", publishedAt: "" };
+      if (cache && cache.scopes) {
+        const groups = timFix5ProfileGroups(profile);
+        const filtered = (groups && typeof timFilterScopesForStudent === "function") ? timFilterScopesForStudent(cache, groups) : null;
+        if (filtered && !filtered.empty) {
+          const stale = (typeof window !== "undefined" && window.__timFix3SchedStale) ? true : false;
+          return { kind: stale ? "cloud-stale" : "cloud", publishedAt: filtered.publishedAt || "" };
+        }
+        return { kind: "cloud-empty", publishedAt: (filtered && filtered.publishedAt) || "" };
+      }
+      if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) return { kind: "local-offline", publishedAt: "" };
+      if ((typeof window !== "undefined" && window.__timFix5SchedState) === "missing") return { kind: "missing", publishedAt: "" };
+      if (typeof window !== "undefined" && window.__timFix3SchedStale) return { kind: "local-stale", publishedAt: "" };
+      return { kind: "loading", publishedAt: "" };
+    } catch (e) { return { kind: "loading", publishedAt: "" }; }
+  }
+
+  // Own-groups filter for doctor plans (defence in depth — the server
+  // filters too once tim_student_plans_fix5.sql runs; until then the
+  // client must never show another group's plan). "All" / untargeted
+  // plans pass; a plan for another group never does. Pure.
+  function timFix5PlansForStudent(plans, profile) {
+    try {
+      const own = [];
+      try {
+        const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+        if (li) {
+          if (li.prac) own.push("Practical Group " + String(li.prac).padStart(2, "0"));
+          if (li.theoLabel) own.push(li.theoLabel);
+        }
+      } catch (e) {}
+      const batch = (profile && profile.batch) ? String(profile.batch) : "";
+      return (Array.isArray(plans) ? plans : []).filter(p => {
+        if (!p || typeof p !== "object") return false;
+        if (batch && p.batch && String(p.batch) !== batch) return false;
+        const tg = String((p.targetGroup || p.target_group) || "").trim();
+        if (!tg || tg.toLowerCase() === "all") return true;
+        if (typeof timMultiGroupVisibleForStudent === "function") return timMultiGroupVisibleForStudent(tg, own);
+        return own.indexOf(tg) !== -1;
+      });
+    } catch (e) { return Array.isArray(plans) ? plans : []; }
+  }
+
+  // Honest source banner for the personal-page lecture list + the
+  // empty state that belongs to it. What the list is, where it came
+  // from, and what to do when it is not from the cloud.
+  function timFix5LecturesSourceHtml() {
+    const kind = (typeof window !== "undefined" && window.__timFix5LecturesSource) || "loading";
+    const at = (typeof window !== "undefined" && window.__timFix5LecturesPublishedAt) || "";
+    const when = at ? ` — آخر نشر: ${escapeHtml(new Date(at).toLocaleString("ar"))}` : "";
+    const plansMissing = (typeof window !== "undefined" && window.__timFix5PlansMissing) ? `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">⚠️ خطط الدكاترة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_announcements_my.sql.</p>` : "";
+    if (kind === "cloud") return `<p class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2">☁️ محاضراتك من الجدول المنشور في السحابة — لمجموعتك فقط${when}. من يرى النتيجة: أنت فقط. للتحقق: قارنها مع «الجدول المنشور» أدناه.</p>${plansMissing}`;
+    if (kind === "cloud-stale") return `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">⚠️ تعذّر تحديث الجدول من السحابة الآن — هذه آخر نسخة مؤكدة من السحابة${when}، وقد تكون قديمة.</p>${plansMissing}`;
+    if (kind === "cloud-empty") return `<p class="text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-2">☁️ تحققنا من السحابة — لا توجد محاضرات منشورة لمجموعتك في هذا اليوم بعد${when}.</p>${plansMissing}`;
+    if (kind === "missing") return `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">⚠️ ميزة الجدول المنشور غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_my_schedule_lecture_files.sql في Supabase.</p>${plansMissing}`;
+    if (kind === "local-offline") return `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">📴 دون اتصال — المعروض نسخة محفوظة على هذا الجهاز فقط وقد تكون قديمة؛ ستتحدث من السحابة فور عودة الإنترنت.</p>${plansMissing}`;
+    if (kind === "local-stale") return `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">⚠️ تعذّر الوصول إلى السحابة الآن — المعروض نسخة محفوظة على هذا الجهاز فقط وقد تكون قديمة.</p>${plansMissing}`;
+    if (kind === "nolink") return "";
+    return `<p class="text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-2">⏳ جارٍ جلب محاضراتك من السحابة… المعروض أدناه نسخة محفوظة على هذا الجهاز حتى يصل الجدول المنشور.</p>${plansMissing}`;
+  }
+
+  function timFix5LecturesEmptyHtml(tabTitle) {
+    const kind = (typeof window !== "undefined" && window.__timFix5LecturesSource) || "loading";
+    if (kind === "nolink") return `<div class="font-extrabold text-sm text-[#5B63F6]">لم تربط رقم القيد بعد</div><p class="text-xs text-slate-500">اربط رقم قيدك من الأعلى لعرض محاضرات مجموعتك — المحاضرات تظهر حسب مجموعتك فقط.</p>`;
+    if (kind === "cloud" || kind === "cloud-empty") return `<div class="font-extrabold text-sm text-[#5B63F6]">لا توجد محاضرات منشورة لمجموعتك في (${escapeHtml(tabTitle)})</div><p class="text-xs text-slate-500">تحققنا من السحابة — لم ينشر الدكاترة أو الإدارة محاضرة لمجموعتك في هذا اليوم بعد. راجع «الأسبوع كامل» أو اسأل الدكتور.</p>`;
+    if (kind === "missing") return `<div class="font-extrabold text-sm text-amber-700">تعذّر عرض المحاضرات — الميزة غير مفعّلة على الخادم</div><p class="text-xs text-slate-500">أخبر المشرف العام بتشغيل ملف tim_my_schedule_lecture_files.sql في Supabase.</p>`;
+    if (kind === "local-offline" || kind === "local-stale") return `<div class="font-extrabold text-sm text-[#5B63F6]">لا توجد محاضرات محفوظة على هذا الجهاز لهذا اليوم</div><p class="text-xs text-slate-500">ولم نتمكن من الوصول إلى السحابة للتحقق — اتصل بالإنترنت ثم أعد فتح الصفحة.</p>`;
+    return `<div class="font-extrabold text-sm text-[#5B63F6]">جارٍ جلب محاضراتك من السحابة…</div><p class="text-xs text-slate-500">إن بقيت هذه الرسالة، تحقق من الإنترنت ثم أعد فتح الصفحة.</p>`;
+  }
+
   function collectStudentLectures(profile, tabMode) {
     const todayInfo = getOffsetDayInfo(0);
     const tomorrowInfo = getOffsetDayInfo(1);
@@ -27187,52 +27564,80 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const targetDate = tabMode === "today" ? todayInfo.isoDate : tabMode === "tomorrow" ? tomorrowInfo.isoDate : null;
     const pracLabel = "Practical Group " + String(profile.pracGroup).padStart(2, "0");
 
+    // FIX 5 (#30/#17): no linked رقم القيد, no lectures at all — the
+    // old code rendered "All" activities for an unlinked visitor from
+    // the device's local schedule. A lecture list belongs to a linked
+    // student only.
+    if (!profile || !profile.studentId) {
+      try { window.__timFix5LecturesSource = "nolink"; window.__timFix5LecturesPublishedAt = ""; } catch (e) {}
+      return [];
+    }
+    // FIX 5 (#19): record where this list came from, so the renderer
+    // and the PDF export can never present a local-only list as
+    // complete.
+    const _src5 = timFix5LecturesSource(profile);
+    try { window.__timFix5LecturesSource = _src5.kind; window.__timFix5LecturesPublishedAt = _src5.publishedAt || ""; } catch (e) {}
+
     const items = [];
-    // 1. From Master Practical Schedule (19 groups)
-    const gObj = state.groups.find(g => g.id === Number(profile.pracGroup));
-    if (gObj && (!targetDay || gObj.day === targetDay)) {
-      gObj.lectures.forEach((l, idx) => {
-        if (!l.subject) return;
+    if (_src5.kind === "cloud" || _src5.kind === "cloud-stale" || _src5.kind === "cloud-empty") {
+      // 1+2. FROM THE CLOUD: the scoped published schedule (own prac +
+      // own theo only, server-filtered). Local state.groups /
+      // extState.activities are NOT read here any more — on a fresh
+      // device they are empty, and on a shared device they are the
+      // previous session's copy.
+      timFix5CloudLectures(profile, tabMode).forEach(it => items.push(it));
+    } else {
+      // 1. From Master Practical Schedule (19 groups) — LOCAL FALLBACK
+      // ONLY, while the cloud has not answered. Labelled local-only by
+      // the banner (timFix5LecturesSourceHtml); never shown as current.
+      const gObj = state.groups.find(g => g.id === Number(profile.pracGroup));
+      if (gObj && (!targetDay || gObj.day === targetDay)) {
+        gObj.lectures.forEach((l, idx) => {
+          if (!l.subject) return;
+          items.push({
+            source: "الجدول العملي الموحّد",
+            day: gObj.day,
+            subject: l.subject,
+            activityType: "Practical Lectures",
+            doctor: l.doctor || "غير محدد",
+            startTime: l.startTime,
+            endTime: l.endTime,
+            location: [l.lab, l.floor].filter(Boolean).join(" – ") || "—",
+            status: l.status,
+            topic: "",
+            prep: "",
+            pdfFileId: "",
+            notes: gObj.notes || "",
+            localOnly: true
+          });
+        });
+      }
+
+      // 2. From Unified All-Activities Schedule (Approved or visible)
+      // — LOCAL FALLBACK ONLY, as above.
+      extState.activities.forEach(a => {
+        if (ui.role === "Student" && !a.approved) return;
+        const matchesGroup = a.targetGroup === profile.theoGroup || a.targetGroup === pracLabel || a.targetGroup === "All";
+        if (!matchesGroup) return;
+        if (targetDay && a.day !== targetDay) return;
         items.push({
-          source: "الجدول العملي الموحّد",
-          day: gObj.day,
-          subject: l.subject,
-          activityType: "Practical Lectures",
-          doctor: l.doctor || "غير محدد",
-          startTime: l.startTime,
-          endTime: l.endTime,
-          location: [l.lab, l.floor].filter(Boolean).join(" – ") || "—",
-          status: l.status,
-          topic: "",
+          source: "الجدول الشامل",
+          day: a.day,
+          subject: a.subject,
+          activityType: a.activityType,
+          doctor: a.doctor || "غير محدد",
+          startTime: a.startTime,
+          endTime: a.endTime,
+          location: a.location || "—",
+          status: a.status,
+          topic: a.title || "",
           prep: "",
-          pdfFileId: "",
-          notes: gObj.notes || ""
+          pdfFileId: a.pdfFileId || "",
+          notes: a.notes || "",
+          localOnly: true
         });
       });
     }
-
-    // 2. From Unified All-Activities Schedule (Approved or visible)
-    extState.activities.forEach(a => {
-      if (ui.role === "Student" && !a.approved) return;
-      const matchesGroup = a.targetGroup === profile.theoGroup || a.targetGroup === pracLabel || a.targetGroup === "All";
-      if (!matchesGroup) return;
-      if (targetDay && a.day !== targetDay) return;
-      items.push({
-        source: "الجدول الشامل",
-        day: a.day,
-        subject: a.subject,
-        activityType: a.activityType,
-        doctor: a.doctor || "غير محدد",
-        startTime: a.startTime,
-        endTime: a.endTime,
-        location: a.location || "—",
-        status: a.status,
-        topic: a.title || "",
-        prep: "",
-        pdfFileId: a.pdfFileId || "",
-        notes: a.notes || ""
-      });
-    });
 
     // 3. From Doctor's Tomorrow / Upcoming Lecture Plans (matching batch & group)
     extState.doctorTomorrowPlans.forEach(p => {
@@ -27429,6 +27834,33 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // --- VIEW G: STUDENT DAILY PORTAL ("ماذا معي غداً؟") ---
+  // PHASE 2 FIX 5 (student #28 — the "البوابة العامة" button):
+  // tapping it used to show the SAME linked student's personal page
+  // under a "general portal" banner — lectures, counts, schedule and
+  // files underneath were still his own data. The general portal is
+  // now a genuinely different view: the group's published schedule +
+  // the general announcements, with NO name, NO رقم القيد, NO
+  // attendance, NO results, NO personal lecture list and NO files.
+  // What it is, who sees what, and how to get back are written on
+  // the screen itself. The personal composition below is unchanged.
+  function timFix5StudentPortalHtml() {
+    if (typeof timGoogleViewingGeneric !== "undefined" && timGoogleViewingGeneric) {
+      return `
+      <div class="space-y-4">
+        <div class="tim-gloss-card rounded-2xl border-2 border-slate-300 bg-slate-50 p-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-sm font-extrabold text-[#5B63F6]">🌐 البوابة العامة</div>
+            <div class="text-xs text-slate-600 mt-1">هذه البوابة العامة — تعرض الإعلانات العامة وجدول مجموعتك المنشور فقط، بدون صفحتك الشخصية: بدون اسمك، بدون رقم قيدك، بدون حضورك وبدون نتائجك وبدون ملفاتك. من يرى ماذا: كل طالب يرى الإعلانات العامة وجدول مجموعته فقط. للعودة إلى صفحتك الشخصية اضغط الزر.</div>
+          </div>
+          <button type="button" class="tim-my-page-btn text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2.5 rounded-xl shadow-sm">↩ العودة لصفحتي الشخصية</button>
+        </div>
+        ${renderStudentPublishedSchedule()}
+        ${renderAnnouncementsView84()}
+      </div>`;
+    }
+    return renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection() + renderTimAttStudentSection();
+  }
+
   function renderStudentPortalView() {
     ensureV31State();
     const prof = extState.studentProfile;
@@ -27483,7 +27915,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 <div class="text-sm font-extrabold text-[#5B63F6]">🎓 صفحتي الشخصية — ${escapeHtml(prof.studentName || timLinkedStudentDisplayName())}</div>
                 <div class="text-xs text-slate-600 mt-1">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(prof.studentId))}</span>${groupLine ? " • " + escapeHtml(groupLine) : ""}</div>
                 ${groupLine ? "" : `<div class="text-xs font-bold text-amber-700 mt-1">⚠️ مجموعتك غير مسجلة — اطلب من المشرف العام تحديدها.</div>`}
-                <div class="text-xs text-slate-600 mt-1">📅 محاضرات اليوم: ${todayItems.length} (منها ${withPdf(todayItems)} بملف PDF) • 🌟 محاضرات غداً: ${tomorrowItems.length} (منها ${withPdf(tomorrowItems)} بملف PDF)</div>
+                <div class="text-xs text-slate-600 mt-1">📅 محاضرات اليوم: ${todayItems.length} (منها ${withPdf(todayItems)} بملف PDF) • 🌟 محاضرات غداً: ${tomorrowItems.length} (منها ${withPdf(tomorrowItems)} بملف PDF)${(typeof window !== "undefined" && window.__timFix5LecturesSource && ["cloud", "cloud-stale", "cloud-empty"].indexOf(window.__timFix5LecturesSource) === -1) ? " • ⏳ من نسخة هذا الجهاز — جارٍ التحقق من السحابة" : ""}</div>
                 ${todayItems.length === 0 && tomorrowItems.length === 0 ? `<div class="text-xs text-slate-500 mt-1">لا توجد محاضرات منشورة لمجموعتك اليوم أو غداً بعد — راجع «الأسبوع كامل» أو اسأل الدكتور.</div>` : ""}
               </div>
               <div class="flex flex-col items-stretch gap-1.5">
@@ -27543,6 +27975,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div class="flex items-center justify-between px-1">
             <h3 class="text-sm font-extrabold text-white drop-shadow-xs">${tabTitle} (${items.length} محاضرات)</h3>
           </div>
+          ${timFix5LecturesSourceHtml()}
 
           ${items.length ? (() => {
             const divOf87 = it => (typeof timPortalDivision87 === "function") ? timPortalDivision87(it) : (it.activityType === "Practical Lectures" ? "prac" : "theo");
@@ -27592,8 +28025,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           })() : `
             <div class="tim-gloss-card rounded-2xl border border-slate-200 p-8 text-center space-y-1.5">
               <div class="text-2xl">✨</div>
-              <div class="font-extrabold text-sm text-[#5B63F6]">لا توجد محاضرات مسجلة لك في هذا اليوم (${escapeHtml(tabTitle)})</div>
-              <p class="text-xs text-slate-500">تأكد من اختيار دفعتك ومجموعتك الصحيحة أعلاه، أو استعرض «الأسبوع كامل».</p>
+              ${timFix5LecturesEmptyHtml(tabTitle)}
             </div>
           `}
         </div>
@@ -27841,7 +28273,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       box.classList.remove("hidden");
       box.innerHTML = `<div class="text-xs text-slate-600 font-bold">⏳ جارٍ جلب نتيجتك…</div>`;
       const mine = await timResultsLoadMine(myId);
-      box.innerHTML = `<div class="font-extrabold text-emerald-700 text-sm mb-1">📊 نتيجتي</div>` + timResultsMineHtml(mine.rows, mine.cloudError);
+      box.innerHTML = `<div class="font-extrabold text-emerald-700 text-sm mb-1">📊 نتيجتي</div>` + timResultsMineHtml(mine.rows, mine.cloudError, mine.rpcMissing);
     });
     const spBatch = document.getElementById("sp-batch");
     if (spBatch) spBatch.addEventListener("change", e => { extState.studentProfile.batch = e.target.value; saveExtState(); renderApp(); });
@@ -27855,9 +28287,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (spPdfBtn) spPdfBtn.addEventListener("click", () => {
       const prof = extState.studentProfile;
       const items = collectStudentLectures(prof, portalUi.studentDayTab);
+      // PHASE 2 FIX 5 (#19/#29): never export an empty PDF that reads
+      // as "you have no lectures", and never export a local-only list
+      // without saying so — the source line rides inside the PDF.
+      const _src5 = (typeof window !== "undefined" && window.__timFix5LecturesSource) || "loading";
+      if (!items.length) {
+        showToast(_src5 === "missing" ? "لا توجد محاضرات للتصدير — ميزة الجدول غير مفعّلة على الخادم بعد." : _src5 === "cloud" || _src5 === "cloud-empty" ? "لا توجد محاضرات منشورة لمجموعتك في هذا اليوم — لم يتم حفظ أي ملف." : "لا توجد محاضرات محفوظة على هذا الجهاز، ولم نتمكن من الوصول إلى السحابة للتحقق — لم يتم حفظ أي ملف.", "warning");
+        return;
+      }
+      if (["cloud", "cloud-stale", "cloud-empty"].indexOf(_src5) === -1) {
+        showToast("⚠️ هذا الجدول من نسخة محفوظة على هذا الجهاز — قد تكون قديمة؛ تحقق من السحابة عند الاتصال بالإنترنت.", "warning");
+      }
+      const _srcLine5 = _src5 === "cloud" ? "المصدر: الجدول المنشور في السحابة" + (window.__timFix5LecturesPublishedAt ? " — آخر نشر: " + new Date(window.__timFix5LecturesPublishedAt).toLocaleString("ar") : "") : _src5 === "cloud-stale" ? "المصدر: آخر نسخة مؤكدة من السحابة — قد تكون قديمة" : "المصدر: نسخة محفوظة على هذا الجهاز — قد تكون قديمة";
       const headers = ["اليوم", "الوقت", "المادة", "الموضوع / ماذا سنأخذ", "الدكتور", "المكان", "الحالة"];
       const rows = items.map(it => [DAY_AR_MAP[it.day] || it.day, (it.startTime || "") + "–" + (it.endTime || ""), it.subject, it.topic || it.activityType, it.doctor, it.location, it.status]);
-      const html = buildCustomReportHtml("جدول الطالب الشخصي – " + prof.batch, headers, rows, prof.theoGroup + " | Practical G" + prof.pracGroup);
+      const html = buildCustomReportHtml("جدول الطالب الشخصي – " + prof.batch, headers, rows, prof.theoGroup + " | Practical G" + prof.pracGroup + " — " + _srcLine5);
       exportCustomHtmlToPdf(html, "TRUST_IN_MED_My_Schedule.pdf");
     });
 
@@ -30072,6 +30516,13 @@ async function timCodesPollCheck() {
   function timAttFindStudents(students, query) {
     const q = timAttNormName(query);
     if (!q) return [];
+    // PHASE 2 FIX 5 (student #26): the lookup enumerates names — two
+    // letters already listed up to 8 matching names (a whole gender's
+    // directory in theo mode). Require 3 letters before any name is
+    // shown. Residual risk (documented): the roster itself is embedded
+    // in the app bundle for offline use, so the directory cannot be
+    // hidden without removing offline lookup — an owner decision.
+    if (q.replace(/ /g, "").length < 3) return [];
     const qTokens = q.split(" ").filter(Boolean);
     const scored = [];
     (students || []).forEach(st => {
@@ -31391,6 +31842,11 @@ async function timCodesPollCheck() {
     if (!regId) return { ok: false, kind: "empty" };
     if (timMyAttState.loading) return { ok: false, kind: "busy" };
     if (!force && timMyAttState.data && timMyAttState.regId === String(regId)) return { ok: true, data: timMyAttState.data };
+    // PHASE 2 FIX 5 (student #23): when the client is not created yet
+    // at first render, TRY to create it (like the results loader does)
+    // instead of reporting "offline" — the first paint used to wrongly
+    // say "تعذّر الجلب" before the auto-retry recovered.
+    if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
     if (typeof supabaseClient === "undefined" || !supabaseClient) return { ok: false, kind: "offline", error: "تعذّر إنشاء اتصال بالسحابة." };
     timMyAttState.loading = true;
     timMyAttState.regId = String(regId);
@@ -31646,8 +32102,8 @@ async function timCodesPollCheck() {
       return timAttStuRecordHtml(sel);
     }
     const q = timAttUi.stuQuery;
-    if (!q || timAttNormName(q).length < 2) {
-      return `<p class="text-[11px] text-slate-400">ابدأ بكتابة اسمك وستظهر الأسماء المشابهة — اختر اسمك لعرض كشف حضورك.</p>`;
+    if (!q || timAttNormName(q).replace(/ /g, "").length < 3) {
+      return `<p class="text-[11px] text-slate-400">اكتب 3 أحرف على الأقل من اسمك وستظهر الأسماء المشابهة — اختر اسمك لعرض كشف حضورك.</p>`;
     }
     const matches = timAttFindStudents(timAttStuScopeStudents(), q);
     if (!matches.length) return `<p class="text-[11px] text-rose-600 font-bold">لا يوجد اسم مطابق في هذا النطاق — تأكد من اختيار ${timAttUi.stuScope === "theo" ? "مجموعتك النظرية" : "مجموعتك العملية"} الصحيحة ومن كتابة الاسم كاملاً.</p>`;
@@ -32362,9 +32818,36 @@ async function timCodesPollCheck() {
       const res = await timDpFetchCloudPlans();
       if (res.ok) {
         timDpState.available = true;
-        // FIX3 (D2): remember every key ever seen in the cloud —
-        // the tombstone set. A key in this set that later vanishes
-        // from the cloud is a deleted plan, not a local draft.
+        try { window.__timFix5PlansMissing = false; } catch (e) {}
+        // FIX 5 (#20): a STUDENT never merges cloud plans with stale
+        // local entries — students author no plans, so a local-only
+        // entry on a student device is a deleted cloud plan, not a
+        // draft. The cloud list (filtered to his own groups) IS his
+        // list. Doctors/admins keep the merge (their unpublished
+        // drafts matter).
+        if (typeof ui !== "undefined" && ui && ui.role === "Student") {
+          const _prof5 = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+          const _own5 = (typeof timFix5PlansForStudent === "function") ? timFix5PlansForStudent(res.plans, _prof5) : res.plans;
+          const _prev5 = JSON.stringify(timDpEnsurePlans());
+          const _next5 = JSON.stringify(_own5);
+          const _keys5 = [];
+          _own5.forEach(p => { const k = timDpPlanKey(p); if (k && _keys5.indexOf(k) === -1) _keys5.push(k); });
+          if (_prev5 !== _next5) {
+            extState.doctorTomorrowPlans = _own5;
+            if (typeof saveExtState === "function") { try { saveExtState(); } catch (e) {} }
+            if (ui && (ui.activeView === "student-portal" || ui.activeView === "doctor-portal")) { try { renderApp(); } catch (e) {} }
+          }
+          try { if (typeof extState !== "undefined" && extState) { extState.timDpSyncedKeys = _keys5; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
+          try {
+            const _meta = await timDpFetchPlansMeta();
+            if (_meta) {
+              if (typeof state !== "undefined" && state && state.meta) state.meta.doctorPlansPublishers = _meta;
+              try { if (typeof saveState === "function") saveState(); } catch (e2) {}
+            }
+          } catch (e3) {}
+          timDpState.fetching = false;
+          return;
+        }
         const _synced = (typeof extState !== "undefined" && extState && Array.isArray(extState.timDpSyncedKeys)) ? extState.timDpSyncedKeys.slice() : [];
         res.plans.forEach(p => { const k = timDpPlanKey(p); if (k && _synced.indexOf(k) === -1) _synced.push(k); });
         const m = timDpMergePlanLists(timDpEnsurePlans(), res.plans, _synced);
@@ -32374,7 +32857,12 @@ async function timCodesPollCheck() {
           if (ui && (ui.activeView === "student-portal" || ui.activeView === "doctor-portal")) { try { renderApp(); } catch (e) {} }
         }
         try { if (typeof extState !== "undefined" && extState) { extState.timDpSyncedKeys = _synced; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
-      } else if (res.kind === "missing") timDpState.available = false;
+      } else if (res.kind === "missing") {
+        timDpState.available = false;
+        try { window.__timFix5PlansMissing = true; } catch (e) {}
+      } else if (res.kind === "rejected") {
+        try { window.__timFix5PlansMissing = false; } catch (e) {}
+      }
     } catch (e) {}
     // FIX1 (U12): refresh the publishers map (who published whose
     // plans) alongside the plans themselves.
@@ -33355,8 +33843,8 @@ async function timCodesPollCheck() {
       </div>`;
     }
     const q = timAttCtlUi.query;
-    if (!q || timAttNormName(q).length < 2) {
-      return `<p class="text-[11px] text-slate-400">اختر النطاق والفترة، ثم اكتب اسم الطالب واختره لعرض كشفه الكامل وطباعته.</p>`;
+    if (!q || timAttNormName(q).replace(/ /g, "").length < 3) {
+      return `<p class="text-[11px] text-slate-400">اختر النطاق والفترة، ثم اكتب 3 أحرف على الأقل من اسم الطالب واختره لعرض كشفه الكامل وطباعته.</p>`;
     }
     const matches = timAttFindStudents(timAttCtlStmtScopeStudents(), q);
     if (!matches.length) return `<p class="text-[11px] text-rose-600 font-bold">لا يوجد اسم مطابق في هذا النطاق — تأكد من النطاق ومن كتابة الاسم كاملاً.</p>`;
@@ -39683,7 +40171,7 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
     else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection() + renderTimAttStudentSection();
+    else if (ui.activeView === "student-portal") container.innerHTML = timFix5StudentPortalHtml();
     else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timAssistantPortalButtonHtml("doctor");
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "announcements") container.innerHTML = renderAnnouncementsView84();
