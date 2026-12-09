@@ -1916,6 +1916,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return state.theoSchedule;
   }
 
+  // PHASE 2 FIX 1 — Rep guide banner: the مندوب's workspace must be
+  // self-explanatory for a non-technical person. This card sits at
+  // the top of his landing view (master schedule) and says, in plain
+  // Arabic, what he can do, where each tool lives, what students see,
+  // and how to undo a mistake. It renders ONLY for the Representative
+  // persona, and never for any other role.
+  function timRepGuideBannerHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return "";
+    return `
+      <div class="rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-4 mb-3 space-y-2">
+        <div class="text-sm font-extrabold text-emerald-800">🤝 بوابة المندوب — ماذا تفعل هنا؟</div>
+        <p class="text-xs text-emerald-900 leading-relaxed">أنت داخل بحساب المندوب (Google). كل ما تنشره أو ترفعه يصل الطلاب فوراً، وكل حذف أو إلغاء نشر يُتحقَّق منه من السحابة قبل أن نخبرك أنه تم.</p>
+        <ul class="text-xs text-emerald-900 leading-relaxed list-disc ps-5 space-y-1">
+          <li><strong>📣 نشر الجدول والتقرير:</strong> زر «نشر الجدول للطلاب» أعلاه — ينشر الجدول والتقرير معاً لكل الطلاب والدكاترة، ويمكنك إلغاء نشر أي مجموعة من النافذة نفسها.</li>
+          <li><strong>📚 رفع محاضرة:</strong> من «المكتبة الأكاديمية» في القائمة الجانبية — اختر المادة والمجموعات (يمكنك اختيار أكثر من مجموعة)، وستظهر المحاضرة لطلاب تلك المجموعات فقط.</li>
+          <li><strong>👥 إدارة الطلاب:</strong> من «المستخدمون (Google)» — إضافة طالب جديد أو تغيير رقم قيده أو حذف حساب طالب. لا يمكنك تغيير صلاحيات أحد ولا حذف حساب دكتور أو أدمن.</li>
+          <li><strong>🖨️ كشوف الحضور:</strong> من «كشوف الحضور والغياب» — يمكنك عرض الكشوفات وطباعتها. التحضير (وضع العلامات) متوقف حالياً إلا إذا فعّله الأدمن من لوحة «التحكم بالتحضير».</li>
+          <li><strong>↩️ أخطأت في شيء؟</strong> المحاضرة الخطأ: احذفها من بطاقتها في المكتبة («حذف من السحابة») ثم ارفع الصحيحة. الجدول الخطأ: ألغِ نشر نطاقه من نافذة النشر ثم أعد النشر.</li>
+        </ul>
+        <p class="text-[11px] text-emerald-700 leading-relaxed">ما لا تستطيع فعله: الإعدادات (للسوبر أدمن وحده)، تغيير صلاحيات أي حساب، نشر التعاميم، وحذف محاضرة لم ترفعها أنت.</p>
+      </div>`;
+  }
+
   // ---------------- Master Schedule tabs bar (+ publish button) -----------
   function renderMsTabsBar() {
     const tab = ui.msTab === "theo" ? "theo" : "prac";
@@ -1928,6 +1951,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       ? "bg-[#5B63F6] text-white shadow-xs"
       : "text-slate-600 hover:text-[#5B63F6]";
     return `
+      ${timRepGuideBannerHtml()}
       <!-- SCHED_TABS: coordination tabs (Practical / Theoretical) + publish -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 mb-3 flex flex-wrap items-center justify-between gap-3">
         <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
@@ -1935,7 +1959,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="ms-tab-theo" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabCls(tab === "theo")}">📖 تنسيق الجدول النظري</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          ${canEditSchedule() ? `
+          ${canEditSchedule() && ui.role !== "Representative" ? `
           <button id="ms-delete-schedule-btn" type="button" class="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
             <span>🗑️ حذف الجدول</span>
           </button>` : ''}
@@ -2438,6 +2462,54 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const data = r.data;
     if (!data || data.ok !== true) throw new Error((data && data.error) || "رمز النشر غير صحيح أو غير مخوّل.");
     return data;
+  }
+
+  // PHASE 2 FIX 1 — Representative publish RPCs (JWT, NO code).
+  // The مندوب holds no access code, so the code RPCs above can never
+  // serve him. These call the Rep-scoped RPCs (tim_rep_lecture_manage.sql),
+  // which prove him from his Google JWT and stamp him as the publisher.
+  // A missing Rep RPC means the Fix 1 SQL has not run yet — the error
+  // says exactly that (and names the file) instead of a generic failure.
+  async function timRepPublishScopeRpc(fragment) {
+    if (!(await timEnsureCodesClient())) {
+      throw new Error("النشر يتطلب اتصالاً بالإنترنت للوصول إلى السحابة. اتصل بالإنترنت ثم حاول مرة أخرى — لم يتم نشر أي شيء.");
+    }
+    const v = timValidateScopeFragment(fragment);
+    if (!v.ok) throw new Error("نطاق نشر غير صالح: " + (v.error || ""));
+    const r = await timWithTimeout(supabaseClient.rpc("tim_rep_publish_schedule_scope", { p_scope: fragment.scope, p_payload: fragment }), 12000);
+    if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
+    if (r.error) {
+      if (/PGRST202|does not exist|Could not find the function/i.test((r.error.message || "") + " " + (r.error.code || ""))) throw new Error("نشر المندوب غير مفعّل بعد على الخادم — اطلب من السوبر أدمن تشغيل ملف SQL الخاص بالمندوب (tim_rep_lecture_manage.sql).");
+      throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    }
+    const data = r.data;
+    if (!data || data.ok !== true) throw new Error((data && data.error) || "رفض الخادم النشر.");
+    return data;
+  }
+
+  async function timRepPublishScheduleRpc(payload) {
+    if (!(await timEnsureCodesClient())) {
+      throw new Error("النشر يتطلب اتصالاً بالإنترنت للوصول إلى السحابة. اتصل بالإنترنت ثم حاول مرة أخرى — لم يتم نشر أي شيء.");
+    }
+    const r = await timWithTimeout(supabaseClient.rpc("tim_rep_publish_schedule", { p_payload: payload }), 12000);
+    if (!r || r.__timTimeout) throw new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء.");
+    if (r.error) {
+      if (/PGRST202|does not exist|Could not find the function/i.test((r.error.message || "") + " " + (r.error.code || ""))) throw new Error("نشر المندوب غير مفعّل بعد على الخادم — اطلب من السوبر أدمن تشغيل ملف SQL الخاص بالمندوب (tim_rep_lecture_manage.sql).");
+      throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    }
+    const data = r.data;
+    if (!data || data.ok !== true) throw new Error((data && data.error) || "رفض الخادم النشر.");
+    return data;
+  }
+
+  // Rep read-back of published scopes (the publish/unpublish proof).
+  async function timRepGetPublishedScopes() {
+    try {
+      if (!supabaseClient) return null;
+      const res = await timLfRpc("tim_rep_get_published_scopes", {});
+      if (!res || !res.ok || !res.data) return null;
+      return res.data;
+    } catch (e) { return null; }
   }
 
   // SCOPED 2026-12-08: student fetch — the server resolves MY groups
@@ -3986,6 +4058,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       showToast("حذف الجدول لمن يملكون صلاحية تعديل الجدول فقط.", "error");
       return;
     }
+    // PHASE 2 FIX 1: bulk-wipe is NOT a scoped Rep power — a Rep
+    // corrects a bad publish by unpublishing ONE scope at a time
+    // from the publish window (his button there). The whole-schedule
+    // delete stays Admin / Super Admin only, even if this modal is
+    // reached any other way.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      showToast("حذف الجدول بالكامل للأدمن والسوبر أدمن فقط — لإلغاء نشر مجموعة واحدة، افتح نافذة «نشر الجدول للطلاب» وألغِ نشر نطاقها.", "error");
+      return;
+    }
     openModal("🗑️ حذف الجدول", `
       <div class="space-y-3">
         <p class="text-xs font-bold text-rose-700 leading-relaxed">سيتم حذف جميع محاضرات الجدول (العملي والنظري) فقط — سجل التقرير والأعداد المحفوظة لن تتأثر إطلاقاً</p>
@@ -4921,7 +5002,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // kick, staged publish, catalog kick) rely on throw-on-failure,
       // and a returned {ok:false} would be a silent success for them.
       const _code = ((code || "").trim()) || timGetAnySessionCode();
-      if (!_code) throw new Error("انتهت الجلسة — سجّل دخولك من جديد.");
+      // PHASE 2 FIX 1: a Representative holds no code — his publish
+      // proves him by Google JWT instead (the Rep RPCs below). Any
+      // other role still needs a retained session code.
+      const _isRepPub = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+      if (!_code && !_isRepPub) throw new Error("انتهت الجلسة — سجّل دخولك من جديد.");
       const sel = (scope === "theo-A" || scope === "theo-B") ? { kind: "theo", group: scope.slice(-1) }
         : (/^prac-\d+$/.test(scope || "") ? { kind: "prac", group: parseInt(scope.slice(5), 10) } : null);
       const scopesToPublish = sel ? [sel]
@@ -4949,7 +5034,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const frag = timBuildScopeFragment(s.kind, s.group, grids);
         if (!frag) continue;
         try {
-          await timPublishScopeRpc(_code, frag);
+          await (_isRepPub ? timRepPublishScopeRpc(frag) : timPublishScopeRpc(_code, frag));
           succeeded.push(s);
           cache = timMergeScopeIntoCache(cache, frag);
         } catch (e) { failed.push({ scope: s, error: (e && e.message) || "unknown" }); }
@@ -4961,11 +5046,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       // 2) Report row last — it must never claim a publish whose
       // scopes did not land.
-      await timPublishScheduleRpc(_code, merged); // report row only — NO prac/theo keys anymore
+      await (_isRepPub ? timRepPublishScheduleRpc(merged) : timPublishScheduleRpc(_code, merged)); // report row only — NO prac/theo keys anymore
       // 3) Verify — re-read the published scopes; a mismatch is a
       // failed publish, not a success.
       try {
-        const verify = await timFetchPublishedScopes();
+        const verify = _isRepPub ? await timRepGetPublishedScopes() : await timFetchPublishedScopes();
         if (verify && verify.scopes && typeof verify.scopes === "object") {
           const missing = [];
           for (const s of scopesToPublish) {
@@ -5017,6 +5102,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <button type="button" id="all-pub-close" class="absolute top-4 left-4 text-slate-400 hover:text-slate-600 text-xl font-bold">✕</button>
         <h3 class="text-lg font-extrabold text-slate-800 mb-1">📣 نشر الكل للطلاب والدكاترة</h3>
         <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً، ويصل التحديث فوراً إلى أجهزة الطلاب والدكاترة. النشر يتم برمز الجلسة الحالية — بدون كتابة رمز جديد. (إن انتهت الجلسة، سجّل دخولك من جديد.)</p>
+        ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 أنت داخل بحساب المندوب (Google) — النشر يُسجَّل باسمك، ويصل لكل الطلاب والدكاترة فوراً. بعد النشر نتحقق من السحابة قبل أن نخبرك أنه تم. لإلغاء نشر مجموعة أخطأت فيها، اختر نطاقها بالأسفل واضغط «إلغاء نشر النطاق المختار».</p>` : ''}
         <label class="block text-xs font-bold text-slate-600 mb-1 mt-3">نطاق النشر</label>
         <select id="all-pub-scope" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
   <option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>
@@ -5087,6 +5173,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       (async () => {
         const _u = await timUnpublishScope(id);
         if (!_u.ok) { showErr("تعذّر إلغاء النشر — " + timGoogleAdminRpcErrorText(_u.error)); return; }
+        // PHASE 2 FIX 1 (Rep): cloud-verified proof — re-read the
+        // published scopes and confirm this one is really gone
+        // before claiming the unpublish succeeded.
+        if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+          const _v = await timRepGetPublishedScopes();
+          const _readOk = !!(_v && _v.scopes && typeof _v.scopes === "object");
+          const _gone = _readOk && !_v.scopes[id];
+          close();
+          if (_gone) showToast("✅ تم إلغاء نشر " + id + " — تأكدنا من السحابة أنه لم يعد يظهر للطلاب.", "success");
+          else if (_readOk) showToast("⚠️ النطاق ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
+          else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
+          return;
+        }
         close();
         showToast("تم إلغاء نشر " + id + " — لم يعد يظهر للطلاب.", "success");
       })();
@@ -5094,8 +5193,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     modal.querySelector("#all-pub-confirm").addEventListener("click", () => {
       // FIX1 (U9/U11): the retained session code is the proof — no
       // free-text code field. Errors carry .failed/.partial.
+      // PHASE 2 FIX 1: a Representative holds no code — his publish
+      // proves him by Google JWT (timPublishAllToCloud Rep branch).
       const code = timGetAnySessionCode();
-      if (!code) { showErr("انتهت الجلسة — سجّل دخولك من جديد."); return; }
+      const _isRepPub = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+      if (!code && !_isRepPub) { showErr("انتهت الجلسة — سجّل دخولك من جديد."); return; }
       const scopeSel = document.getElementById("all-pub-scope");
       const scope = scopeSel ? scopeSel.value : "all";
       (async () => {
@@ -6906,6 +7008,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---- public RPC API -------------------------------------------------
   async function timLfList() {
+    // PHASE 2 FIX 1: a Google-only Representative holds NO access
+    // code, so the code list below can never serve him — and the
+    // student-scoped fallback needs a linked رقم القيد he does not
+    // have. His list comes from the JWT Rep RPC instead (same row
+    // shape as the staff list, so the same cards render).
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const _rep = await timLfRpc("tim_rep_list_lecture_files", {}, 8000);
+      if (!_rep.ok) return _rep;
+      if (_rep.data && _rep.data.ok === false) return { ok: false, kind: "rejected", error: (_rep.data && _rep.data.error) || "رفض الخادم الطلب." };
+      if (!Array.isArray(_rep.data)) return { ok: false, kind: "rejected", error: "رفض الخادم الطلب." };
+      return { ok: true, items: timLfNormalize(_rep.data) };
+    }
     // PRIVACY94 (§94): the list RPC is code-gated server-side — pass
     // the session code (any proven role code, or a bound doctor's
     // private code via timGetAnySessionCode). Pre-gate (no proven
@@ -7298,6 +7412,103 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(res) + ") — الملف محفوظ على هذا الجهاز فقط.", "warning");
     }
     return res;
+  }
+
+  // PHASE 2 FIX 1 — Representative cloud upload (JWT, NO code).
+  // The مندوب signs in with Google only, so there is no session code
+  // to prove — the server proves him from his GoTrue JWT against his
+  // cloud row (tim_rep_upload_lecture). One cloud row per chosen
+  // target group (multi-group). Returns {ok, ids, id, data} like the
+  // doctor path, so the submit handler and the retry paths share it.
+  async function timLfRepUpload(file, meta) {
+    if (!file) return { ok: false, reason: "no-file" };
+    if (file.size > TIM_LF_MAX_BYTES) {
+      showToast("⚠️ الملف أكبر من 6MB — حُفظ على هذا الجهاز فقط ولم يُرفع إلى السحابة.", "warning");
+      return { ok: false, reason: "too-big" };
+    }
+    showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
+    let b64 = "";
+    try {
+      b64 = await timLfBlobToBase64(file);
+    } catch (e) {
+      showToast("تعذّرت قراءة الملف — حُفظ على هذا الجهاز فقط.", "error");
+      return { ok: false, kind: "error", error: "read-failed" };
+    }
+    const m = meta || {};
+    const groups = (m.targetGroups && m.targetGroups.length ? m.targetGroups : [m.targetGroup || "All"]);
+    const res = await timLfRpc("tim_rep_upload_lecture", {
+      p_subject: m.subject || "",
+      p_title: m.title || "",
+      p_doctor: m.doctor || "",
+      p_batch: m.batch || "",
+      p_target_date: m.targetDate || "",
+      p_start_time: m.startTime || "",
+      p_file_name: m.fileName || "lecture.pdf",
+      p_mime: m.mime || "application/pdf",
+      p_data_base64: b64,
+      p_division: null, // the server derives the division per target group (a Rep may mix prac + theo targets in one upload)
+      p_target_group: groups[0] || "All",
+      p_target_groups: groups.join(",")
+    }, 120000);
+    if (!res.ok) return res;
+    const d = res.data;
+    if (!d || d.ok !== true) {
+      return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الرفع." };
+    }
+    timLfMarkLocalCloud(m.localId, (d.ids && d.ids[0]) || "", m.fileName || file.name, file && file.size);
+    timLfNoteUploaded(m.fileName || file.name, file && file.size);
+    showToast("تم رفع الملف إلى السحابة — سيصل لكل الطلاب", "success");
+    timLfRefresh(true);
+    return { ok: true, ids: d.ids || [], id: (d.ids && d.ids[0]) || "", data: d };
+  }
+
+  // Role-aware upload dispatcher: a Representative uploads through
+  // the JWT Rep RPC; everyone else through the code path. The submit
+  // handler, the retry button and the outbox retry all share it, so
+  // a Rep's local-only file can be re-uploaded exactly like anyone's.
+  async function timLfUploadForRole(file, meta) {
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") return await timLfRepUpload(file, meta);
+    return await timLfDoctorUpload(file, meta);
+  }
+
+  // CLOUD-VERIFIED proof: re-read the cloud lecture list and confirm
+  // every id is really there. True only on a positive re-read; any
+  // failure (offline, missing RPC, absent id) is false — never claim
+  // a cloud success the cloud did not confirm.
+  async function timLfVerifyInCloud(ids) {
+    try {
+      const wanted = (ids || []).map(String);
+      if (!wanted.length) return false;
+      const res = await timLfList();
+      if (!res || !res.ok || !Array.isArray(res.items)) return false;
+      const have = {};
+      res.items.forEach(x => { if (x && x.id) have[String(x.id)] = true; });
+      return wanted.every(id => have[id]);
+    } catch (e) { return false; }
+  }
+
+  // CLOUD-VERIFIED delete proof: "verified" (re-read and the id is
+  // gone), "still-there" (re-read and the id is still listed), or
+  // "unverified" (the re-read itself failed — say so honestly).
+  async function timLfVerifyGoneFromCloud(id) {
+    try {
+      const res = await timLfList();
+      if (!res || !res.ok || !Array.isArray(res.items)) return "unverified";
+      const found = res.items.some(x => x && String(x.id) === String(id));
+      return found ? "still-there" : "verified";
+    } catch (e) { return "unverified"; }
+  }
+
+  // PHASE 2 FIX 1 — Representative lecture delete (JWT, own uploads
+  // only — the server refuses any row this Rep did not upload).
+  async function timRepDeleteLectureRpc(id) {
+    const res = await timLfRpc("tim_rep_delete_lecture_file", { p_id: id }, 10000);
+    if (!res.ok) return res;
+    const d = res.data;
+    if (!d || d.ok !== true) {
+      return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الحذف." };
+    }
+    return { ok: true, data: d };
   }
 
   // FIX1 (U9): the free-text code prompt is REMOVED — a code typed
@@ -8312,8 +8523,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof logAudit === "function") logAudit("VIEW_PDF_CLOUD", "فتح ملف سحابي: " + meta.title);
   }
 
-  // ---- delete (Admin / Super Admin) -------------------------------------
+  // ---- delete (Admin / Super Admin / Representative-own) --------------
   async function timLfDoDelete(code, id) {
+    // PHASE 2 FIX 1: a Representative deletes through the JWT Rep RPC
+    // (own uploads only — the server refuses anyone else's row), and
+    // the delete is VERIFIED against the cloud before it is claimed:
+    // a delete that only hides locally is a bug, not a success.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const res = await timRepDeleteLectureRpc(id);
+      if (res.ok) {
+        state.lectureCloudCache = timLfItems().filter(x => x.id !== id);
+        timLfState.lastSig = JSON.stringify(state.lectureCloudCache);
+        saveState();
+        renderApp();
+        timLfRefresh(true);
+        const _v = await timLfVerifyGoneFromCloud(id);
+        if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب.", "success");
+        else if (_v === "still-there") showToast("⚠️ الخادم قبل الحذف لكن الملف ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
+        else showToast("تم الحذف لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد.", "warning");
+      } else {
+        showToast("تعذّر حذف الملف من السحابة (" + timLfReasonText(res) + ").", "error");
+      }
+      return;
+    }
     const res = await timLfDelete(code, id);
     if (res.ok) {
       state.lectureCloudCache = timLfItems().filter(x => x.id !== id);
@@ -8327,12 +8559,43 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
   }
 
+  // Is this cloud file THIS Representative's own upload? Ownership is
+  // proven by the uploader email stamped on the row at upload time;
+  // a row with no uploader email (pre-Fix-1) is never deletable by a
+  // Rep — fail closed, ask an Admin.
+  function timLfIsRepOwnUpload(item) {
+    try {
+      if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return false;
+      const em = (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "";
+      const up = item ? String(item.uploaded_by_email || "") : "";
+      return !!em && !!up && em.toLowerCase() === up.toLowerCase();
+    } catch (e) { return false; }
+  }
+
   function timLfAskDelete(id) {
-    if (ui.role !== "Admin" && ui.role !== "Super Admin") {
-      showToast("حذف الملفات السحابية للأدمن والسوبر أدمن فقط.", "error");
+    if (ui.role !== "Admin" && ui.role !== "Super Admin" && ui.role !== "Representative") {
+      showToast("حذف الملفات السحابية للأدمن والسوبر أدمن والمندوب (ملفاته فقط).", "error");
       return;
     }
     const item = timLfItems().find(x => x.id === id) || {};
+    // PHASE 2 FIX 1: a Representative deletes ONLY his own uploads,
+    // with a plain-Arabic confirmation (no code — he holds none).
+    // Anything else is refused up front, with the reason on screen.
+    if (ui.role === "Representative") {
+      if (!timLfIsRepOwnUpload(item)) {
+        showToast("المندوب يحذف فقط الملفات التي رفعها هو — هذا الملف رفعه غيرك، فاطلب حذفه من الأدمن أو السوبر أدمن.", "error");
+        return;
+      }
+      openModal("🗑️ حذف ملف سحابي", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيُحذف الملف <strong>${escapeHtml(item.title || item.file_name || "")}</strong> من السحابة نهائياً ولن يعود ظاهراً لأي طالب. هذا الملف رفعته أنت، ويمكنك إعادة رفعه لاحقاً إن أخطأت.</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">بعد الحذف نعيد قراءة السحابة ونتأكد أنه اختفى فعلاً قبل أن نخبرك أنه تم.</p>
+      </div>
+    `, () => {
+        timLfDoDelete(null, id);
+      }, "🗑️ حذف نهائي", "bg-rose-600 hover:bg-rose-700");
+      return;
+    }
     const retained = typeof timGetSessionCode === "function" ? timGetSessionCode() : null;
     if (retained) { timLfDoDelete(retained, id); return; }
     openModal("🗑️ حذف ملف سحابي", `
@@ -8355,6 +8618,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timLfCardHtml(f, opts) {
     const canDownload = typeof hasPerm === "function" ? hasPerm("canDownloadFiles") : true;
     const isAdmin = ui.role === "Admin" || ui.role === "Super Admin";
+    // PHASE 2 FIX 1: a Representative sees the delete button ONLY on
+    // his own uploads (ownership proven by the stamped uploader
+    // email) — and the card says so plainly, with how to correct a
+    // wrong upload (delete, then re-upload the right file).
+    const isRepOwn = (typeof timLfIsRepOwnUpload === "function") ? timLfIsRepOwnUpload(f) : false;
+    const canDelete = isAdmin || isRepOwn;
     return `
       <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 flex flex-col justify-between gap-3">
         <div>
@@ -8373,13 +8642,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             ${f.target_date ? `<div>📅 <strong>تاريخ المحاضرة:</strong> ${escapeHtml(f.target_date)}${f.start_time ? ' • <span class="font-en" dir="ltr">' + escapeHtml(f.start_time) + '</span>' : ''}</div>` : ''}
             ${f.created_at ? `<div>☁️ <strong>رُفع إلى السحابة:</strong> ${escapeHtml(String(f.created_at).slice(0, 10))}</div>` : ''}
             ${(f.uploaded_by_name || f.uploaded_by_role) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ''}
+            ${isRepOwn ? `<div class="text-emerald-700 font-bold">📤 رفعتها أنت — لحذفها أو استبدالها اضغط «حذف من السحابة» بالأسفل ثم ارفع الملف الصحيح.</div>` : ''}
           </div>
         </div>
         <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
           <button data-timlf-open="${escapeHtml(f.id)}" type="button" class="px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">فتح</button>
           ${canDownload ? `<button data-timlf-dl="${escapeHtml(f.id)}" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold">تنزيل</button>` : ''}
           ${canDownload ? `<button data-timlf-share86="${escapeHtml(f.id)}" type="button" class="px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold">🔗 مشاركة</button>` : ''}
-          ${isAdmin && !(opts && opts.noDelete) ? `<button data-timlf-del="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline ms-auto">حذف من السحابة</button>` : ''}
+          ${canDelete && !(opts && opts.noDelete) ? `<button data-timlf-del="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline ms-auto">حذف من السحابة</button>` : ''}
         </div>
       </div>`;
   }
@@ -9747,8 +10017,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // (and the publish's own internal save) persist for real; then
   // save locally; then publish — directly with the retained
   // Admin/SA session code when there is one, otherwise through
-  // the existing code-prompt modal (Representative sessions hold
-  // no usable code: the publish RPC rejects theirs by design).
+  // the publish-all modal (a Representative session holds no code:
+  // the modal drives the JWT Rep publish branch instead).
   // Resolves { saved, published, needsCode?, error?, count }.
   async function timStageCommit() {
     if (!timStage.active) return { saved: false, published: false, reason: "no-draft" };
@@ -11821,9 +12091,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const form = e && e.target;
         if (!form || form.id !== "lib-upload-form") return;
         const role = (typeof ui !== "undefined" && ui && ui.role) || "";
-        // PHASE2-D (P10): Representative removed — the server always
-        // refuses a Rep lecture upload (Doctor/Admin/SA only), so the
-        // §90 mirror must never fire for a Rep either.
+        // PHASE 2 FIX 1: the mirror must never fire for a Rep — the
+        // base submit handler already uploads his file through the
+        // JWT Rep RPC (timLfRepUpload); firing here too would upload
+        // the same file twice.
         if (["Admin", "Super Admin", "Doctor"].indexOf(role) === -1) return;
         if (typeof hasPerm === "function" && !hasPerm("canUploadFiles")) return;
         const val = id => { const el = document.getElementById(id); return el ? (el.value || "") : ""; };
@@ -14080,6 +14351,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (err === "regid_taken") return "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل.";
     if (err === "not_found") return "الحساب غير موجود في السحابة."
     if (err === "rpc_missing_fix2") return "دوال الإصلاح الثاني غير مشغَّلة في السحابة بعد — شغّل ملف tim_accounts_fix2.sql في Supabase مرة واحدة ثم أعد المحاولة."
+    // PHASE 2 FIX 1: the Representative RPCs are missing — the Fix 1
+    // SQL files have not run yet. Name them, in run order.
+    if (err === "rpc_missing_rep") return "دوال المندوب غير مشغَّلة في السحابة بعد — شغّل ملفات SQL الخاصة بالمندوب بالترتيب (tim_rep_upload.sql ثم tim_rep_lecture_manage.sql ثم tim_rep_attendance.sql ثم tim_rep_delete_student.sql) في Supabase مرة واحدة ثم أعد المحاولة."
     if (err === "scope_rpc_missing") return "دوال النشر المناطقي غير مشغَّلة في السحابة بعد — شغّل ملف tim_published_schedule_scoped.sql في Supabase مرة واحدة ثم أعد المحاولة."
     if (err === "bad_hash") return "الرمز الجديد غير صالح — أعد كتابته.";
     if (err === "cloud_unavailable") return "تعذّر الوصول إلى السحابة — تحقق من الإنترنت وحاول مرة أخرى. لم يُحفظ شيء.";
@@ -14140,19 +14414,33 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const jobNum = timGoogleNormJobNum(("jobNumber" in entry && entry.jobNumber) ? entry.jobNumber : ((prev && prev.jobNumber) || ""));
       const jobChanged = jobNum !== timGoogleNormJobNum(prev && prev.jobNumber);
       const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: newLink, group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: (prev && prev.firstSeen) || new Date().toISOString(), lastSeen: new Date().toISOString(), codeChangedAt: (prev && prev.codeChangedAt) || "", personalCodeHash: (prev && prev.personalCodeHash) || "", hasPersonalCode: !!((prev && prev.hasPersonalCode)), jobNumber: jobNum, jobVerifiedAt: jobChanged ? "" : ((prev && prev.jobVerifiedAt) || ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: ("pracGroup" in entry) ? String(entry.pracGroup || "") : ((prev && prev.pracGroup) || ""), theoGroups: ("theoGroups" in entry) ? String(entry.theoGroups || "") : ((prev && prev.theoGroups) || ""), updated_at: new Date().toISOString() };
-      // FIX 2 (A3): a Representative never touches the admin upsert —
-      // his writes go through the Rep RPC, which enforces the
-      // student-rows-only / link-only matrix server-side.
+      // FIX 2 (A3) + PHASE 2 FIX 1: a Representative never touches
+      // the admin upsert — his writes go through the Rep RPC, which
+      // enforces the student-rows-only matrix server-side. Fix 1
+      // replaces the old code+actor RPC with the JWT Rep RPC
+      // (tim_rep_save_student_jwt): a Google-only Rep holds no Admin
+      // code, and the new RPC CREATES a student (the old one returned
+      // not_found for a new email — "never a create"). The legacy
+      // code RPC stays only as a fallback while the Fix 1 SQL has
+      // not run yet.
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const _rr = await timRepSaveStudentJwtRpc(clean);
+        if (_rr.ok || _rr.error !== "rpc_missing_rep") {
+          if (!_rr.ok) return _rr;
+          const _list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
+          _list.push(clean);
+          timGoogleSaveUsersLocal(_list);
+          return { ok: true, row: _rr.row };
+        }
         const _actor = (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "";
         const _repCode = await timAdminEnsureCode(true);
         if (!_repCode) return { ok: false, error: "code_required" };
-        const _rr = await timRepSaveStudentRpc(_repCode, _actor, clean);
-        if (!_rr.ok) return _rr;
-        const _list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
-        _list.push(clean);
-        timGoogleSaveUsersLocal(_list);
-        return { ok: true, row: _rr.row };
+        const _rr2 = await timRepSaveStudentRpc(_repCode, _actor, clean);
+        if (!_rr2.ok) return _rr2;
+        const _list2 = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
+        _list2.push(clean);
+        timGoogleSaveUsersLocal(_list2);
+        return { ok: true, row: _rr2.row };
       }
       // FIX 2 (A2/A14): no session code (Google-signed-in Admin) —
       // ask once for the Admin/Super Admin access code and use the
@@ -14189,6 +14477,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       const em = timGoogleNormEmail(email);
       if (!em) return { ok: false, error: "email_required" };
+      // PHASE 2 FIX 1: a Representative NEVER deletes through the
+      // Admin-code RPC — that executed his delete as an unscoped
+      // Admin delete (the RPC's own Rep guard was dead code, because
+      // tim_validate_code never returns Representative). His delete
+      // goes through the JWT Rep RPC, which deletes Student rows
+      // only, server-side. The local row is removed only after the
+      // cloud confirms.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const _target = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
+        if (_target && (_target.role || "Student") !== "Student") return { ok: false, error: "forbidden" };
+        const _rd = await timRepDeleteStudentRpc(em);
+        if (!_rd.ok) return _rd;
+        timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
+        return { ok: true };
+      }
       // FIX 2 (A2/A14): no session code — ask once for the admin code
       // and delete through the RPC. The legacy direct delete is gone
       // (it deleted locally first and never checked the cloud).
@@ -14298,6 +14601,47 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
 
+  // PHASE 2 FIX 1: Representative student writes through the JWT Rep
+  // RPCs (no Admin code). tim_rep_save_student_jwt CREATES a student
+  // row when there is none (the old code RPC returned not_found);
+  // tim_rep_delete_student deletes Student rows only. Both return
+  // {ok} / {ok:false,error}; "rpc_missing_fix2" means the Fix 1 SQL
+  // has not run yet (the save caller falls back to the legacy RPC).
+  async function timRepSaveStudentJwtRpc(clean) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "" };
+      const res = await timWithTimeout(supabaseClient.rpc("tim_rep_save_student_jwt", { p_row: row }), 8000);
+      if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing_rep" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = res.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, row: d.row || null, created: !!d.created };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  async function timRepDeleteStudentRpc(email) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const res = await timWithTimeout(supabaseClient.rpc("tim_rep_delete_student", { p_email: timGoogleNormEmail(email) }), 8000);
+      if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing_rep" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = res.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
   // FIX 2 (A15/C6): sign-in recording through the SECURITY DEFINER
   // RPC tim_google_record_signin (last_seen only — never a role, a
   // link or a code). Returns {ok, known}.
@@ -14359,6 +14703,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       const id = String(scopeId || "").trim();
       if (!id) return { ok: false, error: "bad_scope" };
+      // PHASE 2 FIX 1: a Representative unpublishes through the JWT
+      // Rep RPC — he holds no code. The caller verifies the scope is
+      // really gone (Rep scopes read-back) before claiming success.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+        if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+        const r = await timWithTimeout(supabaseClient.rpc("tim_rep_delete_schedule_scope", { p_scope: id }), 8000);
+        if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+        if (r.error) {
+          const m = String((r.error && r.error.message) || "");
+          if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "scope_rpc_missing" };
+          return { ok: false, error: "cloud_unavailable" };
+        }
+        const d = r.data || {};
+        if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+        return { ok: true };
+      }
       const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       if (!code) return { ok: false, error: "code_required" };
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
@@ -14380,6 +14741,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // cloud leg). Returns {ok:true} or {ok:false, failed:[scopeIds]}.
   async function timDeleteAllPublishedScopes() {
     try {
+      // PHASE 2 FIX 1: bulk-wipe is NOT a scoped Rep power — a Rep
+      // unpublishes one scope at a time from the publish window.
+      // Refuse here too, so no caller can bulk-wipe as a Rep.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") return { ok: false, failed: ["rep-scoped-only"] };
       const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       if (!code || !supabaseClient) return { ok: false, failed: ["no-code"] };
       const ids = ["sched-theo-A", "sched-theo-B"].concat(Array.from({ length: 19 }, (_, i) => "sched-prac-" + (i + 1)));
@@ -15094,13 +15459,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // access code. Every Google sign-in therefore opens the رقم القيد
   // prompt first (unless already linked) and lands ONLY on the
   // student's own personal page.
+  // PHASE 2 FIX 1 (2026-12-09): the Representative HALF of that rule
+  // is reversed — there never was a Representative access code (the
+  // four-code schema has no fifth code), so the old rule made the
+  // مندوب's workspace unreachable. A مندوب now enters by Google
+  // ONLY, exactly like the Admin path: the clamp below returns
+  // "Representative" for a stored Rep row, and BOTH entry paths
+  // (timGoogleApplyRole / timGoogleEnterDirect) then confirm the
+  // role against the CLOUD row first — a local-only Rep row still
+  // drops to Student (fail closed, same as Admin). Super Admin
+  // STILL never comes from Google entry. A Rep row that is deleted
+  // or demoted in the cloud therefore stops entering as Rep on the
+  // next sign-in.
   function timGoogleClampEntryRole(role, entry) {
     if (role === "Doctor") return "Doctor"; // the doctor branch itself
     // refuses entry when no job number is on record and re-verifies
     // the job number on EVERY sign-in — a Doctor row never silently
     // drops to the student flow any more (2026-12-07, owner).
     if (role === "Admin") return "Admin"; // pre-linked by Super Admin only
-    return "Student"; // Representative / Super Admin / unknown -> Student
+    if (role === "Representative") return "Representative"; // FIX 1: Google-only Rep entry — cloud-confirmed by both entry paths, never from a local-only row
+    return "Student"; // Super Admin / unknown -> Student
   }
 
   // FIX 2026-12-07 (L1 WRONG PERSONAL PAGE — owner retest: a different
@@ -15597,8 +15975,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // An empty JWT list for a مندوب IS the answer (zero students)
         // — never fall back to the code path, which would return
         // every row. Anyone else falls back to the code list.
+        // PHASE 2 FIX 1: a Representative NEVER falls back to the code
+        // list at all — not even when the JWT call itself errors or
+        // times out. He holds no code (the call would go out with an
+        // empty code), and a Rep device must never be handed every
+        // row; the panel then says the cloud is unavailable and keeps
+        // the (student-only) local list instead.
         const _jwtEmptyOk = (typeof ui !== "undefined" && ui && ui.role === "Representative") && rpc && !rpc.__timTimeout && !rpc.error && Array.isArray(rpc.data);
-        if ((!rpc || rpc.__timTimeout || rpc.error || !Array.isArray(rpc.data) || !rpc.data.length) && !_jwtEmptyOk) {
+        if ((!rpc || rpc.__timTimeout || rpc.error || !Array.isArray(rpc.data) || !rpc.data.length) && !_jwtEmptyOk && !((typeof ui !== "undefined" && ui && ui.role === "Representative"))) {
           const code = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
           rpc = await timWithTimeout(supabaseClient.rpc("tim_google_list_users", { p_code: code }), 8000);
         }
@@ -16532,9 +16916,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       name = entry.name || name;
     }
     // FIX 2026-12-07 (مندوب loophole — same as timGoogleEnterDirect):
-    // clamp EVERY stored role, not just Super Admin. A row that says
-    // Representative drops to Student here, so the student gets the
-    // رقم القيد prompt and lands only on his own personal page.
+    // clamp EVERY stored role, not just Super Admin. Super Admin
+    // drops to Student here, so the student gets the رقم القيد
+    // prompt and lands only on his own personal page. (FIX 1:
+    // Representative NO LONGER drops — see the cloud-confirmation
+    // block below; a Rep enters by Google only, cloud-verified.)
     role = timGoogleClampEntryRole(role, entry);
     // AUDIT2 2026-12-07 (F-02 — forged local Admin row): an Admin role
     // that comes ONLY from the device list is never trusted. Confirm it
@@ -16544,6 +16930,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try {
         const vc = await timGoogleLookup(email, { cloudOnly: true });
         if (vc && String(vc.role) === "Admin" && vc.active !== false) { entry = vc; }
+        else { role = "Student"; }
+      } catch (e) { role = "Student"; }
+    }
+    // PHASE 2 FIX 1 (Google-only Rep entry — same rule as Admin):
+    // a Representative role that comes ONLY from the device list is
+    // never trusted. Confirm it against the cloud first; anything
+    // else (offline, deleted, demoted, or a forged row) drops to
+    // Student and the رقم القيد prompt. A cloud-confirmed Rep row
+    // falls through to timGateEnterSession("Representative") below
+    // — no رقم القيد prompt, no job number: the Rep workspace opens.
+    if (role === "Representative" && (!entry || entry._fromLocal)) {
+      try {
+        const vc = await timGoogleLookup(email, { cloudOnly: true });
+        if (vc && String(vc.role) === "Representative" && vc.active !== false) { entry = vc; }
         else { role = "Student"; }
       } catch (e) { role = "Student"; }
     }
@@ -18246,11 +18646,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
       // FIX 2026-12-07 (مندوب loophole — same as timGoogleApplyRole):
-      // clamp EVERY stored role, not just Super Admin. A local row that
-      // says "Representative" (merged from the cloud, or set by the old
-      // panel) must NEVER enter the Representative portal on Google
-      // sign-in — it drops to Student, so the رقم القيد prompt opens
-      // and the student lands only on his own personal page.
+      // clamp EVERY stored role, not just Super Admin. Super Admin
+      // drops to Student here. (FIX 1: Representative NO LONGER
+      // drops — a local Rep row is cloud-confirmed in the branch
+      // below, exactly like Admin; an unconfirmed one still drops
+      // to Student and the رقم القيد prompt.)
       let role = timGoogleClampEntryRole((local && local.active !== false && local.role) ? local.role : "Student", local);
       const subject = (local && local.subject) || "";
       const name = (local && local.name) || displayName || "";
@@ -18338,6 +18738,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (v && String(v.role) === "Admin" && v.active !== false) {
             timGateEnterSession("Admin");
             showToast("أهلاً بك في لوحة الإدارة", "success");
+          } else { timGooglePromptStudentId(em, name); }
+        }).catch(function () { try { timGooglePromptStudentId(em, name); } catch (e3) {} });
+        return true;
+      }
+      if (role === "Representative") {
+        // PHASE 2 FIX 1 (Google-only Rep entry — same rule as Admin):
+        // the role above came from the LOCAL list only. A Rep portal
+        // opens ONLY after the cloud row confirms Representative for
+        // this email; anything else (offline, deleted, demoted, or a
+        // forged row) falls back to the رقم القيد prompt (Student),
+        // never to the Rep portal.
+        try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "جارٍ التحقق من حسابك…"; st.classList.remove("hidden"); } } catch (e2) {}
+        timGoogleLookup(em, { cloudOnly: true }).then(function (v) {
+          if (v && String(v.role) === "Representative" && v.active !== false) {
+            timGateEnterSession("Representative");
+            showToast("🤝 أهلاً بك في بوابة المندوب", "success");
           } else { timGooglePromptStudentId(em, name); }
         }).catch(function () { try { timGooglePromptStudentId(em, name); } catch (e3) {} });
         return true;
@@ -18562,9 +18978,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // Which NEW roles an actor may assign. Super Admin may assign
   // Student / Representative / Doctor / Admin — never Super Admin for
   // a Google email (code session only). Admin may assign
-  // Representative, or demote a Representative back to Student. A
-  // مندوب may not change any role — he edits the linked رقم القيد of
-  // student accounts only. Empty newRole = no role change requested.
+  // Representative, Student, or Doctor (FIX 1: adding a Doctor is
+  // now allowed server-side too — tim_admin_can_manage_doctor.sql —
+  // so the client and server agree; he still cannot touch an
+  // EXISTING Doctor/Admin row, and granting Admin stays Super Admin
+  // only). A مندوب may not change any role — he edits the linked
+  // رقم القيد of student accounts only. Empty newRole = no role
+  // change requested.
   function timGoogleRoleChangeAllowed(actorRole, newRole) {
     if (!newRole) return { ok: true };
     if (actorRole === "Super Admin") {
@@ -18573,8 +18993,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return { ok: true };
     }
     if (actorRole === "Admin") {
-      if (newRole === "Representative" || newRole === "Student") return { ok: true };
-      return { ok: false, reason: "الأدمن يرفع إلى مندوب فقط (أو يُعيد المندوب طالباً) — رفع الأدمن والدكتور للسوبر أدمن وحده." };
+      if (newRole === "Representative" || newRole === "Student" || newRole === "Doctor") return { ok: true };
+      return { ok: false, reason: "الأدمن يرفع إلى مندوب أو دكتور فقط (أو يُعيد المندوب طالباً) — رفع الأدمن للسوبر أدمن وحده." };
     }
     return { ok: false, reason: "المندوب لا يغيّر الصلاحيات — يعدّل رقم القيد للطلاب فقط." };
   }
@@ -22114,7 +22534,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     // Settings
     document.querySelectorAll("[data-action='set-role']").forEach(btn => {
-      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (btn.dataset.role !== "Student" && btn.dataset.role !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
+      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (btn.dataset.role === "Representative" && btn.dataset.role !== ui.role) { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; } if (btn.dataset.role !== "Student" && btn.dataset.role !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
     });
 
     const sbForm = document.getElementById("supabase-cfg-form");
@@ -22212,12 +22632,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   const ALL_ROLES = ["Super Admin", "Admin", "Doctor", "Representative", "Student"];
 
+  // PHASE 2 FIX 1 (permission matrix, reconciled with the real powers):
+  // Representative.canUploadFiles = true (Rep lecture upload is a real
+  // cloud upload now, tim_rep_upload_lecture — the Phase 2-D local-only
+  // short-circuit is gone); canDelete = true (his OWN cloud uploads
+  // only — tim_rep_delete_lecture_file enforces ownership server-side);
+  // canAccessSettings = false (Settings stays Super Admin only — the
+  // old "true" here was stale: the lock setup already forced it false
+  // and the Settings view is SA-only regardless).
   function createDefaultRolePermissions() {
     return {
       "Super Admin":    { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
       "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
       "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
-      "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
+      "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false }
     };
   }
@@ -23228,6 +23656,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${canUpload ? `
           <form id="lib-upload-form" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
             <div class="text-xs font-extrabold text-[#5B63F6]">⬆️ رفع محاضرة أو مرجع PDF حقيقي من الجهاز</div>
+            ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 <strong>رفع المندوب إلى السحابة:</strong> الملف الذي ترفعه هنا يصل فوراً إلى طلاب المجموعات التي تختارها بالأسفل (ويمكنك اختيار أكثر من مجموعة)، ويظهر باسمك. بعد الرفع نتحقق من السحابة ونخبرك أنه ظهر للطلاب فعلاً. إن رفعت ملفاً بالخطأ، احذفه من بطاقته بالأسفل («حذف من السحابة») ثم ارفع الصحيح — الحذف يُتحقَّق منه من السحابة أيضاً.</p>` : ''}
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <input id="lib-file-input" type="file" accept="${escapeHtml(filesCfg.allowedExtensions.join(","))}" required class="text-xs p-2 rounded-xl border border-slate-300 bg-white sm:col-span-2" />
               <input id="lib-title" type="text" required placeholder="عنوان الملف / المحاضرة" class="text-xs p-2 rounded-xl border border-slate-300" />
@@ -23242,12 +23671,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 ${ui.role === "Doctor" ? `<option value="${escapeHtml(timLibDoctorName90())}">${escapeHtml(timLibDoctorName90() || "— الدكتور / صاحب الملف —")}</option>` : `<option value="">— الدكتور / صاحب الملف —</option>
                 ${state.doctors.map(d => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}</option>`).join("")}`}
               </select>
-              <select id="lib-target-group" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
+              ${ui.role === "Representative" ? `<select id="lib-target-group" multiple size="6" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
+                <option value="All" selected>جميع الطلاب (الدفعة 11)</option>
+                <option value="Group A – البنات">Group A – البنات</option>
+                <option value="Group B – العيال">Group B – العيال</option>
+                ${Array.from({ length: 19 }, (_, i) => `<option value="Practical Group ${String(i + 1).padStart(2, "0")}">Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}
+              </select>
+              <p class="text-[11px] text-slate-500 leading-relaxed sm:col-span-2">💡 يمكنك اختيار أكثر من مجموعة (اضغط Ctrl أثناء النقر) — تُرفع المحاضرة لكل مجموعة تختارها. اختيار «جميع الطلاب» وحده يكفي للكل.</p>` : `<select id="lib-target-group" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
                 ${ui.role === "Doctor" ? (function () { const b = timBoundDoctor(); const opts = []; if (b) { (b.pracGroups || []).forEach(g => opts.push(`<option value="Practical Group ${String(g).padStart(2, "0")}">Practical Group ${String(g).padStart(2, "0")}</option>`)); (b.theoGroups || []).forEach(t => opts.push(`<option value="Group ${t} – ${t === "A" ? "البنات" : "العيال"}">Group ${t} – ${t === "A" ? "البنات" : "العيال"}</option>`)); } return opts.length ? opts.join("") : `<option value="">— لا توجد مجموعات مربوطة —</option>`; })() : `<option value="All">جميع الطلاب (الدفعة 11)</option>
                 <option value="Group A – البنات">Group A – البنات</option>
                 <option value="Group B – العيال">Group B – العيال</option>
                 ${Array.from({ length: 19 }, (_, i) => `<option value="Practical Group ${String(i + 1).padStart(2, "0")}">Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}`}
-              </select>
+              </select>`}
               <select id="lib-link-activity" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
                 <option value="">— ربط بمحاضرة محددة (اختياري) —</option>
                 ${extState.activities.map(a => `<option value="${a.id}">${escapeHtml(a.subject)} — ${escapeHtml(a.targetGroup)} (${escapeHtml(a.day)})</option>`).join("")}
@@ -24123,11 +24558,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (libForm) libForm.addEventListener("submit", async e => {
       e.preventDefault();
       if (!hasPerm("canUploadFiles")) { showToast("ليس لديك صلاحية رفع الملفات.", "error"); return; }
-      // PHASE2-D (P10): the server always refuses a Representative
-      // lecture upload (Doctor/Admin/SA only) — a Rep save is
-      // local-only by design, labelled up front; no cloud attempt is
-      // made and no sync is ever promised. Owner decision recorded in
-      // the Phase 2 report.
+      // PHASE 2 FIX 1: the Representative uploads to the CLOUD now
+      // (tim_rep_upload_lecture, JWT-proven — no code). The Phase 2-D
+      // local-only short-circuit is gone: a Rep upload that only
+      // saved on this device was the audit's flow 19.
       const _isRepUpload = (typeof ui !== "undefined" && ui && ui.role === "Representative");
       const inp = document.getElementById("lib-file-input");
       const file = inp && inp.files && inp.files[0];
@@ -24194,8 +24628,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // (it used to save local-only while the toast claimed success).
       // The toast follows the CLOUD result only.
       meta.cloudStatus = "pending";
+      // PHASE 2 FIX 1: the Representative multi-select — collect every
+      // chosen group (the plain .value above is only the first one).
+      // The Rep RPC writes one cloud row per group.
+      if (_isRepUpload) {
+        try {
+          const _tgEl = document.getElementById("lib-target-group");
+          const _sel = _tgEl && _tgEl.selectedOptions ? Array.from(_tgEl.selectedOptions).map(o => o.value).filter(Boolean) : [];
+          meta.targetGroups = _sel.length ? _sel : [meta.targetGroup || "All"];
+          meta.targetGroup = meta.targetGroups[0];
+        } catch (e) { meta.targetGroups = [meta.targetGroup || "All"]; }
+      }
       const _div = /Practical Group/.test(String(meta.targetGroup || "")) ? "prac" : (/Group [AB]/.test(String(meta.targetGroup || "")) ? "theo" : "");
       meta._timLfCloudMeta = { subject: meta.subject, title: meta.title, doctor: meta.doctor, targetGroup: meta.targetGroup, division: _div, batch: "", targetDate: "", startTime: "", fileName: meta.fileName, mime: meta.mimeType };
+      if (_isRepUpload) meta._timLfCloudMeta.targetGroups = meta.targetGroups;
       extState.libraryFiles.unshift(meta);
       if (linkedActId) {
         const act = extState.activities.find(a => a.id === linkedActId);
@@ -24204,12 +24650,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       logAudit("UPLOAD_PDF", "رفع ملف حقيقي: " + meta.title + " (" + file.name + ")");
       saveExtState();
       let _up = null;
-      if (_isRepUpload) { _up = { ok: false, reason: "rep-local-only" }; }
+      if (_isRepUpload) { try { _up = await timLfUploadForRole(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id })); } catch (e2) { _up = { ok: false }; } }
       else { try { _up = await timLfDoctorUpload(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id })); } catch (e2) { _up = { ok: false }; } }
       if (!_up || !_up.ok) { meta.cloudStatus = "local-only"; saveExtState(); }
       renderApp();
-      if (_up && _up.ok) showToast("تم رفع وحفظ الملف في المكتبة والسحابة!", "success");
-      else if (_isRepUpload) showToast("تم الحفظ على هذا الجهاز فقط — رفع المندوب إلى السحابة غير مسموح.", "warning");
+      if (_up && _up.ok) {
+        if (_isRepUpload) {
+          // CLOUD-VERIFIED proof (Fix 1 usability rule): re-read the
+          // cloud list and confirm every new row is really there
+          // before claiming success — a toast alone is not proof.
+          const _ids = (_up.ids && _up.ids.length ? _up.ids : (_up.id ? [_up.id] : []));
+          const _verified = _ids.length ? await timLfVerifyInCloud(_ids) : false;
+          if (_verified) showToast("✅ تم رفع المحاضرة إلى السحابة وتأكدنا من ظهورها لطلاب المجموعات المختارة.", "success");
+          else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
+        } else showToast("تم رفع وحفظ الملف في المكتبة والسحابة!", "success");
+      }
+      else if (_isRepUpload) showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(_up) + ") — الملف محفوظ على هذا الجهاز فقط، وأعد المحاولة من زر «إعادة الرفع».", "warning");
       else showToast("تم الحفظ على هذا الجهاز — تتم مزامنة السحابة… (سيُعاد الرفع تلقائياً أو من زر «إعادة الرفع»)", "info");
     });
 
@@ -24241,12 +24697,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!blob) { showToast("تعذّر العثور على الملف محلياً لإعادة رفعه.", "error"); return; }
       const file = (typeof File !== "undefined") ? new File([blob], f.fileName || "lecture.pdf", { type: f.mimeType || "application/pdf" }) : blob;
       const meta = f._timLfCloudMeta || { subject: f.subject || "", title: f.title || f.fileName || "", doctor: f.doctor || "", targetGroup: f.targetGroup || "", fileName: f.fileName || "", mime: f.mimeType || "application/pdf" };
-      // PHASE2-D (B4): the retry must go through timLfDoctorUpload,
-      // which obtains the session code first (doctor session code,
-      // else session code) and refuses with "انتهت الجلسة" when
-      // absent — the old 2-arg timLfDoUpload(file, meta) call passed
-      // the File as the code and could never succeed.
-      const up = await timLfDoctorUpload(file, Object.assign({}, meta, { localId: f.id }));
+      // PHASE 2 FIX 1: the retry routes by role — a Representative
+      // re-uploads through the JWT Rep RPC (timLfUploadForRole),
+      // not the code path, which holds no code for him.
+      const up = await timLfUploadForRole(file, Object.assign({}, meta, { localId: f.id }));
       if (up && up.ok) { timLfMarkLocalCloud(f.id, up.data && up.data.id, f.fileName, f.sizeBytes); }
       else { timLfSetCloudStatus(f.id, "local-only"); }
       renderApp();
@@ -24422,6 +24876,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // role's access code is required (§79 code gate). Switching DOWN
       // to Student stays free; switching to the role already held is
       // a no-op.
+      // PHASE 2 FIX 1: there is NO Representative access code, so the
+      // code gate could never open the Rep workspace — it only ever
+      // entered as Admin. Tell the user the real path instead of
+      // opening a gate that cannot work: a مندوب enters by Google
+      // only, after the Super Admin adds his email as مندوب.
+      if (b.getAttribute("data-switch-role5") === "Representative" && b.getAttribute("data-switch-role5") !== ui.role) { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; }
       if (b.getAttribute("data-switch-role5") !== "Student" && b.getAttribute("data-switch-role5") !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showAccessGate(b.getAttribute("data-switch-role5")); } return; }
       ui.role = b.getAttribute("data-switch-role5");
       logAudit("SWITCH_ROLE", "التبديل إلى الدور: " + ui.role);
@@ -24437,6 +24897,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
     document.querySelectorAll("[data-acc-impersonate]").forEach(b => b.addEventListener("click", () => {
       const acc = extState.accounts.find(a => a.id === b.getAttribute("data-acc-impersonate"));
+      // PHASE 2 FIX 1: the seeded "مندوب الدفعة 11" account can never
+      // be entered by code (no Representative code exists) — say so
+      // plainly instead of opening the §79 gate, which would only
+      // ever enter as Admin. Real Rep entry is Google-only.
+      if (acc && acc.role === "Representative") { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; }
       if (acc) { if (acc.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); return; } if (acc.role !== "Student") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else if (typeof showAccessGate === "function") { showAccessGate(acc.role); } return; } extState.activeAccountId = acc.id; ui.role = acc.role; saveExtState(); renderApp(); showToast("تم الدخول بحساب: " + acc.name + " (" + acc.role + ")", "success"); } // FIX 2026-12-07 (مندوب loophole): impersonating ANY elevated account (Representative/Admin/Doctor — e.g. the seeded "مندوب الدفعة 11") needs that role's access code first — no code-free Representative, same as Super Admin.
     }));
     document.querySelectorAll("[data-acc-toggle]").forEach(b => b.addEventListener("click", () => {
@@ -27404,7 +27869,8 @@ function timGetAnySessionCode() {
           if (!blob) continue;
           const file = (typeof File !== "undefined") ? new File([blob], f.fileName || "lecture.pdf", { type: f.mimeType || "application/pdf" }) : blob;
           const meta = f._timLfCloudMeta || { subject: f.subject || "", title: f.title || f.fileName || "", doctor: f.doctor || "", targetGroup: f.targetGroup || "", fileName: f.fileName || "", mime: f.mimeType || "application/pdf" };
-          const res = await timLfDoctorUpload(file, Object.assign({}, meta, { localId: f.id }));
+          // PHASE 2 FIX 1: role-aware retry (Rep -> JWT Rep RPC).
+          const res = await timLfUploadForRole(file, Object.assign({}, meta, { localId: f.id }));
           if (res && res.ok) { if (typeof renderApp === "function") renderApp(); }
         } catch (e2) {}
       }
@@ -28019,6 +28485,31 @@ async function timCodesPollCheck() {
     timAttState.fetchingSheets = true;
     timAttState.lastSheetFetchAt = now;
     try {
+      // PHASE 2 FIX 1: a Representative reads the register through
+      // the JWT Rep RPC — the code reader (tim_get_attendance) returns
+      // an EMPTY register for a Rep by design, which used to make his
+      // "print" button print nothing. Without a code he can never
+      // call the code reader at all.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const rrep = await timAttRpc("tim_rep_list_attendance_sheets", {}, 12000);
+        if (rrep.ok && !(rrep.data && rrep.data.ok === false)) {
+          timAttState.sheetsAvailable = true;
+          const items = timAttNormalizeSheets(rrep.data);
+          const sig = JSON.stringify(items);
+          if (sig !== timAttState.sheetsSig) {
+            timAttState.sheetsSig = sig;
+            timAttState.sheets = items;
+            if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
+          }
+        } else if (rrep.kind === "missing") {
+          if (timAttState.sheetsAvailable !== false) {
+            timAttState.sheetsAvailable = false;
+            if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
+          }
+        }
+        timAttState.fetchingSheets = false;
+        return;
+      }
       // SECURITY70 (§70, F-04): the read RPC now requires the
       // session's proven code (any role) — without one the server
       // returns an empty register by design.
@@ -28271,6 +28762,29 @@ async function timCodesPollCheck() {
   }
 
   async function timAttSaveSheetRpc(code, sheet, payload) {
+    // PHASE 2 FIX 1: a Representative saves through the JWT Rep RPC
+    // (tim_rep_save_attendance) — he holds no code, and the server
+    // enforces the §66 rep_can_mark flag for real now (a JWT proves
+    // the Rep, unlike the old shared-Admin-code path, where the flag
+    // was UI-only). A revoked Rep gets 'rep_marking_revoked'.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const rres = await timAttRpc("tim_rep_save_attendance", {
+        p_subject: sheet.subject,
+        p_kind: sheet.kind,
+        p_grp: sheet.grp,
+        p_lecture_key: sheet.lectureKey,
+        p_payload: payload
+      }, 15000);
+      if (!rres.ok) return rres;
+      const dd = rres.data;
+      if (!dd || dd.ok !== true) {
+        const errRep = (dd && dd.error === "rep_marking_revoked")
+          ? "أوقف الأدمن صلاحية التحضير للمندوب/المندوبة مؤقتاً — أنت للطباعة فقط حالياً"
+          : ((dd && dd.error) || "رفض الخادم الحفظ.");
+        return { ok: false, kind: "rejected", error: errRep };
+      }
+      return { ok: true, data: dd };
+    }
     const res = await timAttRpc("tim_save_attendance", {
       p_code: (code || "").trim(),
       p_subject: sheet.subject,
@@ -28348,11 +28862,27 @@ async function timCodesPollCheck() {
   function timAttSaveSheet() {
     const sheet = timAttUi.sheet;
     if (!sheet) return;
-    // PRINT 2026-12-07: مندوب is print-only — he can never save or
-    // correct a sheet, even if an edit control were somehow reached
-    // (handler-level, not just hidden buttons). Doctors still save
-    // their own new sheets through this same function.
-    if (typeof ui !== "undefined" && ui && ui.role === "Representative") { showToast("المندوب للطباعة فقط — تصحيح الكشوفات وحفظها للأدمن والسوبر أدمن.", "error"); return; }
+    // PHASE 2 FIX 1 (§66, now server-enforced): a مندوب saves ONLY
+    // while the owner has enabled Rep marking in «التحكم بالتحضير»
+    // (rep_can_mark). The Fix 1 starting state is print-only; the
+    // flag must have been FETCHED as true — an unfetched flag fails
+    // closed to print-only, never to "allowed". The server re-checks
+    // the flag inside tim_rep_save_attendance, so a hand-crafted
+    // call cannot bypass this either. Doctors still save their own
+    // new sheets through this same function.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const _flags = (typeof timAttCtlState !== "undefined" && timAttCtlState) ? timAttCtlState.flags : null;
+      if (!_flags) {
+        if (typeof timAttCtlFetchControl === "function") timAttCtlFetchControl(true);
+        showToast("جارٍ التحقق من صلاحية التحضير للمندوب… — أعد الضغط بعد لحظة.", "info");
+        return;
+      }
+      if (_flags.rep !== true) { showToast("المندوب للطباعة فقط حالياً — فعّل الأدمن صلاحية التحضير للمندوب من لوحة «التحكم بالتحضير» أولاً.", "error"); return; }
+      // Rep saves with NO session code (JWT proof) — the Rep branch
+      // of timAttSaveSheetRpc ignores the code argument.
+      timAttDoSaveSheet(null);
+      return;
+    }
     // FIX1 (U7): a Doctor saves attendance ONLY for his bound subject
     // and his assigned groups — the server re-checks, the client
     // refuses early with an honest message.
@@ -28965,8 +29495,14 @@ async function timCodesPollCheck() {
     // (Doctor / Representative); the sheet renders read-only with
     // the revocation notice (see the timAttSheetHtml patches, §66).
     if (typeof timAttCtlMarkingBlocked === "function" && timAttCtlMarkingBlocked()) return true;
+    // PHASE 2 FIX 1: the Representative is NO LONGER locked out of
+    // saved sheets by role alone — the §66 flag above is his lock
+    // now. When rep_can_mark is ON he corrects saved sheets like an
+    // Admin (the fix63 rule: editing a saved sheet belongs to Rep /
+    // Admin / Super Admin, never the Doctor); when it is OFF the
+    // §66 check above already returned true.
     return !!sheet && !!sheet.fromCloud &&
-      (typeof ui !== "undefined" && ui && (ui.role === "Doctor" || ui.role === "Representative"));
+      (typeof ui !== "undefined" && ui && ui.role === "Doctor");
   }
 
   // SHEET-LOCK 2026-12-07 (owner): a Doctor uploads a lecture's
@@ -30669,6 +31205,28 @@ async function timCodesPollCheck() {
     timAttCtlState.fetching = true;
     timAttCtlState.lastFetchAt = now;
     try {
+      // PHASE 2 FIX 1: a Google-only Representative holds NO code,
+      // so the code-gated flags reader can never serve him — and the
+      // old early-return left his flags unfetched forever (his save
+      // then failed closed on every tap). His flags come from the JWT
+      // Rep RPC instead (same flag shape).
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const rrep = await timAttRpc("tim_rep_get_attendance_control", {}, 10000);
+        if (rrep.ok && !(rrep.data && rrep.data.ok === false)) {
+          timAttCtlState.available = true;
+          const f = timAttCtlNormalizeControl(rrep.data);
+          const sig = JSON.stringify(f);
+          if (sig !== timAttCtlState.flagsSig) {
+            timAttCtlState.flagsSig = sig;
+            timAttCtlState.flags = f;
+            if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
+          }
+        } else if (rrep.kind === "missing") {
+          timAttCtlState.available = false;
+        }
+        timAttCtlState.fetching = false;
+        return;
+      }
       // PRIVACY94 (§94): the control-flags RPC is code-gated
       // server-side — pass the session code; pre-gate (no proven
       // code yet) stay silent (defaults = allowed, as before).
@@ -32173,7 +32731,12 @@ async function timCodesPollCheck() {
     if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return;
     let code = null;
     try { code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null; } catch (e) {}
-    if (!code) return;
+    // PHASE 2 FIX 1: a Google-only Representative holds no session
+    // code, so the §67/§69 card RPCs can never serve him — the old
+    // silent return left the panel on "جارٍ التحميل…" forever. Mark
+    // it so the panel explains itself instead of hanging (flow 25
+    // still needs Rep-scoped card RPCs — a follow-up, not this fix).
+    if (!code) { st.repNoCode = true; if (ui.activeView === "doctors") { try { renderApp(); } catch (e2) {} } return; }
     if (st.repFetching) return;
     const now = Date.now();
     if (!force && st.repList && now - st.repFetchAt < 30000) return;
@@ -32205,6 +32768,15 @@ async function timCodesPollCheck() {
         <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">هنا تضبط بطاقة كل دكتور: المواد والقسم (عملي/نظري) وتفعيل البطاقة أو إيقافها. الدكتور يدخل برمز الدكاترة الموحّد ثم يختار بطاقته، فتنفتح له أقسام مواده فقط ويُحضّر ويخطّط باسم بطاقته. البطاقة لا تحتاج رمزاً خاصاً — الرمز الخاص اختياري ويضبطه الأدمن من نموذج الدكاترة أعلاه عند الحاجة.</p>
       </div>`;
     if (!st.repList) {
+      // PHASE 2 FIX 1: no silent eternal loader — when the Rep cannot
+      // load the cards (no Admin-code session), say so plainly and
+      // say who can do it instead.
+      if (st.repNoCode) {
+        return head + `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-1">
+          <p class="text-[11px] font-extrabold text-amber-800">⚠️ تعيينات الدكاترة غير متاحة للمندوب حالياً</p>
+          <p class="text-[11px] text-amber-700 leading-relaxed">بطاقات الدكاترة تُدار برمز الإدارة، والمندوب يدخل بإيميل Google فقط (بدون رمز) — لذلك لا تظهر القائمة هنا بعد. لإضافة دكتور أو تغيير تعيينه، اطلب من السوبر أدمن أو الأدمن ذلك من «المستخدمون (Google)» أو مركز الإضافة. (تفعيل تعيينات المندوب يحتاج خطوة لاحقة في السحابة.)</p>
+        </div></div>`;
+      }
       timDoctorCardFetchRepList(false);
       return head + `<p class="text-[11px] text-slate-400">جارٍ تحميل التعيينات من السحابة…</p></div>`;
     }
@@ -32261,7 +32833,7 @@ async function timCodesPollCheck() {
     const subjects = Array.from(box.querySelectorAll("input[data-doc69-sub]:checked")).map(cb => cb.value);
     let code = null;
     try { code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null; } catch (e) {}
-    if (!code) { showToast("تعذر الحفظ: لا توجد جلسة إدارة صالحة.", "warning"); return; }
+    if (!code) { showToast((typeof ui !== "undefined" && ui && ui.role === "Representative") ? "تعيينات الدكاترة غير متاحة للمندوب حالياً — اطلب من السوبر أدمن أو الأدمن تحديث التعيينات." : "تعذر الحفظ: لا توجد جلسة إدارة صالحة.", "warning"); return; }
     const args = timDoctorCardAssignmentArgs(code, row.name, subjects, divEl ? divEl.value : row.division, actEl ? !!actEl.checked : row.active);
     const res = await timAttRpc("tim_admin_set_doctor", args, 10000);
     if (res && res.ok && res.data && res.data.ok === true) {
@@ -32283,7 +32855,7 @@ async function timCodesPollCheck() {
     const subjects = Array.from(box.querySelectorAll("input[data-doc69-new-sub]:checked")).map(cb => cb.value);
     let code = null;
     try { code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null; } catch (e) {}
-    if (!code) { showToast("تعذر الإضافة: لا توجد جلسة إدارة صالحة.", "warning"); return; }
+    if (!code) { showToast((typeof ui !== "undefined" && ui && ui.role === "Representative") ? "تعيينات الدكاترة غير متاحة للمندوب حالياً — اطلب من السوبر أدمن أو الأدمن إضافة البطاقة." : "تعذر الإضافة: لا توجد جلسة إدارة صالحة.", "warning"); return; }
     const args = timDoctorCardAssignmentArgs(code, name, subjects, divEl ? divEl.value : "prac", actEl ? !!actEl.checked : true);
     const res = await timAttRpc("tim_admin_set_doctor", args, 10000);
     if (res && res.ok && res.data && res.data.ok === true) {
@@ -34887,7 +35459,7 @@ async function timCodesPollCheck() {
     if (typeof timAttCtlOnGateSuccess === "function") { try { timAttCtlOnGateSuccess(); } catch (e) {} }
     renderApp();
     if (boundName) showToast("👨‍⚕️ تم الدخول برمزك الخاص — أهلاً " + boundName + ".", "success");
-    else showToast(role === "Super Admin" ? "👑 تم الدخول بصلاحية السوبر أدمن." : role === "Admin" ? "🛡️ تم الدخول بصلاحية الأدمن." : role === "Doctor" ? "👨‍⚕️ تم الدخول إلى بوابة الدكاترة." : "🎓 تم الدخول إلى بوابة الطلاب.", role === "Student" ? "info" : "success");
+    else showToast(role === "Super Admin" ? "👑 تم الدخول بصلاحية السوبر أدمن." : role === "Admin" ? "🛡️ تم الدخول بصلاحية الأدمن." : role === "Doctor" ? "👨‍⚕️ تم الدخول إلى بوابة الدكاترة." : role === "Representative" ? "🤝 تم الدخول إلى بوابة المندوب." : "🎓 تم الدخول إلى بوابة الطلاب.", role === "Student" ? "info" : "success");
     // OFFLINE 2026-12-07: remember THIS verified online entry on this
     // device only, so the same personal page can re-open offline. The
     // saver itself refuses code-only sessions, Super Admin, unlinked
