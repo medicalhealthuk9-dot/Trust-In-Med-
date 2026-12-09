@@ -661,8 +661,8 @@
          from the login page — no benefit. The app can still be installed
          from the browser menu; the manifest, service worker and the early
          beforeinstallprompt capture in <head> are kept. -->
-    <button id="tim-google-signin-btn" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
-    <p id="tim-google-signin-note" class="text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
+    <button id="tim-google-signin-btn" type="button" class="hidden w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
+    <p id="tim-google-signin-note" class="hidden text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
     <!-- UNIFIED-ENTRY 2026-12-08 (owner — "اجعليهن 2 × 1"): ONE
          code-entry box for every returning student. The three old
          boxes (welcome-back, saved-page, returning form) asked the
@@ -4380,7 +4380,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // picker and no schedule section here: the subject is added next,
   // from the «إضافة مادة» card, by choosing this doctor by name.
   // The same email always updates the same doctor (no duplicate row).
-  function timAddHubAddDoctor(name, kind, email, jobNumber, notes, active) {
+  function timAddHubAddDoctor(name, kind, email, jobNumber, notes, active, opts) {
+    opts = opts || {};
     if (!timCanManageCatalog()) { showToast("إدارة الدكاترة للأدمن والسوبر أدمن فقط.", "error"); return null; }
     name = (name === null || name === undefined) ? "" : String(name).trim();
     if (!name) { showToast("اسم الدكتور مطلوب.", "error"); return null; }
@@ -4399,11 +4400,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let d = (state.doctors || []).find(x => x && timGoogleNormEmail(x.googleEmail || "") === email);
     if (d) {
       d.name = name; d.division = kind; d.jobNumber = jobNumber;
+      if (opts.subject) d.subjects = [String(opts.subject).trim()];
+      if (opts.pracGroup !== undefined) d.pracGroup = String(opts.pracGroup || "");
+      if (opts.theoGroups !== undefined) d.theoGroups = String(opts.theoGroups || "");
       d.notes = (notes === null || notes === undefined) ? "" : String(notes).trim();
       if (active !== undefined) d.active = active !== false;
       if (!Array.isArray(d.subjects)) d.subjects = [];
     } else {
-      d = { id: "doc_" + Date.now(), name: name, subjects: [], notes: (notes === null || notes === undefined) ? "" : String(notes).trim(), division: kind, googleEmail: email, jobNumber: jobNumber, active: active !== false };
+      d = { id: "doc_" + Date.now(), name: name, subjects: opts.subject ? [String(opts.subject).trim()] : [], notes: (notes === null || notes === undefined) ? "" : String(notes).trim(), division: kind, googleEmail: email, jobNumber: jobNumber, active: active !== false, pracGroup: String(opts.pracGroup || ""), theoGroups: String(opts.theoGroups || "") };
       if (!Array.isArray(state.doctors)) state.doctors = [];
       state.doctors.push(d);
     }
@@ -4426,7 +4430,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
       if (prev && prev.role === "Super Admin") { showToast("هذا الإيميل مسجّل كسوبر أدمن — لا يمكن تحويله إلى دكتور.", "error"); return false; }
       if (prev && prev.linkedStudentId) { showToast("هذا الإيميل مرتبط برقم قيد طالب — استخدم إيميلاً آخر للدكتور.", "error"); return false; }
-      const _sync = await timGoogleAdminSaveUser({ email: em, name: d.name || "", role: "Doctor", subject: (prev && prev.subject) || "", jobNumber: d.jobNumber || "", doctorType: d.division || "", pracGroup: (prev && prev.pracGroup) || "", theoGroups: (prev && prev.theoGroups) || "", linkedStudentId: "", active: d.active !== false });
+      // PHASE2-C4: the hub now collects subject + groups at add time
+      // (form fields below); they are written here instead of the
+      // old prev-only "" values, so a hub doctor is born usable.
+      const _sync = await timGoogleAdminSaveUser({ email: em, name: d.name || "", role: "Doctor", subject: ((d.subjects && d.subjects[0]) || (prev && prev.subject) || ""), jobNumber: d.jobNumber || "", doctorType: d.division || "", pracGroup: (d.pracGroup ? String(d.pracGroup) : ((prev && prev.pracGroup) || "")), theoGroups: (d.theoGroups ? String(d.theoGroups) : ((prev && prev.theoGroups) || "")), linkedStudentId: "", active: d.active !== false });
       if (!_sync.ok) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — " + timGoogleAdminRpcErrorText(_sync.error), "warning"); return false; }
       return true;
     } catch (e) { showToast("تعذّرت مزامنة حساب الدكتور إلى السحابة — لم يُحفظ شيء، أعد المحاولة لاحقاً.", "warning"); return false; }
@@ -4557,12 +4564,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <p class="text-[10px] text-slate-400 mt-1">به يدخل الدكتور إلى مادته — إيميله + رقم وظيفته معاً في أول دخول، ثم بإيميله مباشرة.</p>
         </div>
         <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">المادة التي يدرّسها</label>
+          <input id="tim-addhub-doc-subject" type="text" placeholder="مثال: Pathology" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <p class="text-[10px] text-slate-400 mt-1">بدون مادة لا يستطيع الدكتور الدخول — ستُضاف لاحقاً من «إضافة مادة» إن تركتها فارغة.</p>
+        </div>
+        ${kind === "prac" ? `<div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">المجموعات العملية — اختر مجموعاته (يمكن اختيار أكثر من مجموعة)</label>
+          <div class="flex flex-wrap gap-1.5">${Array.from({ length: 19 }, (_, i) => `<label class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 text-xs"><input type="checkbox" data-tim-addhub-prac="${i + 1}" class="w-4 h-4 accent-[#5B63F6]" /> ${i + 1}</label>`).join("")}</div>
+        </div>` : `<div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">المجموعة النظرية</label>
+          <div class="flex gap-2">
+            <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 font-extrabold text-rose-700 text-xs"><input type="checkbox" data-tim-addhub-theo="A" class="w-4 h-4 accent-rose-600" /> A — البنات</label>
+            <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 font-extrabold text-sky-700 text-xs"><input type="checkbox" data-tim-addhub-theo="B" class="w-4 h-4 accent-sky-600" /> B — العيال</label>
+          </div>
+        </div>`}
+        <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">ملاحظات (اختياري)</label>
           <input id="tim-addhub-doc-notes" type="text" placeholder="تخصص أو ملاحظة" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
         </div>
       </div>
       <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input id="tim-addhub-doc-active" type="checkbox" checked class="w-4 h-4 accent-[#5B63F6]" /><span>الحساب مفعّل</span></label>
-      <p class="text-[11px] text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-xl p-3 leading-relaxed">بعد الإضافة: أضف مادته من بطاقة «إضافة مادة ${kl}» واختر اسمه — ثم يدخل الدكتور بإيميله + رقم وظيفته إلى صفحته الخاصة بمادته مباشرة.</p>
+      <p class="text-[11px] text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-xl p-3 leading-relaxed">إن كتبت المادة ومجموعاته هنا يدخل الدكتور برقم وظيفته إلى مادته مباشرة. وإن تركتها فارغة فلن يستطيع الدخول حتى تُضاف مادته من بطاقة «إضافة مادة ${kl}» واختيار اسمه.</p>
       <div class="flex flex-wrap items-center gap-2">
         <button type="submit" class="bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs py-2.5 px-5 rounded-xl">+ إضافة الدكتور</button>
         <button type="button" data-tim-addhub-cancel class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 px-4 rounded-xl">إلغاء</button>
@@ -4756,7 +4778,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const name = (document.getElementById("tim-addhub-doc-name") || {}).value || "";
       const email = (document.getElementById("tim-addhub-doc-email") || {}).value || "";
       const jobNumber = (document.getElementById("tim-addhub-doc-jobnum") || {}).value || "";
-      const d = timAddHubAddDoctor(name, kind, email, jobNumber, (document.getElementById("tim-addhub-doc-notes") || {}).value || "", !document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked);
+      // PHASE2-C6: cloud duplicate pre-check — the local list cannot
+      // see a number added from another device. Refuse before saving.
+      try {
+        if (jobNumber && typeof timGoogleLookupDoctorByJobNumber === "function") {
+          const _dupChk = await timGoogleLookupDoctorByJobNumber(jobNumber);
+          if (_dupChk && _dupChk.ok === true && _dupChk.entry && timGoogleNormEmail(_dupChk.entry.email) !== timGoogleNormEmail(email)) {
+            showToast("رقم الوظيفة هذا مسجّل في السحابة لدكتور آخر (" + _dupChk.entry.email + ") — أدخل رقماً مختلفاً.", "error");
+            return;
+          }
+        }
+      } catch (e) {}
+      const _hubSubject = ((document.getElementById("tim-addhub-doc-subject") || {}).value || "").trim();
+      const _hubPrac = Array.from(document.querySelectorAll("[data-tim-addhub-prac]:checked") || []).map(o => String(o.getAttribute("data-tim-addhub-prac") || "")).filter(Boolean).join(",");
+      const _hubTheo = Array.from(document.querySelectorAll("[data-tim-addhub-theo]:checked") || []).map(o => String(o.getAttribute("data-tim-addhub-theo") || "")).filter(Boolean).join(",");
+      const d = timAddHubAddDoctor(name, kind, email, jobNumber, (document.getElementById("tim-addhub-doc-notes") || {}).value || "", !document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked, { subject: _hubSubject, pracGroup: _hubPrac, theoGroups: _hubTheo });
       if (!d) return;
       // FIX1-B1 (2026-12-09, job-number bug 222222): the cloud sync
       // result is HONOURED now — a failed sync used to fall through
@@ -4795,7 +4831,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAddHubUi.lastPlaced = null;
       timAddHubUi.action = null;
       renderApp();
-      showToast("تمت إضافة الدكتور — الآن أضف مادته من بطاقة «إضافة مادة» واختر اسمه.", "success");
+      // PHASE2-C4: no subject = cannot enter yet — say so plainly
+      // (the old toast implied he was ready; that was the E2 trap).
+      if (_hubSubject) showToast("تمت إضافة الدكتور — مادته «" + _hubSubject + "» ومجموعاته محفوظة، ويمكنه الدخول برقم وظيفته الآن.", "success");
+      else showToast("تمت إضافة الدكتور — لكنه لا يستطيع الدخول بعد حتى تُضاف مادته من بطاقة «إضافة مادة» واختيار اسمه.", "warning");
     });
     const subForm = document.getElementById("tim-addhub-sub-form");
     if (subForm) subForm.addEventListener("submit", async e => {
@@ -5382,19 +5421,59 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // FIX3 I10: doctors actually teaching the subject on the grid
     // come first; a catalog-only (default) doctor is labelled as
     // merely registered for the subject, never as its teacher.
+    // PHASE2-F9 (2026-12-09): the grid scan read the LIVE device
+    // grid for ALL 19 groups — a student was told about a doctor
+    // who teaches only another group (Dr Hana / Group 5), and the
+    // same doctor appeared twice (grid + catalog dedup compared
+    // labelled vs unlabelled names). Now: students scan only the
+    // PUBLISHED cache for their own groups; doctors scan only
+    // their own lectures; admins keep the live grid. Dedup is by
+    // BARE name before any label is appended.
     const names = [];
+    const seen = {};
+    const pushName = (n, labelled) => { if (!n) return; const bare = String(n).replace(/ \(مسجّل للمادة\)$/, ""); if (seen[bare]) return; seen[bare] = true; names.push(labelled ? bare + " (مسجّل للمادة)" : bare); };
+    let _role9 = "admin";
+    try { _role9 = (typeof timFix3RoleFromSession === "function") ? timFix3RoleFromSession() : ((timAssistantUi && timAssistantUi.role) || "admin"); } catch (e) {}
     const gridDocs = [];
     try {
-      (state.groups || []).forEach(g => (g.lectures || []).forEach(l => { if (l && l.subject === subject && l.doctor && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); }));
-      if (typeof ensureTheoSchedule === "function") ensureTheoSchedule();
-      ["A", "B"].forEach(k => Object.keys((state.theoSchedule && state.theoSchedule[k]) || {}).forEach(dv => ((state.theoSchedule[k][dv]) || []).forEach(l => { if (l && l.subject === subject && l.doctor && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); })));
+      if (_role9 === "student") {
+        const _mg9 = (typeof timFix3MyGroups === "function") ? timFix3MyGroups() : { prac: "", theo: "" };
+        const _cache9 = (typeof state !== "undefined" && state) ? state.publishedScheduleCache : null;
+        if (_cache9) {
+          const _sc9 = (typeof timFilterScopesForStudent === "function") ? timFilterScopesForStudent(_cache9, _mg9) : null;
+          if (_sc9) {
+            (_sc9.prac || []).forEach(g => (g.lectures || []).forEach(l => { if (l && l.subject === subject && l.doctor && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); }));
+            Object.keys(_sc9.theo || {}).forEach(k => Object.keys(_sc9.theo[k] || {}).forEach(dv => ((_sc9.theo[k][dv]) || []).forEach(l => { if (l && l.subject === subject && l.doctor && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); })));
+          }
+        } else {
+          names.push("(من السجل المنشور — الجدول غير منشور بعد)");
+        }
+      } else if (_role9 === "doctor") {
+        const _me9 = (typeof timAssistantProfileDoctor === "function") ? (timAssistantProfileDoctor() || "") : "";
+        (state.groups || []).forEach(g => (g.lectures || []).forEach(l => { if (l && l.subject === subject && l.doctor === _me9 && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); }));
+        if (typeof ensureTheoSchedule === "function") ensureTheoSchedule();
+        ["A", "B"].forEach(k => Object.keys((state.theoSchedule && state.theoSchedule[k]) || {}).forEach(dv => ((state.theoSchedule[k][dv]) || []).forEach(l => { if (l && l.subject === subject && l.doctor === _me9 && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); })));
+      } else {
+        (state.groups || []).forEach(g => (g.lectures || []).forEach(l => { if (l && l.subject === subject && l.doctor && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); }));
+        if (typeof ensureTheoSchedule === "function") ensureTheoSchedule();
+        ["A", "B"].forEach(k => Object.keys((state.theoSchedule && state.theoSchedule[k]) || {}).forEach(dv => ((state.theoSchedule[k][dv]) || []).forEach(l => { if (l && l.subject === subject && l.doctor && gridDocs.indexOf(l.doctor) === -1) gridDocs.push(l.doctor); })));
+      }
     } catch (e) {}
-    gridDocs.forEach(n => names.push(n));
-    (Array.isArray(state.doctors) ? state.doctors : []).forEach(d => {
-      if (d && Array.isArray(d.subjects) && d.subjects.indexOf(subject) !== -1 && names.indexOf(d.name) === -1) names.push(d.name + " (مسجّل للمادة)");
-    });
+    gridDocs.forEach(n => pushName(n, false));
     const def = timReportDoctorFor(subject, "");
-    if (def && names.indexOf(def) === -1) names.push(def + " (مسجّل للمادة)");
+    if (def) pushName(def, true);
+    // PHASE2-F9: for a student/doctor the catalog must not leak
+    // doctors of OTHER groups (Dr Hana teaches Microbiology only
+    // in Group 5, yet the catalog lists her for the subject). The
+    // catalog fills in ONLY when the subject has no own-grid and
+    // no report doctor at all (e.g. Biochemistry: Dr Khalid Ahmed,
+    // labelled "مسجّل للمادة"). Admins keep the full catalog.
+    const _hasReal9 = names.some(n => n.indexOf("من السجل المنشور") !== 0);
+    if (_role9 === "admin" || !_hasReal9) {
+      (Array.isArray(state.doctors) ? state.doctors : []).forEach(d => {
+        if (d && Array.isArray(d.subjects) && d.subjects.indexOf(subject) !== -1) pushName(d.name, true);
+      });
+    }
     return names;
   }
 
@@ -5475,11 +5554,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const lines = [];
       if (p.theoGroup) {
         const c = theoCell(p.theoGroup, p.subject);
-        lines.push("مجموعة النظري " + p.theoGroup + (p.theoGroup === "A" ? " (البنات)" : " (العيال)") + " — " + p.subject + ": أخذت " + c.taken + " من " + c.total + "، باقي " + c.rem + ".");
+        lines.push("مجموعة النظري " + p.theoGroup + (p.theoGroup === "A" ? " (البنات)" : " (العيال)") + " — " + p.subject + ": " + timFix3CellText(c.taken, c.total) + ".");
       }
       if (p.pracGroup && !p.wantsTheo) {
         const c = pracCell(p.pracGroup, p.subject);
-        lines.push(timAssistantGroupName(p.pracGroup) + " — " + p.subject + " (عملي): أخذت " + c.taken + " من " + c.total + "، باقي " + c.rem + ".");
+        lines.push(timAssistantGroupName(p.pracGroup) + " — " + p.subject + " (عملي): " + timFix3CellText(c.taken, c.total) + ".");
       }
       if (lines.length) return lines.join("\n");
     }
@@ -5527,9 +5606,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // ---- one group overview
     if (p.pracGroup || p.theoGroup) {
       if (p.theoGroup) {
-        return "مجموعة النظري " + p.theoGroup + ":\n" + subjects.map(s => { const c = theoCell(p.theoGroup, s); return "• " + s + ": " + c.taken + " من " + c.total + " (باقي " + c.rem + ")"; }).join("\n");
+        return "مجموعة النظري " + p.theoGroup + ":\n" + subjects.map(s => { const c = theoCell(p.theoGroup, s); return "• " + s + ": " + timFix3CellText(c.taken, c.total); }).join("\n");
       }
-      return timAssistantGroupName(p.pracGroup) + ":\n" + subjects.map(s => { const c = pracCell(p.pracGroup, s); return "• " + s + ": " + c.taken + " من " + c.total + " (باقي " + c.rem + ")"; }).join("\n");
+      return timAssistantGroupName(p.pracGroup) + ":\n" + subjects.map(s => { const c = pracCell(p.pracGroup, s); return "• " + s + ": " + timFix3CellText(c.taken, c.total); }).join("\n");
     }
 
     // ---- one subject overview
@@ -5555,7 +5634,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         (state.groups || []).forEach(g => { sum += pracCell(g.id, s).taken; });
         const tTotal = timLedgerTheoTotal(L, s);
         const ca = theoCell("A", s), cb = theoCell("B", s);
-        return "• " + s + ": عملي مجموع المأخوذ " + sum + " (المطلوب " + total + " لكل مجموعة) — نظري A: " + ca.taken + "/" + tTotal + "، B: " + cb.taken + "/" + tTotal;
+        // PHASE2-F8: a zero total is "not set", never "0 من 0" / "0/0".
+        if (!(total > 0) && !(tTotal > 0)) return "• " + s + ": لم تُحدَّد إجمالياتها بعد — اسأل الإدارة";
+        return "• " + s + ": عملي " + (total > 0 ? ("مجموع المأخوذ " + sum + " (المطلوب " + total + " لكل مجموعة)") : "لم تُحدَّد إجمالياتها بعد") + " — نظري " + (tTotal > 0 ? ("A: " + ca.taken + "/" + tTotal + "، B: " + cb.taken + "/" + tTotal) : "لم تُحدَّد إجمالياتها بعد");
       }).join("\n");
     }
 
@@ -6212,7 +6293,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       (state.groups || []).forEach(g => { const k = timLedgerTaken(facade, g.id, s); takenP += k; remP += Math.max(0, total - k); });
       const tTotal = timLedgerTheoTotal(facade, s);
       let remT = 0; ["A", "B"].forEach(k => { remT += Math.max(0, tTotal - timLedgerTheoTaken(facade, k, s)); });
-      lines.push("• " + s + ": عملي — باقي " + remP + " محاضرة على مستوى المجموعات (أُخذ " + takenP + " من أصل " + total + " لكل مجموعة) — نظري باقي " + remT + " (المطلوب " + tTotal + " لكل من A و B)");
+      // PHASE2-F8: zero totals are "not set", never "0 من أصل 0".
+      if (!(total > 0) && !(tTotal > 0)) { lines.push("• " + s + ": لم تُحدَّد إجمالياتها بعد — اسأل الإدارة"); return; }
+      lines.push("• " + s + ": عملي — باقي " + (total > 0 ? (remP + " محاضرة على مستوى المجموعات (أُخذ " + takenP + " من أصل " + total + " لكل مجموعة)") : "لم تُحدَّد إجمالياتها بعد") + " — نظري باقي " + (tTotal > 0 ? (remT + " (المطلوب " + tTotal + " لكل من A و B)") : "لم تُحدَّد إجمالياتها بعد"));
     });
     return lines.join("\n");
   }
@@ -6226,7 +6309,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       let takenP = 0; (state.groups || []).forEach(g => { takenP += timLedgerTaken(facade, g.id, s); });
       const tTotal = timLedgerTheoTotal(facade, s);
       const takenT = timLedgerTheoTaken(facade, "A", s) + timLedgerTheoTaken(facade, "B", s);
-      lines.push("• " + s + ": عملي أُخذ " + takenP + " (المطلوب " + total + " × 19 مجموعة) — نظري أُخذ " + takenT + " (المطلوب " + tTotal + " × قسمين)");
+      // PHASE2-F8: zero totals are "not set", never "0/0".
+      if (!(total > 0) && !(tTotal > 0)) { lines.push("• " + s + ": لم تُحدَّد إجمالياتها بعد — اسأل الإدارة"); return; }
+      lines.push("• " + s + ": عملي " + (total > 0 ? ("أُخذ " + takenP + " (المطلوب " + total + " × 19 مجموعة)") : "لم تُحدَّد إجمالياتها بعد") + " — نظري " + (tTotal > 0 ? ("أُخذ " + takenT + " (المطلوب " + tTotal + " × قسمين)") : "لم تُحدَّد إجمالياتها بعد"));
     });
     return lines.join("\n");
   }
@@ -6360,7 +6445,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         (state.groups || []).forEach(g => { const k = timLedgerTaken(facade, g.id, subj); takenP += k; remP += Math.max(0, total - k); });
         const tTotal = timLedgerTheoTotal(facade, subj);
         let remT = 0; ["A", "B"].forEach(k => { remT += Math.max(0, tTotal - timLedgerTheoTaken(facade, k, subj)); });
-        return subj + " — المتبقي للدفعة 11: عملي باقي " + remP + " (أُخذ " + takenP + "، المطلوب " + total + " لكل مجموعة) — نظري باقي " + remT + " (المطلوب " + tTotal + " لكل من A و B).";
+        // PHASE2-F8: zero totals are "not set".
+        if (!(total > 0) && !(tTotal > 0)) return subj + " — لم تُحدَّد إجمالياتها بعد — اسأل الإدارة";
+        return subj + " — المتبقي للدفعة 11: عملي باقي " + (total > 0 ? (remP + " (أُخذ " + takenP + "، المطلوب " + total + " لكل مجموعة)") : "لم تُحدَّد إجمالياتها بعد") + " — نظري باقي " + (tTotal > 0 ? (remT + " (المطلوب " + tTotal + " لكل من A و B)") : "لم تُحدَّد إجمالياتها بعد") + ".";
       }
       return /(ملخص)/.test(qn) && !/(باقي|ناقص|متبقي)/.test(qn) ? timAssistantPublishedSummaryText(facade) : timAssistantBatchRemainingText(facade);
     }
@@ -6383,6 +6470,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       (((state.theoSchedule[k] || {})[target.dayValue]) || []).forEach(l => { if (l && l.subject && l.status !== "Cancelled") { any = true; lines.push("• نظري " + k + ": " + timAssistantLecLine(l)); } });
     });
     if (!any) lines.push("لا توجد محاضرات مجدولة غداً بعد — قل «جهز محاضرات غداً» وسأبني لك خطة من المجموعات المتأخرة.");
+    // PHASE2-F3: when a staged draft is active the chat list must
+    // say so — the plan text warns BEFORE apply, this warns after.
+    // PHASE2-F10: admin/doctor tomorrow reads the LIVE draft grid,
+    // so its source line must say "draft", never a published date.
+    if (typeof timStageActive === "function" && timStageActive()) lines.push("⚠️ تشمل هذه القائمة مسودة غير محفوظة من المساعد — راجعها قبل النشر.");
+    lines.push("— المصدر: جدول التطبيق الحالي على هذا الجهاز (مسودة — لم تُنشر بعد)");
     return lines.join("\n");
   }
 
@@ -6495,7 +6588,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAssistantRenderMsgs();
       return;
     }
-    if (!canEditSchedule()) {
+    // PHASE2-F4 (narrowing only): the old gate was canEditSchedule(),
+    // which is TRUE for Doctor — the only thing stopping a doctor
+    // was routing. Apply is now role-checked where the write happens.
+    if (!((typeof ui !== "undefined" && ui && ui.role === "Super Admin") || (typeof ui !== "undefined" && ui && ui.role === "Admin") || (typeof ui !== "undefined" && ui && ui.role === "Representative"))) {
       timAssistantUi.msgs.push({ from: "bot", text: "ليست لديك صلاحية تعديل الجدول، فلا يمكن تنفيذ الخطة." });
       timAssistantRenderMsgs();
       return;
@@ -6529,7 +6625,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (applied > 0) { if (typeof timStageMarkApplied === "function") timStageMarkApplied(applied); }
     else if (typeof timStageCancelEmpty === "function") timStageCancelEmpty();
     renderApp();
-    timAssistantUi.msgs.push({ from: "bot", text: "تمت إضافة " + applied + " محاضرة ليوم الغد (" + plan.target.dayLabel + ")" + (skippedNow ? " — وتخطيت " + skippedNow + " لأن خاناتها لم تعد فارغة." : ".") + "\n📝 أُضيفت كمسودة غير محفوظة — اضغط «💾 حفظ ونشر» أعلى الجدول الرئيسي (أو قل لي «احفظ») لتصل للجميع، وإن أعدت تحميل الصفحة تختفي نهائياً. (المحاضرات المضافة بحالة «Not Taken» ولم يُحتسب أيٌّ منها في سجل التقدم.)" });
+    timAssistantUi.msgs.push({ from: "bot", text: "تمت إضافة " + applied + " محاضرة ليوم الغد (" + plan.target.dayLabel + ")" + (skippedNow ? " — وتخطيت " + skippedNow + " لأن خاناتها لم تعد فارغة." : ".") + "\n📝 أُضيفت كمسودة غير محفوظة — اضغط «💾 حفظ ونشر» أعلى الجدول الرئيسي (أو قل لي «احفظ») لتصل للجميع، وإن أعدت تحميل الصفحة تختفي نهائياً. (المحاضرات المضافة بحالة «Not Taken» ولم يُحتسب أيٌّ منها في سجل التقدم.)\n⚠️ تنبيه: الدكتور/المعمل/الوقت في هذه المحاضرات افتراضية من قالب المادة — أكّدها في «الجدول الرئيسي» قبل النشر." });
     timAssistantRenderMsgs();
     showToast("أُضيفت " + applied + " محاضرة كمسودة — بانتظار «حفظ ونشر»", "success");
   }
@@ -6544,10 +6640,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
     // 1) The action command comes first — it must never fall
     //    through to a read-only intent.
-    if (/(جهز|حضر|اعد|رتب)/.test(qn) && /(غدا|الغد)/.test(qn)) {
+    // PHASE2-F12: the planner must be the question's ACTION — a
+    // question about ATTENDING with another group ("هل أستطيع
+    // الحضور مع المجموعة 5 غداً؟") contains "حضر" + "غداً" and used
+    // to trigger a plan. Such questions fall through to the F1
+    // refusal in the V6 guard instead.
+    if (/(جهز|حضر|اعد|رتب)/.test(qn) && /(غدا|الغد)/.test(qn) && !/(حضور|مع المجموعه|استطيع)/.test(qn)) {
       const plan = timAssistantBuildTomorrowPlan();
       if (plan.items.length) timAssistantUi.pendingPlan = { plan };
-      return { text: timAssistantPlanText(plan), action: plan.items.length ? "plan" : null };
+      // PHASE2-F2: the planner always plans tomorrow, all groups,
+      // most-remaining subject — if the question named a group /
+      // subject / day / time, say so plainly instead of presenting
+      // the generic plan as the requested lecture.
+      let _planText = timAssistantPlanText(plan);
+      try {
+        const _named2 = (typeof timFix3NamedGroup === "function") ? timFix3NamedGroup(rawQ) : { prac: "", theo: "" };
+        const _subj2 = timAssistantFindSubject(qn);
+        const _day2 = (typeof timAssistantFindWeekdayExact === "function") ? timAssistantFindWeekdayExact(qn) : "";
+        const _hour2 = /(الساعه\s*\d{1,2}|\d{1,2}\s*(صباحا|مساء))/.test(qn);
+        if ((_named2 && (_named2.prac || _named2.theo)) || _subj2 || _day2 || _hour2) {
+          _planText = "ملاحظة: أبني الخطة دائماً ليوم الغد فقط، ومن أكثر المواد بقاءً لكل مجموعة — لا أستطيع تخصيص مجموعة أو مادة أو وقت محدد. هذه خطة الغد الكاملة:\n" + _planText;
+        }
+      } catch (e) {}
+      return { text: _planText, action: plan.items.length ? "plan" : null };
     }
     // 2) A doctor's subjects (needs an explicit doctor name).
     const namedDoc = timAssistantFindDoctor(qn);
@@ -6830,6 +6945,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   async function timLfUpload(code, meta, dataBase64) {
     const m = meta || {};
+    // PHASE2-C5 (2026-12-09): one scope rule everywhere — the file
+    // upload had NO client-side scope check, so a bound doctor with
+    // no groups could file-upload to any group while plan-publish
+    // and attendance save refused him. Refuse out-of-scope targets
+    // here too (defence in depth; the server remains authoritative).
+    try {
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && m.targetGroup && typeof timDoctorPublishTargetAllowed === "function") {
+        const _sc5 = timDoctorPublishTargetAllowed(m.targetGroup, m.division || "");
+        if (_sc5 && !_sc5.ok) return { ok: false, kind: "rejected", error: _sc5.reason || "المجموعة المستهدفة خارج نطاقك." };
+      }
+    } catch (e) {}
     // DRIVE82 (§82): with the Drive backend enabled, the bytes go
     // to the drive-files Edge Function (Google Drive) instead of
     // the Supabase table. Flag OFF (phase 1) = the RPC path below,
@@ -9302,7 +9428,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timDistApplyProposal() {
     const p = timDistUi.proposal;
     if (!p || !p.items.length) return { applied: 0, skippedNow: 0 };
-    if (!canEditSchedule()) {
+    // PHASE2-F4 (narrowing only): same role check as the planner apply.
+    if (!((typeof ui !== "undefined" && ui && ui.role === "Super Admin") || (typeof ui !== "undefined" && ui && ui.role === "Admin") || (typeof ui !== "undefined" && ui && ui.role === "Representative"))) {
       showToast("ليست لديك صلاحية تعديل الجدول.", "error");
       return { applied: 0, skippedNow: 0 };
     }
@@ -13125,6 +13252,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // code). First entry and new devices are unchanged.
   var timUnifiedEntryTypedOnly = false;
   var timUnifiedEntryBindSeq = 0;
+  // PHASE2-R1: sticky — once a stored account was shown this boot,
+  // a later async failure must never flip back to Google-visible.
+  var timStoredShownThisBoot = false;
   // NO-GOOGLE-ON-REOPEN 2026-12-08 (owner — absolute): after the
   // first entry, Google must NEVER be requested again on this device.
   // When the unified box shows a stored, code-protected account, the
@@ -13147,6 +13277,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       const box = document.getElementById("tim-second-entry-box");
       if (!box || !who || !who.email) return false;
+      timStoredShownThisBoot = true;
       timUnifiedEntryTypedOnly = false;
       try { timReturningSelectedEmail = timGoogleNormEmail(who.email) || ""; } catch (e) {}
       const nameEl = document.getElementById("tim-second-entry-name");
@@ -13173,7 +13304,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return true;
     } catch (e) { return false; }
   }
-  function timUnifiedEntryShowTyped() {
+  // PHASE2-R1: forceGoogle=true only for a deliberate user switch
+  // ("دخول بحساب آخر") — a boot fall-through after a stored account
+  // was shown keeps Google hidden (sticky, never flip back).
+  function timUnifiedEntryShowTyped(forceGoogle) {
     try {
       const box = document.getElementById("tim-second-entry-box");
       if (!box) return false;
@@ -13193,8 +13327,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const hint = document.getElementById("tim-offline-hint");
       if (hint) hint.classList.add("hidden");
       // Switching accounts ("دخول بحساب آخر"): Google is an option
-      // again for the other account / a first entry.
-      try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(true); } catch (e2) {}
+      // again for the other account / a first entry — unless a stored
+      // account was already shown this boot (PHASE2-R1 sticky).
+      try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(!!forceGoogle || !timStoredShownThisBoot); } catch (e2) {}
       if (emEl) emEl.focus();
       return true;
     } catch (e) { return false; }
@@ -13227,8 +13362,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (sw && !sw.dataset.timUnifiedBound) { sw.dataset.timUnifiedBound = "1"; sw.addEventListener("click", function () { timUnifiedEntryForget(); }); }
       // Typed-only (user tapped "دخول بحساب آخر"): show the box in
       // typed mode and NEVER auto-select — the next person types
-      // their own email.
-      if (timUnifiedEntryTypedOnly) { timUnifiedEntryShowTyped(); return; }
+      // their own email. Deliberate switch: Google may show again.
+      if (timUnifiedEntryTypedOnly) { timUnifiedEntryShowTyped(true); return; }
+      // PHASE2-R1 (synchronous first pass): the returning cache is
+      // readable synchronously — if it is non-empty, hide Google
+      // immediately and show the stored box for list[0] BEFORE any
+      // await, so first paint is code-box-or-nothing. The async
+      // sources below only confirm or replace it.
+      try {
+        if (!timReturningSelectedEmail) {
+          const _rl0 = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
+          if (_rl0 && _rl0.length && _rl0[0] && _rl0[0].email) {
+            if (timUnifiedEntryShowStored({ email: timGoogleNormEmail(_rl0[0].email), linked: String(_rl0[0].linkedStudentId || ""), name: String(_rl0[0].name || ""), via: "returning-cache" })) return;
+          }
+        }
+      } catch (e) {}
       if (timReturningSelectedEmail) {
         let _w = null;
         const _selEm = timReturningSelectedEmail;
@@ -13313,7 +13461,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // every marker is rebuilt on success. Google stays visible for
       // a genuine first entry.
       timUnifiedEntryShowTyped();
-      try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(true); } catch (e2) {}
+      // PHASE2-R1 sticky: if a stored account was shown this boot,
+      // a transient async failure must NOT bring Google back.
+      if (!timStoredShownThisBoot) { try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(true); } catch (e2) {} }
       try { const hint = document.getElementById("tim-offline-hint"); if (hint) { hint.classList.remove("hidden"); if (typeof timReturnHintUpdate === "function") timReturnHintUpdate(""); } } catch (e) {}
     } catch (e) {}
   }
@@ -13325,19 +13475,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const showErr = function (msg) { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } };
     const code = codeEl ? String(codeEl.value || "").trim() : "";
     if (errEl) errEl.classList.add("hidden");
-    // Candidates: selected stored email first, then the returning
-    // cache (most recent first), then a typed email (typed mode).
+    // PHASE2-R4: candidates are ONLY the shown/selected email, or
+    // in typed mode ONLY the typed email. Never iterate other cached
+    // emails — a code valid for a different cached student must be
+    // refused (that account's owner selects it first via
+    // "دخول بحساب آخر"). The old loop tried up to 5 cached emails
+    // and could open the wrong student's page.
     let cands = [];
     try {
       if (timReturningSelectedEmail) {
         cands = [timReturningSelectedEmail];
-        try { const _cl = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : []; (_cl || []).slice(0, 5).forEach(function (r) { const _e = r && timGoogleNormEmail(r.email); if (_e && cands.indexOf(_e) === -1) cands.push(_e); }); } catch (e3) {}
       } else {
         const _typed = (document.getElementById("prod-gate-personal-email").value || "").trim();
         if (_typed) cands = [_typed];
-        else { const _cl2 = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : []; cands = (_cl2 || []).slice(0, 5).map(function (r) { return r && timGoogleNormEmail(r.email); }).filter(Boolean); }
       }
     } catch (e2) {}
+    if (!cands.length) { showErr("أدخل إيميلك أولاً."); return { ok: false, reason: "no-email" }; }
     // A saved record that needs NO code (e.g. a Doctor/Admin saved
     // record without a personal code) may enter with an empty code
     // field — everything else needs the code typed.
@@ -13461,10 +13614,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // server-side in timSecondEntrySubmit before anything opens, and
   // the flow then resolves the link from the cloud by email+code
   // (tim_google_link_for_code), so a stale box is harmless. This
-  // source only fires when a session marker OR a local row exists
-  // for the email (close/reopen) — after a deliberate sign-out both
-  // are wiped, so the box stays hidden then and the typed email +
-  // code form is the path. SCREENSHOT correction: do NOT confirm the
+  // PHASE2-R3: this source now matches the bind fallback — it fires
+  // from the returning cache EVEN after a deliberate sign-out (the
+  // cache is the only marker sign-out keeps). The old requirement
+  // (a session marker or a local row) could never be met post
+  // sign-out, so the function was dead exactly when it was needed.
+  // The code itself is still proven server-side in submit, and the
+  // session-less RPC tim_student_has_personal_code confirms a code
+  // exists for this email+link before the box is shown. SCREENSHOT
+  // correction: do NOT confirm the
   // link via timGoogleLookup here — it needs a Google JWT (RPC) or
   // an authenticated session (table SELECT), so a signed-out device
   // gets nothing from it.
@@ -13477,10 +13635,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!cand || !cand.email || !String(cand.linkedStudentId || "").trim()) continue;
         const em = timGoogleNormEmail(cand.email);
         const rid = String(cand.linkedStudentId).trim();
-        let hasMarker = false;
-        try { const rawS = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); if (rawS) { const s = JSON.parse(rawS); if (s && timGoogleNormEmail(s.email) === em) hasMarker = true; } } catch (e) {}
-        if (!hasMarker) { try { const lr = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (lr) hasMarker = true; } catch (e) {} }
-        if (!hasMarker) continue;
+        // PHASE2-R3: no session-marker/local-row requirement — the
+        // returning cache alone is enough to SHOW the box (it grants
+        // nothing; the code is proven server-side in submit).
         let hasCode = false;
         try { const lr2 = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (lr2 && (lr2.personalCodeHash || lr2.hasPersonalCode === true)) hasCode = true; } catch (e) {}
         if (!hasCode) {
@@ -13878,6 +14035,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (String(saved.role || "") !== String(clean.role || "")) return { ok: false, error: "verify_failed" };
       if (String(saved.linked_student_id || "") !== String(clean.linkedStudentId || "")) return { ok: false, error: "verify_failed" };
       if (timGoogleNormJobNum(saved.job_number || "") !== timGoogleNormJobNum(clean.jobNumber || "")) return { ok: false, error: "verify_failed" };
+      // PHASE2-C4/F6: a save that silently dropped subject/type/groups
+      // used to pass as success — verify them too (normalised).
+      if (String((saved.subject || "").trim()) !== String((clean.subject || "").trim())) return { ok: false, error: "verify_failed" };
+      if (String(saved.doctor_type || "") !== String(clean.doctorType || "")) return { ok: false, error: "verify_failed" };
+      const _normList = v => String(v || "").split(",").map(x => String(x).trim()).filter(Boolean).sort().join(",");
+      if (_normList(saved.prac_group) !== _normList(clean.pracGroup)) return { ok: false, error: "verify_failed" };
+      if (_normList(saved.theo_groups) !== _normList(clean.theoGroups)) return { ok: false, error: "verify_failed" };
       return { ok: true, row: saved };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
@@ -14365,7 +14529,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!rec.email || String(rec.email).indexOf("@") === -1) return null;
       if (rec.role === "Student" && !String(rec.linkedStudentId || "").trim()) return null;
       const expect = await timOfflineSha256Hex(timOfflineIntegrityInput(rec));
-      if (!expect || expect !== rec.check) { try { localStorage.removeItem(TIM_OFFLINE_SESSION_KEY); } catch (e) {} return null; }
+      // PHASE2-R5: SHA-256 unavailable (non-secure WebView) is NOT a
+      // mismatch — keep the record for a secure-context retry and
+      // return null WITHOUT deleting it.
+      if (!expect) return null;
+      if (expect !== rec.check) { try { localStorage.removeItem(TIM_OFFLINE_SESSION_KEY); } catch (e) {} return null; }
       return rec;
     } catch (e) { return null; }
   }
@@ -14751,6 +14919,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             if (h) personalCodeHash = h;
           }
         } catch (e2) {}
+      }
+      // PHASE2-R5: never save a code-free offline record for a
+      // linked student — an empty hash makes the saved page enter
+      // without a code. Fail loudly instead (toast + log).
+      if (!personalCodeHash && role === "Student" && linked) {
+        try { if (typeof showToast === "function") showToast("تعذّر حفظ نسخة دون اتصال: رمزك الشخصي غير محفوظ على هذا الجهاز — ادخل مرة واحدة بإيميل Google لربطه.", "error"); } catch (e2) {}
+        try { console.warn("[tim-offline] PHASE2-R5 refusing code-free offline save for", email); } catch (e2) {}
+        return false;
       }
       return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash, codeChangedAt: _codeChangedAt });
     } catch (e) { return false; }
@@ -16041,6 +16217,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const em = timGoogleNormEmail(email);
     if (!em) return false;
     const at = new Date().toISOString();
+    // PHASE2-C3 (2026-12-09): stamp job_verified_at in the CLOUD via
+    // the narrow RPC when a live session token exists (the token
+    // proves the job number server-side). Falls through to the
+    // legacy saveUser path below when no token / RPC is live yet.
+    try {
+      const _tok = (typeof window !== "undefined" && window.__timDoctorCode) ? String(window.__timDoctorCode) : "";
+      if (_tok && supabaseClient && typeof supabaseClient.rpc === "function") {
+        const _mr = await timWithTimeout(supabaseClient.rpc("tim_google_mark_job_verified", { p_code: _tok, p_email: em }), 8000);
+        if (_mr && !_mr.__timTimeout && !_mr.error && _mr.data && _mr.data.ok) {
+          try { const lst0 = timGoogleLoadUsers(); const it0 = lst0.find(u => timGoogleNormEmail(u.email) === em); if (it0) { it0.jobVerifiedAt = at; timGoogleSaveUsersLocal(lst0); } } catch (e0) {}
+          return true;
+        }
+      }
+    } catch (e0) {}
     try {
       const lst = timGoogleLoadUsers();
       const it = lst.find(u => timGoogleNormEmail(u.email) === em);
@@ -16898,6 +17088,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (gate && gate.classList.contains("hidden")) { timGoogleSessionApplied = true; return true; }
       const em = timGoogleNormEmail(sess.email);
       const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
+      // PHASE2-R2 (one boot decision): a code-protected student NEVER
+      // auto-enters silently — reopen must show the code box (owner
+      // acceptance Step 2: "code page ONLY"). Code-free students may
+      // still auto-enter below. (Owner to confirm this decision.)
+      try { if (local && (local.personalCodeHash || local.hasPersonalCode === true)) return false; } catch (e) {}
       let linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
       if (!linked) {
         // This email has no link: any student identity sitting in the
@@ -16960,9 +17155,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const _hpc0 = await timGoogleStudentHasPersonalCode(em, linked);
         if (_hpc0 === "unknown") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
         if (_hpc0 === true) {
-          const _dt0 = await timDeviceTrustValid(em, linked);
-          if (!_dt0 || !_dt0.ok) { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
-          // trusted: fall through to the auto-entry below.
+          // PHASE2-R2: even a trusted code-protected student gets the
+          // code box on reopen — device trust is no longer a
+          // silent-entry path for students. (R7 backfill still matters
+          // for the offline trust-skip; see the report.)
+          try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {}
+          return false;
         }
         // MANDATORY-CODE 2026-12-07: a linked student with NO personal
         // code yet must set one on the next real sign-in — never
@@ -17039,6 +17237,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               try { if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity(); } catch (e2) {}
               const bound = timGoogleBindDoctor(verified, sess.name || local.name || "");
               if (!bound) return false; // no subject assigned — nothing to open directly
+              // PHASE2-C2 (2026-12-09): returning doctors re-entered here
+              // with NO session token, so roster/sheets/upload were dead.
+              // Mint now (same call as the job-number-only path).
+              try { await timDoctorMintJobSessionOrWarn(verified); } catch (e2) {}
               timGateEnterSession("Doctor");
               timGoogleSessionApplied = true;
               return true;
@@ -18007,9 +18209,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           return true;
         }
         try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "جارٍ التحقق من حسابك…"; st.classList.remove("hidden"); } } catch (e2) {}
-        timGoogleLookup(em, { cloudOnly: true }).then(function (v) {
+        timGoogleLookup(em, { cloudOnly: true }).then(async function (v) {
           if (timGoogleDoctorVerifiedFor(v, local)) {
             timGoogleBindDoctor(v, name);
+            // PHASE2-C2 (2026-12-09): OAuth-return direct entry also
+            // minted no session — mint before entering (C2a same fix).
+            try { await timDoctorMintJobSessionOrWarn(v); } catch (e2) {}
             timGateEnterSession("Doctor");
             showToast("👨‍⚕️ أهلاً " + (name || v.name || "") + (v.subject ? " — مادة " + v.subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
           } else if (v && v.jobNumber) {
@@ -18205,6 +18410,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timGoogleScheduleRestore(force) {
     if (timGoogleSessionApplied) return;
     if (force) timGoogleRetryShown = false;
+    // PHASE2-R2: on a plain reopen (returning-cache entry exists,
+    // no OAuth hash) skip the restore entirely — it can only
+    // re-route to Google / the رقم القيد prompt. A forced restore
+    // (retry button / OAuth watchdog) is never skipped.
+    if (!force) {
+      try {
+        const _h2 = (typeof timGoogleReturnHash !== "undefined" && timGoogleReturnHash) ? String(timGoogleReturnHash) : "";
+        if (_h2.indexOf("access_token=") === -1) {
+          const _rl2 = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
+          if (_rl2 && _rl2.length) return;
+        }
+      } catch (e) {}
+    }
     const gate = document.getElementById("prod-access-gate");
     if (gate && gate.classList.contains("hidden")) { timGoogleSessionApplied = true; return; }
     timGoogleRestoreTries++;
@@ -19282,6 +19500,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (role === "Doctor" && jobNumber) {
         const dup = timGoogleLoadUsers().find(x => timGoogleNormJobNum(x.jobNumber) === jobNumber && timGoogleNormEmail(x.email) !== email);
         if (dup) { showToast("رقم الوظيفة هذا مسجّل لدكتور آخر (" + dup.email + ") — أدخل رقماً مختلفاً.", "error"); return; }
+        // PHASE2-C6: cloud pre-check — a number added from another
+        // device is invisible to the local list above.
+        try {
+          if (typeof timGoogleLookupDoctorByJobNumber === "function") {
+            const _dupC = await timGoogleLookupDoctorByJobNumber(jobNumber);
+            if (_dupC && _dupC.ok === true && _dupC.entry && timGoogleNormEmail(_dupC.entry.email) !== email) { showToast("رقم الوظيفة هذا مسجّل في السحابة لدكتور آخر (" + _dupC.entry.email + ") — أدخل رقماً مختلفاً.", "error"); return; }
+          }
+        } catch (e) {}
       }
       // DOCTOR-EMAIL-LINK FIX 2026-12-07: the doctor row is keyed
       // ONLY by the Google email entered above. Name / subject / job
@@ -28910,7 +29136,7 @@ async function timCodesPollCheck() {
     const esc = escapeHtml;
     const st = timMyAttState;
     if (st.loading || (!st.data && !st.kind)) return `<p class="text-[11px] text-slate-500 p-2.5 rounded-xl bg-slate-50 border border-slate-200">⏳ جارٍ جلب ملخص حضورك…</p>`;
-    if (st.kind === "missing") return `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة ملخص الحضور غير مفعّلة بعد على الخادم — ستظهر هنا فور تشغيل ملف tim_my_attendance.sql في Supabase.</p>`;
+    if (st.kind === "missing") return `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة ملخص الحضور غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف الحماية (النسخة التي تتحقق من الرمز الشخصي)، وليس ملف tim_my_attendance.sql وحده.</p>`;
     if (st.kind === "notfound") return `<p class="text-[11px] text-rose-600 font-bold p-2.5 rounded-xl bg-rose-50 border border-rose-200">لم يتم العثور على سجل حضور برقم قيدك — تواصل مع الإدارة.</p>`;
     if ((st.kind === "offline" || st.kind === "error") && !st.data) return `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"><p class="text-[11px] text-slate-500">تعذّر جلب ملخص حضورك الآن (${esc(st.error || "")}) — تحقق من الاتصال.</p><button id="tim-myatt-retry" type="button" class="text-[11px] font-extrabold text-white bg-[#5B63F6] hover:bg-[#4A51D6] px-3 py-1.5 rounded-xl shadow-sm">🔄 إعادة المحاولة</button></div>`;
     const d = st.data;
@@ -33935,10 +34161,16 @@ async function timCodesPollCheck() {
       " • " +
       (rep ? "التقرير المنشور بتاريخ " + rep : "التقرير المنشور: تاريخ النشر غير معروف ⚠️");
   }
+  // PHASE2-F10 (2026-12-09): the source line is structural, not
+  // lexical — it used to depend on trigger WORDS in the answer, so
+  // doctor lookup, next lecture, identity, announcements and
+  // unset-remaining answers lost their date. Now every data answer
+  // carries it; only refusals / greetings / help / fallbacks are
+  // excluded (explicit list, not a word test).
   function timFix3WithSource(text) {
     if (!text || typeof text !== "string") return text;
     if (text.indexOf("المصدر:") !== -1) return text;
-    if (!/(محاضرات|باقي|ملخص|المتبقي|جدول|حضورك|نتيجت)/.test(text)) return text;
+    if (/(أستطيع أن أخبرك عن مجموعتك فقط|لم يتم ربط رقم قيدك|لم أصل إلى إجابة دقيقة|لم أفهم السؤال تماماً|أهلاً|لا أستطيع تعديل|لم أعرف أي دكتور|لا توجد مجموعة بهذا الرقم|ليست من مواد الدفعة|لا يوجد معمل بهذا الاسم|لا أستطيع المقارنة|لا أستطيع إخبارك بمن غاب|لا أستطيع عدّ|يوم الجمعة ليس|لم يتم نشر|لا توجد محاضرات ملغاة|لا أستطيع التحقق من نتيجتك|ليست لديك صلاحية)/.test(text)) return text;
     return text + "\n— " + timFix3SourceLine();
   }
 
@@ -34097,6 +34329,9 @@ async function timCodesPollCheck() {
       lines.push("• اليوم: لا كشوف محفوظة في نطاقك بعد.");
     }
     if (!entries.length && !Object.keys(held).length) lines.push("لا توجد محاضرات مسجلة لك بعد — سيظهر حضورك هنا فور حفظ أول كشف يشملك.");
+    // PHASE2-F13: async follow-ups bypass the router, so they never
+    // got a source line — stamp the cloud date here.
+    lines.push("— المصدر: السحابة الآن، بتاريخ " + (d.today_date || timFix3FmtDate(new Date().toISOString()) || ""));
     return lines.join("\n");
   }
   function timFix3FormatMyResults(rows, subject) {
@@ -34113,8 +34348,12 @@ async function timCodesPollCheck() {
     const lines = ["📝 نتيجتك (من السحابة الآن):"];
     order.forEach(k => {
       lines.push("• " + k + ":");
-      byExam[k].forEach(r => lines.push("   – " + (r.subject || "النتيجة") + ": " + r.result + (r.score != null ? " (" + r.score + ")" : "")));
+      byExam[k].forEach(r => lines.push("   – " + (r.subject || "النتيجة") + ": " + r.result + (r.score != null ? " (" + r.score + ")" : "") + (r.uploaded_at ? " — " + timFix3FmtDate(r.uploaded_at) : "")));
     });
+    // PHASE2-F13: source/date line for the async results follow-up.
+    let _latest = "";
+    list.forEach(r => { if (r.uploaded_at && (!_latest || String(r.uploaded_at) > String(_latest))) _latest = r.uploaded_at; });
+    lines.push("— المصدر: السحابة الآن" + (_latest ? "، آخر نتيجة بتاريخ " + timFix3FmtDate(_latest) : ""));
     return lines.join("\n");
   }
   async function timFix3FetchMyAttendance() {
@@ -34123,7 +34362,7 @@ async function timCodesPollCheck() {
     try {
       const r = (typeof timMyAttLoad === "function") ? await timMyAttLoad(regId, true) : { ok: false, kind: "missing" };
       if (r && r.ok && r.data) { timFix3PushBot(timFix3FormatMyAttendance(r.data)); return; }
-      if (r && r.kind === "missing") { timFix3PushBot("ميزة ملخص الحضور غير مفعّلة بعد على الخادم — ستظهر فور تشغيل ملف tim_my_attendance.sql في Supabase. وفي صفحتك «✅ ملخص حضوري» التفاصيل نفسها."); return; }
+      if (r && r.kind === "missing") { timFix3PushBot("ميزة ملخص الحضور غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف الحماية (النسخة التي تتحقق من الرمز الشخصي)، وليس ملف tim_my_attendance.sql وحده. وفي صفحتك «✅ ملخص حضوري» التفاصيل نفسها."); return; }
       if (r && r.kind === "offline") { timFix3PushBot("تعذّر الوصول إلى السحابة الآن — تحقق من الاتصال ثم اسألني مجدداً. (آخر نسخة محفوظة تظهر في صفحتك «✅ ملخص حضوري».)"); return; }
       timFix3PushBot("تعذّر جلب ملخص حضورك الآن" + (r && r.error ? " (" + r.error + ")" : "") + " — جرّب لاحقاً أو افتح «✅ ملخص حضوري» في صفحتك.");
     } catch (e) { timFix3PushBot("تعذّر جلب ملخص حضورك الآن — تحقق من الاتصال ثم حاول مجدداً."); }
@@ -34133,6 +34372,24 @@ async function timCodesPollCheck() {
     if (!regId) { timFix3PushBot("لم يتم ربط رقم قيدك بعد — اربط رقم قيدك من صفحتك الشخصية أولاً، ثم اسألني عن نتيجتك."); return; }
     try {
       const r = (typeof timResultsLoadMine === "function") ? await timResultsLoadMine(regId) : { rows: [], cloudError: true };
+      // PHASE2-F5: the results RPC returns an EMPTY SET when the
+      // caller cannot prove the reg_id — indistinguishable from
+      // "no results". Unlike attendance (auth_required), it fails
+      // silently. Distinguish proved-empty from unproven here:
+      // a personal code in memory, or a live Google session.
+      if (r && r.rows && !r.rows.length) {
+        let _proved = false;
+        try { _proved = !!(typeof window !== "undefined" && window.__timStudentPersonalCode); } catch (e) {}
+        if (!_proved) {
+          try {
+            if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.getSession === "function") {
+              const _gs = await Promise.race([supabaseClient.auth.getSession(), new Promise(res => setTimeout(() => res(null), 1500))]);
+              _proved = !!(_gs && _gs.data && _gs.data.session);
+            }
+          } catch (e) {}
+        }
+        if (!_proved) { timFix3PushBot("لا أستطيع التحقق من نتيجتك الآن — ادخل بإيميل Google المرتبط برقم قيدك، أو برمزك الشخصي، ثم اسألني مجدداً.\n— " + timFix3SourceLine()); return; }
+      }
       if (r && r.rows) {
         timFix3PushBot(timFix3FormatMyResults(r.rows, subject || "") + (r.cloudError ? "\n⚠️ تعذّر الوصول للسحابة الآن — تُعرض النتائج المحفوظة على هذا الجهاز فقط." : ""));
         return;
@@ -34182,7 +34439,13 @@ async function timCodesPollCheck() {
       if (!cache) return "لم يتم نشر الجدول بعد.";
       const found = timTomorrowLectures(timFilterScopesForStudent(cache, mg), mg, target);
       const hits = found.prac.concat(found.theo).filter(atHour);
-      if (!hits.length) return "لا توجد محاضرة لك اليوم الساعة " + hour + " — محاضراتك اليوم:\n" + found.prac.concat(found.theo).map(l => "• " + timAssistantLecLine(l)).join("\n");
+      // PHASE2-F15: when the day has no lectures at all the old text
+      // ended on a bare "محاضراتك اليوم:" header with nothing after it.
+      if (!hits.length) {
+        const _allDay = found.prac.concat(found.theo);
+        if (!_allDay.length) return "لا توجد محاضرة لك اليوم الساعة " + hour + " — ولا توجد محاضرات لك اليوم أصلاً.";
+        return "لا توجد محاضرة لك اليوم الساعة " + hour + " — محاضراتك اليوم:\n" + _allDay.map(l => "• " + timAssistantLecLine(l)).join("\n");
+      }
       return "محاضرتك اليوم الساعة " + hour + ":\n" + hits.map(l => "• " + timAssistantLecLine(l)).join("\n");
     }
     const dl = timLiveLecturesForDay(val);
@@ -34228,6 +34491,106 @@ async function timCodesPollCheck() {
     try { if (typeof timRefreshPublishedReport === "function") { const r = timRefreshPublishedReport(); if (r && typeof r.catch === "function") r.catch(function () {}); } } catch (e) {}
   }
 
+
+  // ---- PHASE2-F7: cancelled lectures, read-only status query --------
+  // Cancelled lectures are filtered out of every collection before
+  // any answer is built, so "is it cancelled?" could never be
+  // answered. This helper scans the RAW grids (published cache for
+  // students, live grid for admin/doctor) and answers the STATUS
+  // question only — it never changes a status (F1 refusal stands).
+  function timFix3CancelledLectures(role, dayValue) {
+    const out = [];
+    try {
+      if (role === "student") {
+        const mg = timFix3MyGroups();
+        const cache = (typeof state !== "undefined" && state) ? state.publishedScheduleCache : null;
+        if (!cache) return null;
+        const sc = (typeof timFilterScopesForStudent === "function") ? timFilterScopesForStudent(cache, mg) : null;
+        if (!sc) return [];
+        (sc.prac || []).forEach(g => { if (g.day !== dayValue) return; (g.lectures || []).forEach(l => { if (l && l.subject) out.push({ lec: l, label: "عملي — " + timAssistantGroupName(g.id) }); }); });
+        Object.keys(sc.theo || {}).forEach(k => { const arr = (sc.theo[k] || {})[dayValue] || []; arr.forEach(l => { if (l && l.subject) out.push({ lec: l, label: "نظري " + k }); }); });
+      } else {
+        const who = (role === "doctor" && typeof timAssistantProfileDoctor === "function") ? (timAssistantProfileDoctor() || "") : "";
+        (state.groups || []).forEach(g => { if (g.day !== dayValue) return; (g.lectures || []).forEach(l => { if (l && l.subject && (!who || l.doctor === who)) out.push({ lec: l, label: timAssistantGroupName(g.id) }); }); });
+        if (typeof ensureTheoSchedule === "function") ensureTheoSchedule();
+        ["A", "B"].forEach(k => { ((state.theoSchedule[k] || {})[dayValue] || []).forEach(l => { if (l && l.subject && (!who || l.doctor === who)) out.push({ lec: l, label: "نظري " + k }); }); });
+      }
+    } catch (e) {}
+    return out;
+  }
+  function timFix3CancelledAnswer(role, rawQ) {
+    const qn = timAssistantNorm(rawQ);
+    let dayValue = null, dayLabel = "";
+    try { const wd = (typeof timAssistantFindWeekdayExact === "function") ? timAssistantFindWeekdayExact(qn) : ""; if (wd && wd !== "Friday") dayValue = wd; } catch (e) {}
+    if (!dayValue && /(اليوم)/.test(qn)) dayValue = JS_WEEKDAYS[new Date().getDay()];
+    if (!dayValue) { try { const t = timNextGridDay(new Date()); if (t) { dayValue = t.dayValue; dayLabel = t.dayLabel; } } catch (e) {} }
+    if (!dayValue) return "تعذر تحديد اليوم المطلوب.";
+    if (!dayLabel) { try { const dObj = DAYS.find(d => d.value === dayValue); dayLabel = dObj ? dObj.label : dayValue; } catch (e) { dayLabel = dayValue; } }
+    const all = timFix3CancelledLectures(role, dayValue);
+    if (all === null) return "لم يتم نشر الجدول بعد — سأجيبك فور نشر الإدارة للجدول.";
+    const when = (function () { try { const t = timNextGridDay(new Date()); if (t && t.dayValue === dayValue) return "غداً"; } catch (e) {} if (dayValue === JS_WEEKDAYS[new Date().getDay()]) return "اليوم"; return "يوم " + dayLabel; })();
+    const subj = (typeof timAssistantFindSubject === "function") ? timAssistantFindSubject(qn) : "";
+    const statusWord = l => (l.status === "Cancelled" ? "ملغاة" : (l.status === "Postponed" ? "مؤجلة" : "قائمة"));
+    if (subj) {
+      const mine = all.filter(x => x.lec.subject === subj);
+      if (!mine.length) return "لا توجد محاضرة " + subj + " " + when + ".";
+      const lines = ["محاضرات " + subj + " " + when + " — يوم " + dayLabel + ":"];
+      mine.forEach(x => { lines.push("• " + x.label + " — «" + (x.lec.title || "") + "»" + (x.lec.startTime ? " • " + x.lec.startTime : "") + (x.lec.doctor ? " • الدكتور: " + x.lec.doctor : "") + " — " + statusWord(x.lec)); });
+      return lines.join("\n");
+    }
+    const cancelled = all.filter(x => x.lec.status === "Cancelled");
+    if (!cancelled.length) return (role === "student" ? "لا توجد محاضرات ملغاة لك " : "لا توجد محاضرات ملغاة ") + when + ".";
+    const lines = ["المحاضرات الملغاة " + when + " — يوم " + dayLabel + ":"];
+    cancelled.forEach(x => { lines.push("• " + x.lec.subject + " — " + x.label + (x.lec.startTime ? " • " + x.lec.startTime : "") + (x.lec.doctor ? " • الدكتور: " + x.lec.doctor : "")); });
+    return lines.join("\n");
+  }
+
+  // ---- PHASE2-F11: unresolved-entity guard ---------------------------
+  // Every layer resolves ONE subject / group / day and then answers
+  // the best-scoring intent even when the decisive entity was
+  // unresolvable (group 25, a non-pool subject, a non-existent lab,
+  // Friday, "compare", "who was absent", "how many students").
+  // Return an honest line instead of answering a different question.
+  function timFix3UnresolvedEntity(rawQ) {
+    const qn = timAssistantNorm(rawQ);
+    // PHASE2-F11 fix: trailing punctuation ("الشرعي؟") broke the
+    // multi-word alias match — strip it before matching.
+    const padded = " " + qn.replace(/[؟?.,!؛:،]/g, " ") + " ";
+    let m = qn.match(/(?:مجموعه|جروب|قروب|غروب|group)\s*[-#]?\s*(\d{1,2})/);
+    if (m) { const v = parseInt(m[1], 10); if (v < 1 || v > 19) return "لا توجد مجموعة بهذا الرقم — المجموعات العملية من 1 إلى 19."; }
+    if (/(كم عدد|عدد طلاب|عدد الطلاب|كم طالب)/.test(qn)) return "لا أستطيع عدّ الطلاب من المحادثة — عدد طلاب الدفعة لا يظهر هنا؛ اسألني عن جدول مجموعتك أو باقي المواد.";
+    if (/(قارن|مقارنه|الفرق بين)/.test(qn)) return "لا أستطيع المقارنة بين مادتين — اسألني عن مادة واحدة: «كم باقي لمجموعتي في الباثولوجي؟»";
+    if (/(من غاب|غاب اليوم|من الذي غاب)/.test(qn) || (/(غاب|غياب)/.test(qn) && /(مجموعه|جروب|مجموعتي|الدفعه)/.test(qn))) return "لا أستطيع إخبارك بمن غاب اليوم في مجموعتك — كشف الحضور يظهر في بوابة الدكتور / «كشف الحضور».";
+    if (/(الجمعه|جمعه)/.test(qn) && /(محاضر|جدول|عندي|معي|ايش|غدا|اليوم|درس)/.test(qn)) return "يوم الجمعة ليس من أيام الجدول الدراسي (الجدول من السبت إلى الخميس) — لا توجد محاضرات مجدولة فيه.";
+    const lm = qn.match(/(?:معمل|قاعه|مدرج)\s*(\d{1,2})/);
+    if (lm) {
+      const n = parseInt(lm[1], 10);
+      let found = false;
+      try { (state.labs || []).forEach(l => { const d = String(l.name || "").match(/(\d+)/); if (d && parseInt(d[1], 10) === n) found = true; }); } catch (e) {}
+      if (!found) return "لا يوجد معمل بهذا الاسم في سجل المعامل.";
+    }
+    try {
+      let pool = [];
+      try { const fac = timFix3PublishedFacade(); if (fac) pool = timPublishedSubjectNames(fac, true); } catch (e) {}
+      if (!pool.length) { try { pool = (typeof timLedgerSubjectNames === "function") ? timLedgerSubjectNames() : []; } catch (e) {} }
+      if (!pool.length) { try { pool = (state.subjects || []).map(x => x.name); } catch (e) {} }
+      if (pool.length) {
+        const sets = [];
+        if (typeof TIM_V5_SUBJECT_ALIASES !== "undefined") sets.push(TIM_V5_SUBJECT_ALIASES);
+        if (typeof TIM_SUBJECT_ALIASES !== "undefined") sets.push(TIM_SUBJECT_ALIASES);
+        for (const set of sets) for (const al of set) for (const k of al.keys) {
+          const kk = timAssistantNorm(k);
+          if (!kk) continue;
+          const hit = (kk.indexOf(" ") !== -1) ? (padded.indexOf(" " + kk + " ") !== -1) : (padded.split(/\s+/).indexOf(kk) !== -1);
+          if (hit && typeof timAssistantPoolFind5 === "function" && !timAssistantPoolFind5(pool, al.name)) {
+            return "مادة «" + al.name + "» ليست من مواد الدفعة 11 في الجدول الحالي — المواد المتاحة: " + pool.join("، ") + ".";
+          }
+        }
+      }
+    } catch (e) {}
+    return "";
+  }
+
   // ---- V6 router: the outermost layer (V5 → V6). Guards run
   // BEFORE any engine, so a leak in an inner layer cannot reach
   // the student; admin stage commands pass through untouched.
@@ -34240,7 +34603,40 @@ async function timCodesPollCheck() {
     }
     if (!qn) return timAssistantRouteV5ImplFix3(rawQ);
     timFix3KickRefresh();
+    // PHASE2-F1: targeted-edit refusal + redirect (all roles). No
+    // move / add-named / cancel / postpone / change-time-place-
+    // doctor-lab / delete intent exists — edit requests used to be
+    // silently answered as a different, read-only question.
+    if (/(انقل|نقل|اضف|الغ|احذف|اجل|غير|بدل|عدل|حرك)/.test(qn) && /(محاضر|جدول|حصه|درس)/.test(qn) && !/(حضور|مع المجموعه)/.test(qn)) {
+      if (role === "student" || role === "doctor") return "لا أستطيع تعديل الجدول من المحادثة — التعديل للإدارة من «الجدول الرئيسي».";
+      return "لا أستطيع نقل/إلغاء/تغيير محاضرة محددة من المحادثة. ما أستطيع فعله: «جهز محاضرات غداً» لبناء خطة، ثم راجعها ونفّذها، أو عدّل المحاضرة مباشرة من «الجدول الرئيسي» ثم قل «انشر».";
+    }
+    // PHASE2-F12: a planner verb + an other-group attendance
+    // question ("هل أستطيع الحضور مع المجموعة 5 غداً؟") is not a
+    // planning request — it must never set pendingPlan.
+    if (/(جهز|حضر|اعد|رتب)/.test(qn) && /(غدا|الغد)/.test(qn) && /(حضور|مع المجموعه|استطيع)/.test(qn)) {
+      if (role === "student") {
+        try { const _ref12 = timFix3OtherGroupRefusal(timFix3MyGroups(), timFix3NamedGroup(rawQ)); if (_ref12) return _ref12; } catch (e) {}
+        return "هذا سؤال عن مجموعة أخرى — أستطيع أن أخبرك عن مجموعتك أنت فقط.";
+      }
+      return "لا أستطيع نقل/إلغاء/تغيير محاضرة محددة من المحادثة. ما أستطيع فعله: «جهز محاضرات غداً» لبناء خطة، ثم راجعها ونفّذها، أو عدّل المحاضرة مباشرة من «الجدول الرئيسي» ثم قل «انشر».";
+    }
+    // PHASE2-F11: unresolved-entity guard (group 25, non-pool
+    // subject, non-existent lab, Friday, compare, who-was-absent,
+    // how-many-students) — honest line, not a different answer.
+    try { const _ue = timFix3UnresolvedEntity(rawQ); if (_ue) return _ue; } catch (e) {}
+    // PHASE2-F7: cancelled lectures — read-only status query.
+    // (Edit verbs were already refused by F1 above, so "ألغِ"
+    // never reaches this read-only intent.)
+    if (/(ملغاه|ملغي|ملغاة|الغيت|الغاء)/.test(qn)) {
+      try { return timFix3WithSource(timFix3CancelledAnswer(role, rawQ)); } catch (e) {}
+    }
     if (role === "student") {
+      // PHASE2-F14: bare "احفظ" as a student is the role-aware
+      // publish how-to, not the generic capability fallback.
+      if (/^(احفظ|حفظ)$/.test(qn.trim())) {
+        return "نشر الجدول والتقارير للإدارة والمندوب فقط — ما يُنشر يصلك فوراً في بوابتك، والتطبيق يحدّث نفسه تلقائياً عند فتحه دون أي تثبيت جديد.";
+      }
       // I1: all-groups remaining is admin/doctor only.
       try {
         const P0 = timAssistantParseV3(rawQ, role);
@@ -34259,7 +34655,7 @@ async function timCodesPollCheck() {
       }
       // I18: identity (never print the reg_id in chat).
       if (/(ما مجموعتي|مجموعتي ايش|وش مجموعتي|ما هي مجموعتي|مجموعتي النظريه|ما مجموعتي النظريه|مجموعتي العمليه)/.test(qn)) {
-        return timFix3IdentityAnswer();
+        return timFix3WithSource(timFix3IdentityAnswer());
       }
       if (qn.indexOf("رقم قيدي") !== -1 && /(ما|ايش|وش|كم)/.test(qn)) {
         return "رقم قيدك يظهر في صفحتك الشخصية أعلى الصفحة — لا أعرضه هنا في المحادثة حفاظاً على خصوصيتك.";
