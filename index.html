@@ -856,7 +856,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "18189675cfcb";
+  const TIM_BUILD_ID = "a0aaf5cf39dd";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -963,18 +963,17 @@
 --   1. REMOVED the critical flaw: policies "Public write workspace" and
 --      "Public write vault" allowed ANYONE on the internet (no login)
 --      to insert/update/delete ALL rows (permissive always-true policies).
---   2. Writes now require a signed-in user (auth.uid() is not null).
---   3. Reads are ALSO restricted to signed-in users: the workspace
---      payload can contain access codes (see schema title), and the
---      old public-read policy exposed them to anyone, making the
---      codes useless. Students must sign in to sync.
---   4. Storage: do NOT make the bucket fully public for writes.
+--   2. PHASE2-D (P5, 2026-12-09): the vault + workspace tables are
+--      RPC-ONLY now — RLS stays ON with NO policies at all, so no
+--      direct read or write is possible for any role. Reads go
+--      through tim_list_vault_files / tim_workspace_load, writes
+--      through tim_upload_vault_file (SA only) / tim_workspace_save
+--      (SA/Admin). The old "any signed-in user can write" policies
+--      below are DROPPED here and never re-created. Do NOT re-run an
+--      older copy of this file — it would reinstall them.
+--   3. Storage: do NOT make the bucket fully public for writes.
 --      Create bucket "trustinmed-vault" as Public READ only, and add
 --      Storage policies so uploads/deletes require authentication.
--- NOTE: This schema has no roles table, so "any signed-in user can
--- write" is the strongest rule it can express. For admin-only writes,
--- migrate to the trustmed-academy schema (profiles + is_admin_or_above())
--- and replace auth.uid() checks with that helper.
 -- Run in Supabase Dashboard > SQL Editor. Safe to re-run.
 
 create table if not exists public.tim_workspace_state (
@@ -1006,29 +1005,19 @@ create table if not exists public.tim_vault_files (
 alter table public.tim_workspace_state enable row level security;
 alter table public.tim_vault_files enable row level security;
 
--- Drop the old (insecure) policies if they exist
+-- Drop the old (insecure) policies if they exist — and never
+-- re-create them: both tables are RPC-only now (PHASE2-D P5).
 drop policy if exists "Public read workspace" on public.tim_workspace_state;
 drop policy if exists "Public write workspace" on public.tim_workspace_state;
 drop policy if exists "Public read vault" on public.tim_vault_files;
 drop policy if exists "Public write vault" on public.tim_vault_files;
 drop policy if exists "Authenticated write workspace" on public.tim_workspace_state;
 drop policy if exists "Authenticated write vault" on public.tim_vault_files;
-
--- Read: signed-in users ONLY (was public — exposed access codes)
-create policy "Public read workspace"
-  on public.tim_workspace_state for select using (auth.uid() is not null);
-create policy "Public read vault"
-  on public.tim_vault_files for select using (auth.uid() is not null);
-
--- Writes: signed-in users ONLY (was: anyone, no auth check)
-create policy "Authenticated write workspace"
-  on public.tim_workspace_state for all
-  using (auth.uid() is not null)
-  with check (auth.uid() is not null);
-create policy "Authenticated write vault"
-  on public.tim_vault_files for all
-  using (auth.uid() is not null)
-  with check (auth.uid() is not null);
+-- NO policies are created here: RLS stays ON with no policies, so
+-- direct reads/writes are denied for every role. Vault reads go
+-- through tim_list_vault_files, vault uploads through
+-- tim_upload_vault_file (SA only), workspace through
+-- tim_workspace_save / tim_workspace_load (SA/Admin).
 
 -- =============================================================
 -- ACCESS CODES (file tim_access_codes.sql — run ONCE in the same
@@ -1182,7 +1171,6 @@ create policy "Authenticated write vault"
   };
 
   function canEditSchedule() { if (ui.role === "Student") return false; return ui.role === "Super Admin" || ui.role === "Admin" || ui.role === "Representative" || (typeof hasPerm === "function" && hasPerm("canEdit")); }
-  function canManageSystem() { return ui.role === "Super Admin" || ui.role === "Admin" || ui.role === "Representative" || (typeof hasPerm === "function" && hasPerm("canAccessSettings")); }
 
   function saveState(skipCloudPush) {
     // STAGED_SAVE (§58): while an AI draft is pending, persistence
@@ -2479,7 +2467,13 @@ create policy "Authenticated write vault"
     // read through the JWT-bound RPC, which resolves his own reg_id
     // server-side from his Google row. Never fall back to a guessed
     // group.
-    if (!code) {
+    // PHASE2-D (B5): tim_get_schedule_for_me is SA/Admin-only on the
+    // code path now — a Student code asking for any reg_id is refused
+    // server-side. A student therefore NEVER calls it, even when he
+    // holds the shared student code: JWT first, then his personal
+    // code via tim_get_my_schedule (same branch as the no-code case).
+    const _isAdminCode = !!code && (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin"));
+    if (!code || !_isAdminCode) {
       const rj = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me_jwt", {}), 8000);
       if (rj && !rj.__timTimeout && !rj.error && rj.data && rj.data.ok !== false) return timFetchMyScheduleNormalize(rj.data || {});
       // PHASE2-B 2026-12-09 (student row 17): a CODE-ONLY student has
@@ -10762,10 +10756,15 @@ create policy "Authenticated write vault"
   };
 
   // ---- role gate (UI half; the RPCs re-prove it server-side) -------------
+  // PHASE2-D (P11): Representative removed — the server post/delete
+  // RPCs accept Admin / Super Admin codes only, so the compose/delete
+  // buttons must never render for a Rep (a Rep holds the Admin code,
+  // but the UI must match the server: Rep announcements are not
+  // offered). Owner decision recorded in the Phase 2 report.
   function timAnnCanManage84() {
     try {
       return typeof ui !== "undefined" && ui &&
-        ["Admin", "Super Admin", "Representative"].indexOf(ui.role) !== -1;
+        ["Admin", "Super Admin"].indexOf(ui.role) !== -1;
     } catch (e) { return false; }
   }
 
@@ -11695,7 +11694,10 @@ create policy "Authenticated write vault"
         const form = e && e.target;
         if (!form || form.id !== "lib-upload-form") return;
         const role = (typeof ui !== "undefined" && ui && ui.role) || "";
-        if (["Admin", "Super Admin", "Representative", "Doctor"].indexOf(role) === -1) return;
+        // PHASE2-D (P10): Representative removed — the server always
+        // refuses a Rep lecture upload (Doctor/Admin/SA only), so the
+        // §90 mirror must never fire for a Rep either.
+        if (["Admin", "Super Admin", "Doctor"].indexOf(role) === -1) return;
         if (typeof hasPerm === "function" && !hasPerm("canUploadFiles")) return;
         const val = id => { const el = document.getElementById(id); return el ? (el.value || "") : ""; };
         const pubEl = document.getElementById("lib-published");
@@ -13812,7 +13814,7 @@ create policy "Authenticated write vault"
           // except the time-boxed legacy fallback inside
           // timGoogleLinkSelfRpc, which fires only while deploy #15 is
           // unrun and only with a live GoTrue session.)
-          if (clean.linkedStudentId) { try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(clean.linkedStudentId); } catch (e2) {} }
+          if (clean.linkedStudentId) { try { if (typeof timGoogleLinkSelfRpc === "function") { const _sl = await timGoogleLinkSelfRpc(clean.linkedStudentId); if (!_sl || !_sl.ok) { try { logAudit("LINK_SELF_WARN", "تعذّر إعادة تثبيت الربط سحابياً بعد حفظ الأدمن: " + ((_sl && _sl.error) || "unknown")); } catch (e3) {} } } } catch (e2) {} }
           return true;
         }
         await timGoogleRecordSigninRpc(clean.email, clean.name);
@@ -13928,8 +13930,13 @@ create policy "Authenticated write vault"
       // SECOND-ENTRY-FIX3: an unlink must be marked server-side
       // (unlinked_at) so the code-bound self-heal can never silently
       // undo an admin unlink — that student re-links via Google only.
+      // PHASE2-D (C19): the marker result is CHECKED now — if it
+      // fails, the unlink is NOT reported complete (the local cache
+      // keeps the old link, so a retry re-attempts the marker).
       if (clean.linkedStudentId === "" && prev && String(prev.linkedStudentId || "").trim()) {
-        try { if (typeof timGoogleNoteUnlinkRpc === "function") await timGoogleNoteUnlinkRpc(code, em); } catch (e2) {}
+        let _mk = { ok: false };
+        try { if (typeof timGoogleNoteUnlinkRpc === "function") _mk = await timGoogleNoteUnlinkRpc(code, em); } catch (e2) { _mk = { ok: false }; }
+        if (!_mk || !_mk.ok) return { ok: false, error: "unlink_marker_failed" };
       }
       const list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
       list.push(clean);
@@ -14183,9 +14190,14 @@ create policy "Authenticated write vault"
         const m = String((r.error && r.error.message) || "");
         if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) {
           // Pre-Fix-2 server: fall back to the two separate deletes.
-          try { if (em) await timGoogleAdminDeleteUser(em); } catch (e) {}
-          try { await timRevokeDoctorAccount(nm); } catch (e) {}
-          return { ok: true, note: "fallback" };
+          // PHASE2-D (C3): both fallback results are CHECKED now —
+          // the old code returned {ok:true, note:"fallback"} without
+          // checking either, claiming success unverified.
+          let _du = { ok: true }, _da = { ok: false };
+          try { if (em) _du = await timGoogleAdminDeleteUser(em); } catch (e) { _du = { ok: false }; }
+          try { _da = await timRevokeDoctorAccount(nm); } catch (e) { _da = { ok: false }; }
+          if (_du && _du.ok && _da && _da.ok) return { ok: true, note: "fallback" };
+          return { ok: false, note: "حُذف من القوائم فقط — تعذّر حذف الحساب السحابي للدكتور." };
         }
         return { ok: false, note: "تعذّر حذف الحساب السحابي." };
       }
@@ -14982,6 +14994,16 @@ create policy "Authenticated write vault"
     try { if (typeof timGoogleClearStudentIdentity === "function") timGoogleClearStudentIdentity(); if (typeof extState !== "undefined" && extState && extState.studentProfile) { extState.studentProfile.googleEmail = ""; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
     try { if (typeof timMyAttState !== "undefined" && timMyAttState) { timMyAttState.data = null; timMyAttState.kind = ""; timMyAttState.error = ""; timMyAttState.loading = false; timMyAttState.regId = ""; timMyAttState.retried = false; } } catch (e) {}
     try { if (typeof supabaseClient !== "undefined" && supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.signOut === "function") { supabaseClient.auth.signOut().catch(function () {}); } } catch (e) {}
+    // PHASE2-D (P13/S9): sign-out itself ends the persona — ui.role,
+    // prodSession and lockSession are reset HERE, not only at the call
+    // sites (which pair this with timRoleSwitchLock76 / reload). A
+    // future caller invoking timGoogleFullSignOut alone must never
+    // leave an in-memory Admin/SA persona live until reload.
+    try {
+      if (typeof ui !== "undefined" && ui) { ui.role = "Student"; ui.activeView = "master-schedule"; }
+      if (typeof prodSession !== "undefined" && prodSession) { prodSession.unlocked = false; prodSession.sessionValidated = false; prodSession.saValidated = false; }
+      if (typeof lockSession !== "undefined" && lockSession) lockSession.authenticated = false;
+    } catch (e) {}
     try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {}
   }
 
@@ -15690,26 +15712,31 @@ create policy "Authenticated write vault"
       if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
       if (r.error) {
         const m = String((r.error && r.error.message) || "");
-        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) {
-          // SQL not run yet: legacy fallback — direct upsert of the LINK
-          // ONLY, JWT-bound by the live session (anon 42501s and fails
-          // closed). Fires only while deploy #15 is unrun; after the run
-          // the RPC above always answers and this never runs.
-          try {
-            const _gs = await timWithTimeout(supabaseClient.auth.getSession(), 3000);
-            const _jwtEm = _gs && _gs.data && _gs.data.session && _gs.data.session.user && _gs.data.session.user.email;
-            if (_jwtEm) {
-              const _up = await timWithTimeout(supabaseClient.from("tim_google_users").upsert({ email: timGoogleNormEmail(_jwtEm), linked_student_id: rid }), 6000);
-              if (_up && !_up.error) return { ok: true, linked: rid, via: "legacy" };
-            }
-          } catch (e2) {}
-          return { ok: false, error: "rpc_missing" };
-        }
+        // PHASE2-D (C20): the legacy direct-upsert fallback is GONE —
+        // it was the only direct-table write left in the file, and the
+        // RLS hardening (tim_rls_hardening.sql, B2) removed the write
+        // policy it relied on. On a missing RPC, fail closed with
+        // "rpc_missing" instead of writing the link locally.
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
         return { ok: false, error: "cloud_unavailable" };
       }
       const d = r.data || {};
       if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
       return { ok: true, linked: String(d.linked || rid) };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+  // PHASE2-D (C20): best-effort re-assertion of a link that is already
+  // established — call the RPC and WARN (never silently) when the
+  // cloud persist cannot be confirmed, so a local-only link is never
+  // mistaken for a cloud link again.
+  async function timGoogleLinkSelfWarn(regId) {
+    try {
+      if (typeof timGoogleLinkSelfRpc !== "function") return { ok: false, error: "rpc_missing" };
+      const _ls = await timGoogleLinkSelfRpc(regId);
+      if (!_ls || !_ls.ok) {
+        try { showToast(_ls && _ls.error === "rpc_missing" ? "ملف tim_student_link_self.sql لم يُشغَّل بعد — الربط محفوظ على هذا الجهاز فقط." : "تعذّر تثبيت الربط في السحابة — أعد المحاولة لاحقاً.", "warning"); } catch (e) {}
+      }
+      return _ls || { ok: false };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
   // Code-bound self-heal: the code just proved this email; persist the
@@ -16561,6 +16588,19 @@ create policy "Authenticated write vault"
     } catch (e) { return { ok: false, msg: "تعذّرت المزامنة السحابية — " + (e && e.message ? e.message : "خطأ غير معروف") }; }
   }
 
+  // PHASE2-D (C5): after a roster mutation, await ONE cloud sync and
+  // toast honestly — success only when the cloud has the rows, else a
+  // warning that the change is local-only for now (the debounced
+  // auto-sync retries it in the background). Pass null as the success
+  // message for warn-only callers (e.g. delete, which toasts nothing
+  // on success).
+  async function timStudentsSyncToast(successMsg) {
+    let r = { ok: false };
+    try { r = await timGoogleSyncStudentsToCloud(); } catch (e) { r = { ok: false }; }
+    if (r && r.ok) { if (successMsg) showToast(successMsg, "success"); }
+    else showToast("تم الحفظ محلياً — تعذّرت المزامنة السحابية، ستُعاد المحاولة تلقائياً.", "warning");
+  }
+
   async function timGoogleCloudAddStudent(regId, name, group) {
     const id = timGoogleNormRegId(regId);
     if (!id) return { ok: false, msg: "أدخل رقم القيد." };
@@ -17121,6 +17161,19 @@ create policy "Authenticated write vault"
         return false;
       }
     } catch (e) { try { showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); } catch (e2) {} return false; }
+    // PHASE2-D (P15): the link is persisted server-side FIRST — the
+    // local save below must never claim a link the cloud does not
+    // have. On failure the student stays on the prompt; a silent
+    // local-only link is what broke every later code-only entry.
+    try {
+      if (typeof timGoogleLinkSelfRpc === "function") {
+        const _persist = await timGoogleLinkSelfRpc(String(match.id));
+        if (!_persist || !_persist.ok) {
+          try { showToast(_persist && _persist.error === "rpc_missing" ? "ملف tim_student_link_self.sql لم يُشغَّل بعد — أعد المحاولة بعد تشغيله." : "تعذّر تثبيت الربط في السحابة — أعد المحاولة.", "error"); } catch (e2) {}
+          return false;
+        }
+      }
+    } catch (e) { try { showToast("تعذّر تثبيت الربط في السحابة — أعد المحاولة.", "error"); } catch (e2) {} return false; }
     try {
       if (!extState.studentProfile || typeof extState.studentProfile !== "object") extState.studentProfile = {};
       const p = extState.studentProfile;
@@ -17157,16 +17210,13 @@ create policy "Authenticated write vault"
       if (typeof saveExtState === "function") saveExtState();
     } catch (e) {}
     // Persist the link (local + Supabase) so later sign-ins skip the prompt.
+    // (The server persist already ran above, PHASE2-D P15 — the local
+    // save below only marks a link the cloud has confirmed.)
     try {
       const entry = await timGoogleLookup(em);
       const _saved = await timGoogleSaveUser({ email: em, name: match.name || displayName || (entry && entry.name) || "", role: "Student", subject: "", linkedStudentId: String(match.id), active: true });
       if (!_saved) return false; // backstop refused (e.g. race) — do not enter
     } catch (e) { return false; }
-    // SECOND-ENTRY-FIX3: persist the link server-side NOW (JWT-bound
-    // RPC). Best-effort here — entry still proceeds on the local link
-    // (code setup re-tries the persist), but a silent local-only link
-    // is what broke every later code-only entry.
-    try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(String(match.id)); } catch (e2) {}
     return true;
   }
 
@@ -17419,7 +17469,8 @@ create policy "Authenticated write vault"
                 // student — persist the link server-side too
                 // (JWT-bound; clears an admin unlink marker), so the
                 // NEXT code-only entry does not hit the empty link.
-                try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(val); } catch (e2b) {}
+                // PHASE2-D (C20): warn loudly if the persist fails.
+                try { if (typeof timGoogleLinkSelfWarn === "function") await timGoogleLinkSelfWarn(val); } catch (e2b) {}
                 timGateEnterSession("Student");
                 try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e2) {}
                 return;
@@ -17459,7 +17510,7 @@ create policy "Authenticated write vault"
           pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", async () => {
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
-            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { try { const _dtP = await timDeviceTrustValid(timGooglePendingId.email, m.id); if (_dtP && _dtP.ok) { timGoogleApplyLinkedStudent(timGooglePendingId.email, m.id, m.name || timGooglePendingId.name || "", ""); timGoogleHideRegIdScreen(); try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(m.id); } catch (e3b) {} timGateEnterSession("Student"); try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {} return; } } catch (e3) {} timGoogleRelinkShow(m.id, m.name || timGooglePendingId.name || ""); return; } } catch (e) {}
+            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { try { const _dtP = await timDeviceTrustValid(timGooglePendingId.email, m.id); if (_dtP && _dtP.ok) { timGoogleApplyLinkedStudent(timGooglePendingId.email, m.id, m.name || timGooglePendingId.name || "", ""); timGoogleHideRegIdScreen(); try { if (typeof timGoogleLinkSelfWarn === "function") await timGoogleLinkSelfWarn(m.id); } catch (e3b) {} timGateEnterSession("Student"); try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {} return; } } catch (e3) {} timGoogleRelinkShow(m.id, m.name || timGooglePendingId.name || ""); return; } } catch (e) {}
             const _ok2 = await timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
             if (_ok2) timGoogleHideRegIdScreen(); else timGoogleShowRegIdScreen();
           }));
@@ -19936,14 +19987,23 @@ create policy "Authenticated write vault"
       timResultsSaveLocal(prev.concat(rows.map(r => ({ reg_id: r.reg_id, exam_name: r.exam_name, subject: r.subject || "", result: r.result, score: r.score, uploaded_at: new Date().toISOString() }))));
       let cloudMsg = "";
       let cloudUploader = "";
+      // PHASE2-D (C6): hoisted so the tail below can tell a cloud
+      // success from a local-only save; cloudSaved/cloudSkipped carry
+      // the SERVER's counts (rows the server skipped for an unknown
+      // رقم القيد are never counted as saved).
+      let cloudOk = false, cloudErr = "";
+      let cloudSaved = null, cloudSkipped = null;
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (supabaseClient) {
-        let cloudOk = true, cloudErr = "";
         // SECURITY AUDIT 2026-12-07 (F1/E1): results are saved through
         // the server-side RPC tim_save_results (SA/Admin code required,
         // checked server-side). Direct upsert stays only while the SQL
         // is not run yet.
-        const saCode = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+        // PHASE2-D (C6): a Google-signed-in Admin has no retained
+        // session code — ask once for the admin code so the RPC can
+        // run at all instead of failing as "no code".
+        let saCode = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+        if (!saCode) { try { saCode = (await timAdminEnsureCode(true)) || ""; } catch (e) { saCode = ""; } }
         let rpcTried = false, rpcMissing = false;
         try {
           rpcTried = true;
@@ -19955,7 +20015,12 @@ create policy "Authenticated write vault"
           if (sr && sr.error && /PGRST202|Could not find the function/i.test((sr.error.message || "") + " " + (sr.error.code || ""))) {
             sr = await timWithTimeout(supabaseClient.rpc("tim_save_results", { p_code: saCode, p_rows: rows }), 30000);
           }
-          if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) { cloudOk = true; if (sr.data.uploaded_by_name) cloudUploader = sr.data.uploaded_by_name; }
+          if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) {
+            cloudOk = true;
+            if (typeof sr.data.saved === "number") cloudSaved = sr.data.saved;
+            if (typeof sr.data.skipped === "number") cloudSkipped = sr.data.skipped;
+            if (sr.data.uploaded_by_name) cloudUploader = sr.data.uploaded_by_name;
+          }
           else if (sr && sr.error && /PGRST202|Could not find the function/i.test((sr.error.message || "") + " " + (sr.error.code || ""))) { rpcMissing = true; }
           else { cloudOk = false; cloudErr = (sr && sr.error && sr.error.message) || "تعذّر الحفظ في السحابة"; }
         } catch (e) { cloudOk = false; cloudErr = (e && e.message) || "تعذّر الحفظ في السحابة"; }
@@ -19969,27 +20034,39 @@ create policy "Authenticated write vault"
         cloudMsg = " ⚠️ لا يوجد اتصال بـ Supabase — النتائج محفوظة محلياً على هذا الجهاز فقط.";
       }
       const savedStu = new Set(rows.map(r => r.reg_id)).size;
-      setStatus("✓ تم حفظ " + rows.length + " نتيجة لـ " + savedStu + " طالب لاختبار «" + examName + "»." + cloudMsg, true);
-      // FIX1 (U10): log who uploaded the results, and stamp the
-      // local mirror rows with the uploader name for "نتيجتي".
-      try { logAudit("RESULTS_UPLOAD", "رفع نتائج «" + examName + "» — " + rows.length + " نتيجة لـ " + savedStu + " طالب" + (cloudUploader ? " — بواسطة: " + cloudUploader : "")); } catch (e) {}
-      try {
-        const _upName = cloudUploader || timSessionActorName() || "";
-        if (_upName) {
-          const _loc = timResultsLoadLocal();
-          let _changed = false;
-          _loc.forEach(r => { if (r && r.exam_name === examName && !r.uploadedByName) { r.uploadedByName = _upName; _changed = true; } });
-          if (_changed) timResultsSaveLocal(_loc);
-        }
-      } catch (e2) {}
-      showToast("✓ تم حفظ " + rows.length + " نتيجة لـ " + savedStu + " طالب.", "success");
-      timExamResultsPending = null;
-      const prevEl = document.getElementById("tim-results-preview");
-      if (prevEl) prevEl.innerHTML = "";
-      const svBtn = document.getElementById("tim-results-save-btn");
-      if (svBtn) svBtn.classList.add("hidden");
-      const fInp = document.getElementById("tim-results-file");
-      if (fInp) fInp.value = "";
+      // PHASE2-D (C6): report the SERVER's counts, and claim success
+      // ONLY when the cloud has the rows. On a cloud failure the
+      // pending preview is KEPT (not cleared) for retry, and the toast
+      // says local-only — the old code toasted success unconditionally
+      // and counted rows the server had skipped.
+      const serverSaved = (typeof cloudSaved === "number") ? cloudSaved : rows.length;
+      const serverSkipped = (typeof cloudSkipped === "number") ? cloudSkipped : 0;
+      if (cloudOk) {
+        setStatus("✓ تم حفظ " + serverSaved + " نتيجة لـ " + savedStu + " طالب لاختبار «" + examName + "»." + (serverSkipped > 0 ? " تخطّى الخادم " + serverSkipped + " نتيجة لعدم وجود رقم القيد." : "") + cloudMsg, true);
+        // FIX1 (U10): log who uploaded the results, and stamp the
+        // local mirror rows with the uploader name for "نتيجتي".
+        try { logAudit("RESULTS_UPLOAD", "رفع نتائج «" + examName + "» — " + serverSaved + " نتيجة لـ " + savedStu + " طالب" + (serverSkipped > 0 ? " — تخطّى الخادم " + serverSkipped : "") + (cloudUploader ? " — بواسطة: " + cloudUploader : "")); } catch (e) {}
+        try {
+          const _upName = cloudUploader || timSessionActorName() || "";
+          if (_upName) {
+            const _loc = timResultsLoadLocal();
+            let _changed = false;
+            _loc.forEach(r => { if (r && r.exam_name === examName && !r.uploadedByName) { r.uploadedByName = _upName; _changed = true; } });
+            if (_changed) timResultsSaveLocal(_loc);
+          }
+        } catch (e2) {}
+        showToast("✓ تم حفظ " + serverSaved + " نتيجة لـ " + savedStu + " طالب." + (serverSkipped > 0 ? " (تخطّى الخادم " + serverSkipped + " نتيجة)" : ""), "success");
+        timExamResultsPending = null;
+        const prevEl = document.getElementById("tim-results-preview");
+        if (prevEl) prevEl.innerHTML = "";
+        const svBtn = document.getElementById("tim-results-save-btn");
+        if (svBtn) svBtn.classList.add("hidden");
+        const fInp = document.getElementById("tim-results-file");
+        if (fInp) fInp.value = "";
+      } else {
+        setStatus("⚠️ حُفظت النتائج محلياً فقط — لم تصل إلى السحابة (" + (cloudErr || "لا يوجد اتصال") + "). أعد المحاولة بعد الاتصال.", false);
+        showToast("حُفظت النتائج محلياً فقط — لم تصل إلى السحابة.", "error");
+      }
     } finally { timExamResultsSaving = false; }
   }
 
@@ -21346,6 +21423,7 @@ create policy "Authenticated write vault"
       <div class="space-y-4">
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
           <h2 class="text-base font-extrabold text-[#5B63F6]">1. نظام الصلاحيات (Roles &amp; Access Control)</h2>
+          <p class="text-[11px] font-bold text-amber-700">⚠️ إعدادات الصلاحيات والحسابات تُطبق على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى.</p>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             ${[
               { id: "Admin", title: "مسؤول النظام (Admin)", desc: "تحكم كامل بالجداول والدكاترة والمعامل والإعدادات ومزامنة Supabase" },
@@ -21662,6 +21740,8 @@ create policy "Authenticated write vault"
     const addLabForm = document.getElementById("add-lab-form");
     if (addLabForm) addLabForm.addEventListener("submit", e => {
       e.preventDefault();
+      // PHASE2-D (P9): catalog mutation — admin only.
+      if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
       const name = document.getElementById("new-lab-name").value.trim();
       if (!name) return;
       state.labs.push({ id: "lab_" + Date.now(), name, defaultFloor: document.getElementById("new-lab-floor").value, defaultSubject: document.getElementById("new-lab-subject").value });
@@ -21669,17 +21749,24 @@ create policy "Authenticated write vault"
     });
     document.querySelectorAll("[data-action='lab-floor-update']").forEach(sel => {
       sel.addEventListener("change", e => {
+        // PHASE2-D (P9): catalog mutation — admin only.
+        if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
         const lab = state.labs.find(l => l.id === sel.dataset.id);
         if (lab) { lab.defaultFloor = e.target.value; saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); showToast("تم تحديث الدور الافتراضي.", "success"); }
       });
     });
     document.querySelectorAll("[data-action='delete-lab']").forEach(btn => {
-      btn.addEventListener("click", () => { state.labs = state.labs.filter(l => l.id !== btn.dataset.id); saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); });
+      btn.addEventListener("click", () => {
+        // PHASE2-D (P9): catalog mutation — admin only.
+        if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
+        state.labs = state.labs.filter(l => l.id !== btn.dataset.id); saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); });
     });
 
     const addDocForm = document.getElementById("add-doctor-form");
     if (addDocForm) addDocForm.addEventListener("submit", e => {
       e.preventDefault();
+      // PHASE2-D (P9): catalog mutation — admin only.
+      if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
       const name = document.getElementById("new-doc-name").value.trim();
       if (!name) return;
       const nd67 = { id: "doc_" + Date.now(), name, subjects: Array.from(document.querySelectorAll("input[name='new-doc-sub']:checked")).map(cb => cb.value), notes: document.getElementById("new-doc-notes").value.trim(), division: (document.getElementById("new-doc-division") || {}).value || "both", active: !document.getElementById("new-doc-active") || document.getElementById("new-doc-active").checked }; // DOCTOR_ACCOUNTS67 (§67)
@@ -21688,7 +21775,10 @@ create policy "Authenticated write vault"
       saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); showToast("تمت إضافة الدكتور.", "success");
     });
     document.querySelectorAll("[data-action='delete-doc']").forEach(btn => {
-      btn.addEventListener("click", () => { state.doctors = state.doctors.filter(d => d.id !== btn.dataset.id); saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); });
+      btn.addEventListener("click", () => {
+        // PHASE2-D (P9): catalog mutation — admin only.
+        if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
+        state.doctors = state.doctors.filter(d => d.id !== btn.dataset.id); saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); });
     });
 
     // Print & Export
@@ -23288,6 +23378,7 @@ create policy "Authenticated write vault"
           <div>
             <h2 class="text-base font-extrabold text-[#5B63F6]">إدارة الحسابات والصلاحيات الخمسية (5-Role Access Control)</h2>
             <p class="text-xs text-slate-500">الأدوار: Super Admin • Admin • Doctor • Representative • Student — كل صلاحية تُفرض فعلياً على جميع الوحدات</p>
+            <p class="text-[11px] font-bold text-amber-700 mt-1">⚠️ هذه الحسابات والصلاحيات تُطبق على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى.</p>
           </div>
           <div class="flex flex-wrap gap-1.5">
             ${ALL_ROLES.map(r => `
@@ -23328,7 +23419,7 @@ create policy "Authenticated write vault"
 
         <!-- Granular Permission Matrix -->
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 overflow-x-auto">
-          <h3 class="font-bold text-sm text-[#5B63F6] mb-2">مصفوفة الصلاحيات التفصيلية (تُطبق فوراً على التطبيق)</h3>
+          <h3 class="font-bold text-sm text-[#5B63F6] mb-2">مصفوفة الصلاحيات التفصيلية (تُطبق فوراً على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى)</h3>
           <table class="w-full text-center text-xs">
             <thead class="bg-[#5B63F6] text-white">
               <tr>
@@ -23732,6 +23823,12 @@ create policy "Authenticated write vault"
     if (libForm) libForm.addEventListener("submit", async e => {
       e.preventDefault();
       if (!hasPerm("canUploadFiles")) { showToast("ليس لديك صلاحية رفع الملفات.", "error"); return; }
+      // PHASE2-D (P10): the server always refuses a Representative
+      // lecture upload (Doctor/Admin/SA only) — a Rep save is
+      // local-only by design, labelled up front; no cloud attempt is
+      // made and no sync is ever promised. Owner decision recorded in
+      // the Phase 2 report.
+      const _isRepUpload = (typeof ui !== "undefined" && ui && ui.role === "Representative");
       const inp = document.getElementById("lib-file-input");
       const file = inp && inp.files && inp.files[0];
       if (!file) { showToast("اختر ملفاً أولاً.", "warning"); return; }
@@ -23807,10 +23904,12 @@ create policy "Authenticated write vault"
       logAudit("UPLOAD_PDF", "رفع ملف حقيقي: " + meta.title + " (" + file.name + ")");
       saveExtState();
       let _up = null;
-      try { _up = await timLfDoctorUpload(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id })); } catch (e2) { _up = { ok: false }; }
+      if (_isRepUpload) { _up = { ok: false, reason: "rep-local-only" }; }
+      else { try { _up = await timLfDoctorUpload(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id })); } catch (e2) { _up = { ok: false }; } }
       if (!_up || !_up.ok) { meta.cloudStatus = "local-only"; saveExtState(); }
       renderApp();
       if (_up && _up.ok) showToast("تم رفع وحفظ الملف في المكتبة والسحابة!", "success");
+      else if (_isRepUpload) showToast("تم الحفظ على هذا الجهاز فقط — رفع المندوب إلى السحابة غير مسموح.", "warning");
       else showToast("تم الحفظ على هذا الجهاز — تتم مزامنة السحابة… (سيُعاد الرفع تلقائياً أو من زر «إعادة الرفع»)", "info");
     });
 
@@ -23842,7 +23941,12 @@ create policy "Authenticated write vault"
       if (!blob) { showToast("تعذّر العثور على الملف محلياً لإعادة رفعه.", "error"); return; }
       const file = (typeof File !== "undefined") ? new File([blob], f.fileName || "lecture.pdf", { type: f.mimeType || "application/pdf" }) : blob;
       const meta = f._timLfCloudMeta || { subject: f.subject || "", title: f.title || f.fileName || "", doctor: f.doctor || "", targetGroup: f.targetGroup || "", fileName: f.fileName || "", mime: f.mimeType || "application/pdf" };
-      const up = await timLfDoUpload(file, Object.assign({}, meta, { localId: f.id }));
+      // PHASE2-D (B4): the retry must go through timLfDoctorUpload,
+      // which obtains the session code first (doctor session code,
+      // else session code) and refuses with "انتهت الجلسة" when
+      // absent — the old 2-arg timLfDoUpload(file, meta) call passed
+      // the File as the code and could never succeed.
+      const up = await timLfDoctorUpload(file, Object.assign({}, meta, { localId: f.id }));
       if (up && up.ok) { timLfMarkLocalCloud(f.id, up.data && up.data.id, f.fileName, f.sizeBytes); }
       else { timLfSetCloudStatus(f.id, "local-only"); }
       renderApp();
@@ -23862,8 +23966,11 @@ create policy "Authenticated write vault"
 
     // Students events
     const stuForm = document.getElementById("stu-add-form");
-    if (stuForm) stuForm.addEventListener("submit", e => {
+    if (stuForm) stuForm.addEventListener("submit", async e => {
       e.preventDefault();
+      // PHASE2-D (P9): the view gate is the first line of defence;
+      // the handler itself refuses a non-admin persona too.
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
       extState.students.unshift({
         id: "stu_" + Date.now(),
         name: document.getElementById("stu-name").value.trim(),
@@ -23874,7 +23981,10 @@ create policy "Authenticated write vault"
         active: true
       });
       logAudit("ADD_STUDENT", "إضافة طالب جديد: " + document.getElementById("stu-name").value.trim());
-      saveExtState(); renderApp(); showToast("تمت إضافة الطالب بنجاح.", "success");
+      saveExtState(); renderApp();
+      // PHASE2-D (C5): success is claimed only after the cloud sync.
+      if (typeof timStudentsSyncToast === "function") await timStudentsSyncToast("تمت إضافة الطالب بنجاح.");
+      else showToast("تمت إضافة الطالب بنجاح.", "success");
     });
     const stuSearch = document.getElementById("stu-search");
     if (stuSearch) stuSearch.addEventListener("input", e => { extUi.studentSearch = e.target.value; renderApp(); const el = document.getElementById("stu-search"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
@@ -23884,6 +23994,8 @@ create policy "Authenticated write vault"
     if (stuFP) stuFP.addEventListener("change", e => { extUi.studentPracFilter = e.target.value; renderApp(); });
     const stuAuto = document.getElementById("stu-auto-dist-btn");
     if (stuAuto) stuAuto.addEventListener("click", () => {
+      // PHASE2-D (P9): roster mutation — admin only.
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
       extState.students.forEach((s, idx) => { s.pracGroup = (idx % 19) + 1; });
       logAudit("AUTO_DISTRIBUTE_STUDENTS", "توزيع " + extState.students.length + " طالب بالتساوي على 19 مجموعة عملية");
       saveExtState(); renderApp(); showToast("تم توزيع الطلاب بالتساوي على المجموعات الـ19.", "success");
@@ -23895,6 +24007,8 @@ create policy "Authenticated write vault"
     });
     const stuImp = document.getElementById("stu-import-file");
     if (stuImp) stuImp.addEventListener("change", async e => {
+      // PHASE2-D (P9): roster mutation — admin only.
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
       const file = e.target.files[0]; if (!file) return;
       if (file.name.toLowerCase().endsWith(".csv")) {
         const text = await file.text();
@@ -23915,7 +24029,10 @@ create policy "Authenticated write vault"
             added++;
           }
         });
-        saveExtState(); renderApp(); showToast("تم استيراد " + added + " طالب من ملف CSV.", "success");
+        saveExtState(); renderApp();
+        // PHASE2-D (C5): success is claimed only after the cloud sync.
+        if (typeof timStudentsSyncToast === "function") await timStudentsSyncToast("تم استيراد " + added + " طالب من ملف CSV.");
+        else showToast("تم استيراد " + added + " طالب من ملف CSV.", "success");
       } else {
         if (!window.XLSX) { try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"); } catch (err) {} }
         if (!window.XLSX) { showToast("استورد ملف CSV أو تحقق من الاتصال لتحميل مكتبة Excel.", "warning"); return; }
@@ -23933,24 +24050,35 @@ create policy "Authenticated write vault"
             active: true
           });
         });
-        saveExtState(); renderApp(); showToast("تم استيراد " + rows.length + " طالب من ملف Excel.", "success");
+        saveExtState(); renderApp();
+        // PHASE2-D (C5): success is claimed only after the cloud sync.
+        if (typeof timStudentsSyncToast === "function") await timStudentsSyncToast("تم استيراد " + rows.length + " طالب من ملف Excel.");
+        else showToast("تم استيراد " + rows.length + " طالب من ملف Excel.", "success");
       }
     });
     document.querySelectorAll("[data-stu-sched]").forEach(b => b.addEventListener("click", () => { extUi.selectedStudentId = b.getAttribute("data-stu-sched"); renderApp(); }));
     const stuCloseS = document.getElementById("stu-close-sched");
     if (stuCloseS) stuCloseS.addEventListener("click", () => { extUi.selectedStudentId = null; renderApp(); });
     document.querySelectorAll("[data-stu-toggle]").forEach(b => b.addEventListener("click", () => {
+      // PHASE2-D (P9): roster mutation — admin only.
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
       const s = extState.students.find(x => x.id === b.getAttribute("data-stu-toggle"));
       if (s) { s.active = s.active === false ? true : false; saveExtState(); renderApp(); }
     }));
-    document.querySelectorAll("[data-stu-del]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-stu-del]").forEach(b => b.addEventListener("click", async () => {
+      // PHASE2-D (P9): roster mutation — admin only.
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
       extState.students = extState.students.filter(x => x.id !== b.getAttribute("data-stu-del"));
       saveExtState(); renderApp();
+      // PHASE2-D (C5): a failed cloud sync is warned, not silent.
+      if (typeof timStudentsSyncToast === "function") await timStudentsSyncToast(null);
     }));
 
     // Coordination Center events
     document.querySelectorAll("[data-coord-tab]").forEach(b => b.addEventListener("click", () => { extUi.coordTab = b.getAttribute("data-coord-tab"); renderApp(); }));
     document.querySelectorAll("[data-doc-confirm]").forEach(b => b.addEventListener("click", () => {
+      // PHASE2-D (P9): coordination mutation — admin only.
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
       const id = b.getAttribute("data-doc-confirm");
       const st = b.getAttribute("data-status");
       extState.doctorConfirmations[id] = { status: st, by: ui.role, at: new Date().toISOString() };
@@ -24106,6 +24234,8 @@ create policy "Authenticated write vault"
     const gsAddSub = document.getElementById("gs-add-subject-form");
     if (gsAddSub) gsAddSub.addEventListener("submit", e => {
       e.preventDefault();
+      // PHASE2-D (P9): catalog mutation — admin only.
+      if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
       const name = document.getElementById("gs-new-sub-name").value.trim();
       if (!name) return;
       state.subjects.push({ id: "sub_" + Date.now(), name, defaultLabId: "", defaultDoctorId: "" });
@@ -24115,6 +24245,8 @@ create policy "Authenticated write vault"
     const gsAddHall = document.getElementById("gs-add-hall-form");
     if (gsAddHall) gsAddHall.addEventListener("submit", e => {
       e.preventDefault();
+      // PHASE2-D (P9): catalog mutation — admin only.
+      if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
       extState.hallsAndSites.push({ id: "hall_" + Date.now(), name: document.getElementById("gs-hall-name").value.trim(), type: document.getElementById("gs-hall-type").value, floor: document.getElementById("gs-hall-floor").value, capacity: null, status: "Active" });
       saveExtState(); renderApp(); showToast("تمت إضافة القاعة/الموقع.", "success");
     });
@@ -25597,8 +25729,16 @@ create table if not exists public.tim_vault_files (
   uploaded_by_email text
 );
 alter table public.tim_vault_files enable row level security;
-create policy "Vault read" on public.tim_vault_files for select using (auth.uid() is not null);
-create policy "Vault write" on public.tim_vault_files for all using (auth.uid() is not null) with check (auth.uid() is not null);
+-- PHASE2-D (P5, 2026-12-09): RPC-ONLY — the old permissive "Vault
+-- read" / "Vault write" policies (any signed-in user could read/write
+-- every row) are dropped here and never re-created. RLS stays ON with
+-- NO policies: reads go through tim_list_vault_files, uploads through
+-- tim_upload_vault_file (Super Admin code only).
+drop policy if exists "Vault read" on public.tim_vault_files;
+drop policy if exists "Vault write" on public.tim_vault_files;
+drop policy if exists "Public read vault" on public.tim_vault_files;
+drop policy if exists "Authenticated write vault" on public.tim_vault_files;
+drop policy if exists "Public write vault" on public.tim_vault_files;
 -- Create Storage Bucket named: trustinmed-vault (PRIVATE bucket, never public; files are served only through the app with signed access; uploads/deletes require authentication)
 -- FIX1 (U13): the upload now goes ONLY through the code-gated RPC
 -- tim_upload_vault_file (tim_upload_identity.sql, Super Admin code
@@ -25759,13 +25899,24 @@ create policy "Vault write" on public.tim_vault_files for all using (auth.uid() 
   }
 
   async function syncVaultCloud(silent) {
-    if (!supabaseClient || !isSupabaseConnected) {
+    // PHASE2-D (P5): the vault table is RPC-only now — a direct
+    // select returns nothing. List through tim_list_vault_files (any
+    // proven role code; the sync button is SA-only, so a session code
+    // is always available). NOTE: the guard checks supabaseClient
+    // ONLY — isSupabaseConnected is permanently false by design
+    // (§70: the retired whole-state sync stays off), so gating this
+    // per-feature RPC list on it would make the sync dead forever.
+    if (!supabaseClient) {
       if (!silent) showToast("اربط Supabase أولاً من صفحة الإعدادات لتفعيل التخزين السحابي المشترك.", "warning");
       return;
     }
     try {
-      const { data, error } = await supabaseClient.from("tim_vault_files").select("*").order("uploaded_at", { ascending: false });
-      if (error) throw error;
+      const _vCode = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      if (!_vCode) { if (!silent) showToast("انتهت الجلسة — سجّل دخولك من جديد لمزامنة ملفات الدفعة.", "warning"); return; }
+      const _vr = await supabaseClient.rpc("tim_list_vault_files", { p_code: _vCode });
+      if (!_vr || _vr.error) throw (_vr && _vr.error) || new Error("rpc failed");
+      const data = _vr.data;
+      if (data && data.ok === false) throw new Error(data.error || "refused");
       if (Array.isArray(data)) {
         const map = new Map(timVault.files.map(f => [f.id, f]));
         data.forEach(row => {
@@ -31135,15 +31286,26 @@ async function timCodesPollCheck() {
 
   // Deleting a doctor from the catalog also deletes his account
   // (his private code stops working; the shared Doctor code is
-  // unaffected). Fully silent / fail-open.
+  // unaffected). PHASE2-D (B6/C22): no longer silent — the RPC result
+  // is checked like timDoctorAcctSyncFromForm does, and a failure
+  // warns loudly and returns {ok:false}, so a private code that may
+  // still work is never hidden from the admin.
   async function timDoctorAcctDeleteAccount(name) {
     try {
-      if (!name) return;
+      if (!name) return { ok: false, error: "no-name" };
       const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-      if (!code) return;
-      await timAttRpc("tim_admin_delete_doctor", { p_code: code, p_name: name }, 12000);
+      if (!code) return { ok: false, error: "no-code" };
+      const res = await timAttRpc("tim_admin_delete_doctor", { p_code: code, p_name: name }, 12000);
+      if (!res || !res.ok || !res.data || res.data.ok !== true) {
+        showToast("تعذّر إلغاء حساب الدكتور في السحابة — رمزه الخاص قد ما زال يعمل.", "warning");
+        return { ok: false, error: (res && res.error) || "delete-failed" };
+      }
       timDoctorAcctState.adminListSig = "";
-    } catch (e) { /* fail-open */ }
+      return { ok: true };
+    } catch (e) {
+      showToast("تعذّر إلغاء حساب الدكتور في السحابة — رمزه الخاص قد ما زال يعمل.", "warning");
+      return { ok: false, error: String((e && e.message) || e) };
+    }
   }
 
   // ---------------- doctors list: grouped rows ----------------------------

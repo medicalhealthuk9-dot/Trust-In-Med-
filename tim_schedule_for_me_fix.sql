@@ -19,6 +19,17 @@
 -- tim_roster_theo_letter is now fed the parsed integer (its prac
 -- fallback 1-9 -> A / 10-19 -> B keeps working; a non-numeric prac
 -- value now yields '' instead of an error).
+--
+-- PHASE2-D (B5) AMENDMENT 2026-12-09 (permissions audit X4): the code
+-- path is SA/ADMIN-ONLY now. Any valid code — including a Student
+-- code — plus any p_reg_id used to return that student's scoped
+-- schedule, so the scoped-publishing intent was defeated for a
+-- determined direct caller. Students read their own schedule through
+-- the JWT reader (tim_get_schedule_for_me_jwt, #13) or the code-proven
+-- tim_get_my_schedule (tim_my_schedule_lecture_files.sql, Phase 2
+-- Fix B); the client was changed in the same release to never call
+-- this function with a Student code. The SA/Admin panel use (read any
+-- student's scope) is unchanged.
 -- =====================================================================
 
 create or replace function public.tim_get_schedule_for_me(
@@ -39,9 +50,18 @@ declare
   v_at timestamptz := null;
   v_norm text;
   v_norm_nozero text;
+  v_role text;
 begin
-  if public.tim_code_role94(p_code) is null then
+  v_role := public.tim_code_role94(p_code);
+  if v_role is null then
     return jsonb_build_object('ok', false, 'error', 'invalid access code');
+  end if;
+  -- PHASE2-D (B5): the code path serves SA/Admin callers only (panel
+  -- use). A Student/Doctor code asking for any reg_id is refused —
+  -- students read their own schedule via the JWT reader or the
+  -- code-proven tim_get_my_schedule.
+  if v_role not in ('superadmin', 'admin') then
+    return jsonb_build_object('ok', false, 'error', 'admin code required', 'prac', '[]'::jsonb, 'theo', '{}'::jsonb);
   end if;
   if p_reg_id is null or length(trim(p_reg_id)) = 0 then
     return jsonb_build_object('ok', false, 'error', 'a registration number is required', 'prac', '[]'::jsonb, 'theo', '{}'::jsonb);
