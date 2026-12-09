@@ -7767,6 +7767,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   function timLfReasonText(res) {
     if (!res) return "خطأ غير معروف";
+    // PHASE 2 FIX 1b: a missing Rep RPC must name the exact SQL
+    // files, in run order — the generic "feature not enabled" line
+    // left the مندوب with no idea what to do or whom to tell.
+    if (res.error === "rpc_missing_rep") return "دوال المندوب غير مشغَّلة في السحابة بعد — شغّل ملفات SQL الخاصة بالمندوب بالترتيب (tim_rep_upload.sql ثم tim_rep_lecture_manage.sql ثم tim_rep_attendance.sql ثم tim_rep_delete_student.sql) في Supabase مرة واحدة ثم أعد المحاولة";
     if (res.kind === "missing") return "ميزة الرفع السحابي غير مفعّلة بعد على الخادم";
     if (res.kind === "offline") return "لا يوجد اتصال بالإنترنت";
     return res.error || "خطأ غير معروف";
@@ -7858,6 +7862,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // cloud row (tim_rep_upload_lecture). One cloud row per chosen
   // target group (multi-group). Returns {ok, ids, id, data} like the
   // doctor path, so the submit handler and the retry paths share it.
+  // PHASE 2 FIX 1b — pure helper (harness-tested): the Rep groups
+  // for one upload. targetGroups (checked labels) wins; otherwise
+  // an encoded single value ("Practical Group 05 | Practical
+  // Group 17") is parsed back into labels — it is NOT one label,
+  // and sending it whole made the server refuse the retry/outbox
+  // re-upload as bad_target_group. Never empty: ["All"].
+  function timRepUploadGroups(meta) {
+    const m = meta || {};
+    let groups = (m.targetGroups && m.targetGroups.length ? m.targetGroups.slice() : ((typeof timMultiGroupParse === "function") ? timMultiGroupParse(m.targetGroup) : [m.targetGroup || "All"]));
+    if (!groups.length) groups = ["All"];
+    return groups;
+  }
+
   async function timLfRepUpload(file, meta, quiet) {
     if (!file) return { ok: false, reason: "no-file" };
     if (file.size > TIM_LF_MAX_BYTES) {
@@ -7882,7 +7899,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return { ok: false, kind: "error", error: "read-failed" };
     }
     const m = meta || {};
-    const groups = (m.targetGroups && m.targetGroups.length ? m.targetGroups : [m.targetGroup || "All"]);
+    const groups = timRepUploadGroups(m);
     const res = await timLfRpc("tim_rep_upload_lecture", {
       p_subject: m.subject || "",
       p_title: m.title || "",
@@ -7897,6 +7914,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       p_target_group: groups[0] || "All",
       p_target_groups: groups.join(",")
     }, 120000);
+    // PHASE 2 FIX 1b: a missing Rep RPC must name the exact SQL
+    // files, in run order — the generic "feature not enabled" line
+    // left the مندوب with no idea what to do or whom to tell.
+    if (!res.ok && res.kind === "missing") { if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, res); return { ok: false, kind: "missing", error: "rpc_missing_rep" }; }
     if (!res.ok) { if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, res); return res; }
     const d = res.data;
     if (!d || d.ok !== true) {
@@ -8426,6 +8447,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // only — the server refuses any row this Rep did not upload).
   async function timRepDeleteLectureRpc(id) {
     const res = await timLfRpc("tim_rep_delete_lecture_file", { p_id: id }, 10000);
+    // PHASE 2 FIX 1b: a missing Rep RPC must name the exact SQL
+    // files, in run order (same rule as the upload path).
+    if (!res.ok && res.kind === "missing") return { ok: false, kind: "missing", error: "rpc_missing_rep" };
     if (!res.ok) return res;
     const d = res.data;
     if (!d || d.ok !== true) {
@@ -9867,7 +9891,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             ${f.doctor_name ? `<div>👨‍⚕️ <strong>الدكتور:</strong> ${escapeHtml(f.doctor_name)}</div>` : ''}
             ${f.batch ? `<div>👥 <strong>الدفعة:</strong> ${escapeHtml(f.batch)}</div>` : ''}
             ${f.target_group ? `<div>👥 <strong>المستهدف:</strong> ${escapeHtml((typeof timMultiGroupDisplay === "function") ? timMultiGroupDisplay(f.target_group) : f.target_group)}</div>` : ''}
-            ${f.target_date ? `<div>📅 <strong>تاريخ المحاضرة:</strong> ${escapeHtml(f.target_date)}${f.start_time ? ' • <span class="font-en" dir="ltr">' + escapeHtml(f.start_time) + '</span>' : ''}</div>` : ''}
+            ${f.target_date ? `<div>📅 <strong>تاريخ المحاضرة:</strong> ${escapeHtml(f.target_date)}${f.start_time ? ' • <span class="font-en" dir="ltr">' + escapeHtml(f.start_time) + '</span>' : ''}</div>` : `<div>📅 <strong>تاريخ المحاضرة:</strong> بدون تاريخ محدد — ملف مكتبة حديث، يظهر في تبويبي اليوم وغداً</div>`}
             ${f.created_at ? `<div>☁️ <strong>رُفع إلى السحابة:</strong> ${escapeHtml(String(f.created_at).slice(0, 10))}</div>` : ''}
             ${(f.uploaded_by_name || f.uploaded_by_role) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ''}
             ${isRepOwn ? `<div class="text-emerald-700 font-bold">📤 رفعتها أنت — لحذفها أو استبدالها اضغط «حذف من السحابة» بالأسفل ثم ارفع الملف الصحيح.</div>` : ''}
@@ -10062,6 +10086,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       </div>`;
   }
 
+  // PHASE 2 FIX 1b — pure day-tab rule (harness-tested): a dated
+  // file shows only on its own day; a file with NO lecture date
+  // (every Library upload — the Representative's only upload
+  // surface — has target_date "") has no day to belong to, so it
+  // shows in BOTH day tabs. The old strict equality hid every
+  // Rep upload from the student's personal page (the default
+  // tomorrow/today tabs), even though the file was in the cloud
+  // and visible in the Library view. Undated files are recent
+  // (the server keeps cloud files 48 h only) and already
+  // group-filtered by the caller, so showing them cannot leak.
+  function timLfDayTabVisible(f, isoDate) {
+    const td = String((f && f.target_date) || "").trim();
+    if (!td) return true;
+    return td === String(isoDate || "");
+  }
+
   // ---- render: Student Portal «محاضرات غداً» cloud files -----------------
   function renderTimLfStudentCloudSection() {
     // PHASE 2 FIX 5 (student #22/#17/#13): this section is never
@@ -10115,14 +10155,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       title = "☁️ ملفات الدكاترة السحابية";
     } else {
       const info = getOffsetDayInfo(tab === "today" ? 0 : 1);
-      items = items.filter(f => f.target_date === info.isoDate);
+      // PHASE 2 FIX 1b: undated Library files (every Rep upload)
+      // show in both day tabs — see timLfDayTabVisible.
+      items = items.filter(f => timLfDayTabVisible(f, info.isoDate));
       title = "☁️ ملفات محاضرات " + (tab === "today" ? "اليوم" : "غداً") + " من الدكاترة (" + escapeHtml(info.isoDate) + ")";
     }
     if (!items.length) {
       // Not fetched yet this session — the binder is fetching; stay
       // silent until the first answer lands, then say so honestly.
       if (!timLfState.lastFetchAt) return "";
-      return `<div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 space-y-2">${_lfNote5}<h3 class="text-sm font-extrabold text-sky-800">${title}</h3><p class="text-xs text-slate-500">لا توجد ملفات محاضرات سحابية لمجموعتك في هذا اليوم بعد — عندما يرفع دكتور ملف محاضرة من بوابته، يظهر هنا ويصل إلى كل الأجهزة.</p></div>`;
+      return `<div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 space-y-2">${_lfNote5}<h3 class="text-sm font-extrabold text-sky-800">${title}</h3><p class="text-xs text-slate-500">لا توجد ملفات محاضرات سحابية لمجموعتك في هذا اليوم بعد — عندما يرفع دكتور أو مندوب ملف محاضرة، يظهر هنا ويصل إلى كل الأجهزة.</p></div>`;
     }
     return `
       <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 space-y-3">
@@ -26986,8 +27028,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // re-uploads through the JWT Rep RPC (timLfUploadForRole),
       // not the code path, which holds no code for him.
       const up = await timLfUploadForRole(file, Object.assign({}, meta, { localId: f.id }));
-      if (up && up.ok) { timLfMarkLocalCloud(f.id, up.data && up.data.id, f.fileName, f.sizeBytes); }
-      else { timLfSetCloudStatus(f.id, "local-only"); }
+      if (up && up.ok) { timLfMarkLocalCloud(f.id, up.id || (up.data && up.data.id), f.fileName, f.sizeBytes); }
+      // PHASE 2 FIX 1b: a failed manual retry used to fail SILENTLY
+      // (no toast at all — the Rep path never toasts on failure).
+      // The Doctor path already toasts its own failure, so only
+      // the Rep path needs this honest toast (with the named files
+      // when the Rep RPCs have not run yet).
+      else { timLfSetCloudStatus(f.id, "local-only"); if (typeof ui !== "undefined" && ui && ui.role === "Representative") showToast("تعذّرت إعادة الرفع إلى السحابة (" + timLfReasonText(up) + ") — الملف ما زال محفوظاً على هذا الجهاز فقط.", "error"); }
       renderApp();
     }));
     document.querySelectorAll("[data-toggle-pub]").forEach(b => b.addEventListener("click", () => {

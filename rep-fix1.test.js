@@ -132,15 +132,15 @@ check("timLfRepUpload calls tim_rep_upload_lecture", /function timLfRepUpload[\s
 check("upload success is cloud-verified (timLfVerifyInCloud)", /function timLfVerifyInCloud/.test(html));
 check("delete has a cloud-verified-gone check (timLfVerifyGoneFromCloud)", /function timLfVerifyGoneFromCloud/.test(html));
 check("library list has a Rep branch (tim_rep_list_lecture_files)", /tim_rep_list_lecture_files/.test(html));
-check("retry path uses the role router, not the doctor uploader", /timLfOutboxRetry[\s\S]{0,1500}?timLfUploadForRole/.test(html));
+check("retry path uses the role router, not the doctor uploader", /timLfOutboxRetry[\s\S]{0,3000}?timLfUploadForRole/.test(html)); // FIX 1b: window widened — the outbox body grew past 1500 chars in Fix 2/5/6; the call itself is unchanged
 check("Rep upload explainer text present", /رفع المندوب إلى السحابة/.test(html));
-check("multi-group select for Rep present", /multiple size="6"/.test(html));
+check("multi-group picker for Rep present (checkbox picker replaced the old <select multiple>)", /timMultiGroupCheckboxHtml\("lib"\)/.test(html)); // FIX 1b: Fix 2 replaced the multi-select with checkboxes; the old /multiple size="6"/ check tested a removed element
 
 section("8. Wiring — lecture delete (own uploads only, cloud-verified)");
 check("timRepDeleteLectureRpc exists", /function timRepDeleteLectureRpc/.test(html));
 check("delete RPC calls tim_rep_delete_lecture_file", /tim_rep_delete_lecture_file/.test(html));
 check("delete handler has a Rep branch", /function timLfDoDelete[\s\S]{0,4000}?Representative/.test(html));
-check("ask-delete allows Rep for own uploads", /function timLfAskDelete[\s\S]{0,4000}?timLfIsRepOwnUpload/.test(html));
+check("ask-delete allows Rep for own uploads (via timLfCanDeleteCloudRow → timLfIsRepOwnUpload)", /function timLfAskDelete[\s\S]{0,2000}?timLfCanDeleteCloudRow/.test(html) && /function timLfCanDeleteCloudRow[\s\S]{0,2000}?timLfIsRepOwnUpload/.test(html)); // FIX 1b: Fix 2 moved the ownership check into timLfCanDeleteCloudRow; ask-delete calls that now
 check("delete-verify toast wording exists", /تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب/.test(html));
 
 section("9. Wiring — publish / unpublish (scoped, verified)");
