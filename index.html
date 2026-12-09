@@ -856,7 +856,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "be760afeaa5a";
+  const TIM_BUILD_ID = "3dcef0bfa256";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -2481,9 +2481,22 @@ create policy "Authenticated write vault"
     // group.
     if (!code) {
       const rj = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me_jwt", {}), 8000);
-      if (!rj || rj.__timTimeout || rj.error) return undefined;
-      if (rj.data && rj.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
-      return timFetchMyScheduleNormalize(rj.data || {});
+      if (rj && !rj.__timTimeout && !rj.error && rj.data && rj.data.ok !== false) return timFetchMyScheduleNormalize(rj.data || {});
+      // PHASE2-B 2026-12-09 (student row 17): a CODE-ONLY student has
+      // no JWT either, so the JWT reader refuses him too. Fall back to
+      // the code-proven reader tim_get_my_schedule (same shape as
+      // timMyAttLoad): his personal code, kept in memory for this
+      // session, proves the reg_id is his. No shared code involved.
+      const _pc = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : "";
+      if (_pc) {
+        const rm = await timWithTimeout(supabaseClient.rpc("tim_get_my_schedule", { p_reg_id: regId, p_code: _pc }), 8000);
+        if (rm && !rm.__timTimeout && !rm.error && rm.data) {
+          if (rm.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
+          return timFetchMyScheduleNormalize(rm.data || {});
+        }
+      }
+      if (rj && rj.data && rj.data.ok === false) return { scopes: {}, empty: true, refused: true }; // unknown student: NOTHING
+      return undefined;
     }
     const r = await timWithTimeout(supabaseClient.rpc("tim_get_schedule_for_me", { p_code: code, p_reg_id: regId }), 8000);
     if (!r || r.__timTimeout || r.error) return undefined;
@@ -6789,7 +6802,24 @@ create policy "Authenticated write vault"
     // private code via timGetAnySessionCode). Pre-gate (no proven
     // code yet) stay silent and keep whatever is cached.
     const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-    if (!code) return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
+    if (!code) {
+      // PHASE2-B 2026-12-09 (student row 18): lecture files were locked
+      // for EVERY student without a shared code. A linked student now
+      // lists through the student-scoped RPC instead — the Google JWT
+      // or his personal code proves the reg_id, and the server filters
+      // to his own groups. Anything else keeps the locked answer.
+      const _profB = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      const _regB = _profB && _profB.studentId ? String(_profB.studentId) : "";
+      const _pcB = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
+      if (_regB) {
+        const _resB = await timLfRpc("tim_list_my_lecture_files", { p_reg_id: _regB, p_code: _pcB }, 8000);
+        if (_resB.ok && Array.isArray(_resB.data)) return { ok: true, items: timLfNormalize(_resB.data) };
+        if (_resB.ok && _resB.data && _resB.data.ok === false) return { ok: false, kind: "rejected", error: (_resB.data && _resB.data.error) || "رفض الخادم الطلب." };
+        if (_resB.kind === "missing") return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
+        if (!_resB.ok) return _resB;
+      }
+      return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
+    }
     const res = await timLfRpc("tim_list_lecture_files", { p_code: code }, 8000);
     if (!res.ok) return res;
     if (!Array.isArray(res.data)) {
@@ -6915,6 +6945,25 @@ create policy "Authenticated write vault"
     if (item82 && item82.storage_backend === "drive") return timLfDriveFetch82(id);
     // PRIVACY94 (§94): the byte fetch is code-gated server-side too.
     const code94 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    // PHASE2-B 2026-12-09 (student row 18): a code-only / Google-only
+    // student has no session code — fetch through the student-scoped
+    // RPC, which proves the reg_id (JWT or personal code) and checks
+    // the file's target against his own groups server-side.
+    if (!code94) {
+      const _profG = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      const _regG = _profG && _profG.studentId ? String(_profG.studentId) : "";
+      const _pcG = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
+      if (_regG) {
+        const _resG = await timLfRpc("tim_get_my_lecture_file", { p_reg_id: _regG, p_code: _pcG, p_id: id }, 120000);
+        if (!_resG.ok) return _resG;
+        const _dG = _resG.data;
+        if (_dG && _dG.ok === true && _dG.backend === "drive") return timLfDriveFetch82(id);
+        if (!_dG || _dG.ok !== true || !_dG.data_base64) {
+          return { ok: false, kind: "rejected", error: (_dG && _dG.error) || "الملف غير موجود في السحابة." };
+        }
+        return { ok: true, fileName: _dG.file_name || "lecture.pdf", mimeType: _dG.mime_type || "application/pdf", dataBase64: _dG.data_base64 };
+      }
+    }
     // §96 (2026-12-06) — ROOT CAUSE of «تعذّر جلب الملف من السحابة»
     // for FRESH lectures: the fetch timeout was 30 s per attempt,
     // but a lecture PDF near the 6 MB cap arrives as ~8 MB of
