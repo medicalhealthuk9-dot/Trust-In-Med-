@@ -7266,7 +7266,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // the session code (any proven role code, or a bound doctor's
     // private code via timGetAnySessionCode). Pre-gate (no proven
     // code yet) stay silent and keep whatever is cached.
-    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    let code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    if (!code && typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+      // PHASE 2 FIX 4 (row 28): a doctor whose session code died
+      // recovers here too — the Library must not look empty with a
+      // misleading "sign in first" while he IS signed in.
+      code = await timDoctorEnsureSessionCode();
+    }
     if (!code) {
       // PHASE2-B 2026-12-09 (student row 18): lecture files were locked
       // for EVERY student without a shared code. A linked student now
@@ -7287,6 +7293,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (_resB.kind === "missing") return _resB;
         if (!_resB.ok) return _resB;
       }
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor") return { ok: false, kind: "locked", error: (typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "انتهت الجلسة — أعد الدخول برقم الوظيفة." };
       return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
     }
     const res = await timLfRpc("tim_list_lecture_files", { p_code: code }, 8000);
@@ -7498,6 +7505,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!res.ok) return res;
     const d = res.data;
     if (!d || d.ok !== true) {
+      // PHASE 2 FIX 4 (row 24): a doctor who tries another
+      // doctor's file is told exactly that — not "needs Admin".
+      if (d && d.error === "doctor_file_not_owned") return { ok: false, kind: "rejected", error: "هذا الملف رفعه دكتور آخر — الدكتور يحذف فقط الملفات التي رفعها هو." };
       return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الحذف — يلزم رمز الأدمن أو السوبر أدمن." };
     }
     return { ok: true, data: d };
@@ -7644,9 +7654,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let code = null;
     if (typeof timGetDoctorSessionCode === "function") code = timGetDoctorSessionCode();
     if (!code && typeof timGetSessionCode === "function") code = timGetSessionCode();
+    // PHASE 2 FIX 4 (row 28): re-mint before giving up — a
+    // session code that died on reload is recoverable, and the
+    // failure toast must say the true reason when it is not.
+    if (!code && typeof timDoctorEnsureSessionCode === "function") code = await timDoctorEnsureSessionCode();
     // FIX1 (U9): no free-text code prompt — the retained session
     // code is the proof; without one the user must sign in again.
-    if (!code) { if (!quiet) showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error"); return { ok: false, reason: "no-code" }; }
+    if (!code) { if (!quiet) showToast((typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "انتهت الجلسة — سجّل دخولك من جديد.", "error"); return { ok: false, reason: "no-code" }; }
     return await timLfDoUpload(code, file, meta, quiet);
   }
 
@@ -9313,8 +9327,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // refuses anyone else's row). Admin/Super Admin as before.
     let _delRes;
     if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+      // PHASE 2 FIX 4 (row 24): the credential is the doctor's
+      // OWN — his §67 private code, his personal code, or his
+      // live session token (all accepted by Fix4 SQL §9). A card
+      // doctor has none of those: refuse honestly, never with a
+      // misleading "session ended".
+      const _bD = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (_bD && _bD.mode === "card") { showToast("بطاقتك بلا رمز خاص — لحذف ملفك بنفسك اطلب من الأدمن رمزاً خاصاً لحسابك، أو احذف الملف عبر الأدمن.", "error"); return; }
       const _dc = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : null;
-      if (!_dc) { showToast("انتهت الجلسة — سجّل دخولك برقم الوظيفة من جديد.", "error"); return; }
+      if (!_dc) { showToast((typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "انتهت الجلسة — سجّل دخولك برقم الوظيفة من جديد.", "error"); return; }
       _delRes = await timLfDelete(_dc, id);
     } else {
       _delRes = await timLfDelete(code, id);
@@ -9366,6 +9387,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       if (role === "Doctor") {
         const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        // PHASE 2 FIX 4 (row 24): a §69 card session holds only
+        // the SHARED Doctor code — the server cannot tell which
+        // card holder is deleting, so a card doctor deletes only
+        // with his own §67 private code (set it from the §67 card
+        // in the portal, or ask an Admin). The button is not
+        // offered, and the reason says what to do instead.
+        if (b && b.mode === "card") return { ok: false, reason: "بطاقتك بلا رمز خاص — لحذف ملفك بنفسك اطلب من الأدمن رمزاً خاصاً لحسابك، أو احذف الملف عبر الأدمن." };
         const nm = b && b.name ? String(b.name).trim() : "";
         const dn = item ? String(item.doctor_name || item.doctor || "").trim() : "";
         if (nm && dn && nm === dn) {
@@ -9410,6 +9438,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (role === "Representative") {
         res = await timRepDeleteLectureRpc(id);
       } else if (role === "Doctor") {
+        const _bV = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        if (_bV && _bV.mode === "card") return { ok: false, verified: "unverified", error: "بطاقتك بلا رمز خاص — لحذف ملفك بنفسك اطلب من الأدمن رمزاً خاصاً لحسابك، أو احذف الملف عبر الأدمن." };
         const dc = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : null;
         if (!dc) return { ok: false, verified: "unverified", error: "انتهت الجلسة — سجّل دخولك برقم الوظيفة من جديد." };
         res = await timLfDelete(dc, id);
@@ -13738,6 +13768,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function timRosterFetch94(force) {
+    // PHASE 2 FIX 4 (row 9/28): a loaded flag from a DEAD session
+    // must not short-circuit the fetch — the code may have been
+    // cleared mid-session (sign-out / reload), and the roster
+    // would then be served stale forever.
+    if (TIM_ROSTER94.loaded && !(typeof timGetAnySessionCode === "function" && timGetAnySessionCode())) {
+      TIM_ROSTER94.loaded = false; TIM_ROSTER94.status = "";
+      try { TIM_ROSTER_BASE = []; } catch (e) {}
+      try { if (typeof timAttState !== "undefined" && timAttState) { timAttState.rosterCache = null; timAttState.rosterCacheSig = ""; } } catch (e) {}
+    }
     if (TIM_ROSTER94.loaded) return true;
     if (TIM_ROSTER94.loading) return false;
     const now = Date.now();
@@ -13753,7 +13792,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // job number first; only if that fails do we report why.
       code = await timDoctorRecoverSessionCode();
       if (!code) {
-        TIM_ROSTER94.status = (TIM_ROSTER94.recoverError === "not_found") ? "no-doctor-row" : "no-code";
+        // PHASE 2 FIX 4 (row 28): name the true failure — a
+        // duplicate job number or a missing SQL file is NOT
+        // "sign in first".
+        const _re = TIM_ROSTER94.recoverError;
+        TIM_ROSTER94.status = (_re === "not_found") ? "no-doctor-row"
+          : (_re === "duplicate") ? "duplicate"
+          : (_re === "rpc_missing") ? "missing"
+          : ((_re === "timeout" || _re === "offline")) ? "offline" : "no-code";
         TIM_ROSTER94.lastAttemptAt = now; // throttle recovery attempts too
         return false;
       }
@@ -13761,7 +13807,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     TIM_ROSTER94.loading = true;
     TIM_ROSTER94.lastAttemptAt = now;
     try {
-      const res = await timRosterRpc94("tim_get_roster94", { p_code: code }, 15000);
+      // PHASE 2 FIX 4 (row 6/11): a Doctor reads ONLY his own
+      // groups (tim_get_roster_for_doctor — Fix4 SQL §11), never
+      // the whole batch. Missing SQL falls back to the old whole-
+      // roster RPC; 'unbound' (shared code, no identity) and
+      // 'no_groups' are honest statuses, never an empty sheet.
+      let res = null;
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+        res = await timRosterRpc94("tim_get_roster_for_doctor", { p_code: code }, 15000);
+        if (res && res.ok && res.data && res.data.ok === false) {
+          if (res.data.error === "unbound") { TIM_ROSTER94.status = "unbound"; TIM_ROSTER94.lastAttemptAt = now; TIM_ROSTER94.loading = false; return false; }
+          if (res.data.error === "no_groups") { TIM_ROSTER94.status = "no-groups"; TIM_ROSTER94.lastAttemptAt = now; TIM_ROSTER94.loading = false; return false; }
+          res = null; // other refusal: fall through to the legacy RPC
+        } else if (res && res.kind === "missing") {
+          res = null; // Fix4 SQL not run yet: legacy RPC
+        }
+      }
+      if (!res) res = await timRosterRpc94("tim_get_roster94", { p_code: code }, 15000);
       if (res.ok && Array.isArray(res.data)) {
         // The §94 error object is NOT an array, so a refusal can
         // never land here; a valid reply is the tuple array
@@ -13872,7 +13934,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof TIM_ROSTER_BASE !== "undefined" && TIM_ROSTER_BASE && TIM_ROSTER_BASE.length) return "";
       if (TIM_ROSTER94.status === "loaded") return "";
       const msg = TIM_ROSTER94.status === "no-doctor-row" ? "الكشف فارغ — رقم الوظيفة غير موجود في السحابة؛ اطلب من المشرف العام إعادة إضافة حسابك كدكتور."
-        : TIM_ROSTER94.status === "no-code" ? "الكشف فارغ — سجّل دخولك أولاً ليجلب التطبيق أسماء الطلاب من السحابة."
+        : TIM_ROSTER94.status === "no-code" ? "الكشف فارغ — انتهت جلسة الدكتور على هذا الجهاز ولم تنجح إعادة تفعيلها؛ اضغط «إعادة تفعيل الكشف» بالأسفل، أو أعد الدخول برقم الوظيفة."
+        : TIM_ROSTER94.status === "duplicate" ? "الكشف فارغ — رقم الوظيفة مكرر في السحابة؛ أخبر المشرف العام ليصحح التكرار."
+        : TIM_ROSTER94.status === "unbound" ? "الكشف فارغ — هذه الجلسة غير مربوطة بدكتور (رمز الدكاترة الموحّد وحده لا يكفي)؛ ادخل برقم وظيفتك أو اختر بطاقتك."
+        : TIM_ROSTER94.status === "no-groups" ? "الكشف فارغ — لم تُحدَّد مجموعاتك بعد؛ اطلب من المشرف العام تحديد مجموعاتك."
         : TIM_ROSTER94.status === "missing" ? "الكشف فارغ — ملف tim_privacy94.sql غير مشغّل بعد على الخادم؛ أخبر المشرف العام بتشغيله."
         : TIM_ROSTER94.status === "offline" ? "الكشف فارغ — تعذّر الاتصال بالسحابة؛ تحقق من الإنترنت وحاول مرة أخرى."
         : TIM_ROSTER94.status === "refused" ? "الكشف فارغ — رفض الخادم جلب الأسماء؛ تحقق من رمز الدخول وأعد المحاولة."
@@ -16157,7 +16222,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const subject = String(rec.subject || "").trim();
       if (role === "Student" && !linked) return false; // unlinked student: no personal page to save
       if (role === "Doctor" && !jobNumber && !subject) return false; // unbound doctor: nothing verified to save
-      const clean = { v: 1, email: email, role: role, name: String(rec.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: String(rec.personalCodeHash || ""), codeChangedAt: String(rec.codeChangedAt || ""), verifiedAt: new Date().toISOString(), check: "" };
+      // PHASE 2 FIX 4 (row 6): the saved record also keeps the
+      // doctor's division + assigned groups, so offline boot no
+      // longer hard-codes division "both" and drops his groups.
+      // (Not part of the integrity input: old records saved
+      // without these fields must still load — the groups are
+      // re-proven from the cloud on the next online entry, and
+      // offline the tools are dead without a code anyway.)
+      const clean = { v: 1, email: email, role: role, name: String(rec.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: String(rec.personalCodeHash || ""), codeChangedAt: String(rec.codeChangedAt || ""), doctorType: String(rec.doctorType || ""), pracGroup: String(rec.pracGroup || ""), theoGroups: String(rec.theoGroups || ""), verifiedAt: new Date().toISOString(), check: "" };
       clean.check = await timOfflineSha256Hex(timOfflineIntegrityInput(clean));
       if (!clean.check) return false;
       try { localStorage.setItem(TIM_OFFLINE_SESSION_KEY, JSON.stringify(clean)); return true; } catch (e) { return false; }
@@ -16575,7 +16647,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try { console.warn("[tim-offline] PHASE2-R5 refusing code-free offline save for", email); } catch (e2) {}
         return false;
       }
-      return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash, codeChangedAt: _codeChangedAt });
+      return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash, codeChangedAt: _codeChangedAt, doctorType: String(sess.doctorType || ""), pracGroup: String(sess.pracGroup || ""), theoGroups: String(sess.theoGroups || "") });
     } catch (e) { return false; }
   }
   // Last-synced attendance summary for one رقم القيد (shown offline).
@@ -16617,7 +16689,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (id.jobNumber) extState.doctorProfile.googleJobNumber = id.jobNumber;
           if (typeof saveExtState === "function") saveExtState();
         } catch (e) {}
-        try { if (typeof timDoctorAcctState !== "undefined" && timDoctorAcctState) timDoctorAcctState.bound = { name: id.name || "", subjects: id.subject ? [id.subject] : [], division: "both", pracGroup: "", mode: "google", jobNumber: id.jobNumber || "" }; } catch (e) {}
+        try {
+          if (typeof timDoctorAcctState !== "undefined" && timDoctorAcctState) {
+            const _dv = (id.doctorType === "theo") ? "theo" : (id.doctorType === "prac") ? "prac" : "both";
+            timDoctorAcctState.bound = { name: id.name || "", subjects: id.subject ? [id.subject] : [], division: _dv, pracGroup: String(id.pracGroup || ""), pracGroups: (typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(id.pracGroup || "") : [], theoGroups: (typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(id.theoGroups || "") : [], mode: "google", jobNumber: id.jobNumber || "" };
+          }
+        } catch (e) {}
       }
       // Restore the remembered Google session marker so the header and
       // panels that read it see the same identity as online. The
@@ -16799,6 +16876,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // by code alone (the cloud link is unreadable without a Google
     // JWT). The Super Admin student view is in-memory only — drop it.
     try { if (typeof timSaViewStudent !== "undefined") timSaViewStudent = null; } catch (e) {}
+    // PHASE 2 FIX 4 (row 9): sign-out also drops the PAGE-MEMORY
+    // caches the old code left behind — the roster base, the
+    // roster fetch flag, and the attendance sheets/overrides —
+    // or the next sign-in on a shared device reuses the previous
+    // doctor's roster and sheets without any fetch.
+    try {
+      if (typeof TIM_ROSTER_BASE !== "undefined") TIM_ROSTER_BASE = [];
+      if (typeof TIM_ROSTER94 !== "undefined" && TIM_ROSTER94) { TIM_ROSTER94.loaded = false; TIM_ROSTER94.loading = false; TIM_ROSTER94.status = ""; TIM_ROSTER94.lastAttemptAt = 0; TIM_ROSTER94.recoverError = null; }
+      if (typeof timAttState !== "undefined" && timAttState) { timAttState.sheets = []; timAttState.overrides = []; timAttState.rosterCache = null; timAttState.rosterCacheSig = ""; timAttState.sheetsSig = ""; timAttState.overridesSig = ""; timAttState.sheetsNoCodeWarned = false; }
+    } catch (e) {}
     // AUDIT2 2026-12-07 (F-11/P-1/P-3): sign-out must also drop the
     // doctor profile + bound-doctor state, the roster merged into the
     // platform state (it survived logout on shared devices), and the
@@ -17332,6 +17419,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const sr = await timWithTimeout(supabaseClient.rpc("tim_doctor_change_own_code", { p_name: name, p_current: cur, p_new_hash: hash }), 7000);
         if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) saved = true;
         else if (sr && sr.data && sr.data.error === "wrong_current") return { ok: false, msg: "الرمز الحالي غير صحيح — أدخل رمزك الحالي أولاً." };
+        // PHASE 2 FIX 4 (row 26): a card whose name has no §67
+        // account yet says so plainly — the caller may then fall
+        // through to the job-number flow instead of a generic
+        // "could not save" dead end.
+        else if (sr && sr.data && sr.data.error === "not_found") return { ok: false, msg: "لا يوجد حساب دكتور خاص بهذا الاسم — اطلب من الأدمن إنشاء حساب خاص لك، أو ادخل برقم الوظيفة لتحديد رمزك." };
       }
     } catch (e) {}
     if (!saved) return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — لم يُحفظ. تحقق من الإنترنت وحاول مرة أخرى." };
@@ -17343,6 +17435,139 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // keep it in step so the cloud tools keep working this session.
     try { window.__timDoctorCode = a; } catch (e2) {}
     return { ok: true, msg: "تم تغيير رمز حسابك بنجاح — استخدم رمزك الجديد عند الدخول بالرمز." };
+  }
+
+  // ================= PHASE 2 FIX 4 — doctor portal =================
+  // timDoctorRecoverReasonText(): the TRUE reason a session
+  // recovery failed, in plain Arabic — never "sign in first" for a
+  // doctor who IS signed in (audit row 28).
+  function timDoctorRecoverReasonText() {
+    const e = (typeof TIM_ROSTER94 !== "undefined" && TIM_ROSTER94) ? TIM_ROSTER94.recoverError : null;
+    if (e === "not_found") return "رقم الوظيفة غير موجود في السحابة — اطلب من المشرف العام إعادة إضافة حسابك كدكتور.";
+    if (e === "duplicate") return "رقم الوظيفة مكرر في السحابة — أخبر المشرف العام ليصحح التكرار.";
+    if (e === "rpc_missing") return "ملف جلسات الدكتور غير مشغّل في السحابة بعد — أخبر المشرف العام بتشغيل tim_doctor_job_session.sql.";
+    if (e === "timeout" || e === "offline") return "لا يوجد اتصال بالإنترنت — تحقق من الاتصال وحاول مرة أخرى.";
+    if (e === "no-job") return "لا يوجد رقم وظيفة مربوط بهذه الجلسة — أعد الدخول برقم الوظيفة.";
+    return "انتهت الجلسة ولم تنجح إعادة تفعيلها — أعد الدخول برقم الوظيفة.";
+  }
+
+  // timDoctorEnsureSessionCode(): the recovery the roster fetch
+  // already had (ab059417), now shared by EVERY doctor cloud read
+  // — lectures, sheets, control flags and cards (audit row 28).
+  // Returns a usable code, or null (reason on TIM_ROSTER94).
+  async function timDoctorEnsureSessionCode() {
+    try {
+      if (typeof timGetAnySessionCode === "function" && timGetAnySessionCode()) return timGetAnySessionCode();
+      if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return null;
+      return await timDoctorRecoverSessionCode();
+    } catch (e) { return null; }
+  }
+
+  // timDoctorPersonalCodeLogin(code): a Google/job-number doctor's
+  // PERSONAL code is a real entry credential (Fix4 SQL §7:
+  // tim_doctor_validate_personal_code). On a match it binds the
+  // doctor and mints a session token, so every code-gated cloud
+  // tool works — the code the §67 card promises ("استخدم رمزك
+  // الجديد عند الدخول بالرمز") now actually opens his portal.
+  // Returns the bound identity, or null (wrong code / SQL not run).
+  async function timDoctorPersonalCodeLogin(code) {
+    const val = (code || "").trim();
+    if (!val) return null;
+    let res;
+    try { res = await timAttRpc("tim_doctor_validate_personal_code", { p_code: val }, 10000); } catch (e) { return null; }
+    if (!res || !res.ok || !res.data) return null;
+    const d = res.data;
+    const name = String(d.name || "").trim();
+    if (!name) return null;
+    const subj = String(d.subject || "").trim();
+    const div = (d.doctor_type === "theo") ? "theo" : (d.doctor_type === "prac") ? "prac" : "both";
+    const ident = { name: name, subjects: subj ? [subj] : [], division: div,
+      pracGroup: String(d.prac_group || ""), pracGroups: (typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(d.prac_group || "") : [],
+      theoGroups: (typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(d.theo_groups || "") : [],
+      mode: "google", jobNumber: String(d.job_number || ""), email: String(d.email || "") };
+    // The personal code itself proves the doctor, but the cloud
+    // tools accept a minted session token — mint one from his
+    // proven job number so roster / lectures / saves all work.
+    // A mint failure fails closed: no half-bound session.
+    try { window.__timDoctorCode = val; } catch (e2) {}
+    if (ident.jobNumber) {
+      const m = await timDoctorMintJobSession({ jobNumber: ident.jobNumber });
+      if (!m || !m.ok) { try { window.__timDoctorCode = null; } catch (e3) {} return null; }
+    } else { try { window.__timDoctorCode = null; } catch (e3) {} return null; }
+    try { if (typeof timDoctorAcctState !== "undefined" && timDoctorAcctState) timDoctorAcctState.bound = ident; } catch (e) {}
+    try { window.__timBoundDoctor = ident; } catch (e2) {}
+    try { window.__timSessionCode = null; } catch (e2) {}
+    try {
+      if (typeof extState !== "undefined" && extState) {
+        if (!extState.doctorProfile || typeof extState.doctorProfile !== "object") extState.doctorProfile = {};
+        extState.doctorProfile.doctorName = ident.name;
+        if (ident.email) extState.doctorProfile.googleEmail = ident.email;
+        if (ident.jobNumber) extState.doctorProfile.googleJobNumber = ident.jobNumber;
+        if (subj) extState.doctorProfile.googleSubject = subj;
+        if (typeof saveExtState === "function") saveExtState();
+      }
+    } catch (e) {}
+    if (typeof timMarkValidated === "function") { try { timMarkValidated("Doctor"); } catch (e) {} }
+    return ident;
+  }
+
+  // timGoogleChangeMyDoctorCodeByJob(): the Google / job-number
+  // doctor's code change (audit row 26 — was a dead end). Proof:
+  // his LIVE session token for the same job number, plus the
+  // current code when one already exists (Fix4 SQL §8). First-time
+  // set needs only the session token — a job-number-only doctor
+  // has no Google JWT and no current code, and that was exactly
+  // what blocked him. The new code is verified by re-login
+  // (tim_doctor_validate_personal_code) before success is claimed,
+  // and the old code stops working because only the new hash is
+  // stored. The Super Admin sees the change date (§8 stamps
+  // code_changed_at, listed in the Users panel).
+  async function timGoogleChangeMyDoctorCodeByJob(newCode, confirmCode, currentCode) {
+    const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+    const job = b && b.jobNumber ? String(b.jobNumber).trim() : "";
+    if (!job) return { ok: false, msg: "هذا الخيار يحتاج رقم وظيفة مربوط — أعد الدخول برقم الوظيفة أولاً." };
+    const a = String(newCode || "").trim(), c = String(confirmCode || "").trim(), cur = String(currentCode || "").trim();
+    if (a.length < 8) return { ok: false, msg: "الرمز الجديد قصير — أدخل 8 أحرف أو أرقام على الأقل." };
+    if (a !== c) return { ok: false, msg: "الرمزان غير متطابقين — أعد كتابة الرمز الجديد في الخانتين." };
+    let sess = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : null;
+    if (!sess) {
+      try { const m = await timDoctorMintJobSession({ jobNumber: job }); if (m && m.ok) sess = timGetDoctorSessionCode(); } catch (e) {}
+    }
+    if (!sess) return { ok: false, msg: "انتهت الجلسة — أعد الدخول برقم الوظيفة ثم غيّر رمزك." };
+    const hash = await timGoogleSha256Hex(a);
+    if (!hash) return { ok: false, msg: "تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS)." };
+    let sr;
+    try { sr = await timAttRpc("tim_doctor_set_personal_code", { p_job_number: job, p_session: sess, p_current: cur, p_new_hash: hash }, 10000); } catch (e) { return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — تحقق من الإنترنت وحاول مرة أخرى." }; }
+    if (!sr || !sr.ok) return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — لم يُحفظ. تحقق من الإنترنت وحاول مرة أخرى." };
+    const d = sr.data || {};
+    if (!d.ok) {
+      if (d.error === "wrong_current") return { ok: false, msg: "الرمز الحالي غير صحيح — أدخل رمزك الحالي أولاً." };
+      if (d.error === "session_invalid") return { ok: false, msg: "انتهت الجلسة — أعد الدخول برقم الوظيفة ثم غيّر رمزك." };
+      if (d.error === "not_found") return { ok: false, msg: "رقم الوظيفة غير موجود في السحابة — اطلب من المشرف العام إعادة إضافة حسابك." };
+      if (d.error === "duplicate") return { ok: false, msg: "رقم الوظيفة مكرر في السحابة — أخبر المشرف العام ليصحح التكرار." };
+      return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — لم يُحفظ." };
+    }
+    // Verify the new code actually opens the portal (re-login),
+    // so a silent local-only save can never report success — and
+    // the OLD code is refused by the same check (only the new
+    // hash is stored server-side).
+    try {
+      const chk = await timAttRpc("tim_doctor_validate_personal_code", { p_code: a }, 10000);
+      if (!chk || !chk.ok || !chk.data) return { ok: false, msg: "حُفظ الرمز لكن تعذّر التأكد منه في السحابة — أعد المحاولة قبل استخدام الرمز الجديد." };
+      const chkOld = await timAttRpc("tim_doctor_validate_personal_code", { p_code: cur || "___none___" }, 10000);
+      if (cur && chkOld && chkOld.ok && chkOld.data) return { ok: false, msg: "الرمز الجديد حُفظ لكن الرمز القديم ما زال يعمل — أخبر المشرف العام فوراً." };
+    } catch (e) { return { ok: false, msg: "حُفظ الرمز لكن تعذّر التأكد منه في السحابة — أعد المحاولة قبل استخدام الرمز الجديد." }; }
+    // Refresh the saved record on THIS device with the new hash,
+    // so saved entry keeps working with the new code.
+    try {
+      if (typeof timOfflineLoadSession === "function" && typeof timOfflineSaveSession === "function") {
+        const _off = await timOfflineLoadSession();
+        if (_off && String(_off.jobNumber || "").trim() === job) {
+          await timOfflineSaveSession(true, { email: _off.email, role: _off.role, name: _off.name || "", subject: _off.subject || "", linkedStudentId: _off.linkedStudentId || "", jobNumber: _off.jobNumber || "", personalCodeHash: hash, codeChangedAt: new Date().toISOString(), doctorType: _off.doctorType || "", pracGroup: _off.pracGroup || "", theoGroups: _off.theoGroups || "" });
+        }
+      }
+    } catch (e) {}
+    return { ok: true, msg: "تم تغيير رمزك بنجاح — رمزك القديم توقف عن العمل، واستخدم رمزك الجديد عند الدخول بالرمز من شاشة الرموز. ويرى المشرف العام أنك غيّرته ومتى." };
   }
 
   async function timGoogleChangeMyCode(newCode, confirmCode, currentCode) {
@@ -17361,6 +17586,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // (a stale session email must not change another account's code).
     const _bMode = (typeof timBoundDoctor === "function" && timBoundDoctor()) ? timBoundDoctor().mode : "";
     if (_bMode === "doctor-account") return await timGoogleChangeMyDoctorAccountCode(newCode, confirmCode, currentCode);
+    // PHASE 2 FIX 4 (row 26): a §69 card doctor IS a §67 account
+    // by name — try the account flow first (his card name keys it);
+    // a card with no account falls through to the job flow below.
+    if (_bMode === "card") {
+      const _r67 = await timGoogleChangeMyDoctorAccountCode(newCode, confirmCode, currentCode);
+      if (_r67 && _r67.ok) return _r67;
+      if (_r67 && _r67.msg && _r67.msg.indexOf("غير موجود") === -1 && _r67.msg.indexOf("مربوط") === -1 && _r67.msg.indexOf("لا يوجد حساب") === -1) return _r67;
+    }
+    // PHASE 2 FIX 4 (row 26): a Google / job-number doctor changes
+    // his code by job number + live session (never the student
+    // email flow — that stored a hash no entry path accepted).
+    const _bJ = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+    if (_bJ && _bJ.jobNumber) return await timGoogleChangeMyDoctorCodeByJob(newCode, confirmCode, currentCode);
     if (!em) return { ok: false, msg: "هذا الخيار متاح فقط بعد الدخول بإيميل Google." };
     const a = String(newCode || "").trim(), b = String(confirmCode || "").trim(), cur = String(currentCode || "").trim();
     // SECURITY AUDIT 2026-12-07 (F4/F3): minimum 8 characters (was 4
@@ -17401,9 +17639,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // Verify the new code actually works server-side, so a silent
     // local-only save can never report success.
     try {
-      if (!supabaseClient) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
-      const chk = await timWithTimeout(supabaseClient.rpc("tim_validate_student_code", { p_email: em, p_code: a }), 7000);
-      if (!chk || chk.__timTimeout || chk.error || !chk.data) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
+      // PHASE 2 FIX 4 (row 26): a Doctor's new code is verified by
+      // the DOCTOR login RPC — the student RPC proved nothing for
+      // a doctor, which is how a "successful" change used to store
+      // a code that opened nothing.
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+        const chkD = await timAttRpc("tim_doctor_validate_personal_code", { p_code: a }, 10000);
+        if (!chkD || !chkD.ok || !chkD.data) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
+      } else {
+        if (!supabaseClient) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
+        const chk = await timWithTimeout(supabaseClient.rpc("tim_validate_student_code", { p_email: em, p_code: a }), 7000);
+        if (!chk || chk.__timTimeout || chk.error || !chk.data) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
+      }
     } catch (e) { return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." }; }
     // SAVED-ENTRY 2026-12-07: after a successful code change, refresh
     // the saved record on THIS device with the new hash + fresh
@@ -17697,18 +17944,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // PHASE2-C (D15): the card renders for a BOUND doctor, not only
     // when a Google email is present — a §67 private-code doctor
     // (mode "doctor-account") has no Google email and never saw it.
-    // A §69 card-picked doctor (mode "card") has no account code to
-    // change, so he still gets no card.
+    // PHASE 2 FIX 4 (row 26): a §69 card-picked doctor (mode
+    // "card") gets the card too — his card name keys the §67
+    // account flow, so he can set his own private code from here;
+    // a card with no account yet gets the honest "no account"
+    // message from that flow instead of no card at all.
     if (!prof.googleEmail) {
       const _b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
-      if (!_b || (_b.mode !== "doctor-account" && _b.mode !== "google")) return "";
+      if (!_b || (_b.mode !== "doctor-account" && _b.mode !== "google" && _b.mode !== "card")) return "";
     }
     return `
       <div class="tim-gloss-card rounded-2xl border-2 border-indigo-200 p-5 space-y-3 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="font-extrabold text-sm text-[#5B63F6]">🔑 رمز حسابي</h3>
-            <p class="text-slate-500">غيّر رمزك الشخصي للدخول بالرمز — يُحفظ مشفّراً فقط، ولا يظهر لأحد (حتى المشرف العام يرى فقط أنك غيّرته ومتى).</p>
+            <p class="text-slate-500">غيّر رمزك الشخصي للدخول بالرمز — يُحفظ مشفّراً فقط، ولا يظهر لأحد (حتى المشرف العام يرى فقط أنك غيّرته ومتى). رمزك الجديد يفتح بوابتك مباشرة من شاشة الرموز، ورمزك القديم يتوقف فوراً. من غيّر رمز دكتور Google / رقم وظيفة: نفس البطاقة ونفس الخطوات — لا حاجة لإيميل.</p>
           </div>
           <button id="dr-change-code-btn" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl shadow-sm">🔑 تغيير رمز حسابي</button>
         </div>
@@ -20801,8 +21051,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // old code left both alive, so the "deleted" doctor could
       // still sign in by job number.
       if (target && target.role === "Doctor") {
-        try { await timDeleteDoctorEverywhere(em, (target && target.name) || ""); } catch (e) {}
+        // PHASE 2 FIX 4 (row 27): the §67/cloud delete result is
+        // CHECKED — a failed doctor-account delete used to be
+        // reported as success here.
+        let _gone2 = null;
+        try { _gone2 = await timDeleteDoctorEverywhere(em, (target && target.name) || ""); } catch (e) { _gone2 = { ok: false, note: "تعذّر حذف الحساب السحابي." }; }
         try { state.doctors = (state.doctors || []).filter(x => timGoogleNormEmail(x.googleEmail || "") !== timGoogleNormEmail(em)); saveState(); } catch (e) {}
+        renderApp();
+        if (_gone2 && _gone2.ok) showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
+        else showToast("حُذف الحساب من القائمة، لكن حسابات الدكتور السحابية لم تُحذف — " + ((_gone2 && _gone2.note) || "أعد المحاولة أو أخبر السوبر أدمن."), "warning");
+        return;
       }
       renderApp();
       showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
@@ -21263,8 +21521,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // private-code account and removes his catalog entry (same as
       // the Users-panel delete above).
       if (target && target.role === "Doctor") {
-        try { await timDeleteDoctorEverywhere(em, (target && target.name) || ""); } catch (e) {}
+        // PHASE 2 FIX 4 (row 27): the §67/cloud delete result is
+        // CHECKED — a failed doctor-account delete used to be
+        // reported as success here.
+        let _gone2 = null;
+        try { _gone2 = await timDeleteDoctorEverywhere(em, (target && target.name) || ""); } catch (e) { _gone2 = { ok: false, note: "تعذّر حذف الحساب السحابي." }; }
         try { state.doctors = (state.doctors || []).filter(x => timGoogleNormEmail(x.googleEmail || "") !== timGoogleNormEmail(em)); saveState(); } catch (e) {}
+        renderApp();
+        if (_gone2 && _gone2.ok) showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
+        else showToast("حُذف الحساب من القائمة، لكن حسابات الدكتور السحابية لم تُحذف — " + ((_gone2 && _gone2.note) || "أعد المحاولة أو أخبر السوبر أدمن."), "warning");
+        return;
       }
       renderApp();
       showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
@@ -27790,7 +28056,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         showToast("تم نشر خطة المحاضرة، لكن ملفها أكبر من 6 MB (حد السحابة) فلم يُرفق — ارفع نسخة أصغر من المكتبة.", "warning");
       } else {
         renderApp();
-        showToast("تم نشر محاضرة الغد بنجاح.", "success");
+        // PHASE 2 FIX 4 (row 23): without a file there is no row
+        // to verify yet — the plan is saved and its cloud copy
+        // syncs now; "published" is claimed only when the cloud
+        // copy is confirmed (the file path above already does).
+        showToast("تم حفظ خطة محاضرة الغد — تُزامَن نسختها السحابية الآن وتظهر للطلاب بعد وصولها.", "success");
       }
     });
 
@@ -29767,7 +30037,10 @@ async function timCodesPollCheck() {
       const secs = [];
       timAttGroups().forEach(g => {
         const sts = timAttStudentsOfGroup(g).filter(s => s.gender === gender);
-        if (sts.length) secs.push({ label: "المجموعة العملية " + g, students: sts });
+        // PHASE 2 FIX 4 (row 14): a genuinely empty group renders
+        // its own header with (0) — it must never look like a
+        // sheet that failed to load (that case has its own banner).
+        secs.push({ label: "المجموعة العملية " + g, students: sts });
       });
       return secs;
     }
@@ -29915,7 +30188,20 @@ async function timCodesPollCheck() {
       // SECURITY70 (§70, F-04): the read RPC now requires the
       // session's proven code (any role) — without one the server
       // returns an empty register by design.
-      const code70 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      let code70 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      // PHASE 2 FIX 4 (row 28): a doctor's dead session recovers
+      // here — without it the sheet list just looked empty, with
+      // no banner and no way back. A failed recovery warns ONCE
+      // with the true reason instead of pretending "no sheets".
+      if (!code70 && typeof timDoctorEnsureSessionCode === "function") code70 = await timDoctorEnsureSessionCode();
+      if (!code70 && typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+        try {
+          if (!timAttState.sheetsNoCodeWarned) {
+            timAttState.sheetsNoCodeWarned = true;
+            if (typeof showToast === "function") showToast("⚠️ كشوف التحضير فارغة لأن الجلسة انتهت — " + ((typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "أعد الدخول برقم الوظيفة."), "warning");
+          }
+        } catch (e) {}
+      }
       const res = await timAttRpc("tim_get_attendance", { p_code: code70 || "", p_subject: null }, 12000);
       if (res.ok) {
         timAttState.sheetsAvailable = true;
@@ -29945,7 +30231,9 @@ async function timCodesPollCheck() {
     timAttState.lastOvFetchAt = now;
     try {
       // SECURITY70 (§70, F-04): same code requirement as the sheets read.
-      const code70 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      let code70 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      // PHASE 2 FIX 4 (row 28): same recovery as the sheets read.
+      if (!code70 && typeof timDoctorEnsureSessionCode === "function") code70 = await timDoctorEnsureSessionCode();
       const res = await timAttRpc("tim_get_roster_overrides", { p_code: code70 || "" }, 12000);
       if (res.ok) {
         const items = timAttNormalizeOverrides(res.data);
@@ -30202,7 +30490,12 @@ async function timCodesPollCheck() {
       // is surfaced with the same notice the read-only sheet shows.
       const errTxt66 = (d && d.error === "doctor_marking_revoked")
         ? "أوقف الأدمن صلاحية التحضير للدكاترة مؤقتاً"
-        : ((d && d.error) || "رفض الخادم الحفظ — تحقق من الرمز.");
+        // PHASE 2 FIX 4: the server's lock text names the
+        // Representative as a corrector — he can never correct a
+        // sheet. The client says the true rule instead.
+        : ((d && typeof d.error === "string" && d.error.indexOf("correction requires") === 0)
+          ? "هذا الكشف محفوظ مسبقاً — تصحيحه للأدمن والسوبر أدمن فقط"
+          : ((d && d.error) || "رفض الخادم الحفظ — تحقق من الرمز."));
       return { ok: false, kind: "rejected", error: errTxt66 };
     }
     return { ok: true, data: d };
@@ -30261,7 +30554,7 @@ async function timCodesPollCheck() {
     }
   }
 
-  function timAttSaveSheet() {
+  async function timAttSaveSheet() {
     const sheet = timAttUi.sheet;
     if (!sheet) return;
     // PHASE 2 FIX 1 (§66, now server-enforced): a مندوب saves ONLY
@@ -30319,11 +30612,15 @@ async function timCodesPollCheck() {
     // via the date picker) is refused for a Doctor — Admin / Super
     // Admin corrections are exempt.
     if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && timAttLectureAlreadyUploaded(sheet)) { showToast("تم رفع هذا الكشف من قبل — التحضير مرفوع مسبقاً، لا يمكن رفعه مرتين. أنشئ محاضرة جديدة لتحضير جديد.", "error"); return; }
-    const code = timAttStaffCode();
+    let code = timAttStaffCode();
+    // PHASE 2 FIX 4 (row 28): re-mint before refusing the save —
+    // a session code that died on reload is recoverable, and the
+    // refusal must say the true reason when it is not.
+    if (!code && typeof timDoctorEnsureSessionCode === "function") code = await timDoctorEnsureSessionCode();
     if (code) { timAttDoSaveSheet(code); return; }
     // FIX1 (U9): no free-text code prompt — saving needs a retained
     // session code; without one the user must sign in again.
-    showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error");
+    showToast((typeof ui !== "undefined" && ui && ui.role === "Doctor" && typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "انتهت الجلسة — سجّل دخولك من جديد.", "error");
     return;
   }
 
@@ -30656,7 +30953,11 @@ async function timCodesPollCheck() {
 
   // ---------------- staff: rendering ---------------------------------------
   function timAttCanMark() {
-    return ["Doctor", "Admin", "Super Admin", "Representative"].indexOf(ui.role) !== -1;
+    // PHASE 2 FIX 4 (row 21): a Representative can NEVER save a
+    // sheet, so letting him mark a new one was wasted work with
+    // the refusal arriving only at save time. He is print-only
+    // from the first tap; the staff section says so plainly.
+    return ["Doctor", "Admin", "Super Admin"].indexOf(ui.role) !== -1;
   }
 
   function timAttCanManageRoster() {
@@ -32666,10 +32967,18 @@ async function timCodesPollCheck() {
         return;
       }
       // PRIVACY94 (§94): the control-flags RPC is code-gated
-      // server-side — pass the session code; pre-gate (no proven
-      // code yet) stay silent (defaults = allowed, as before).
-      const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-      if (!code) { timAttCtlState.fetching = false; return; }
+      // server-side — pass the session code.
+      let code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      // PHASE 2 FIX 4 (row 30): re-mint before giving up, so a
+      // revocation does not stay invisible behind a dead session.
+      if (!code && typeof timDoctorEnsureSessionCode === "function") code = await timDoctorEnsureSessionCode();
+      if (!code) {
+        // The flags were never fetched: mark them UNKNOWN instead
+        // of leaving the "allowed" defaults to speak for the
+        // server — a revocation can no longer hide silently.
+        try { timAttCtlState.unknown = true; } catch (e) {}
+        timAttCtlState.fetching = false; return;
+      }
       const res = await timAttRpc("tim_get_attendance_control", { p_code: code }, 10000);
       if (res.ok) {
         timAttCtlState.available = true;
@@ -33230,7 +33539,20 @@ async function timCodesPollCheck() {
       ? data.subjects.map(x => String(x == null ? "" : x).trim()).filter(Boolean)
       : [];
     const division = ["prac", "theo", "both"].indexOf(data.division) !== -1 ? data.division : "both";
-    return { name: name, subjects: subjects, division: division };
+    // PHASE 2 FIX 4 (row 22): the bound identity now carries its
+    // assigned groups from the server (tim_doctor_login returns
+    // prac_group / theo_groups — tim_doctor_fix4.sql §2), so the
+    // Library / publish scope no longer depends on a local users
+    // row surviving sign-out. Array form wins when present.
+    const _pg = Array.isArray(data.pracGroups) ? data.pracGroups.slice()
+      : ((typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(data.pracGroup || data.prac_group || "") : []);
+    const _tg = Array.isArray(data.theoGroups) ? data.theoGroups.slice()
+      : ((typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(data.theoGroups || data.theo_groups || data.theo_group || "") : []);
+    return { name: name, subjects: subjects, division: division,
+      pracGroup: (data.pracGroup || data.prac_group || (_pg[0] != null ? String(_pg[0]) : "")) || "",
+      pracGroups: _pg, theoGroups: _tg,
+      email: (data.email || "") ? String(data.email) : "",
+      jobNumber: (data.jobNumber || data.job_number || "") ? String(data.jobNumber || data.job_number) : "" };
   }
 
   // Called by the gate (assemble §67) ONLY after timValidateCode
@@ -33496,7 +33818,11 @@ async function timCodesPollCheck() {
         subjects: Array.isArray(a.subjects) ? a.subjects.map(x => String(x == null ? "" : x)) : [],
         division: ["prac", "theo", "both"].indexOf(a.division) !== -1 ? a.division : "both",
         active: a.active !== false,
-        has_code: !!a.has_code
+        has_code: !!a.has_code,
+        code_changed_at: a.code_changed_at || null,
+        updated_at: a.updated_at || null,
+        prac_group: a.prac_group || "",
+        theo_groups: a.theo_groups || ""
       });
     });
     return out;
@@ -33522,6 +33848,9 @@ async function timCodesPollCheck() {
         : (cat && Array.isArray(cat.subjects) ? cat.subjects : []),
       active: srv ? srv.active !== false : (cat ? cat.active !== false : true),
       hasCode: srv ? !!srv.has_code : null,
+      codeChangedAt: (srv && srv.code_changed_at) ? String(srv.code_changed_at) : "",
+      pracGroups: (srv && typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(srv.prac_group || "") : [],
+      theoGroups: (srv && typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(srv.theo_groups || "") : [],
       known: !!srv
     };
   }
@@ -33649,7 +33978,7 @@ async function timCodesPollCheck() {
       members.forEach(d => {
         const m = timDoctorAcctDoctorMeta(d.name);
         const badges = [`<span class="inline-block bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded-full text-[10px]">${esc(timDoctorAcctDivisionLabel(m.division))}</span>`];
-        if (m.hasCode === true) badges.push(`<span class="inline-block bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded-full text-[10px]">له رمز خاص ✓</span>`);
+        if (m.hasCode === true) badges.push(`<span class="inline-block bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded-full text-[10px]">له رمز خاص ✓${m.codeChangedAt ? " — غيّره في " + String(m.codeChangedAt).slice(0, 10) : ""}</span>`);
         else if (m.hasCode === false) badges.push(`<span class="inline-block bg-slate-100 text-slate-500 font-bold px-2 py-0.5 rounded-full text-[10px]">بدون رمز خاص</span>`);
         if (m.active === false) badges.push(`<span class="inline-block bg-rose-50 text-rose-700 font-bold px-2 py-0.5 rounded-full text-[10px]">موقوف</span>`);
         html += `
@@ -34073,7 +34402,11 @@ async function timCodesPollCheck() {
     if (st.cards !== null && !force) return;
     let code = null;
     try { code = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : null; } catch (e) {}
-    if (!code) { st.cards = []; return; }
+    // PHASE 2 FIX 4 (row 28): a dead session recovers here too —
+    // without it the picker silently vanished and the doctor fell
+    // through to the generic portal with no card to pick.
+    if (!code && typeof timDoctorEnsureSessionCode === "function") code = await timDoctorEnsureSessionCode();
+    if (!code) { st.cards = []; st.noCodeReason = (typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : ""; return; }
     st.fetching = true;
     try {
       const res = await timAttRpc("tim_list_doctor_cards", { p_code: code }, 10000);
@@ -34142,7 +34475,17 @@ async function timCodesPollCheck() {
     const st = timDoctorCard69State;
     const card = (st.cards || [])[idx];
     if (!card) return;
-    const ident = { name: card.name, subjects: (card.subjects || []).slice(), division: card.division, mode: "card" };
+    // PHASE 2 FIX 4 (row 22/29): the card carries its assigned
+    // groups from tim_list_doctor_cards (Fix4 SQL §6) — a card
+    // doctor's Library now offers exactly his groups, never the
+    // "no groups bound" dead end.
+    const _cpg = Array.isArray(card.pracGroups) ? card.pracGroups.slice()
+      : ((typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(card.pracGroup || card.prac_group || "") : []);
+    const _ctg = Array.isArray(card.theoGroups) ? card.theoGroups.slice()
+      : ((typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(card.theoGroups || card.theo_groups || card.theo_group || "") : []);
+    const ident = { name: card.name, subjects: (card.subjects || []).slice(), division: card.division, mode: "card",
+      pracGroup: (card.pracGroup || card.prac_group || (_cpg[0] != null ? String(_cpg[0]) : "")) || "",
+      pracGroups: _cpg, theoGroups: _ctg };
     if (typeof timDoctorAcctState !== "undefined" && timDoctorAcctState) timDoctorAcctState.bound = ident;
     try { window.__timBoundDoctor = ident; } catch (e) {}
     try {
@@ -37037,6 +37380,18 @@ async function timCodesPollCheck() {
           return;
         }
       }
+      // PHASE 2 FIX 4 (row 26): same personal-code entry as the
+      // boot gate — a doctor switching roles by his personal code.
+      if (typeof timDoctorPersonalCodeLogin === "function") {
+        let boundP = null;
+        try { boundP = await timDoctorPersonalCodeLogin(code); } catch (e) { boundP = null; }
+        if (boundP) {
+          timRoleSwitchClearSession76(true);
+          timRoleSwitchCloseModal76();
+          timGateEnterSession("Doctor", boundP.name);
+          return;
+        }
+      }
       // Failure: timValidateCode records whether the attempt reached
       // the server (lastAttemptOnline). An authoritative online
       // refusal is a wrong code; never reaching the server is a
@@ -37498,6 +37853,19 @@ async function timCodesPollCheck() {
           timGateSwitchPreEnter79(true); // GATESWITCH79 (§79): switch mode only — §67 already bound the new identity, so the clearing keeps it (a no-op at boot)
           try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry("Doctor"); } catch (e2) {} // FIX1-B4: returning-code marker (display only)
           timGateEnterSession("Doctor", bound67.name); // ROLESWITCH76 (§76): shared gate entry (bound variant) — see role_switch76.js.
+          return;
+        }
+      }
+      // PHASE 2 FIX 4 (row 26): a Google/job-number doctor's
+      // PERSONAL code — the code the §67 card tells him to use —
+      // now opens his portal here (validated + session minted).
+      if (typeof timDoctorPersonalCodeLogin === "function") {
+        let boundP = null;
+        try { boundP = await timDoctorPersonalCodeLogin(val); } catch (e) { boundP = null; }
+        if (boundP) {
+          timGateSwitchPreEnter79(true);
+          try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry("Doctor"); } catch (e2) {}
+          timGateEnterSession("Doctor", boundP.name);
           return;
         }
       }
