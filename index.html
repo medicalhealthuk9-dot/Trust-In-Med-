@@ -771,6 +771,19 @@
       <div id="tim-google-regid-pick" class="hidden space-y-2"></div>
       <button type="submit" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">تأكيد رقم القيد وفتح صفحتي ←</button>
     </form>
+    <!-- PHASE2-A 2026-12-09 (pre-Fix3 closed loop): a student whose cloud
+         link was created before Fix 3 has a personal code but a NULL cloud
+         link. The رقم القيد screen used to refuse him dead-end. Now he is
+         asked for his personal code ONCE here; the code-proven RPC
+         tim_google_link_by_code re-links him (refuses when an admin
+         unlinked the account). -->
+    <div id="tim-google-regid-code-step" class="hidden space-y-2 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs">
+      <p class="font-extrabold text-[#5B63F6] text-center leading-relaxed">هذا الرقم له رمز شخصي — أدخل رمزك الشخصي مرة واحدة لإعادة ربط حسابك وفتح صفحتك:</p>
+      <input id="tim-google-regid-code" type="password" inputmode="text" autocomplete="off" dir="ltr" placeholder="رمزك الشخصي" class="w-full p-3 rounded-xl border border-slate-300 bg-white font-en font-bold text-base text-center focus:outline-none focus:border-rose-500" />
+      <p id="tim-google-regid-code-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
+      <button id="tim-google-regid-code-submit" type="button" class="w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-2.5 rounded-xl shadow-md transition">تأكيد الرمز وإعادة الربط ←</button>
+      <button id="tim-google-regid-code-cancel" type="button" class="w-full text-[11px] font-bold text-slate-500 underline">رجوع</button>
+    </div>
     <!-- FIX 2026-12-07 (owner): the general-portal entry button is removed — entry is by access code or Google + رقم القيد only. -->
     <button id="tim-google-regid-back" type="button" class="w-full text-[11px] font-bold text-slate-400 underline">→ رجوع لشاشة الدخول</button>
     <p class="text-[11px] text-slate-400 font-bold text-center leading-relaxed">إذا لم يظهر رقمك، تأكد من الرقم أو اطلب من المشرف العام — ويمكنك دائماً الدخول بالرمز المعروف من شاشة الدخول.</p>
@@ -843,7 +856,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "44a643331f8e";
+  const TIM_BUILD_ID = "be760afeaa5a";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -5379,8 +5392,13 @@ create policy "Authenticated write vault"
   }
 
   function timAssistantGroupName(gid) {
+    // PHASE2-A 2026-12-09 (row 20): an unset practical group rendered
+    // "العملي (undefined)" — never render an undefined label.
+    if (gid === null || gid === undefined || String(gid).trim() === "") return "مجموعتك العملية غير محددة بعد";
     const g = (state.groups || []).find(x => String(x.id) === String(gid));
-    return g ? g.name : ("Group " + gid);
+    // A group record without a name must fall back to its number, never
+    // render "undefined" (a synced/cloud group may carry id only).
+    return (g && g.name) ? g.name : ("Practical Group " + gid);
   }
 
   function timAssistantHelp() {
@@ -12688,6 +12706,8 @@ create policy "Authenticated write vault"
       // be shown, show the box in typed mode with the email filled.
       if (em && typeof timReturningFormSelect === "function" && timReturningFormSelect(em)) {
         // selected as the hidden stored account — the code field is focused by timReturningFormSelect
+        // PHASE2-A 2026-12-09 (row 10): the stored-account path hides Google everywhere else; do it here too.
+        try { if (typeof timGateGoogleVisible === "function") timGateGoogleVisible(false); } catch (e2) {}
       } else if (em) {
         const emEl = document.getElementById("prod-gate-personal-email");
         if (emEl) { emEl.value = em; emEl.classList.remove("hidden"); }
@@ -15112,7 +15132,10 @@ create policy "Authenticated write vault"
       const theoLabel = theo === "B" ? "Group B – العيال" : (theo === "A" ? "Group A – البنات" : "");
       const batch = (info && info.batch) || prof.batch || "";
       const gender = (info && info.gender) || prof.studentGender || "";
-      return { regId: String(prof.studentId), name: name, prac: String(prac), theo: theo, theoLabel: theoLabel, batch: batch, gender: gender };
+      // PHASE2-A 2026-12-09 (row 20): String(undefined) is the literal
+      // "undefined" — truthy, so every guard passed and the AI rendered
+      // "العملي (undefined)". An unset group stays "".
+      return { regId: String(prof.studentId), name: name, prac: (prac === null || prac === undefined || String(prac).trim() === "") ? "" : String(prac), theo: theo, theoLabel: theoLabel, batch: batch, gender: gender };
     } catch (e) { return null; }
   }
 
@@ -16133,6 +16156,8 @@ create policy "Authenticated write vault"
   // here — verification then uses the app's student list, and the
   // (no generic-portal fallback any more — removed 2026-12-07; an unlinked student gets the رقم القيد prompt).
   let timGooglePendingId = { email: "", name: "" };
+  // PHASE2-A 2026-12-09: pending code-proven re-link (pre-Fix3 loop).
+  let timGooglePendingRelink = { email: "", regId: "", name: "" };
 
   function timGoogleNormRegId(v) { return String(v == null ? "" : v).trim().replace(/[\s\-]/g, ""); }
 
@@ -17093,10 +17118,79 @@ create policy "Authenticated write vault"
     if (errEl) errEl.classList.add("hidden");
     const pickEl = document.getElementById("tim-google-regid-pick");
     if (pickEl) { pickEl.classList.add("hidden"); pickEl.innerHTML = ""; }
+    // PHASE2-A 2026-12-09: reset the one-time relink code step.
+    const _fm = document.getElementById("tim-google-regid-form");
+    if (_fm) _fm.classList.remove("hidden");
+    const _cs = document.getElementById("tim-google-regid-code-step");
+    if (_cs) _cs.classList.add("hidden");
+    const _ci = document.getElementById("tim-google-regid-code");
+    if (_ci) _ci.value = "";
+    const _ce = document.getElementById("tim-google-regid-code-err");
+    if (_ce) _ce.classList.add("hidden");
+    timGooglePendingRelink = { email: "", regId: "", name: "" };
   }
 
   async function timGooglePromptStudentId(email, displayName) {
     timGooglePendingId = { email: timGoogleNormEmail(email), name: displayName || "" };
+    // PHASE2-A 2026-12-09 (rows 7-8, closed loop): one-time code-proven
+    // re-link. The student holds BOTH proofs at once here — a live Google
+    // session for this email AND the typed رقم القيد — so instead of the
+    // dead-end refusal, ask for his personal code once and call the
+    // already-existing timGoogleLinkByCodeRpc (code-proven; refuses when
+    // an admin unlinked the account). On success save the normal markers
+    // and open his page. No new SQL, no role-gate change.
+    function timGoogleRelinkShow(regId, name) {
+      timGooglePendingRelink = { email: timGooglePendingId.email, regId: String(regId || ""), name: name || "" };
+      const _fm = document.getElementById("tim-google-regid-form");
+      if (_fm) _fm.classList.add("hidden");
+      const _pk = document.getElementById("tim-google-regid-pick");
+      if (_pk) { _pk.classList.add("hidden"); _pk.innerHTML = ""; }
+      const _ce = document.getElementById("tim-google-regid-code-err");
+      if (_ce) _ce.classList.add("hidden");
+      const _ci = document.getElementById("tim-google-regid-code");
+      if (_ci) _ci.value = "";
+      const _cs = document.getElementById("tim-google-regid-code-step");
+      if (_cs) _cs.classList.remove("hidden");
+      if (_ci) _ci.focus();
+    }
+    function timGoogleRelinkHide() {
+      const _cs = document.getElementById("tim-google-regid-code-step");
+      if (_cs) _cs.classList.add("hidden");
+      const _ci = document.getElementById("tim-google-regid-code");
+      if (_ci) _ci.value = "";
+      const _fm = document.getElementById("tim-google-regid-form");
+      if (_fm) _fm.classList.remove("hidden");
+      timGooglePendingRelink = { email: "", regId: "", name: "" };
+    }
+    async function timGoogleRelinkSubmit() {
+      const _ci = document.getElementById("tim-google-regid-code");
+      const _ce = document.getElementById("tim-google-regid-code-err");
+      const _showCodeErr = (msg) => { if (_ce) { _ce.textContent = msg; _ce.classList.remove("hidden"); } };
+      const _code = _ci ? String(_ci.value || "").trim() : "";
+      const _em = timGooglePendingRelink.email || timGooglePendingId.email;
+      const _rid = timGooglePendingRelink.regId;
+      const _nm = timGooglePendingRelink.name || timGooglePendingId.name || "";
+      if (!_rid) { _showCodeErr("انتهت الجلسة — أعد إدخال رقم القيد."); return; }
+      if (!_code) { _showCodeErr("أدخل رمزك الشخصي أولاً."); if (_ci) _ci.focus(); return; }
+      let _res = null;
+      try { _res = await timGoogleLinkByCodeRpc(_em, _code, _rid); } catch (e) { _res = { ok: false, error: "cloud_unavailable" }; }
+      if (_res && _res.ok) {
+        try { timGoogleApplyLinkedStudent(_em, _rid, _nm, ""); } catch (e2) {}
+        timGoogleRelinkHide();
+        timGoogleHideRegIdScreen();
+        try { if (typeof timNewAccountSaveMarkers === "function") await timNewAccountSaveMarkers(_em, _rid, _nm, _code); } catch (e2) {}
+        try { timGateEnterSession("Student"); } catch (e2) {}
+        try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e2) {}
+        return;
+      }
+      const _er = _res && _res.error ? String(_res.error) : "";
+      if (_er === "unlinked") _showCodeErr("تم إلغاء ربط هذا الحساب من الإدارة — راجع المشرف العام لإعادة الربط.");
+      else if (_er === "bad_code") _showCodeErr("الرمز الشخصي غير صحيح — تأكد من الرمز وحاول مرة أخرى.");
+      else if (_er === "taken" || _er === "code_protected") _showCodeErr("رقم القيد هذا مرتبط بحساب آخر — راجع المشرف العام.");
+      else if (_er === "rpc_missing") _showCodeErr("ملف الربط غير مفعّل على الخادم بعد — اطلب من المشرف العام تشغيله ثم أعد المحاولة.");
+      else _showCodeErr("تعذّر إعادة الربط — تحقق من الإنترنت وحاول مرة أخرى.");
+      if (_ci) { _ci.value = ""; _ci.focus(); }
+    }
     // Best-effort roster load (needs a session code; Google-only
     // sessions stay empty — verification falls back to the local list).
     // Fire-and-forget: NEVER awaited here — a stalled roster fetch
@@ -17148,7 +17242,10 @@ create policy "Authenticated write vault"
                 return;
               }
             } catch (e2) {}
-            showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.", true);
+            // PHASE2-A 2026-12-09: no device trust and no cloud link —
+            // the pre-Fix3 loop. Offer the one-time code-proven re-link
+            // instead of the dead-end refusal.
+            timGoogleRelinkShow(val, (found.matches && found.matches[0] && found.matches[0].name) || timGooglePendingId.name || "");
             return;
           }
         } catch (e) {}
@@ -17179,7 +17276,7 @@ create policy "Authenticated write vault"
           pickEl.querySelectorAll("[data-tim-regpick]").forEach(b => b.addEventListener("click", async () => {
             const m = found.matches[Number(b.getAttribute("data-tim-regpick"))];
             if (!m) return;
-            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { try { const _dtP = await timDeviceTrustValid(timGooglePendingId.email, m.id); if (_dtP && _dtP.ok) { timGoogleApplyLinkedStudent(timGooglePendingId.email, m.id, m.name || timGooglePendingId.name || "", ""); timGoogleHideRegIdScreen(); try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(m.id); } catch (e3b) {} timGateEnterSession("Student"); try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {} return; } } catch (e3) {} showErr("هذا الطالب له رمز شخصي — رقم القيد لم يعد يفتح الصفحة. ادخل برمزك الشخصي (إيميل Google + الرمز) من شاشة الدخول.", true); return; } } catch (e) {}
+            try { const _hc2 = await timGoogleStudentHasPersonalCode(timGooglePendingId.email, m.id); if (_hc2 === "unknown") { showErr("تعذّر التحقق من الرمز الشخصي — تحقق من الإنترنت وحاول مرة أخرى."); return; } if (_hc2) { try { const _dtP = await timDeviceTrustValid(timGooglePendingId.email, m.id); if (_dtP && _dtP.ok) { timGoogleApplyLinkedStudent(timGooglePendingId.email, m.id, m.name || timGooglePendingId.name || "", ""); timGoogleHideRegIdScreen(); try { if (typeof timGoogleLinkSelfRpc === "function") await timGoogleLinkSelfRpc(m.id); } catch (e3b) {} timGateEnterSession("Student"); try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e3) {} return; } } catch (e3) {} timGoogleRelinkShow(m.id, m.name || timGooglePendingId.name || ""); return; } } catch (e) {}
             const _ok2 = await timGoogleEnterPersonalStudent(timGooglePendingId.email, m, timGooglePendingId.name);
             if (_ok2) timGoogleHideRegIdScreen(); else timGoogleShowRegIdScreen();
           }));
@@ -17192,6 +17289,17 @@ create policy "Authenticated write vault"
     if (backBtn && !backBtn.dataset.timRegIdBound) {
       backBtn.dataset.timRegIdBound = "1";
       backBtn.addEventListener("click", () => timGoogleHideRegIdScreen());
+    }
+    // PHASE2-A 2026-12-09: bind the one-time relink code step once.
+    const _rcSub = document.getElementById("tim-google-regid-code-submit");
+    if (_rcSub && !_rcSub.dataset.timRelinkBound) {
+      _rcSub.dataset.timRelinkBound = "1";
+      _rcSub.addEventListener("click", function () { try { timGoogleRelinkSubmit(); } catch (e2) {} });
+    }
+    const _rcCan = document.getElementById("tim-google-regid-code-cancel");
+    if (_rcCan && !_rcCan.dataset.timRelinkBound) {
+      _rcCan.dataset.timRelinkBound = "1";
+      _rcCan.addEventListener("click", function () { try { timGoogleRelinkHide(); } catch (e2) {} });
     }
     // RETURNING-STUDENT 2026-12-08 (c): a code-protected رقم القيد
     // must never be a dead end — both buttons jump straight to the
@@ -33583,7 +33691,7 @@ async function timCodesPollCheck() {
       if (!cache) return "لم يتم نشر الجدول بعد — سأجيبك فور نشر الإدارة للجدول.";
       const found = timTomorrowLectures(timFilterScopesForStudent(cache, mg), mg, target);
       const lines = ["محاضراتك أمس — يوم " + target.dayLabel + " (من الجدول المنشور):"];
-      lines.push("🔬 العملي (" + timAssistantGroupName(mg.prac) + "):" + (found.prac.length ? "" : " لا توجد محاضرات"));
+      lines.push("🔬 العملي (" + (mg.prac ? timAssistantGroupName(mg.prac) : "مجموعتك العملية غير محددة بعد") + "):" + (found.prac.length ? "" : " لا توجد محاضرات"));
       found.prac.forEach(l => lines.push("• " + timAssistantLecLine(l)));
       lines.push("📖 النظري (" + timFix3TheoLabel(mg) + "):" + (found.theo.length ? "" : " لا توجد محاضرات"));
       found.theo.forEach(l => lines.push("• " + timAssistantLecLine(l)));
@@ -35875,7 +35983,15 @@ async function timCodesPollCheck() {
         const ae = document.activeElement;
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return true;
         const inputs = gate.querySelectorAll("input, textarea, select");
-        for (let i = 0; i < inputs.length; i++) { if (inputs[i] && String(inputs[i].value || "").trim() !== "") return true; }
+        for (let i = 0; i < inputs.length; i++) {
+          // PHASE2-A 2026-12-09 (row 11): hidden gate inputs are NOT user
+          // typing — timUnifiedEntryShowStored() fills the hidden
+          // #prod-gate-personal-email, which kept the stored gate busy
+          // forever and the phone never self-updated.
+          const _inp = inputs[i];
+          if (!_inp || _inp.type === "hidden" || _inp.classList.contains("hidden") || _inp.style.display === "none") continue;
+          if (String(_inp.value || "").trim() !== "") return true;
+        }
       } catch (e) { return true; }
     }
     const modal = document.getElementById("modal-backdrop");
@@ -36023,9 +36139,15 @@ async function timCodesPollCheck() {
           // this the page reloaded the instant the user left an
           // input, mid-work on the Users page.
           if (timAutoUpdate.pendingSince && Date.now() - timAutoUpdate.pendingSince > 5 * 60 * 1000) {
+            // PHASE2-A 2026-12-09 (row 11): a reload deferred for 5 min
+            // fires anyway instead of being dropped — a phone on an old
+            // build must not stay stale forever. timDoAutoReload still
+            // enforces the circuit breaker (2 reloads / 30 min).
+            const _pid = timAutoUpdate.pendingId;
             timAutoUpdate.pendingId = null;
             clearInterval(timAutoUpdate.pendingTimer);
             timAutoUpdate.pendingTimer = null;
+            timDoAutoReload(_pid);
             return;
           }
           if (!timAutoUpdateBusy()) {
