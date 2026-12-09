@@ -856,7 +856,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "3dcef0bfa256";
+  const TIM_BUILD_ID = "18189675cfcb";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -6815,7 +6815,11 @@ create policy "Authenticated write vault"
         const _resB = await timLfRpc("tim_list_my_lecture_files", { p_reg_id: _regB, p_code: _pcB }, 8000);
         if (_resB.ok && Array.isArray(_resB.data)) return { ok: true, items: timLfNormalize(_resB.data) };
         if (_resB.ok && _resB.data && _resB.data.ok === false) return { ok: false, kind: "rejected", error: (_resB.data && _resB.data.error) || "رفض الخادم الطلب." };
-        if (_resB.kind === "missing") return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
+        // PHASE2-C (D6 follow-up): a missing student-scoped RPC is
+        // "SQL not run yet", not "not signed in" — the student IS
+        // signed in, so report it honestly like the shared-code
+        // path does; timLfRefresh hides the section on "missing".
+        if (_resB.kind === "missing") return _resB;
         if (!_resB.ok) return _resB;
       }
       return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
@@ -7051,6 +7055,13 @@ create policy "Authenticated write vault"
         }
       } else if (res.kind === "missing") {
         timLfState.available = false;
+      } else if (res.kind === "locked") {
+        // PHASE2-C (D6 follow-up): locked means no identity was
+        // proven yet, so nothing was even attempted server-side —
+        // do not let this no-op consume the 30 s refresh window,
+        // or the first Library open after a code-only entry would
+        // render an empty cloud list until the window expires.
+        timLfState.lastFetchAt = 0;
       }
       // offline / error: keep whatever is cached, say nothing.
     } catch (e) { /* best-effort only */ }
@@ -8254,6 +8265,27 @@ create policy "Authenticated write vault"
   }
 
   // ---- render: Academic Library cloud section ---------------------------
+  // PHASE2-C (D6) 2026-12-09: the portal own-labels filter, shared
+  // by the Library renderers. A Student sees only files for HIS
+  // groups (or "All" / legacy files with no target group) — the
+  // same rule renderTimLfStudentCloudSection already applies.
+  // Non-students, and students with no linked identity, see the
+  // list untouched. Items carry target_group (cloud rows) or
+  // targetGroup (local rows); both spellings are honoured.
+  function timLfOwnGroupItems(items) {
+    try {
+      if (typeof ui === "undefined" || !ui || ui.role !== "Student") return items;
+      const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+      if (!li) return items;
+      const pracLabel = "Practical Group " + String(li.prac).padStart(2, "0");
+      const own = [pracLabel, li.theoLabel, "All", ""];
+      return (items || []).filter(f => {
+        const tg = String((f && (f.target_group || f.targetGroup)) || "").trim();
+        return own.indexOf(tg) !== -1;
+      });
+    } catch (e) { return items; }
+  }
+
   function renderTimLfLibrarySection() {
     if (timLfState.available === false) return ""; // SQL not run yet — old behaviour only
     // SUBJECTLIB85 (§85): this section now reads the RAW cloud
@@ -8264,7 +8296,10 @@ create policy "Authenticated write vault"
     // recognise a local-library twin). (OPENFIX96 (§96): the
     // Student Portal section below now follows the same rule —
     // it was the last renderer still deduping rows away.)
-    const items = timLfItems();
+    // PHASE2-C (D6): for a Student the raw list is still filtered
+    // to his own groups — the search branch below derives from
+    // this filtered list too, so search cannot leak other groups.
+    const items = timLfOwnGroupItems(timLfItems());
     // SEARCHFIX86 (§86): the library search filters the CLOUD
     // lectures too — by doctor name / title / subject / file
     // name. Before §86 the query only ever filtered the LOCAL
@@ -12081,7 +12116,7 @@ create policy "Authenticated write vault"
   //     the roster simply remains empty until the SQL lands.
   // =========================================================================
 
-  const TIM_ROSTER94 = { loaded: false, loading: false, lastAttemptAt: 0 };
+  const TIM_ROSTER94 = { loaded: false, loading: false, lastAttemptAt: 0, status: "idle" };
 
   // One RPC round-trip through the decoupled codes client (the
   // timLfRpc pattern): tagged result so "SQL not run yet" is
@@ -12109,7 +12144,7 @@ create policy "Authenticated write vault"
     const now = Date.now();
     if (!force && TIM_ROSTER94.lastAttemptAt && now - TIM_ROSTER94.lastAttemptAt < 30000) return false;
     const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-    if (!code) return false; // pre-gate: no proven code yet — stay silent
+    if (!code) { TIM_ROSTER94.status = "no-code"; return false; } // pre-gate: no proven code yet — stay silent
     TIM_ROSTER94.loading = true;
     TIM_ROSTER94.lastAttemptAt = now;
     try {
@@ -12120,6 +12155,7 @@ create policy "Authenticated write vault"
         // ([group, name, id, gender] — the TIM_ROSTER_BASE shape).
         TIM_ROSTER_BASE = res.data;
         TIM_ROSTER94.loaded = true;
+        TIM_ROSTER94.status = "loaded";
         // Invalidate the §62 merged-roster cache so every consumer
         // re-merges over the fetched base on its next read.
         try {
@@ -12136,9 +12172,16 @@ create policy "Authenticated write vault"
         } catch (e) {}
         return true;
       }
+      // PHASE2-C (D9): record WHY the roster is empty instead of
+      // only a boolean — the sheet UI tells the doctor, rather than
+      // rendering 0/0/0 as if the group had no students.
+      if (res && res.kind === "missing") TIM_ROSTER94.status = "missing";
+      else if (res && res.kind === "offline") TIM_ROSTER94.status = "offline";
+      else if (res && res.data && res.data.ok === false) TIM_ROSTER94.status = "refused";
+      else if (res && !res.ok) TIM_ROSTER94.status = "refused";
       // missing / offline / refused: stay silent, retry on a
       // later render (throttled above).
-    } catch (e) { /* best-effort only */ }
+    } catch (e) { TIM_ROSTER94.status = "offline"; /* best-effort only */ }
     TIM_ROSTER94.loading = false;
     return TIM_ROSTER94.loaded;
   }
@@ -12147,6 +12190,23 @@ create policy "Authenticated write vault"
   // a proven session exists; a no-op in every other state.
   function timRosterEnsure94() {
     try { timRosterFetch94(false); } catch (e) {}
+  }
+
+  // PHASE2-C (D9): when the roster is empty because the fetch never
+  // ran, say so — the sheet must never pretend to be a 0-student
+  // group. Returns "" when the roster is loaded (even if a group
+  // genuinely has no students — that case says so in the sheet).
+  function timAttRosterEmptyBannerHtml() {
+    try {
+      if (typeof TIM_ROSTER_BASE !== "undefined" && TIM_ROSTER_BASE && TIM_ROSTER_BASE.length) return "";
+      if (TIM_ROSTER94.status === "loaded") return "";
+      const msg = TIM_ROSTER94.status === "no-code" ? "الكشف فارغ — سجّل دخولك أولاً ليجلب التطبيق أسماء الطلاب من السحابة."
+        : TIM_ROSTER94.status === "missing" ? "الكشف فارغ — ملف tim_privacy94.sql غير مشغّل بعد على الخادم؛ أخبر المشرف العام بتشغيله."
+        : TIM_ROSTER94.status === "offline" ? "الكشف فارغ — تعذّر الاتصال بالسحابة؛ تحقق من الإنترنت وحاول مرة أخرى."
+        : TIM_ROSTER94.status === "refused" ? "الكشف فارغ — رفض الخادم جلب الأسماء؛ تحقق من رمز الدخول وأعد المحاولة."
+        : "الكشف فارغ — جارٍ جلب الأسماء من السحابة… إن بقي فارغاً تحقق من الإنترنت وملف tim_privacy94.sql.";
+      return `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-800">⚠️ ${msg}</div>`;
+    } catch (e) { return ""; }
   }
 
   function computeGroupStats(group) {
@@ -15381,6 +15441,46 @@ create policy "Authenticated write vault"
   // Student changes his OWN personal access code (for the old
   // code-based entry). Only the SHA-256 hash is stored — never the
   // code, never the hash shown in any UI.
+  // PHASE2-C (D15): a §67 private-code doctor changes his OWN code.
+  // Same rules as the email flow (min 8 chars, current-code proof,
+  // server save + server-side re-validation, hash only, the value
+  // never shown), but through tim_doctor_change_own_code — the
+  // account is keyed by NAME, and the server proves the current
+  // code (or allows an empty one only when no code is set yet).
+  async function timGoogleChangeMyDoctorAccountCode(newCode, confirmCode, currentCode) {
+    const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+    const name = (b && b.name) ? String(b.name).trim() : "";
+    if (!name) return { ok: false, msg: "هذا الخيار متاح فقط بعد الدخول بحساب دكتور مربوط." };
+    const a = String(newCode || "").trim(), c = String(confirmCode || "").trim(), cur = String(currentCode || "").trim();
+    if (a.length < 8) return { ok: false, msg: "الرمز الجديد قصير — أدخل 8 أحرف أو أرقام على الأقل." };
+    if (a !== c) return { ok: false, msg: "الرمزان غير متطابقين — أعد كتابة الرمز الجديد في الخانتين." };
+    try {
+      if (cur) {
+        const vr = await timAttRpc("tim_doctor_login", { p_code: cur }, 10000);
+        if (!vr || !vr.ok || !vr.data) return { ok: false, msg: "الرمز الحالي غير صحيح — أدخل رمزك الحالي أولاً." };
+      }
+    } catch (e) { return { ok: false, msg: "تعذّر التحقق من رمزك الحالي — تحقق من الإنترنت وحاول مرة أخرى." }; }
+    const hash = await timGoogleSha256Hex(a);
+    if (!hash) return { ok: false, msg: "تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS)." };
+    let saved = false;
+    try {
+      if (supabaseClient) {
+        const sr = await timWithTimeout(supabaseClient.rpc("tim_doctor_change_own_code", { p_name: name, p_current: cur, p_new_hash: hash }), 7000);
+        if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) saved = true;
+        else if (sr && sr.data && sr.data.error === "wrong_current") return { ok: false, msg: "الرمز الحالي غير صحيح — أدخل رمزك الحالي أولاً." };
+      }
+    } catch (e) {}
+    if (!saved) return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — لم يُحفظ. تحقق من الإنترنت وحاول مرة أخرى." };
+    try {
+      const chk = await timAttRpc("tim_doctor_login", { p_code: a }, 10000);
+      if (!chk || !chk.ok || !chk.data) return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." };
+    } catch (e) { return { ok: false, msg: "حُفظ الرمز محلياً فقط ولم يتأكد في السحابة — أعد المحاولة." }; }
+    // The session's retained credential is the code just changed —
+    // keep it in step so the cloud tools keep working this session.
+    try { window.__timDoctorCode = a; } catch (e2) {}
+    return { ok: true, msg: "تم تغيير رمز حسابك بنجاح — استخدم رمزك الجديد عند الدخول بالرمز." };
+  }
+
   async function timGoogleChangeMyCode(newCode, confirmCode, currentCode) {
     const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
     // AUDIT2 2026-12-07 (F-05): a Doctor has no studentProfile.googleEmail
@@ -15391,6 +15491,12 @@ create policy "Authenticated write vault"
     let _sessEm = "";
     try { const _raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY); if (_raw) _sessEm = JSON.parse(_raw).email || ""; } catch (e) {}
     const em = timGoogleNormEmail(prof.googleEmail || docProf.googleEmail || _sessEm || "");
+    // PHASE2-C (D15): a §67 private-code doctor has no Google email —
+    // his code lives in tim_doctor_accounts, keyed by NAME. Route him
+    // to the account-code flow, never to the email-keyed flow below
+    // (a stale session email must not change another account's code).
+    const _bMode = (typeof timBoundDoctor === "function" && timBoundDoctor()) ? timBoundDoctor().mode : "";
+    if (_bMode === "doctor-account") return await timGoogleChangeMyDoctorAccountCode(newCode, confirmCode, currentCode);
     if (!em) return { ok: false, msg: "هذا الخيار متاح فقط بعد الدخول بإيميل Google." };
     const a = String(newCode || "").trim(), b = String(confirmCode || "").trim(), cur = String(currentCode || "").trim();
     // SECURITY AUDIT 2026-12-07 (F4/F3): minimum 8 characters (was 4
@@ -15719,7 +15825,15 @@ create policy "Authenticated write vault"
   function timGoogleDoctorCodeCardHtml() {
     if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return "";
     const prof = (typeof extState !== "undefined" && extState && extState.doctorProfile) ? extState.doctorProfile : {};
-    if (!prof.googleEmail) return "";
+    // PHASE2-C (D15): the card renders for a BOUND doctor, not only
+    // when a Google email is present — a §67 private-code doctor
+    // (mode "doctor-account") has no Google email and never saw it.
+    // A §69 card-picked doctor (mode "card") has no account code to
+    // change, so he still gets no card.
+    if (!prof.googleEmail) {
+      const _b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (!_b || (_b.mode !== "doctor-account" && _b.mode !== "google")) return "";
+    }
     return `
       <div class="tim-gloss-card rounded-2xl border-2 border-indigo-200 p-5 space-y-3 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -15975,6 +16089,14 @@ create policy "Authenticated write vault"
         const row = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
         if (row && row.theoGroups) return timDoctorTheoGroupsOf(row.theoGroups);
       }
+      // PHASE2-C (D3/D8): a §67 private-code doctor has no email —
+      // resolve his row by NAME (the same source the server's name
+      // fallback uses), so his assigned groups pin here too.
+      if (b && b.name && typeof timGoogleLoadUsers === "function") {
+        const nm = String(b.name).trim().toLowerCase();
+        const row = timGoogleLoadUsers().find(u => u && u.role === "Doctor" && u.name && String(u.name).trim().toLowerCase() === nm);
+        if (row && row.theoGroups) return timDoctorTheoGroupsOf(row.theoGroups);
+      }
     } catch (e) {}
     return [];
   }
@@ -15989,6 +16111,14 @@ create policy "Authenticated write vault"
       const em = (typeof extState !== "undefined" && extState && extState.doctorProfile && extState.doctorProfile.googleEmail) ? extState.doctorProfile.googleEmail : "";
       if (em && typeof timGoogleLoadUsers === "function" && typeof timGoogleNormEmail === "function") {
         const row = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
+        if (row && row.pracGroup) return timDoctorPracGroupsOf(row.pracGroup);
+      }
+      // PHASE2-C (D3/D8): a §67 private-code doctor has no email —
+      // resolve his row by NAME (the same source the server's name
+      // fallback uses), so his assigned groups pin here too.
+      if (b && b.name && typeof timGoogleLoadUsers === "function") {
+        const nm = String(b.name).trim().toLowerCase();
+        const row = timGoogleLoadUsers().find(u => u && u.role === "Doctor" && u.name && String(u.name).trim().toLowerCase() === nm);
         if (row && row.pracGroup) return timDoctorPracGroupsOf(row.pracGroup);
       }
     } catch (e) {}
@@ -16158,6 +16288,10 @@ create policy "Authenticated write vault"
       if (timGoogleDoctorVerifiedFor(entry, _docLocal)) {
         const bound = timGoogleBindDoctor(entry, name);
         subject = bound ? bound.subjects[0] : subject;
+        // PHASE2-C (D1/D2): a Google-signed-in doctor has the same
+        // no-code gap — mint the session token from his verified
+        // job number too.
+        await timDoctorMintJobSessionOrWarn(entry);
         // fall through to timGateEnterSession(role) below
       } else {
         if (_allowPrompt) timGooglePromptJobNumber(email, name, entry);
@@ -17409,6 +17543,9 @@ create policy "Authenticated write vault"
         timGoogleHideJobNumScreen();
         try { await timGoogleMarkJobVerified(timGooglePendingJob.email, entry); } catch (e) {}
         const bound = timGoogleBindDoctor(entry, timGooglePendingJob.name);
+        // PHASE2-C (D1/D2): the proven job number mints the session
+        // token the code-gated cloud tools accept.
+        await timDoctorMintJobSessionOrWarn(entry);
         timGateEnterSession("Doctor");
         showToast("👨‍⚕️ أهلاً " + (timGooglePendingJob.name || entry.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || entry.subject || "") + ".", "success");
       });
@@ -17420,6 +17557,44 @@ create policy "Authenticated write vault"
     }
     const inp = document.getElementById("tim-google-jobnum");
     if (inp) { inp.value = ""; inp.focus(); }
+  }
+
+  // PHASE2-C (D1/D2) 2026-12-09: mint a server-side doctor session
+  // after a job number has been PROVEN (job-number-only, email +
+  // job, or Google + verified job number). The RPC
+  // tim_doctor_job_session (see tim_doctor_job_session.sql) returns
+  // a random 64-hex-char token — NEVER the job number itself — and
+  // the token is kept in memory only (window.__timDoctorCode, the
+  // §67 posture): never in storage, never logged, dies with the
+  // page. The token is what the code-gated roster / sheet / upload /
+  // save RPCs accept. If the SQL file has not been run yet the RPC
+  // answers PGRST202 — entry still opens (the job number was
+  // already proven), but the cloud tools stay dead and the doctor
+  // is told why instead of failing silently.
+  async function timDoctorMintJobSession(entry) {
+    const jobNum = (entry && (entry.jobNumber || entry.job_number)) ? timGoogleNormJobNum(entry.jobNumber || entry.job_number) : "";
+    if (!jobNum || !supabaseClient) return { ok: false, error: "no-job" };
+    try {
+      const rr = await timWithTimeout(supabaseClient.rpc("tim_doctor_job_session", { p_job_number: jobNum }), 8000);
+      if (rr && rr.__timTimeout) return { ok: false, error: "timeout" };
+      if (rr && rr.error) {
+        if (/PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "rpc_error" };
+      }
+      const data = rr && rr.data;
+      if (data && data.ok && data.session_token) {
+        try { window.__timDoctorCode = data.session_token; } catch (e) {}
+        return { ok: true };
+      }
+      return { ok: false, error: (data && data.error) || "refused" };
+    } catch (e) { return { ok: false, error: "exception" }; }
+  }
+  async function timDoctorMintJobSessionOrWarn(entry) {
+    const r = await timDoctorMintJobSession(entry);
+    if (r.ok) return r;
+    if (r.error === "rpc_missing") showToast("دخلت صفحتك، لكن أدوات السحابة (الكشف والمحاضرات) تحتاج تشغيل ملف tim_doctor_job_session.sql — أخبر المشرف العام.", "warning");
+    else if (r.error !== "no-job") showToast("تعذّر تفعيل أدوات السحابة لهذه الجلسة — تحقق من الإنترنت وحاول إعادة الدخول.", "warning");
+    return r;
   }
 
   // Gate login by Google email + job number (no Google sign-in
@@ -17443,6 +17618,9 @@ create policy "Authenticated write vault"
     // student identity from a previous sign-in on this device.
     try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
     const bound = timGoogleBindDoctor(entry, entry.name || "");
+    // PHASE2-C (D1/D2): the proven job number mints the session
+    // token the code-gated cloud tools accept.
+    await timDoctorMintJobSessionOrWarn(entry);
     try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
     try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
     timGateEnterSession("Doctor");
@@ -17527,6 +17705,9 @@ create policy "Authenticated write vault"
     try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
     const bound = timGoogleBindDoctor(entry, entry.name || "");
     if (!bound) return { error: "no-subject" };
+    // PHASE2-C (D1/D2): the proven job number mints the session
+    // token the code-gated cloud tools accept.
+    await timDoctorMintJobSessionOrWarn(entry);
     try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
     try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
     try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry("Doctor"); } catch (e2) {} // FIX1-B4: returning-code marker (display only)
@@ -22624,7 +22805,9 @@ create policy "Authenticated write vault"
     const canDownload = hasPerm("canDownloadFiles");
     const filesCfg = extState.settings.files;
 
-    const filtered = extState.libraryFiles.filter(f => {
+    // PHASE2-C (D6): for a Student the local grid is filtered to
+    // his own groups too — same own-labels rule as the portal.
+    const filtered = timLfOwnGroupItems(extState.libraryFiles.filter(f => {
       if (extUi.libraryShowTrash ? !f.deleted : f.deleted) return false;
       if (ui.role === "Student" && !f.published) return false;
       if (extUi.librarySubject !== "ALL" && f.subject !== extUi.librarySubject) return false;
@@ -22634,7 +22817,7 @@ create policy "Authenticated write vault"
         if (!(f.title + " " + f.fileName + " " + f.subject + " " + (f.doctor || "") + " " + (f.description || "")).toLowerCase().includes(q)) return false;
       }
       return true;
-    });
+    }));
 
     return `
       <div class="space-y-4">
@@ -27726,7 +27909,21 @@ async function timCodesPollCheck() {
       const _b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
       if (!_b) { showToast("حفظ التحضير يتطلب حساب دكتور مربوط — سجّل دخولك برقم الوظيفة أو بـ Google أولاً.", "error"); return; }
       if (_b.subjects.length && _b.subjects.indexOf(sheet.subject) < 0) { showToast("لا يمكنك حفظ تحضير لمادة خارج مادتك.", "error"); return; }
-      if (sheet.kind === "prac" && _b.pracGroups.length && sheet.grp && _b.pracGroups.indexOf(Number(sheet.grp)) < 0 && _b.pracGroups.indexOf(String(sheet.grp)) < 0) { showToast("لا يمكنك حفظ تحضير لمجموعة خارج مجموعاتك.", "error"); return; }
+      // PHASE2-C (D14): the prac check is guarded — a §67 doctor's
+      // identity carries no pracGroups array, and the unguarded
+      // .length threw instead of refusing. The theo branch mirrors
+      // the library upload handler: a theo doctor assigned only A
+      // cannot save a B sheet.
+      if (sheet.kind === "prac" && (_b.pracGroups || []).length && sheet.grp && (_b.pracGroups || []).indexOf(Number(sheet.grp)) < 0 && (_b.pracGroups || []).indexOf(String(sheet.grp)) < 0) { showToast("لا يمكنك حفظ تحضير لمجموعة خارج مجموعاتك.", "error"); return; }
+      if (sheet.kind === "theo" && (_b.theoGroups || []).length && sheet.grp && (_b.theoGroups || []).indexOf(String(sheet.grp)) < 0) { showToast("لا يمكنك حفظ تحضير لمجموعة خارج مجموعاتك.", "error"); return; }
+      // PHASE2-C (D3/D8): a KNOWN doctor with no groups recorded at
+      // all cannot save a sheet — the same fail-closed rule as the
+      // publish scope. A genuinely unbound session (no scope) keeps
+      // the legacy behaviour.
+      if (typeof timDoctorPublishScope === "function") {
+        const _sc = timDoctorPublishScope();
+        if (_sc && _sc.noGroups) { showToast("لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها.", "error"); return; }
+      }
     }
     // ATTENDANCE_FIX63: a Doctor never even starts a save over an
     // already-saved sheet (the server refuses it too — this is the
@@ -28128,6 +28325,10 @@ async function timCodesPollCheck() {
     const _docTheoGroups = (typeof timDoctorTheoGroups === "function") ? timDoctorTheoGroups() : [];
     const _docIsTheo = (typeof timBoundDoctor === "function" && timBoundDoctor() && timBoundDoctor().division === "theo") || _docTheoGroups.length > 0;
     const _theoGrpLocked = (_docIsTheo && _docTheoGroups.length === 1) ? _docTheoGroups[0] : "";
+    // PHASE2-C (D3/D8): a KNOWN doctor with no groups recorded at
+    // all gets no free picker — the notice instead, and the save is
+    // refused in timAttSaveSheet by the same scope.
+    const _docNoGroups = (typeof ui !== "undefined" && ui && ui.role === "Doctor" && typeof timDoctorPublishScope === "function") ? (() => { const _s = timDoctorPublishScope(); return !!(_s && _s.noGroups); })() : false;
     if (kind === "theo" && _docTheoGroups.length && _docTheoGroups.indexOf(String(timAttUi.grp)) === -1) timAttUi.grp = _docTheoGroups[0];
     // ATTENDANCE_FIX63 (Defect 4): a roster-management group
     // selection pointing at a group that no longer exists (just
@@ -28141,6 +28342,8 @@ async function timCodesPollCheck() {
         <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 التحضير — كشوفات الحضور</h3>
         <p class="text-[11px] text-slate-500 mt-0.5">التحضير لكل مادة على حدة: اختر المادة والمحاضرة والمجموعة، علّم الحضور والغياب، ثم «💾 حفظ ورفع» — قبل الحفظ لا يُنشر أي شيء، وبعده يراه كل الطلاب فوراً. الكشف المرفوع يُقفل ولا يمكن للدكتور تعديله أو رفعه مرتين — التصحيح للأدمن والسوبر أدمن فقط.</p>
       </div>
+
+      ${timAttRosterEmptyBannerHtml()}
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <div>
@@ -28158,12 +28361,14 @@ async function timCodesPollCheck() {
         </div>
         <div>
           <label class="block text-[11px] font-bold text-slate-600 mb-1">${kind === "theo" ? "المجموعة النظرية" : "المجموعة العملية"}</label>
-          ${kind === "theo" ? (_theoGrpLocked ? `
+          ${kind === "theo" ? (_docNoGroups ? `
+          <div class="w-full text-xs p-2 rounded-xl border border-amber-200 bg-amber-50 font-bold text-amber-700">لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها.</div>` : (_theoGrpLocked ? `
           <div class="w-full text-xs p-2 rounded-xl border border-rose-200 bg-rose-50 font-bold text-rose-700">المجموعة النظرية ${_theoGrpLocked === "A" ? "A — البنات" : "B — العيال"} — مثبّتة لك من الإدارة</div>` : `
           <div class="flex gap-1.5">
             <button data-timatt-grp="A" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.grp === 'A' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-700 border-slate-200'}">A — البنات</button>
             <button data-timatt-grp="B" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.grp === 'B' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-700 border-slate-200'}">B — العيال</button>
-          </div>`) : (pracGrpLocked ? `
+          </div>`)) : (_docNoGroups ? `
+          <div class="w-full text-xs p-2 rounded-xl border border-amber-200 bg-amber-50 font-bold text-amber-700">لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها.</div>` : (pracGrpLocked ? `
           <div class="w-full text-xs p-2 rounded-xl border border-indigo-200 bg-indigo-50 font-bold text-[#5B63F6]">المجموعة العملية ${pracGrpLocked} — مثبّتة لك من الإدارة (تحضير هذه المجموعة فقط)</div>` : (pracGrpChoices.length ? `
           <div class="space-y-1.5">
             <div class="flex flex-wrap gap-1.5">
@@ -28174,7 +28379,7 @@ async function timCodesPollCheck() {
           <select id="timatt-grp-select" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
             <option value="">— اختر المجموعة —</option>
             ${groups.map(g => `<option value="${g}" ${String(g) === timAttUi.grp ? "selected" : ""}>المجموعة ${g}</option>`).join("")}
-          </select>`))}
+          </select>`)))}
         </div>
       </div>
 
@@ -28346,6 +28551,9 @@ async function timCodesPollCheck() {
     const counts = timAttMarkCounts(sh);
     const sections = timAttSheetSections(sh.kind, sh.grp);
     const locked = timAttSheetLocked(sh);
+    // PHASE2-C (D9): an empty sheet because the roster never loaded
+    // says so, instead of rendering 0/0/0 as if the group were empty.
+    const _rosterEmpty = sections.reduce((a, s) => a + ((s && s.students) || []).length, 0) === 0 && typeof TIM_ROSTER_BASE !== "undefined" && (!TIM_ROSTER_BASE || !TIM_ROSTER_BASE.length) && TIM_ROSTER94.status !== "loaded";
     const dis = locked ? " disabled" : "";
     return `
     <div class="rounded-2xl border ${sh.dirty ? "border-amber-300" : "border-slate-200"} p-3.5 space-y-3 bg-white/60">
@@ -28368,6 +28576,7 @@ async function timCodesPollCheck() {
         <button id="timatt-all-present" type="button" class="ms-auto px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>✓✓ الكل حاضر</button>
         <button id="timatt-clear-marks" type="button" class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-600${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>مسح العلامات</button>
       </div>
+      ${_rosterEmpty ? `<p class="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] font-bold text-amber-800">⚠️ لا أسماء في هذا الكشف لأن أسماء الطلاب لم تُجلب من السحابة بعد — تحقق من الإنترنت وملف tim_privacy94.sql، ثم أعد فتح الصفحة.</p>` : ""}
       <div class="space-y-3">
         ${sections.map(sec => `
           <div>
@@ -28391,7 +28600,7 @@ async function timCodesPollCheck() {
           </div>`).join("")}
       </div>
       ${locked ? `<button type="button" disabled class="w-full py-2.5 rounded-xl bg-slate-300 text-slate-500 text-sm font-extrabold cursor-not-allowed">🔒 ${(typeof timAttCtlMarkingBlocked === "function" && timAttCtlMarkingBlocked()) ? timAttCtlRevokedNoticeText() : timAttLockedLabel()}</button>
-      <p class="text-[10px] text-slate-400 text-center">يمكنك تغيير التاريخ أعلاه لفتح كشف جديد ليوم لم يُحفظ بعد.</p>` : `<button id="timatt-save-btn" type="button" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm">💾 حفظ ورفع — ينشر الكشف لكل الطلاب فوراً</button>
+      <p class="text-[10px] text-slate-400 text-center">لتحضير جديد أنشئ محاضرة جديدة من زر «+ محاضرة جديدة».</p>` : `<button id="timatt-save-btn" type="button" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm">💾 حفظ ورفع — ينشر الكشف لكل الطلاب فوراً</button>
       <p class="text-[10px] text-slate-400 text-center">حتى تضغط «حفظ ورفع» تبقى العلامات على هذه الصفحة فقط ولا تُحفظ في أي مكان.</p>`}
     </div>`;
   }
@@ -30586,6 +30795,10 @@ async function timCodesPollCheck() {
     if (!res || !res.ok) return null; // missing RPC → role codes only
     const ident = timDoctorAcctNormalizeLogin(res.data);
     if (!ident) return null;
+    // PHASE2-C (D15): mark the §67 origin, so the code-change flow
+    // can tell a private-code doctor (code in tim_doctor_accounts,
+    // keyed by NAME) from a Google-bound one (email-keyed flow).
+    ident.mode = "doctor-account";
     timDoctorAcctState.bound = ident;
     timDoctorAcctState.available = true;
     try { window.__timBoundDoctor = ident; } catch (e) {}
@@ -30642,40 +30855,71 @@ async function timCodesPollCheck() {
   // (A/B); "All" is never offered to a scoped doctor. Unbound
   // sessions and bound doctors with NO assignment yet keep the
   // legacy free choice until the owner assigns them.
+  // PHASE2-C (D3/D8) 2026-12-09: fail closed. Returns null ONLY for
+  // a genuinely unbound session (no binding and no owner row — a
+  // role-code doctor with no account), which keeps the legacy free
+  // choice. A KNOWN doctor (bound, or with an owner row) gets a
+  // scope built from his RECORDED groups — both divisions when
+  // both are recorded — and when NO groups are recorded at all he
+  // gets {noGroups:true}: the form shows "لم تُحدَّد مجموعاتك
+  // بعد" and publish/save are refused until the Super Admin
+  // assigns his groups. (Before: division "both" or empty groups
+  // both fell through to the legacy All + A + B + 19 list.)
   function timDoctorPublishScope() {
     try {
       let division = "";
       let pracGroups = [];
       let theoGroups = [];
+      let known = false;
       const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
       if (b) {
+        known = true;
         division = String(b.division || "");
         pracGroups = Array.isArray(b.pracGroups) ? b.pracGroups.slice()
           : ((typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(b.pracGroup || "") : []);
         theoGroups = Array.isArray(b.theoGroups) ? b.theoGroups.slice()
           : ((typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(b.theoGroups || "") : []);
-      } else if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
-        // Google-doctor fallback: the owner's row by email — works
-        // even when the in-memory binding did not survive a cold
-        // reload (the attendance helpers use the same fallback).
+      }
+      // Google-doctor fallback: the owner's row by email — works
+      // even when the in-memory binding did not survive a cold
+      // reload (the attendance helpers use the same fallback).
+      // It also fills groups the binding itself does not carry.
+      if (!known || (!pracGroups.length && !theoGroups.length)) {
         let em = "";
         try { em = (extState && extState.doctorProfile && extState.doctorProfile.googleEmail) ? String(extState.doctorProfile.googleEmail) : ""; } catch (e) {}
         if (em && typeof timGoogleLoadUsers === "function" && typeof timGoogleNormEmail === "function") {
           const row = timGoogleLoadUsers().find(u => u && timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
           if (row && row.role === "Doctor") {
-            division = row.doctorType === "theo" ? "theo" : row.doctorType === "prac" ? "prac" : "both";
-            pracGroups = (typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(row.pracGroup || "") : [];
-            theoGroups = (typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(row.theoGroups || "") : [];
+            known = true;
+            if (!division) division = row.doctorType === "theo" ? "theo" : row.doctorType === "prac" ? "prac" : "both";
+            if (!pracGroups.length) pracGroups = (typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(row.pracGroup || "") : [];
+            if (!theoGroups.length) theoGroups = (typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(row.theoGroups || "") : [];
           }
         }
       }
-      if (division !== "prac" && division !== "theo") return null;
-      if (division === "prac" && !pracGroups.length) return null; // no assignment yet → legacy free choice
-      if (division === "theo" && !theoGroups.length) return null; // no assignment yet → legacy free choice
-      const groupLabels = division === "prac"
-        ? pracGroups.map(g => "Practical Group " + String(g).padStart(2, "0"))
-        : theoGroups.map(g => g === "A" ? "Group A – البنات" : "Group B – العيال");
-      return { division: division, groupLabels: groupLabels };
+      // §67 fallback: a private-code doctor has no email — resolve
+      // his row by NAME (the same source the server's name fallback
+      // uses).
+      if (!known || (!pracGroups.length && !theoGroups.length)) {
+        const nm = (b && b.name) ? String(b.name).trim().toLowerCase() : "";
+        if (nm && typeof timGoogleLoadUsers === "function") {
+          const row = timGoogleLoadUsers().find(u => u && u.role === "Doctor" && u.name && String(u.name).trim().toLowerCase() === nm);
+          if (row) {
+            known = true;
+            if (!division) division = row.doctorType === "theo" ? "theo" : row.doctorType === "prac" ? "prac" : "both";
+            if (!pracGroups.length) pracGroups = (typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(row.pracGroup || "") : [];
+            if (!theoGroups.length) theoGroups = (typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(row.theoGroups || "") : [];
+          }
+        }
+      }
+      if (!known) return null; // genuinely unbound → legacy free choice
+      if (!pracGroups.length && !theoGroups.length) {
+        return { division: division || "both", groupLabels: [], noGroups: true };
+      }
+      const groupLabels = [];
+      pracGroups.forEach(g => groupLabels.push("Practical Group " + String(g).padStart(2, "0")));
+      theoGroups.forEach(g => groupLabels.push(g === "A" ? "Group A – البنات" : "Group B – العيال"));
+      return { division: (division === "prac" || division === "theo") ? division : "both", groupLabels: groupLabels };
     } catch (e) { return null; }
   }
 
@@ -30684,6 +30928,9 @@ async function timCodesPollCheck() {
   // 19 practical groups) otherwise.
   function timDoctorPublishGroupOptionsHtml() {
     const scope = timDoctorPublishScope();
+    if (scope && scope.noGroups) {
+      return '<option value="" disabled>لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها</option>';
+    }
     if (!scope) {
       return '<option value="All">جميع طلاب الدفعة</option>'
         + '<option value="Group A – البنات">Group A – البنات (نظري)</option>'
@@ -30702,7 +30949,9 @@ async function timCodesPollCheck() {
   const TIM_DOCTOR_PUBLISH_NEUTRAL_TYPES = ["Tutorials", "Seminars", "Workshops", "Revision Sessions", "Exams", "Other Academic Activities"];
   function timDoctorPublishActivityTypes() {
     const scope = timDoctorPublishScope();
-    if (!scope) return ACTIVITY_TYPES;
+    // PHASE2-C (D3): no groups yet, or groups in both divisions —
+    // the group check is the bound; the full activity list stays.
+    if (!scope || scope.noGroups || scope.division === "both") return ACTIVITY_TYPES;
     const keep = scope.division === "prac" ? TIM_DOCTOR_PUBLISH_PRAC_TYPES : TIM_DOCTOR_PUBLISH_THEO_TYPES;
     return ACTIVITY_TYPES.filter(t => t && (keep.indexOf(t.id) !== -1 || TIM_DOCTOR_PUBLISH_NEUTRAL_TYPES.indexOf(t.id) !== -1));
   }
@@ -30714,12 +30963,17 @@ async function timCodesPollCheck() {
   function timDoctorPublishTargetAllowed(targetGroup, activityType) {
     const scope = timDoctorPublishScope();
     if (!scope) return { ok: true };
+    if (scope.noGroups) {
+      return { ok: false, reason: "لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها." };
+    }
     const tg = String(targetGroup || "");
     if (scope.groupLabels.indexOf(tg) === -1) {
       return { ok: false, reason: "المجموعة المستهدفة خارج نطاقك — يمكنك النشر لمجموعاتك المعينة فقط (" + scope.groupLabels.join("، ") + ")." };
     }
     const div = (typeof timDivFromValue87 === "function") ? timDivFromValue87(activityType) : "";
-    if (div && div !== scope.division) {
+    // A "both" doctor (groups in both divisions) is not confined to
+    // one division — the group check above is his bound.
+    if (div && scope.division !== "both" && div !== scope.division) {
       return { ok: false, reason: "نوع النشاط خارج نطاقك — أنت دكتور " + (scope.division === "prac" ? "عملي" : "نظري") + " ولا يمكنك نشر نشاط من القسم الآخر." };
     }
     return { ok: true };
