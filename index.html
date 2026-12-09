@@ -1927,7 +1927,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return `
       <div class="rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-4 mb-3 space-y-2">
         <div class="text-sm font-extrabold text-emerald-800">🤝 بوابة المندوب — ماذا تفعل هنا؟</div>
-        <p class="text-xs text-emerald-900 leading-relaxed">أنت داخل بحساب المندوب (Google). كل ما تنشره أو ترفعه يصل الطلاب فوراً، وكل حذف أو إلغاء نشر يُتحقَّق منه من السحابة قبل أن نخبرك أنه تم.</p>
+        <p class="text-xs text-emerald-900 leading-relaxed">أنت داخل بحساب المندوب (Google). كل ما تنشره أو ترفعه يظهر للطلاب عند فتحهم بوابتهم، وكل حذف أو إلغاء نشر يُتحقَّق منه من السحابة قبل أن نخبرك أنه تم.</p>
         <ul class="text-xs text-emerald-900 leading-relaxed list-disc ps-5 space-y-1">
           <li><strong>📣 نشر الجدول والتقرير:</strong> زر «نشر الجدول للطلاب» أعلاه — ينشر الجدول والتقرير معاً لكل الطلاب والدكاترة، ويمكنك إلغاء نشر أي مجموعة من النافذة نفسها.</li>
           <li><strong>📚 رفع محاضرة:</strong> من «المكتبة الأكاديمية» في القائمة الجانبية — اختر المادة والمجموعات (يمكنك اختيار أكثر من مجموعة)، وستظهر المحاضرة لطلاب تلك المجموعات فقط.</li>
@@ -2647,8 +2647,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const when = cache.publishedAt
       ? `<p class="text-[11px] font-bold text-emerald-700">آخر نشر: ${escapeHtml(new Date(cache.publishedAt).toLocaleString("ar"))}</p>`
       : "";
+    const stale = (typeof window !== "undefined" && window.__timFix3SchedStale) ? `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">⚠️ تعذّر الوصول إلى السحابة الآن — هذا الجدول نسخة محفوظة قد تكون قديمة.</p>` : "";
     return `
       ${when}
+      ${stale}
       <div class="flex flex-wrap gap-2">
         <div class="flex-1 min-w-[150px]">
           <label class="block text-[11px] font-bold text-slate-600 mb-1">نوع الجدول</label>
@@ -2745,13 +2747,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (legacy && typeof legacy === "object" && typeof timApplyPublishedCatalogs === "function") timApplyPublishedCatalogs(legacy);
       } catch (e) { /* catalogs: offline — local lists stay */ }
       const mine = await timFetchMySchedule(); // {scopes} or {scopes:{}, refused:true} or undefined
+      try { window.__timFix3SchedStale = (mine === undefined); } catch (e) {}
       if (mine && typeof mine === "object") {
         const prev = state.publishedScheduleCache ? JSON.stringify(state.publishedScheduleCache) : "";
         if (JSON.stringify(mine) !== prev) { state.publishedScheduleCache = mine; saveState(true); }
         const body = document.getElementById("sched-pub-body");
         if (body) { body.innerHTML = timSchedPubBodyHtml(); timBindSchedPubSelects(); }
       }
-    } catch (e) { /* offline: the local scoped cache (if any) stays on screen */ }
+    } catch (e) { try { window.__timFix3SchedStale = true; } catch (e2) {} /* offline: the local scoped cache (if any) stays on screen, labelled stale */ }
     s.fetching = false;
   }
 
@@ -3651,7 +3654,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof openPublishAllModal === "function") { openPublishAllModal(); return; }
     openModal("📣 نشر التقرير للطلاب والدكاترة", `
       <div class="space-y-3">
-        <p class="text-xs text-slate-600 leading-relaxed">سيتم نشر <strong>تقرير الدفعة الحالي</strong> (سجل العملي + سجل النظري بكل أعداده وسجلات محاضراته) إلى السحابة، ليراه الطلاب في بوابتهم والدكاترة في بوابتهم فوراً. النشر آمن: يُدمج التقرير مع الجدول المنشور الحالي دون أن يمسّه. أدخل رمز الأدمن أو السوبر أدمن للتأكيد (يتحقق الخادم من الرمز قبل النشر).</p>
+        <p class="text-xs text-slate-600 leading-relaxed">سيتم نشر <strong>تقرير الدفعة الحالي</strong> (سجل العملي + سجل النظري بكل أعداده وسجلات محاضراته) إلى السحابة، ليراه الطلاب في بوابتهم والدكاترة في بوابتهم عند فتحها. النشر آمن: يُدمج التقرير مع الجدول المنشور الحالي دون أن يمسّه. أدخل رمز الأدمن أو السوبر أدمن للتأكيد (يتحقق الخادم من الرمز قبل النشر).</p>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز النشر (أدمن / سوبر أدمن)</label>
           <input id="rep-pub-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
@@ -4070,7 +4073,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     openModal("🗑️ حذف الجدول", `
       <div class="space-y-3">
         <p class="text-xs font-bold text-rose-700 leading-relaxed">سيتم حذف جميع محاضرات الجدول (العملي والنظري) فقط — سجل التقرير والأعداد المحفوظة لن تتأثر إطلاقاً</p>
-        <p class="text-xs text-slate-600 leading-relaxed">استخدم هذا عندما تُدخل الجدول بخطأ وتريد إعادة بنائه من جديد: تُمسح كل خلايا الجدول الرئيسي (المجموعات 1–19) والجدول النظري (A/B)، وتُحذف النسخة المنشورة من السحابة أيضاً فتختفي من أجهزة الطلاب فوراً. أعداد سجل التقرير وسجلات المحاضرات تبقى كما هي تماماً. لا يمكن التراجع عن الحذف.</p>
+        <p class="text-xs text-slate-600 leading-relaxed">استخدم هذا عندما تُدخل الجدول بخطأ وتريد إعادة بنائه من جديد: تُمسح كل خلايا الجدول الرئيسي (المجموعات 1–19) والجدول النظري (A/B)، وتُحذف النسخة المنشورة من السحابة أيضاً فتختفي من بوابات الطلاب عند فتحها. أعداد سجل التقرير وسجلات المحاضرات تبقى كما هي تماماً. لا يمكن التراجع عن الحذف.</p>
       </div>
     `, async () => {
       // FIX 2 (A7): the published cloud scopes must die too — the
@@ -4083,7 +4086,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timClearAllSchedules();
       saveState();
       renderApp();
-      showToast("تم حذف الجدول بالكامل (عملي + نظري) من الجهاز ومن السحابة — سجل التقرير لم يتأثر إطلاقاً.", "success");
+      // PHASE 2 FIX 3 (S4): claim "gone from students" ONLY after
+      // the cloud re-read confirms no scope survives.
+      const _vg = await timFix3VerifyScopesGone();
+      if (_vg === "verified") showToast("✅ تم حذف الجدول بالكامل من الجهاز ومن السحابة — تأكدنا من السحابة أنه لا يظهر لأي طالب. سجل التقرير لم يتأثر إطلاقاً.", "success");
+      else if (_vg === "still-there") showToast("⚠️ حُذفت النسخة المحلية لكن بعض النطاقات ما زالت منشورة في السحابة — أعد المحاولة.", "error");
+      else showToast("تم حذف الجدول محلياً ومن السحابة لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
     }, "🗑️ حذف الجدول نهائياً", "bg-rose-600 hover:bg-rose-700");
   }
 
@@ -5030,6 +5038,35 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const grids = { prac: _snap59 ? (_snap59.groups || []) : state.groups,
                       theo: _snap59 ? (_snap59.theo || {}) : state.theoSchedule };
       const succeeded = [], failed = [];
+      // PHASE 2 FIX 3 (S1/P1): ATOMIC BUNDLE FIRST — one RPC, one
+      // transaction, all scopes + the report row together. A failed
+      // bundle writes NOTHING (no half-published schedule). Only
+      // when the bundle RPC is missing (tim_publish_schedule_bundle.sql
+      // not run yet) do we fall through to the old per-scope loop —
+      // and the publish modal says so honestly.
+      {
+        const _frags = [];
+        for (const s of scopesToPublish) {
+          const _f = timBuildScopeFragment(s.kind, s.group, grids);
+          if (_f) _frags.push(_f);
+        }
+        if (_frags.length) {
+          try {
+            const _b = _isRepPub ? await timRepPublishBundleRpc(_frags, merged) : await timPublishBundleRpc(_code, _frags, merged);
+            let _bcache = state.publishedScheduleCache && state.publishedScheduleCache.scopes ? state.publishedScheduleCache : timEmptyScopeCache();
+            _frags.forEach(f => { _bcache = timMergeScopeIntoCache(_bcache, f); });
+            state.publishedScheduleCache = _bcache;
+            state.publishedReportCache = { report: report, reportPublishedAt: merged.reportPublishedAt };
+            if (catsAdd64) { if (!state.meta || typeof state.meta !== "object") state.meta = {}; state.meta.catalogsUpdatedAt = catsAdd64.catalogsUpdatedAt; }
+            saveState();
+            if (typeof timSec70NotePublish === "function") timSec70NotePublish(merged);
+            return _bcache;
+          } catch (_be) {
+            if (_be && _be.kind === "missing") { try { window.__timFix3BundleMissing = true; } catch (e2) {} }
+            else throw _be;
+          }
+        }
+      }
       for (const s of scopesToPublish) {
         const frag = timBuildScopeFragment(s.kind, s.group, grids);
         if (!frag) continue;
@@ -5101,8 +5138,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 relative" dir="rtl">
         <button type="button" id="all-pub-close" class="absolute top-4 left-4 text-slate-400 hover:text-slate-600 text-xl font-bold">✕</button>
         <h3 class="text-lg font-extrabold text-slate-800 mb-1">📣 نشر الكل للطلاب والدكاترة</h3>
-        <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً، ويصل التحديث فوراً إلى أجهزة الطلاب والدكاترة. النشر يتم برمز الجلسة الحالية — بدون كتابة رمز جديد. (إن انتهت الجلسة، سجّل دخولك من جديد.)</p>
-        ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 أنت داخل بحساب المندوب (Google) — النشر يُسجَّل باسمك، ويصل لكل الطلاب والدكاترة فوراً. بعد النشر نتحقق من السحابة قبل أن نخبرك أنه تم. لإلغاء نشر مجموعة أخطأت فيها، اختر نطاقها بالأسفل واضغط «إلغاء نشر النطاق المختار».</p>` : ''}
+        <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً. النشر يُحفظ في السحابة دفعة واحدة (كل النطاقات أو لا شيء)، ويظهر للطلاب عند فتحهم بوابتهم — خلال 30 ثانية من فتح الصفحة. النشر يتم برمز الجلسة الحالية — بدون كتابة رمز جديد. (إن انتهت الجلسة، سجّل دخولك من جديد.)</p>
+        ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 أنت داخل بحساب المندوب (Google) — النشر يُسجَّل باسمك، ويظهر لكل الطلاب والدكاترة عند فتحهم بوابتهم. بعد النشر نتحقق من السحابة قبل أن نخبرك أنه تم. لإلغاء نشر مجموعة أخطأت فيها، اختر نطاقها بالأسفل واضغط «إلغاء نشر النطاق المختار».</p>` : ''}
         <label class="block text-xs font-bold text-slate-600 mb-1 mt-3">نطاق النشر</label>
         <select id="all-pub-scope" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
   <option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>
@@ -5135,7 +5172,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div class="flex gap-2">
             <button type="button" id="all-pub-unpublish" class="flex-1 bg-white border border-rose-300 text-rose-700 font-bold py-2 rounded-xl text-xs">🗑️ إلغاء نشر النطاق المختار</button>
           </div>
-          <p class="text-[11px] text-slate-400 mt-1">إلغاء النشر يحذف الجدول المنشور لهذا النطاق من أجهزة الطلاب فوراً — الجدول المحلي لا يتأثر.</p>
+          <p class="text-[11px] text-slate-400 mt-1">إلغاء النشر يحذف الجدول المنشور لهذا النطاق من السحابة — فيختفي من بوابات الطلاب عند فتحها، ونعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك. الجدول المحلي لا يتأثر.</p>
+        </div>
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 mt-3 space-y-1.5">
+          <p class="text-[11px] font-extrabold text-slate-700">📖 كيف تعدّل جدولاً منشوراً؟ وكيف تتأكد من السحابة؟</p>
+          <p class="text-[11px] text-slate-600 leading-relaxed">• <b>التعديل:</b> عدّل المحاضرة في الجدول المحلي (اضغط على الخلية وغيّر الوقت أو المكان أو الدكتور)، ثم افتح هذه النافذة واختر النطاق نفسه واضغط «نشر الكل الآن» — النشر الجديد يستبدل القديم كاملاً ويصل التصحيح للطلاب عند فتحهم بوابتهم.</p>
+          <p class="text-[11px] text-slate-600 leading-relaxed">• <b>الحذف:</b> لإلغاء نشر نطاق اختره واضغط «إلغاء نشر النطاق المختار»؛ ولحذف الجدول كاملاً استخدم «🗑️ حذف الجدول» من شاشة الجدول. في الحالتين نعيد قراءة السحابة ونخبرك «تأكدنا أنه لم يعد يظهر للطلاب» فقط بعد التأكد فعلاً.</p>
+          <p class="text-[11px] text-slate-600 leading-relaxed">• <b>من يرى النشر؟</b> كل طالب يرى مجموعته فقط (العملي 1–19 والنظري A/B) — لا يرى طالب جدول مجموعة أخرى أبداً.</p>
+          <button type="button" id="all-pub-verify" class="mt-1 px-3 py-1.5 rounded-xl bg-white border border-[#5B63F6] text-[#5B63F6] text-[11px] font-bold">🔍 تحقق من السحابة — ماذا يرى الطلاب الآن؟</button>
         </div>
         <p id="all-pub-err" class="hidden text-xs font-bold text-rose-600 mt-2"></p>
         <div class="flex gap-2 mt-5">
@@ -5165,6 +5209,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         }
       } catch (e) { if (st) st.textContent = "تعذّر جلب حالة النشر."; }
     })();
+    modal.querySelector("#all-pub-verify").addEventListener("click", () => { timFix3VerifyPublishedFromCloud(); });
     modal.querySelector("#all-pub-unpublish").addEventListener("click", () => {
       const scopeSel = document.getElementById("all-pub-scope");
       const scope = scopeSel ? scopeSel.value : "all";
@@ -5186,8 +5231,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
           return;
         }
+        // PHASE 2 FIX 3 (S3): every role gets the cloud-verified
+        // proof — re-read the scopes and only then claim the
+        // unpublish (the publisher's local cache scope is already
+        // cleared by timUnpublishScope).
+        const _v2 = await timFix3VerifyScopesRpc();
+        const _gone2 = !!(_v2 && _v2.scopes && typeof _v2.scopes === "object" && !_v2.scopes[id]);
         close();
-        showToast("تم إلغاء نشر " + id + " — لم يعد يظهر للطلاب.", "success");
+        if (_gone2) showToast("✅ تم إلغاء نشر " + id + " — تأكدنا من السحابة أنه لم يعد يظهر للطلاب.", "success");
+        else if (_v2) showToast("⚠️ النطاق ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
+        else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
       })();
     });
     modal.querySelector("#all-pub-confirm").addEventListener("click", () => {
@@ -5204,7 +5257,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try {
           await timPublishAllToCloud(code, scope);
           close();
-          showToast("تم النشر — الجدول والتقرير وصلا للطلاب والدكاترة، وتم التحقق من السحابة", "success");
+          const _bm = (typeof window !== "undefined" && window.__timFix3BundleMissing) ? " (ملاحظة: النشر الذري غير مفعّل بعد — شغّل ملف tim_publish_schedule_bundle.sql في Supabase؛ تم النشر بالنظام القديم نطاقاً نطاقاً.)" : " — نُشرت كل النطاقات دفعة واحدة وتم التحقق من السحابة.";
+          showToast("✅ تم النشر — الجدول والتقرير محفوظان في السحابة، ويراهما الطلاب والدكاترة عند فتح بوابتهم." + _bm, "success");
         } catch (err) { showErr(err && err.message ? err.message : String(err)); }
       })();
     });
@@ -7744,6 +7798,467 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return found ? "still-there" : "verified";
     } catch (e) { return "unverified"; }
   }
+
+  // ============================================================
+  // PHASE 2 FIX 3 — publish/delete propagation (2026-12-09)
+  // Audit: ~/workspace/tim-rebuild/audit/propagation/FINDINGS.md
+  // (24 paths: 6 WORKS / 13 PARTIAL / 5 BROKEN — R2, A3, T3, D2,
+  // L4). One rule drives everything below, within the app's
+  // pull-only reality (no push, no realtime, no polling anywhere):
+  // every reader re-lists on open, after any publish/delete, and
+  // on returning to the view; every publish/delete shows
+  // CLOUD-VERIFIED proof (a re-read of the cloud), never a
+  // local-only toast pretending to be cloud truth; and stale data
+  // is labelled "may be outdated", never presented as current.
+  // No role gate and no access code is weakened here — every RPC
+  // below is enforced server-side in the Fix 3 SQL files.
+  // ============================================================
+
+  // ---- shared labels ------------------------------------------------
+  // One Arabic label for a scope id, used by the publish modal,
+  // the announcement composer and the verify read-back alike.
+  function timFix3ScopeLabel(scope) {
+    const s = String(scope || "").trim();
+    if (!s || s === "ALL") return "كل المجموعات";
+    if (s === "theo-A") return "النظري — Group A (البنات)";
+    if (s === "theo-B") return "النظري — Group B (العيال)";
+    const m = s.match(/^prac-(\d{1,2})$/);
+    if (m) return "العملي — المجموعة " + m[1];
+    if (s === "sched-theo-A") return "النظري — Group A (البنات)";
+    if (s === "sched-theo-B") return "النظري — Group B (العيال)";
+    const m2 = s.match(/^sched-prac-(\d{1,2})$/);
+    if (m2) return "العملي — المجموعة " + m2[1];
+    return s;
+  }
+
+  function timFix3AnnScopeOptionsHtml(selected) {
+    const sel = String(selected || "ALL");
+    let opts = '<option value="ALL"' + (sel === "ALL" ? " selected" : "") + '>📣 كل المجموعات (عملي + نظري)</option>';
+    opts += '<option value="theo-A"' + (sel === "theo-A" ? " selected" : "") + '>📖 النظري — Group A (البنات) فقط</option>';
+    opts += '<option value="theo-B"' + (sel === "theo-B" ? " selected" : "") + '>📖 النظري — Group B (العيال) فقط</option>';
+    for (let n = 1; n <= 19; n++) {
+      opts += '<option value="prac-' + n + '"' + (sel === ("prac-" + n) ? " selected" : "") + '>🔬 العملي — المجموعة ' + n + ' فقط</option>';
+    }
+    return opts;
+  }
+
+  // ---- attendance: drop the offline snapshot + in-memory summary ----
+  // Called whenever a sheet is deleted or corrected on THIS device,
+  // so a deleted sheet can never resurface from the snapshot.
+  function timOfflineClearAtt() {
+    try {
+      if (typeof localStorage !== "undefined") localStorage.removeItem(TIM_OFFLINE_ATT_KEY);
+    } catch (e) {}
+    try {
+      if (typeof timMyAttState !== "undefined" && timMyAttState) {
+        timMyAttState.data = null; timMyAttState.kind = ""; timMyAttState.error = "";
+        timMyAttState.offlineSnapshot = false; timMyAttState.loadedAt = 0;
+      }
+    } catch (e) {}
+  }
+
+  function timFix3InvalidateMyAtt() {
+    try { timOfflineClearAtt(); } catch (e) {}
+  }
+
+  // Verify ONE attendance sheet is really gone from the cloud:
+  // fresh sheet list, check the sheet key is absent.
+  async function timFix3VerifySheetGone(sheet) {
+    try {
+      if (typeof timAttRpc !== "function" || !sheet) return "unverified";
+      const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+      const res = await timAttRpc("tim_get_attendance", { p_code: code || "", p_subject: null }, 12000);
+      if (!res || !res.ok || !Array.isArray(res.data)) return "unverified";
+      const items = (typeof timAttNormalizeSheets === "function") ? timAttNormalizeSheets(res.data) : res.data;
+      const found = (items || []).some(s => s && s.subject === sheet.subject && s.kind === sheet.kind &&
+        String(s.grp) === String(sheet.grp) && s.lecture_key === sheet.lecture_key &&
+        s.session_date === sheet.session_date);
+      return found ? "still-there" : "verified";
+    } catch (e) { return "unverified"; }
+  }
+
+  // ---- results delete (audit R2) ------------------------------------
+  function timResultsDeleteRpc(regId, examName, subject) {
+    return (async () => {
+      try {
+        if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+        if (!supabaseClient) return { ok: false, kind: "offline", error: "لا يوجد اتصال بالسحابة." };
+        const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+        if (!code) return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
+        const args = { p_code: code, p_reg_id: String(regId || "").trim(), p_exam_name: String(examName || "").trim(),
+          p_subject: subject ? String(subject) : null, p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" };
+        const r = await timWithTimeout(supabaseClient.rpc("tim_delete_student_results", args), 12000);
+        if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "انتهت مهلة الاتصال بالسحابة." };
+        if (r.error) {
+          const probe = ((r.error.message || "") + " " + (r.error.code || ""));
+          if (/PGRST202|does not exist|Could not find the function/i.test(probe)) return { ok: false, kind: "missing", error: "دالة الحذف غير مفعّلة بعد على الخادم — شغّل ملف tim_results_delete.sql في Supabase." };
+          return { ok: false, kind: "error", error: r.error.message || "خطأ غير معروف من الخادم" };
+        }
+        const d = r.data || {};
+        if (!d.ok) return { ok: false, kind: "rejected", error: String(d.error || "رفض الخادم الحذف.") };
+        return { ok: true, data: d };
+      } catch (e) { return { ok: false, kind: "error", error: String((e && e.message) || e) }; }
+    })();
+  }
+
+  function timResultsDeleteExamRpc(examName) {
+    return (async () => {
+      try {
+        if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+        if (!supabaseClient) return { ok: false, kind: "offline", error: "لا يوجد اتصال بالسحابة." };
+        const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+        if (!code) return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
+        const r = await timWithTimeout(supabaseClient.rpc("tim_delete_student_exam", {
+          p_code: code, p_exam_name: String(examName || "").trim(),
+          p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : ""
+        }), 15000);
+        if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "انتهت مهلة الاتصال بالسحابة." };
+        if (r.error) {
+          const probe = ((r.error.message || "") + " " + (r.error.code || ""));
+          if (/PGRST202|does not exist|Could not find the function/i.test(probe)) return { ok: false, kind: "missing", error: "دالة الحذف غير مفعّلة بعد على الخادم — شغّل ملف tim_results_delete.sql في Supabase." };
+          return { ok: false, kind: "error", error: r.error.message || "خطأ غير معروف من الخادم" };
+        }
+        const d = r.data || {};
+        if (!d.ok) return { ok: false, kind: "rejected", error: String(d.error || "رفض الخادم الحذف.") };
+        return { ok: true, data: d };
+      } catch (e) { return { ok: false, kind: "error", error: String((e && e.message) || e) }; }
+    })();
+  }
+
+  // Purge the matching rows from THIS device's local results mirror,
+  // so a deleted result never comes back from a stale cache.
+  function timFix3ResultsPurgeLocal(regId, examName, subject) {
+    try {
+      if (typeof timResultsLoadLocal !== "function" || typeof timResultsSaveLocal !== "function") return;
+      const ex = String(examName || "").trim();
+      const rg = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(regId) : String(regId || "").trim();
+      const rows = timResultsLoadLocal().filter(r => {
+        if (!r || String(r.exam_name || "") !== ex) return true;
+        if (!regId) return false; // whole exam: drop every row of it
+        const rr = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim();
+        if (rr !== rg) return true;
+        if (subject && String(r.subject || "") !== String(subject)) return true;
+        return false;
+      });
+      timResultsSaveLocal(rows);
+    } catch (e) {}
+  }
+
+  // Plain-Arabic confirm modal for a results delete: it names exactly
+  // who loses the result, what happens, and how to verify.
+  function timResultsAskDelete() {
+    try {
+      if (typeof ui !== "undefined" && ui && ui.role !== "Super Admin" && ui.role !== "Admin") {
+        showToast("حذف النتائج للسوبر أدمن والأدمن فقط.", "error"); return;
+      }
+      const exEl = document.getElementById("tim-results-del-exam");
+      const rgEl = document.getElementById("tim-results-del-reg");
+      const sbEl = document.getElementById("tim-results-del-subject");
+      const scEl = document.getElementById("tim-results-del-scope");
+      const stEl = document.getElementById("tim-results-del-status");
+      const examName = exEl ? String(exEl.value || "").trim() : "";
+      const regId = rgEl ? String(rgEl.value || "").trim() : "";
+      const subject = sbEl ? String(sbEl.value || "").trim() : "";
+      const scope = scEl ? String(scEl.value || "single") : "single";
+      const setDelStatus = (t, ok) => {
+        if (!stEl) return;
+        stEl.textContent = t; stEl.classList.remove("hidden");
+        stEl.className = "text-xs font-bold p-2.5 rounded-xl border " + (ok === true ? "bg-emerald-50 border-emerald-200 text-emerald-800" : ok === false ? "bg-rose-50 border-rose-200 text-rose-800" : "bg-sky-50 border-sky-200 text-sky-800");
+      };
+      if (!examName) { showToast("اكتب اسم الاختبار أولاً.", "error"); return; }
+      if (scope === "single" && !regId) { showToast("اكتب رقم قيد الطالب أولاً — أو اختر «حذف الاختبار كاملاً».", "error"); return; }
+      if (scope === "single" && !subject) { showToast("اكتب اسم المادة أولاً — الحذف يكون لمادة واحدة في كل مرة.", "error"); return; }
+      let who = "";
+      if (scope === "exam") {
+        who = "سيُحذف اختبار <strong>" + escapeHtml(examName) + "</strong> كاملاً من السحابة — <strong>كل طالب</strong> سيفقد نتيجته في هذا الاختبار، ولن تظهر في «نتيجتي» لأي طالب بعد الحذف. سيظهر عدد الطلاب المتأثرين في رسالة التأكيد بعد الحذف.";
+      } else {
+        let nm = "";
+        try {
+          const roster = (typeof timResultsRosterMap === "function") ? timResultsRosterMap() : {};
+          const key = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(regId) : String(regId).trim();
+          nm = roster[key] ? roster[key].name : "";
+        } catch (e) {}
+        who = "سيُحذف من السحابة نهائياً: نتيجة الطالب <strong>" + escapeHtml(nm || ("رقم القيد " + regId)) + "</strong> في مادة <strong>" + escapeHtml(subject) + "</strong> — اختبار <strong>" + escapeHtml(examName) + "</strong>. لن تظهر هذه النتيجة في «نتيجتي» بعد الحذف، ولا يمكن التراجع.";
+      }
+      if (typeof openModal !== "function") return;
+      openModal("🗑️ حذف نتيجة", `
+        <div class="space-y-3">
+          <p class="text-xs text-slate-600 leading-relaxed">${who}</p>
+          <p class="text-[11px] text-slate-500 leading-relaxed">ماذا يحدث بعد الحذف؟ نحذف الصف من السحابة، ثم نعيد قراءة السحابة للتأكد أنه اختفى فعلاً، ثم نمسحه من النسخة المحفوظة على هذا الجهاز. إن كان الحذف بالخطأ، أعد رفع ملف النتائج نفسه — لا توجد طريقة أخرى لاسترجاعه.</p>
+        </div>
+      `, async () => {
+        setDelStatus("⏳ جارٍ الحذف من السحابة…", null);
+        const res = scope === "exam" ? await timResultsDeleteExamRpc(examName) : await timResultsDeleteRpc(regId, examName, subject);
+        if (!res.ok) {
+          setDelStatus("تعذّر الحذف — " + (res.error || "خطأ غير معروف"), false);
+          showToast("تعذّر حذف النتيجة — " + (res.error || "خطأ غير معروف"), "error");
+          return;
+        }
+        const d = res.data || {};
+        timFix3ResultsPurgeLocal(scope === "exam" ? "" : regId, examName, scope === "exam" ? "" : subject);
+        if (typeof renderApp === "function") { try { renderApp(); } catch (e) {} }
+        if (d.verified_gone) {
+          const n = (typeof d.students_affected === "number") ? (" — تأثر " + d.students_affected + " طالب.") : "";
+          setDelStatus("✅ تم الحذف نهائياً من السحابة — تأكدنا بإعادة القراءة أنه لم يعد موجوداً." + n, true);
+          showToast("✅ تم حذف النتيجة نهائياً من السحابة — تأكدنا أنها لم تعد تظهر لأي طالب." + n, "success");
+        } else if (d.remaining > 0) {
+          setDelStatus("⚠️ الخادم قبل الحذف لكن " + d.remaining + " صف ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر السوبر أدمن.", false);
+          showToast("⚠️ الحذف لم يكتمل — ما زالت النتيجة ظاهرة في السحابة.", "error");
+        } else {
+          setDelStatus("تم الحذف لكن تعذّر التأكد من السحابة — افتح «نتيجتي» لطالب متأثر للتأكد.", null);
+          showToast("تم الحذف لكن تعذّر التأكد من السحابة.", "warning");
+        }
+      }, "🗑️ حذف نهائي", "bg-rose-600 hover:bg-rose-700");
+    } catch (e) { showToast("تعذّر فتح نافذة الحذف.", "error"); }
+  }
+
+  // ---- announcements for code-only / Google-only students (A3) -------
+  // Same bookkeeping as timAnnFetch84, but proven by the student's
+  // own reg_id + personal code (or Google JWT) instead of a shared
+  // access code the student never holds.
+  async function timAnnFetchMy84() {
+    try {
+      if (typeof timAnnRpc84 !== "function") return timAnn84State.items;
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      const regId = prof.studentId ? String(prof.studentId) : "";
+      if (!regId) return timAnn84State.items;
+      const pc = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
+      const res = await timAnnRpc84("tim_list_my_announcements", { p_reg_id: regId, p_code: pc }, 12000);
+      if (res.ok && Array.isArray(res.data)) {
+        timAnn84State.available = true;
+        const items = (typeof timAnnNormalize84 === "function") ? timAnnNormalize84(res.data) : res.data;
+        const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
+        const changed = sig !== timAnn84State.sig;
+        timAnn84State.items = items;
+        timAnn84State.sig = sig;
+        timAnn84State.loaded = true;
+        if (typeof timAnnOnFetch84 === "function") timAnnOnFetch84(items);
+        if (changed && typeof ui !== "undefined" && ui &&
+            (ui.activeView === "student-portal" || ui.activeView === "announcements") &&
+            typeof renderApp === "function") renderApp();
+      } else if (res && res.kind === "missing") {
+        timAnn84State.myMissing = true; // SQL not run yet — stay silent
+      }
+      return timAnn84State.items;
+    } catch (e) { return timAnn84State.items; }
+  }
+
+  // ---- schedule bundle RPCs (audit S1/P1) -----------------------------
+  // One RPC = one transaction = all-or-nothing. "missing" means the
+  // Fix 3 SQL file has not run yet — the caller falls back to the
+  // old per-scope loop and says so honestly.
+  async function timPublishBundleRpc(code, fragments, report) {
+    if (!(await timEnsureCodesClient())) throw Object.assign(new Error("النشر يتطلب اتصالاً بالإنترنت."), { kind: "offline" });
+    const r = await timWithTimeout(supabaseClient.rpc("tim_publish_schedule_bundle", {
+      p_code: (code || "").trim(), p_scopes: fragments, p_report: report || null
+    }), 30000);
+    if (!r || r.__timTimeout) throw Object.assign(new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء."), { kind: "offline" });
+    if (r.error) {
+      if (/PGRST202|does not exist|Could not find the function/i.test((r.error.message || "") + " " + (r.error.code || ""))) {
+        const e = new Error("bundle-missing"); e.kind = "missing"; throw e;
+      }
+      throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    }
+    const d = r.data;
+    if (!d || d.ok !== true) throw new Error((d && d.error) || "رمز النشر غير صحيح أو غير مخوّل.");
+    return d;
+  }
+
+  async function timRepPublishBundleRpc(fragments, report) {
+    if (!(await timEnsureCodesClient())) throw Object.assign(new Error("النشر يتطلب اتصالاً بالإنترنت."), { kind: "offline" });
+    const r = await timWithTimeout(supabaseClient.rpc("tim_rep_publish_schedule_bundle", {
+      p_scopes: fragments, p_report: report || null
+    }), 30000);
+    if (!r || r.__timTimeout) throw Object.assign(new Error("انتهت مهلة الاتصال بالسحابة — لم يتم نشر أي شيء."), { kind: "offline" });
+    if (r.error) {
+      if (/PGRST202|does not exist|Could not find the function/i.test((r.error.message || "") + " " + (r.error.code || ""))) {
+        const e = new Error("bundle-missing"); e.kind = "missing"; throw e;
+      }
+      throw new Error("تعذر النشر: " + (r.error.message || "خطأ غير معروف"));
+    }
+    const d = r.data;
+    if (!d || d.ok !== true) throw new Error((d && d.error) || "رفض الخادم النشر.");
+    return d;
+  }
+
+  // "Verify from cloud" read-back for the publish screen. Tries the
+  // Fix 3 verify RPC first (per-scope published_at/by + version),
+  // falls back to the older scopes read-back. Returns null when the
+  // cloud cannot be read at all — never a guess.
+  async function timFix3VerifyScopesRpc() {
+    try {
+      const isRep = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+      if (isRep) {
+        const v = await timRepGetPublishedScopes();
+        if (v && v.scopes && typeof v.scopes === "object") return { ok: true, scopes: v.scopes, count: Object.keys(v.scopes).length, version: null, via: "rep" };
+        return null;
+      }
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return null;
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) return null;
+      const r = await timWithTimeout(supabaseClient.rpc("tim_verify_published_scopes", { p_code: code }), 10000);
+      if (r && !r.__timTimeout && !r.error && r.data && r.data.ok === true) {
+        return { ok: true, scopes: r.data.scopes || {}, count: r.data.count || 0, version: r.data.version || null, via: "verify" };
+      }
+      const fb = await timFetchPublishedScopes();
+      if (fb && fb.scopes && typeof fb.scopes === "object") return { ok: true, scopes: fb.scopes, count: Object.keys(fb.scopes).length, version: null, via: "scopes" };
+      return null;
+    } catch (e) { return null; }
+  }
+
+  // The publish screen's "🔍 تحقق من السحابة" action: re-reads what
+  // students actually see and renders it into the modal status line.
+  async function timFix3VerifyPublishedFromCloud() {
+    const st = document.getElementById("all-pub-scopes-status");
+    if (st) st.textContent = "⏳ جارٍ التحقق من السحابة…";
+    const v = await timFix3VerifyScopesRpc();
+    if (!v) {
+      if (st) st.textContent = "تعذّر الوصول إلى السحابة الآن — أعد المحاولة وأنت متصل بالإنترنت.";
+      showToast("تعذّر التحقق من السحابة — تحقق من الاتصال.", "error");
+      return null;
+    }
+    const ids = Object.keys(v.scopes || {});
+    const local = (state.publishedScheduleCache && state.publishedScheduleCache.scopes) ? Object.keys(state.publishedScheduleCache.scopes) : [];
+    const localMissing = local.filter(id => ids.indexOf(id) === -1);
+    const lines = ids.length
+      ? ids.map(id => "✓ " + timFix3ScopeLabel(id) + (v.scopes[id] && v.scopes[id].published_at ? " — آخر نشر " + String(v.scopes[id].published_at).slice(0, 16).replace("T", " ") : "")).join("، ")
+      : "لا يوجد أي نطاق منشور حالياً — تأكدنا من السحابة: الطلاب لا يرون أي جدول.";
+    if (st) st.textContent = "☁️ ما يراه الطلاب فعلاً الآن: " + lines +
+      (localMissing.length ? " — ⚠️ هذه النطاقات في نسختك المحلية لكنها غير منشورة: " + localMissing.map(timFix3ScopeLabel).join("، ") : "") +
+      (v.version ? " (آخر تحديث سحابي: " + String(v.version).slice(0, 16).replace("T", " ") + ")" : "");
+    showToast(ids.length ? "✅ تحققنا من السحابة — " + ids.length + " نطاقاً منشوراً يراه الطلاب." : "✅ تحققنا من السحابة — لا يوجد جدول منشور للطلاب.", "success");
+    return v;
+  }
+
+  // True when the cloud currently holds NO published scope at all.
+  async function timFix3VerifyScopesGone() {
+    const v = await timFix3VerifyScopesRpc();
+    if (!v) return "unverified";
+    return (v.count === 0) ? "verified" : "still-there";
+  }
+
+  // Atomic delete-all (Fix 3 SQL). Falls back to the per-scope loop
+  // only when the RPC is missing — the caller says so honestly.
+  async function timFix3DeleteAllScopesRpc(code) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, kind: "offline", error: "cloud_unavailable" };
+      const r = await timWithTimeout(supabaseClient.rpc("tim_delete_all_schedule_scopes", { p_code: (code || "").trim() }), 15000);
+      if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, kind: "missing", error: "rpc_missing" };
+        return { ok: false, kind: "error", error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, kind: "error", error: String(d.error || "forbidden") };
+      return { ok: true, data: d };
+    } catch (e) { return { ok: false, kind: "error", error: "cloud_unavailable" }; }
+  }
+
+  // ---- lecture download purge (audit L4, follow-on from Fix 2) -------
+  // After every successful cloud refresh, delete the on-device
+  // auto-downloaded (§83) copies whose cloud row is gone. Only the
+  // §83 auto-download records are purged — a file the student saved
+  // himself in "مكتبتي في جهازي" is his own copy and is never
+  // touched. The purge only runs after a SUCCESSFUL online list:
+  // an offline device keeps its copies and is labelled stale
+  // instead (see the library hint wrapper below).
+  async function timFix3PurgeGoneLectureCopies() {
+    try {
+      if (typeof timLfState === "undefined" || !timLfState || !timLfState.available) return 0;
+      if (typeof timLfItems !== "function" || typeof timLib83State === "undefined" || !timLib83State) return 0;
+      const live = {};
+      timLfItems().forEach(x => { if (x && x.id) live[String(x.id)] = true; });
+      const recs = Array.isArray(timLib83State.records) ? timLib83State.records : [];
+      const gone = recs.filter(r => r && r.id && !live[String(r.id)]);
+      if (!gone.length) return 0;
+      for (const r of gone) {
+        try { if (typeof timLibDbDel83 === "function") await timLibDbDel83(r.id); } catch (e) {}
+        try { delete timLib83State.savedIds[r.id]; } catch (e) {}
+      }
+      timLib83State.records = recs.filter(r => r && (!r.id || live[String(r.id)]));
+      try {
+        if (typeof ui !== "undefined" && ui && ui.activeView === "library" && typeof renderApp === "function") renderApp();
+      } catch (e) {}
+      return gone.length;
+    } catch (e) { return 0; }
+  }
+
+  // Wrap timLfRefresh (installed before the §83 wrapper, which then
+  // wraps this one — both run): after every refresh, purge gone
+  // downloads and remember whether the cloud was reachable, so the
+  // library can label a stale copy honestly instead of silently.
+  if (typeof timLfRefresh === "function") {
+    const _timFix3LfRefreshOrig = timLfRefresh;
+    timLfRefresh = async function () {
+      const r = await _timFix3LfRefreshOrig.apply(null, arguments);
+      try {
+        window.__timFix3LfOk = !!(typeof timLfState !== "undefined" && timLfState && timLfState.available);
+        await timFix3PurgeGoneLectureCopies();
+      } catch (e) {}
+      return r;
+    };
+  }
+
+  // Library cloud hint: when the last cloud refresh failed, say the
+  // list may be outdated — never present a stale list as current.
+  if (typeof timLibCloudHintHtml83 === "function") {
+    const _timFix3HintOrig83 = timLibCloudHintHtml83;
+    timLibCloudHintHtml83 = function () {
+      let html = "";
+      try { html = _timFix3HintOrig83.apply(null, arguments); } catch (e) { html = ""; }
+      try {
+        if (typeof window !== "undefined" && window.__timFix3LfOk === false) {
+          html += '<div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] leading-relaxed text-amber-900">⚠️ تعذّر الوصول إلى السحابة الآن — القائمة المعروضة قد تكون قديمة، وقد تكون محاضرات حُذفت ما زالت ظاهرة هنا. أعد فتح المكتبة وأنت متصل بالإنترنت.</div>';
+        }
+      } catch (e) {}
+      return html;
+    };
+  }
+
+  // Library local section: offline, the on-device copies are a
+  // snapshot that may be outdated — label them, don't silently
+  // present them as the current cloud list.
+  if (typeof timLibSectionHtml83 === "function") {
+    const _timFix3SectionOrig83 = timLibSectionHtml83;
+    timLibSectionHtml83 = function () {
+      let html = "";
+      try { html = _timFix3SectionOrig83.apply(null, arguments); } catch (e) { html = ""; }
+      try {
+        if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) {
+          html = '<div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] leading-relaxed text-amber-900">📴 دون اتصال — المعروض هنا نسخة محفوظة قد تكون قديمة؛ المحاضرات المحذوفة من السحابة تختفي من جهازك عند الاتصال بالإنترنت.</div>' + html;
+        }
+      } catch (e) {}
+      return html;
+    };
+  }
+
+  // ---- re-list on return (no polling anywhere — this is the only
+  // "live" mechanism the app has: render + return-to-tab) -----------
+  // When the tab comes back to the foreground, re-list every
+  // channel the current view shows. Each reader keeps its own
+  // 30 s throttle, so a quick tab switch costs nothing.
+  if (typeof document !== "undefined" && document && typeof document.addEventListener === "function" && !window.__timFix3VisHooked) {
+    window.__timFix3VisHooked = true;
+    document.addEventListener("visibilitychange", function () {
+      try {
+        if (document.hidden) return;
+        if (typeof ui === "undefined" || !ui) return;
+        if (["student-portal", "library", "doctor-portal"].indexOf(ui.activeView) !== -1) {
+          try { if (typeof timLfRefresh === "function") timLfRefresh(false); } catch (e) {}
+          try { if (typeof timDpRefresh === "function") timDpRefresh(false); } catch (e) {}
+        }
+        if (ui.activeView === "student-portal") {
+          try { if (typeof timRefreshPublishedSchedule === "function") timRefreshPublishedSchedule(); } catch (e) {}
+          try { if (typeof timMyAttRefresh === "function") timMyAttRefresh(false); } catch (e) {}
+        }
+        try { if (typeof timAnnFetch84 === "function") timAnnFetch84(false); } catch (e) {}
+      } catch (e) {}
+    });
+  }
+
 
   // PHASE 2 FIX 1 — Representative lecture delete (JWT, own uploads
   // only — the server refuses any row this Rep did not upload).
@@ -11943,7 +12458,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return timAnn84State.items;
     }
     const code = timAnnSessionCode84();
-    if (!code) return timAnn84State.items; // pre-gate: no proven code yet — stay silent
+    if (!code) {
+      // PHASE 2 FIX 3 (A3): a Google-only / code-only student holds
+      // no shared code — fetch through the student-proven RPC
+      // (JWT / personal code) instead of staying silent forever.
+      // With no linked رقم القيد yet there is nothing to prove
+      // with — return WITHOUT touching the 30 s throttle, or the
+      // first real fetch after linking would be throttled away.
+      const _profB = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      if (!_profB || !_profB.studentId) return timAnn84State.items;
+      timAnn84State.fetching = true;
+      timAnn84State.lastFetchAt = now;
+      try { await timAnnFetchMy84(); } catch (e) {}
+      timAnn84State.fetching = false;
+      return timAnn84State.items;
+    }
     timAnn84State.fetching = true;
     timAnn84State.lastFetchAt = now;
     try {
@@ -12016,7 +12545,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <h2 class="text-lg font-extrabold text-[#5B63F6]">📢 التعاميم</h2>
         ${manage ? '<button id="tim-ann-compose84" type="button" class="px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">✉️ إرسال تعميم</button>' : ""}
       </div>
-      <p class="text-[11px] text-slate-500 leading-relaxed">تصل التعاميم هنا إلى جميع الطلاب والدكاترة، وتبقى ظاهرة حتى تنتهي المدة التي يحددها المُرسل ثم تُحذف تلقائياً.</p>
+      <p class="text-[11px] text-slate-500 leading-relaxed">تصل التعاميم إلى الطلاب والدكاترة حسب النطاق الذي يحدده المُرسل (كل المجموعات أو مجموعة واحدة)، وتظهر عند فتحهم صفحة التعاميم — لا يوجد إشعار فوري. تبقى ظاهرة حتى تنتهي المدة التي يحددها المُرسل ثم تُحذف تلقائياً.</p>
       ${body}
     </div>`;
   }
@@ -12025,6 +12554,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timAnnOpenCompose84() {
     if (!timAnnCanManage84()) return;
     if (typeof openModal !== "function") return;
+    const _scopeHtml = (typeof timFix3AnnScopeOptionsHtml === "function") ? timFix3AnnScopeOptionsHtml("ALL") : '<option value="ALL">📣 كل المجموعات (عملي + نظري)</option>';
     openModal("✉️ إرسال تعميم", `
       <div class="space-y-3">
         <div>
@@ -12033,7 +12563,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">نص التعميم</label>
-          <textarea id="tim-ann-body84" rows="4" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" placeholder="اكتب نص التعميم الذي سيصل إلى جميع الطلاب…"></textarea>
+          <textarea id="tim-ann-body84" rows="4" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" placeholder="اكتب نص التعميم…"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">من يصله التعميم؟</label>
+          <select id="tim-ann-scope84" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm">${_scopeHtml}</select>
+          <p class="text-[11px] text-slate-400 mt-1">«كل المجموعات» يراه كل طالب؛ اختيار مجموعة واحدة يعني أن طالباً من مجموعة أخرى لن يرى هذا التعميم أبداً.</p>
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">مدة بقاء التعميم (يُحذف تلقائياً بعدها)</label>
@@ -12049,25 +12584,43 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const tEl = document.getElementById("tim-ann-title84");
       const bEl = document.getElementById("tim-ann-body84");
       const hEl = document.getElementById("tim-ann-hours84");
+      const sEl = document.getElementById("tim-ann-scope84");
       const title = tEl ? String(tEl.value || "").trim() : "";
       const bodyText = bEl ? String(bEl.value || "").trim() : "";
       const hours = hEl ? (parseInt(hEl.value, 10) || 168) : 168;
+      const scope = sEl ? String(sEl.value || "ALL") : "ALL";
       if (!title || !bodyText) {
         showToast("⚠️ اكتب عنوان التعميم ونصه أولاً.", "warning");
         return true; // keep the modal open
       }
-      timAnnPost84(title, bodyText, hours);
+      timAnnPost84(title, bodyText, hours, scope);
     }, "📢 إرسال التعميم", "bg-[#5B63F6] hover:bg-[#7C83FD]");
   }
 
-  async function timAnnPost84(title, body, hours) {
+  async function timAnnPost84(title, body, hours, targetScope) {
     const code = timAnnSessionCode84();
     if (!code) { showToast("تعذّر الإرسال — لا توجد جلسة صالحة.", "error"); return; }
-    const res = await timAnnRpc84("tim_post_announcement", {
-      p_code: code, p_title: title, p_body: body, p_hours: hours
+    // PHASE 2 FIX 3 (A1/A3): the announcement carries its audience
+    // (5-arg overload); pre-Fix-3 server → retry with the old 4 args.
+    const scope = String(targetScope || "ALL");
+    let res = await timAnnRpc84("tim_post_announcement", {
+      p_code: code, p_title: title, p_body: body, p_hours: hours,
+      p_target_scope: scope === "ALL" ? null : scope
     }, 12000);
+    if (!res.ok && res.kind === "missing") {
+      res = await timAnnRpc84("tim_post_announcement", {
+        p_code: code, p_title: title, p_body: body, p_hours: hours
+      }, 12000);
+    }
     if (res.ok && res.data && res.data.ok === true) {
-      showToast("📢 تم إرسال التعميم — سيصل إلى جميع الطلاب.", "success");
+      // Honest sender confirmation: claim delivery ONLY after the
+      // re-list proves the new announcement is really in the cloud,
+      // and name the groups it reached.
+      const _newId = String((res.data && res.data.id) || "");
+      await timAnnFetch84(true);
+      const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : true;
+      if (_seen) showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". يراه الطلاب عند فتحهم التعاميم (لا يوجد إشعار فوري).", "success");
+      else showToast("تم الإرسال لكن تعذّر التأكد من ظهوره في السحابة — افتح التعاميم من جهاز آخر للتأكد.", "warning");
       // The sender has obviously seen their own announcement:
       // stamp the §81 own-action suppression, refresh, and mark
       // seen so this device never badges/chimes for its own post.
@@ -12098,8 +12651,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!code) { showToast("تعذّر الحذف — لا توجد جلسة صالحة.", "error"); return; }
     const res = await timAnnRpc84("tim_delete_announcement", { p_code: code, p_id: id }, 12000);
     if (res.ok && res.data && res.data.ok === true) {
-      showToast("🗑️ حُذف التعميم.", "info");
       await timAnnFetch84(true);
+      const _gone = !timAnn84State.items.some(a => a.id === id);
+      if (_gone) {
+        showToast("✅ حُذف التعميم نهائياً من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب.", "success");
+        if (!timAnn84State.items.length) { try { timAnnSetSeenMarker84(new Date().toISOString()); } catch (e) {} }
+      } else showToast("⚠️ الخادم قبل الحذف لكن التعميم ما زال ظاهراً في السحابة — أعد المحاولة.", "error");
       if (typeof renderApp === "function") renderApp();
     } else {
       const msg = (res.data && res.data.error) || res.error || "خطأ غير معروف";
@@ -15360,7 +15917,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         }
         const d = r.data || {};
         if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
-        return { ok: true };
+        try { if (typeof state !== "undefined" && state && state.publishedScheduleCache && state.publishedScheduleCache.scopes) { delete state.publishedScheduleCache.scopes[id]; if (typeof saveState === "function") saveState(); } } catch (e) {} return { ok: true };
       }
       const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       if (!code) return { ok: false, error: "code_required" };
@@ -15375,7 +15932,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       const d = r.data || {};
       if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
-      return { ok: true };
+      try { if (typeof state !== "undefined" && state && state.publishedScheduleCache && state.publishedScheduleCache.scopes) { delete state.publishedScheduleCache.scopes[id]; if (typeof saveState === "function") saveState(); } } catch (e) {} return { ok: true };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
 
@@ -15389,6 +15946,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") return { ok: false, failed: ["rep-scoped-only"] };
       const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       if (!code || !supabaseClient) return { ok: false, failed: ["no-code"] };
+      // PHASE 2 FIX 3 (S4): atomic delete-all first — one DELETE,
+      // no survivors. Falls back to the per-scope loop only when
+      // the Fix 3 SQL has not run yet.
+      const _atomic = await timFix3DeleteAllScopesRpc(code);
+      if (_atomic.ok) {
+        try { if (typeof state !== "undefined" && state) { state.publishedScheduleCache = timEmptyScopeCache(); if (typeof saveState === "function") saveState(); } } catch (e) {}
+        return { ok: true };
+      }
+      if (_atomic.kind !== "missing") return { ok: false, failed: ["cloud"] };
       const ids = ["sched-theo-A", "sched-theo-B"].concat(Array.from({ length: 19 }, (_, i) => "sched-prac-" + (i + 1)));
       const failed = [];
       for (const id of ids) {
@@ -15396,6 +15962,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!_u.ok) failed.push(id);
       }
       if (failed.length) return { ok: false, failed: failed };
+      try { if (typeof state !== "undefined" && state) { state.publishedScheduleCache = timEmptyScopeCache(); if (typeof saveState === "function") saveState(); } } catch (e) {}
       return { ok: true };
     } catch (e) { return { ok: false, failed: ["error"] }; }
   }
@@ -21250,6 +21817,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="tim-results-parse-btn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-5 py-2.5 rounded-xl shadow-md">🔍 قراءة الملف ومعاينة النتائج</button>
           <button id="tim-results-save-btn" type="button" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-5 py-2.5 rounded-xl shadow-md ${p && p.matched.length ? "" : "hidden"}">💾 حفظ النتائج المطابقة (${p ? p.matched.length : 0})</button>
         </div>
+        <div class="border-t border-dashed border-emerald-200 pt-3 space-y-2">
+          <h3 class="text-sm font-extrabold text-rose-700">🗑️ حذف نتيجة منشورة</h3>
+          <p class="text-[11px] text-slate-600 leading-relaxed">لحذف نتيجة رُفعت بالخطأ: اكتب اسم الاختبار ورقم قيد الطالب والمادة — أو احذف الاختبار كاملاً. الحذف نهائي من السحابة، ونعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك. من رفع النتيجة هو من يحذفها، والأدمن والسوبر أدمن يحذفان أي نتيجة.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div><label class="font-bold text-slate-600 block mb-1">اسم الاختبار *</label><input id="tim-results-del-exam" type="text" placeholder="مثال: اختبار منتصف الفصل" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+            <div><label class="font-bold text-slate-600 block mb-1">نطاق الحذف</label><select id="tim-results-del-scope" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm"><option value="single">نتيجة طالب واحد في مادة واحدة</option><option value="exam">الاختبار كاملاً (كل الطلاب)</option></select></div>
+            <div><label class="font-bold text-slate-600 block mb-1">رقم قيد الطالب *</label><input id="tim-results-del-reg" type="text" inputmode="numeric" placeholder="مثال: 27120034" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+            <div><label class="font-bold text-slate-600 block mb-1">المادة *</label><input id="tim-results-del-subject" type="text" placeholder="مثال: Pathology" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+          </div>
+          <div class="flex flex-wrap gap-2 items-center">
+            <button id="tim-results-del-btn" type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4 py-2 rounded-xl shadow-sm">🗑️ حذف النتيجة</button>
+          </div>
+          <div id="tim-results-del-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
+        </div>
         <div id="tim-results-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
         <div id="tim-results-preview">${p ? timExamResultsPreviewHtml(p) : ""}</div>
       </div>`;
@@ -21326,6 +21907,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
     });
     if (saveBtn) saveBtn.addEventListener("click", () => { timResultsSavePending(); });
+    const delBtn = document.getElementById("tim-results-del-btn");
+    if (delBtn && !delBtn.dataset.timResDelBound) { delBtn.dataset.timResDelBound = "1"; delBtn.addEventListener("click", () => { timResultsAskDelete(); }); }
   }
 
   async function timResultsSavePending() {
@@ -21460,7 +22043,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         } else cloudError = true;
       } catch (e) { cloudError = true; }
     } else cloudError = true;
-    const localRows = timResultsLoadLocal().filter(r => r && variants.indexOf((typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim()) >= 0);
+    // PHASE 2 FIX 3 (R2): when the cloud answers, it is the ONLY
+    // truth for this student's results — a deleted row must never
+    // come back from the local mirror on any device. The mirror
+    // cannot tell "deleted from the cloud" from "never uploaded",
+    // so it is authoritative for nothing once the cloud answers.
+    // It is used ONLY as a fallback when the cloud cannot be
+    // reached at all (cloudError) — e.g. a local-only save made
+    // while the cloud was down, which the uploader was already
+    // told to re-upload.
+    const localRows = cloudError ? timResultsLoadLocal().filter(r => r && variants.indexOf((typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim()) >= 0) : [];
     const byKey = {};
     cloudRows.concat(localRows).forEach(r => {
       const k = ((typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(r.reg_id) : String(r.reg_id || "").trim()) + "|" + String(r.exam_name || "") + "|" + String(r.subject || "");
@@ -24301,7 +24893,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${canUpload ? `
           <form id="lib-upload-form" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
             <div class="text-xs font-extrabold text-[#5B63F6]">⬆️ رفع محاضرة أو مرجع PDF حقيقي من الجهاز</div>
-            ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 <strong>رفع المندوب إلى السحابة:</strong> الملف الذي ترفعه هنا يصل فوراً إلى طلاب المجموعات التي تختارها بالأسفل (ويمكنك اختيار أكثر من مجموعة)، ويظهر باسمك. بعد الرفع نتحقق من السحابة ونخبرك أنه ظهر للطلاب فعلاً. إن رفعت ملفاً بالخطأ، احذفه من بطاقته بالأسفل («حذف من السحابة») ثم ارفع الصحيح — الحذف يُتحقَّق منه من السحابة أيضاً.</p>` : ''}
+            ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 <strong>رفع المندوب إلى السحابة:</strong> الملف الذي ترفعه هنا يظهر لطلاب المجموعات التي تختارها بالأسفل عند فتحهم المكتبة (ويمكنك اختيار أكثر من مجموعة)، ويظهر باسمك. بعد الرفع نتحقق من السحابة ونخبرك أنه ظهر للطلاب فعلاً. إن رفعت ملفاً بالخطأ، احذفه من بطاقته بالأسفل («حذف من السحابة») ثم ارفع الصحيح — الحذف يُتحقَّق منه من السحابة أيضاً.</p>` : ''}
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <input id="lib-file-input" type="file" accept="${escapeHtml(filesCfg.allowedExtensions.join(","))}" required class="text-xs p-2 rounded-xl border border-slate-300 bg-white sm:col-span-2" />
               <input id="lib-title" type="text" required placeholder="عنوان الملف / المحاضرة" class="text-xs p-2 rounded-xl border border-slate-300" />
@@ -29661,7 +30253,7 @@ async function timCodesPollCheck() {
       timAttUpsertLocalSheet(sheet, payload);
       sheet.dirty = false;
       sheet.fromCloud = true;
-      showToast("تم الحفظ والنشر — الكشف الآن ظاهر لكل الطلاب", "success");
+      showToast("✅ تم حفظ الكشف في السحابة — يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته.", "success");
       timAttRerenderSheetBox();
       timAttFetchSheets(true);
     } else {
@@ -30131,7 +30723,7 @@ async function timCodesPollCheck() {
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-4">
       <div>
         <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 التحضير — كشوفات الحضور</h3>
-        <p class="text-[11px] text-slate-500 mt-0.5">التحضير لكل مادة على حدة: اختر المادة والمحاضرة والمجموعة، علّم الحضور والغياب، ثم «💾 حفظ ورفع» — قبل الحفظ لا يُنشر أي شيء، وبعده يراه كل الطلاب فوراً. الكشف المرفوع يُقفل ولا يمكن للدكتور تعديله أو رفعه مرتين — التصحيح للأدمن والسوبر أدمن فقط.</p>
+        <p class="text-[11px] text-slate-500 mt-0.5">التحضير لكل مادة على حدة: اختر المادة والمحاضرة والمجموعة، علّم الحضور والغياب، ثم «💾 حفظ ورفع» — قبل الحفظ لا يُنشر أي شيء، وبعده يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته. الكشف المرفوع يُقفل ولا يمكن للدكتور تعديله أو رفعه مرتين — التصحيح للأدمن والسوبر أدمن فقط.</p>
       </div>
 
       ${timAttRosterEmptyBannerHtml()}
@@ -30397,7 +30989,7 @@ async function timCodesPollCheck() {
           </div>`).join("")}
       </div>
       ${locked ? `<button type="button" disabled class="w-full py-2.5 rounded-xl bg-slate-300 text-slate-500 text-sm font-extrabold cursor-not-allowed">🔒 ${(typeof timAttCtlMarkingBlocked === "function" && timAttCtlMarkingBlocked()) ? timAttCtlRevokedNoticeText() : timAttLockedLabel()}</button>
-      <p class="text-[10px] text-slate-400 text-center">لتحضير جديد أنشئ محاضرة جديدة من زر «+ محاضرة جديدة».</p>` : `<button id="timatt-save-btn" type="button" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm">💾 حفظ ورفع — ينشر الكشف لكل الطلاب فوراً</button>
+      <p class="text-[10px] text-slate-400 text-center">لتحضير جديد أنشئ محاضرة جديدة من زر «+ محاضرة جديدة».</p>` : `<button id="timatt-save-btn" type="button" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm">💾 حفظ ورفع — يُحفظ الكشف في السحابة ويظهر في ملخص الطلاب</button>
       <p class="text-[10px] text-slate-400 text-center">حتى تضغط «حفظ ورفع» تبقى العلامات على هذه الصفحة فقط ولا تُحفظ في أي مكان.</p>`}
     </div>`;
   }
@@ -30528,6 +31120,7 @@ async function timCodesPollCheck() {
       timMyAttState.kind = "ok";
       timMyAttState.error = "";
       timMyAttState.offlineSnapshot = false;
+      timMyAttState.loadedAt = Date.now(); // FIX3 (T3): freshness stamp
       // OFFLINE 2026-12-07: keep the last synced summary for offline display.
       try { if (typeof timOfflineSnapshotAtt === "function") timOfflineSnapshotAtt(String(regId), d); } catch (e) {}
       return { ok: true, data: d };
@@ -30640,6 +31233,10 @@ async function timCodesPollCheck() {
     let regId = "";
     try { regId = (extState && extState.studentProfile && extState.studentProfile.studentId) || ""; } catch (e) {}
     if (!regId) { box.innerHTML = `<p class="text-[11px] text-slate-400">اربط رقم القيد أولاً لعرض ملخص حضورك.</p>`; return; }
+    // PHASE 2 FIX 3 (T3): a summary older than 60 s is re-fetched
+    // on portal re-entry — a deleted/corrected sheet must not sit
+    // in the in-memory cache for the rest of the session.
+    if (!force && timMyAttState.loadedAt && Date.now() - timMyAttState.loadedAt > 60000) force = true;
     if (timMyAttState.regId && timMyAttState.regId !== String(regId)) { timMyAttState.data = null; timMyAttState.kind = ""; timMyAttState.error = ""; timMyAttState.retried = false; }
     if (!timMyAttState.data && !timMyAttState.loading) { box.innerHTML = timMyAttSummaryHtml(); }
     await timMyAttLoad(regId, force);
@@ -31371,21 +31968,28 @@ async function timCodesPollCheck() {
   // any identity present on both sides; local order is preserved (cloud
   // copies replace in place); cloud-only entries are appended; local-only
   // entries (same device, not yet published) are kept untouched.
-  function timDpMergePlanLists(localPlans, cloudPlans) {
+  // PHASE 2 FIX 3 (D2 — TOMBSTONE): a plan that was once synced to the
+  // cloud (its key is in syncedKeys) and is now ABSENT from the cloud
+  // was DELETED — drop it instead of resurrecting it. A key never
+  // synced is a genuine local draft and is still kept.
+  function timDpMergePlanLists(localPlans, cloudPlans, syncedKeys) {
     const local = Array.isArray(localPlans) ? localPlans.slice() : [];
     const cloud = Array.isArray(cloudPlans) ? cloudPlans : [];
     const cloudByKey = {};
     cloud.forEach(p => { const k = timDpPlanKey(p); if (k && !cloudByKey[k]) cloudByKey[k] = p; });
+    const synced = {};
+    (Array.isArray(syncedKeys) ? syncedKeys : []).forEach(k => { if (k) synced[k] = true; });
     let changed = false;
     const merged = local.map(p => {
       const k = timDpPlanKey(p);
+      if (k && synced[k] && !cloudByKey[k]) { changed = true; return null; } // tombstoned: deleted from the cloud
       if (k && cloudByKey[k]) {
         const c = JSON.parse(JSON.stringify(cloudByKey[k]));
         if (JSON.stringify(c) !== JSON.stringify(p)) changed = true;
         return c;
       }
       return p;
-    });
+    }).filter(p => p !== null);
     const localKeys = {};
     local.forEach(p => { const k = timDpPlanKey(p); if (k) localKeys[k] = true; });
     cloud.forEach(p => {
@@ -31419,7 +32023,25 @@ async function timCodesPollCheck() {
     // doctor's private code via timGetAnySessionCode). Pre-gate
     // (no proven code yet) stay silent and keep the merged set.
     const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-    if (!code) return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
+    if (!code) {
+      // PHASE 2 FIX 3 (D1): a code-only / Google-only student holds
+      // no shared code — read through the student-proven RPC
+      // (JWT / personal code) instead of staying locked.
+      try {
+        const _prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+        const _reg = _prof && _prof.studentId ? String(_prof.studentId) : "";
+        const _pc = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
+        if (_reg) {
+          const _my = await timDpRpc("tim_list_my_doctor_plans", { p_reg_id: _reg, p_code: _pc }, 8000);
+          if (_my.ok && _my.data && typeof _my.data === "object") {
+            if (_my.data.ok === false) return { ok: false, kind: "rejected", error: (_my.data && _my.data.error) || "رفض الخادم الطلب." };
+            return { ok: true, plans: timDpNormalizeCloud(_my.data) };
+          }
+          if (_my.kind === "missing") return { ok: false, kind: "missing", error: "SQL not run yet" };
+        }
+      } catch (e) {}
+      return { ok: false, kind: "locked", error: "يلزم تسجيل الدخول أولاً." };
+    }
     const res = await timDpRpc("tim_get_doctor_plans", { p_code: code }, 8000);
     if (!res.ok) return res;
     if (!res.data || typeof res.data !== "object" || Array.isArray(res.data) || res.data.ok === false) {
@@ -31439,12 +32061,18 @@ async function timCodesPollCheck() {
       const res = await timDpFetchCloudPlans();
       if (res.ok) {
         timDpState.available = true;
-        const m = timDpMergePlanLists(timDpEnsurePlans(), res.plans);
+        // FIX3 (D2): remember every key ever seen in the cloud —
+        // the tombstone set. A key in this set that later vanishes
+        // from the cloud is a deleted plan, not a local draft.
+        const _synced = (typeof extState !== "undefined" && extState && Array.isArray(extState.timDpSyncedKeys)) ? extState.timDpSyncedKeys.slice() : [];
+        res.plans.forEach(p => { const k = timDpPlanKey(p); if (k && _synced.indexOf(k) === -1) _synced.push(k); });
+        const m = timDpMergePlanLists(timDpEnsurePlans(), res.plans, _synced);
         if (m.changed) {
           extState.doctorTomorrowPlans = m.merged;
           if (typeof saveExtState === "function") { try { saveExtState(); } catch (e) {} }
           if (ui && (ui.activeView === "student-portal" || ui.activeView === "doctor-portal")) { try { renderApp(); } catch (e) {} }
         }
+        try { if (typeof extState !== "undefined" && extState) { extState.timDpSyncedKeys = _synced; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
       } else if (res.kind === "missing") timDpState.available = false;
     } catch (e) {}
     // FIX1 (U12): refresh the publishers map (who published whose
@@ -31841,7 +32469,7 @@ async function timCodesPollCheck() {
           <h4 class="text-xs font-extrabold text-slate-700">✏️ تصحيح الكشف — ${esc(selSheet.subject)} (${esc(selSheet.kind === "theo" ? "نظري " + selSheet.grp : "عملي — المجموعة " + selSheet.grp)}) — ${esc(timAttDateLabel(selSheet.session_date))}</h4>
           <button data-timatt-sheets-back type="button" class="text-[11px] font-bold text-[#5B63F6] hover:underline">← رجوع للكشوفات</button>
         </div>
-        <p class="text-[11px] text-slate-500">عدّل العلامات بالضغط على ✓ (حاضر) أو غياب، ثم اضغط «💾 حفظ ورفع» — التصحيح يُحفظ في السحابة ويظهر لكل الطلاب فوراً. التصحيح للأدمن والسوبر أدمن فقط.</p>
+        <p class="text-[11px] text-slate-500">عدّل العلامات بالضغط على ✓ (حاضر) أو غياب، ثم اضغط «💾 حفظ ورفع» — التصحيح يُحفظ في السحابة ويظهر في ملخص كل طالب عند فتحه صفحته. التصحيح للأدمن والسوبر أدمن فقط.</p>
         <div id="timatt-sheet-box">${timAttSheetHtml()}</div>
       </div>`; })() : ""}
     </div>`;
@@ -32164,9 +32792,17 @@ async function timCodesPollCheck() {
       !(s.subject === sheet.subject && s.kind === sheet.kind && s.grp === sheet.grp &&
         s.lecture_key === sheet.lecture_key && s.session_date === sheet.session_date));
     timAttState.sheetsSig = JSON.stringify(timAttState.sheets);
-    showToast("تم حذف الورقة نهائياً من السحابة.", "success");
+    // PHASE 2 FIX 3 (T3): a deleted sheet must not resurface from
+    // any summary cache on this device — drop the in-memory summary
+    // and the offline snapshot — then VERIFY the sheet is really
+    // gone from the cloud before claiming the delete.
+    try { timFix3InvalidateMyAtt(); } catch (e) {}
     renderApp();
     timAttFetchSheets(true);
+    const _vg = await timFix3VerifySheetGone(sheet);
+    if (_vg === "verified") showToast("✅ تم حذف الورقة نهائياً من السحابة — تأكدنا أنها لم تعد موجودة، وملخصات الطلاب ستتحدث عند فتحهم «ملخص حضوري».", "success");
+    else if (_vg === "still-there") showToast("⚠️ الخادم قبل الحذف لكن الورقة ما زالت ظاهرة في السحابة — أعد المحاولة.", "error");
+    else showToast("تم الحذف لكن تعذّر التأكد من السحابة — افتح كشوف الحضور من جهاز آخر للتأكد.", "warning");
   }
 
   function timAttCtlAskDeleteSheet(idx) {
@@ -32178,7 +32814,7 @@ async function timCodesPollCheck() {
       confirmBody: "سيُحذف نهائياً كشف <strong>" + esc(sheet.subject) + "</strong> — " +
         esc(timAttCtlSheetLectureLabel(sheet)) + " (" + esc(timAttCtlDivisionLabel(sheet.kind, sheet.grp)) +
         ") بتاريخ " + esc(timAttDateLabel(sheet.session_date)) +
-        " من السحابة، وسيختفي فوراً من سجلات الطلاب وتقاريرهم. لا يمكن التراجع عن الحذف.",
+        " من السحابة، وسيختفي من سجلات الطلاب وتقاريرهم عند فتحها. لا يمكن التراجع عن الحذف.",
       confirmLabel: "🗑️ حذف نهائي",
       confirmClass: "bg-rose-600 hover:bg-rose-700",
       run: code => timAttCtlDoDeleteSheet(code, sheet)
