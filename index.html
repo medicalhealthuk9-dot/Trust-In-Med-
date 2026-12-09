@@ -7006,6 +7006,194 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }));
   }
 
+  // ============================================================ MULTIGROUP
+  // 2026-12-09 (owner): a doctor uploading a NEW lecture must be
+  // able to target MORE THAN one group — any number of his assigned
+  // groups, all at once ("تحديد الكل") or group by group. The
+  // doctor's job here is ONLY delivering the lecture file/handout:
+  // this feature adds NO time / place / schedule field anywhere —
+  // when/where stays in the main schedule (Admin / مندوب /
+  // Super Admin). The library upload form has no date/time/place
+  // fields at all; the doctor-portal form's pre-existing plan
+  // fields (date / start / location) are untouched by this change.
+  //
+  // STORAGE (PHASE 2 FIX 2: tim_fx1_target_multi.sql runs with this
+  // fix — the owner runs it once in Supabase): the selected groups ride the EXISTING single text
+  // column tim_lecture_files.target_group as one encoded value,
+  // labels joined by " | " (e.g. "Practical Group 05 |
+  // Practical Group 17"). The list RPC returns that value
+  // verbatim, so a re-read verifies exactly what was stored.
+  // Every reader below parses it back into a label list, so a
+  // legacy single label, "All" and "" behave exactly as before.
+  // "All" is NEVER emitted for a scoped (bound) doctor: his
+  // "select all" means all HIS assigned groups, encoded as the
+  // list — never the whole batch. Only an unscoped legacy caller
+  // (no assignment at all) may collapse a full selection to "All".
+  //
+  // HONEST LIMIT (server side): Fix-1's tim_fx1_target_key reads
+  // only the FIRST group out of an encoded value, so the server
+  // proves that first group against the bound doctor's account;
+  // the remaining groups are enforced CLIENT-side here
+  // (timDoctorPublishTargetAllowedMulti + the library/dp
+  // handlers, both refuse any out-of-scope label before any
+  // upload starts). The Fix-2 SQL file (tim_fx1_target_multi.sql)
+  // teaches the server the multi-group form (tim_fx1_target_keys
+  // + ANY-key matching in tim_list_my_lecture_files /
+  // tim_get_my_lecture_file) — until it runs, a tampered client
+  // that bypassed the client gate could smuggle an unassigned
+  // group past the server as a 2nd+ label; the code-only reader
+  // path below is fixed by that SQL, so run it before treating
+  // the server as the sole enforcer for 2nd+ groups.
+  const TIM_MULTI_GROUP_SEP = " | ";
+  function timMultiGroupParse(v) {
+    const raw = Array.isArray(v) ? v.slice() : String(v == null ? "" : v).split("|");
+    const out = [];
+    raw.forEach(function (part) {
+      const t = String(part == null ? "" : part).trim();
+      if (!t) return;
+      if (t.toLowerCase() === "all") { if (out.indexOf("All") === -1) out.push("All"); return; }
+      if (out.indexOf(t) === -1) out.push(t);
+    });
+    return out;
+  }
+  function timMultiGroupEncode(labels) {
+    const list = timMultiGroupParse(labels);
+    if (!list.length) return "";
+    if (list.indexOf("All") !== -1) return "All";
+    return list.join(TIM_MULTI_GROUP_SEP);
+  }
+  function timMultiGroupDisplay(v) {
+    const list = timMultiGroupParse(v);
+    if (!list.length) return "—";
+    if (list.indexOf("All") !== -1) return "جميع الطلاب";
+    return list.join("، ");
+  }
+  // True when ANY group in the (possibly multi-group) target is
+  // one of the student's own groups, or the target is "All", or
+  // it is a legacy untargeted row ("") — the old portal rule.
+  function timMultiGroupVisibleForStudent(target, ownLabels) {
+    const list = timMultiGroupParse(target);
+    if (!list.length) return true;
+    if (list.indexOf("All") !== -1) return true;
+    const own = Array.isArray(ownLabels) ? ownLabels : [];
+    for (let i = 0; i < list.length; i++) if (own.indexOf(list[i]) !== -1) return true;
+    return false;
+  }
+  // The linked student's own group labels, or null when nobody
+  // is linked (then no group filter applies, as before).
+  function timMultiGroupOwnLabelsForStudent() {
+    try {
+      const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+      if (!li) return null;
+      const own = [];
+      if (li.prac) own.push("Practical Group " + String(li.prac).padStart(2, "0"));
+      if (li.theoLabel) own.push(li.theoLabel);
+      return own;
+    } catch (e) { return null; }
+  }
+  // The groups this doctor may target: his assigned practical
+  // groups (1-19) and/or theory groups (A/B), from the bound
+  // identity first, then the publish scope. Scoped = a bound /
+  // assigned doctor (his "select all" is his groups only, never
+  // the whole batch). Unscoped = legacy free choice (all 21).
+  function timMultiGroupOptionsForDoctor() {
+    try {
+      const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (b) {
+        const prac = Array.isArray(b.pracGroups) ? b.pracGroups.slice()
+          : ((typeof timDoctorPracGroupsOf === "function") ? timDoctorPracGroupsOf(b.pracGroup || "") : []);
+        const theo = Array.isArray(b.theoGroups) ? b.theoGroups.slice()
+          : ((typeof timDoctorTheoGroupsOf === "function") ? timDoctorTheoGroupsOf(b.theoGroups || "") : []);
+        const labels = [];
+        prac.forEach(function (g) { const l = "Practical Group " + String(g).padStart(2, "0"); if (labels.indexOf(l) === -1) labels.push(l); });
+        theo.forEach(function (t) { const l = t === "A" ? "Group A – البنات" : "Group B – العيال"; if (labels.indexOf(l) === -1) labels.push(l); });
+        if (labels.length) return { labels: labels, scoped: true };
+      }
+      const scope = (typeof timDoctorPublishScope === "function") ? timDoctorPublishScope() : null;
+      // PHASE 2 FIX 2 (C9): a KNOWN doctor with no groups assigned
+      // gets {noGroups:true} — never the legacy free list. The form
+      // shows "no groups yet" and every submit refuses until the
+      // Super Admin assigns his groups.
+      if (scope && scope.noGroups) return { labels: [], scoped: true, noGroups: true };
+      if (scope && scope.groupLabels && scope.groupLabels.length) return { labels: scope.groupLabels.slice(), scoped: true };
+    } catch (e) {}
+    // PHASE 2 FIX 2 (C9): a Doctor session with no binding and no
+    // owner row has no groups at all — never fall through to the
+    // legacy free list (an unbound doctor must bind first).
+    try { if (typeof ui !== "undefined" && ui && ui.role === "Doctor") return { labels: [], scoped: true, noGroups: true }; } catch (e) {}
+    const legacy = ["Group A – البنات", "Group B – العيال"];
+    for (let i = 1; i <= 19; i++) legacy.push("Practical Group " + String(i).padStart(2, "0"));
+    return { labels: legacy, scoped: false };
+  }
+  // Checkbox picker HTML: one "تحديد الكل" box + one checkbox
+  // per assignable group. Rendered inside the upload forms.
+  // selected (optional): labels to pre-check (replace dialog).
+  function timMultiGroupCheckboxHtml(prefix, selected) {
+    const opts = timMultiGroupOptionsForDoctor();
+    const p = String(prefix || "mg");
+    if ((opts && opts.noGroups) || !opts.labels.length) {
+      return '<div class="text-[11px] font-bold text-rose-700">لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها قبل النشر.</div>';
+    }
+    const sel = Array.isArray(selected) ? selected : null;
+    const boxes = opts.labels.map(function (l) {
+      const chk = (sel && sel.indexOf(l) !== -1) ? " checked" : "";
+      return '<label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer bg-white border border-slate-200 rounded-lg px-2 py-1.5"><input type="checkbox" data-tim-mg-check="' + p + '" data-tim-mg-group="' + escapeHtml(l) + '"' + chk + ' class="accent-indigo-600" /><span>' + escapeHtml(l) + '</span></label>';
+    }).join("");
+    return '<label class="flex items-center gap-1.5 text-xs font-extrabold text-[#5B63F6] cursor-pointer bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1.5"><input type="checkbox" data-tim-mg-all="' + p + '" class="accent-indigo-600" /><span>تحديد الكل' + (opts.scoped ? ' — كل مجموعاتي (' + opts.labels.length + ')' : ' — جميع المجموعات') + '</span></label>' + boxes;
+  }
+  // The checked group labels for one picker ("dp" / "lib").
+  function timMultiGroupSelectedFromDom(prefix) {
+    try {
+      const p = String(prefix || "mg");
+      const els = document.querySelectorAll('[data-tim-mg-check="' + p + '"]:checked');
+      const out = [];
+      els.forEach(function (el) { const v = el.getAttribute("data-tim-mg-group") || ""; if (v && out.indexOf(v) === -1) out.push(v); });
+      return out;
+    } catch (e) { return []; }
+  }
+  // An unscoped caller who checked EVERY group collapses to
+  // "All" (the legacy whole-batch target). A scoped doctor never
+  // collapses: his full selection stays the encoded list of his
+  // own groups, so it can never leak to the rest of the batch.
+  function timMultiGroupCollapseAll(labels, opts) {
+    const list = timMultiGroupParse(labels);
+    if (!list.length) return [];
+    const o = opts || timMultiGroupOptionsForDoctor();
+    if (!o.scoped && o.labels && list.length === o.labels.length && o.labels.every(function (l) { return list.indexOf(l) !== -1; })) return ["All"];
+    return list;
+  }
+  // Wire one picker's "تحديد الكل" box to its group boxes.
+  // Idempotent (setting .checked twice is a no-op), so re-renders
+  // that re-bind the same nodes are harmless.
+  function timMultiGroupBindBox(prefix) {
+    try {
+      const p = String(prefix || "mg");
+      document.querySelectorAll('[data-tim-mg-all="' + p + '"]').forEach(function (el) {
+        el.addEventListener("change", function () {
+          document.querySelectorAll('[data-tim-mg-check="' + p + '"]').forEach(function (c) { c.checked = el.checked; });
+        });
+      });
+      document.querySelectorAll('[data-tim-mg-check="' + p + '"]').forEach(function (c) {
+        c.addEventListener("change", function () {
+          const boxes = Array.from(document.querySelectorAll('[data-tim-mg-check="' + p + '"]'));
+          const allBox = document.querySelector('[data-tim-mg-all="' + p + '"]');
+          if (allBox) allBox.checked = boxes.length > 0 && boxes.every(function (x) { return x.checked; });
+        });
+      });
+    } catch (e) {}
+  }
+  // Defensive validation over ALL selected groups (the single
+  // timDoctorPublishTargetAllowed only ever proved one label).
+  function timDoctorPublishTargetAllowedMulti(labels, activityType) {
+    const list = timMultiGroupParse(labels);
+    if (!list.length) return { ok: false, reason: "اختر مجموعة واحدة على الأقل من مجموعاتك." };
+    for (let i = 0; i < list.length; i++) {
+      const r = (typeof timDoctorPublishTargetAllowed === "function") ? timDoctorPublishTargetAllowed(list[i], activityType) : { ok: true };
+      if (!r.ok) return r;
+    }
+    return { ok: true };
+  }
+
   // ---- public RPC API -------------------------------------------------
   async function timLfList() {
     // PHASE 2 FIX 1: a Google-only Representative holds NO access
@@ -7065,9 +7253,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // and attendance save refused him. Refuse out-of-scope targets
     // here too (defence in depth; the server remains authoritative).
     try {
-      if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && m.targetGroup && typeof timDoctorPublishTargetAllowed === "function") {
-        const _sc5 = timDoctorPublishTargetAllowed(m.targetGroup, m.division || "");
+      // PHASE 2 FIX 2: the target may be an encoded multi-group
+      // value — check EVERY label (the single-label check refused
+      // every encoded value, because "A | B" is never one group).
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && m.targetGroup && typeof timDoctorPublishTargetAllowedMulti === "function") {
+        const _sc5 = timDoctorPublishTargetAllowedMulti(m.targetGroup, m.division || "");
         if (_sc5 && !_sc5.ok) return { ok: false, kind: "rejected", error: _sc5.reason || "المجموعة المستهدفة خارج نطاقك." };
+      } else if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && m.targetGroup && typeof timDoctorPublishTargetAllowed === "function") {
+        const _sc5b = timDoctorPublishTargetAllowed(m.targetGroup, m.division || "");
+        if (_sc5b && !_sc5b.ok) return { ok: false, kind: "rejected", error: _sc5b.reason || "المجموعة المستهدفة خارج نطاقك." };
       }
     } catch (e) {}
     // DRIVE82 (§82): with the Drive backend enabled, the bytes go
@@ -7373,10 +7567,24 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // ---- doctor upload orchestration ------------------------------------
-  async function timLfDoctorUpload(file, meta) {
+  async function timLfDoctorUpload(file, meta, quiet) {
     if (!file) return { ok: false, reason: "no-file" };
+    // Finished-upload dedupe (P24): the mirrors check this too,
+    // but the uploader itself is the guarantee — any caller that
+    // re-sends bytes already written gets already:true, never a
+    // second row. SCOPE FIRST: a wrong-group upload must be
+    // REFUSED, never answered "already uploaded" just because the
+    // same bytes were once written for another group (harness
+    // F5.6). (A re-upload after a delete still answers
+    // already:true within the 10-minute fingerprint window; the
+    // caller then verifies and warns honestly if the row is gone.)
+    if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && meta && meta.targetGroup && typeof timDoctorPublishTargetAllowedMulti === "function") {
+      const _sc0 = timDoctorPublishTargetAllowedMulti(meta.targetGroup, (meta && meta.division) || "");
+      if (_sc0 && !_sc0.ok) return { ok: false, kind: "rejected", error: _sc0.reason || "المجموعة المستهدفة خارج نطاقك." };
+    }
+    if (typeof timLfWasUploaded === "function" && timLfWasUploaded(file.name, file.size)) return { ok: true, already: true, id: (typeof timLfUploadedId === "function") ? timLfUploadedId(file.name, file.size) : "" };
     if (file.size > TIM_LF_MAX_BYTES) {
-      showToast("⚠️ الملف أكبر من 6MB — حُفظ على هذا الجهاز فقط ولم يُرفع إلى السحابة.", "warning");
+      if (!quiet) showToast("⚠️ الملف أكبر من 6MB — حُفظ على هذا الجهاز فقط ولم يُرفع إلى السحابة.", "warning");
       return { ok: false, reason: "too-big" };
     }
     let code = null;
@@ -7384,17 +7592,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!code && typeof timGetSessionCode === "function") code = timGetSessionCode();
     // FIX1 (U9): no free-text code prompt — the retained session
     // code is the proof; without one the user must sign in again.
-    if (!code) { showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error"); return { ok: false, reason: "no-code" }; }
-    return await timLfDoUpload(code, file, meta);
+    if (!code) { if (!quiet) showToast("انتهت الجلسة — سجّل دخولك من جديد.", "error"); return { ok: false, reason: "no-code" }; }
+    return await timLfDoUpload(code, file, meta, quiet);
   }
 
-  async function timLfDoUpload(code, file, meta) {
-    showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
+  async function timLfDoUpload(code, file, meta, quiet) {
+    // In-flight dedupe (P24): a second caller for the same bytes
+    // awaits the first upload instead of writing the row twice.
+    const _dupP = (typeof timLfRegisterUploading === "function") ? timLfRegisterUploading(file && file.name, file && file.size) : null;
+    if (_dupP) {
+      const _r = await Promise.race([_dupP, new Promise(function (_res) { setTimeout(function () { _res({ ok: false, reason: "upload-timeout" }); }, 130000); })]);
+      if (_r && _r.ok) return { ok: true, already: true, id: _r.id || (_r.data && _r.data.id) || "", data: _r.data || null };
+      return _r || { ok: false };
+    }
+    if (!quiet) showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
     let b64 = "";
     try {
       b64 = await timLfBlobToBase64(file);
     } catch (e) {
-      showToast("تعذّرت قراءة الملف — حُفظ على هذا الجهاز فقط.", "error");
+      if (!quiet) showToast("تعذّرت قراءة الملف — حُفظ على هذا الجهاز فقط.", "error");
+      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "error", error: "read-failed" });
       return { ok: false, kind: "error", error: "read-failed" };
     }
     const res = await timLfUpload(code, meta, b64);
@@ -7405,12 +7622,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // handler saves the record). The fingerprint stops any later
       // retry/outbox run from writing the same lecture twice.
       timLfMarkLocalCloud(meta && meta.localId, res.id || (res.data && res.data.id), meta && (meta.fileName || file.name), file && file.size);
-      timLfNoteUploaded(meta && (meta.fileName || file.name), file && file.size);
-      showToast("تم رفع الملف إلى السحابة — سيصل لكل الطلاب", "success");
+      timLfNoteUploaded(meta && (meta.fileName || file.name), file && file.size, res.id || (res.data && res.data.id) || "");
+      // PHASE 2 FIX 2 (row 15, harness F5.5): the mirrors and the
+      // form handlers all call with quiet=true and own the
+      // verified toast themselves — this toast only fires on the
+      // direct paths (outbox retry, retry button), so it must
+      // ALSO re-read the cloud before claiming success.
+      if (!quiet) {
+        const _vid = res.id || (res.data && res.data.id) || "";
+        const _vok = _vid ? await timLfVerifyInCloud([_vid]) : false;
+        if (_vok) showToast("✅ تم رفع الملف إلى السحابة — تأكدنا من ظهوره في السحابة.", "success");
+        else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
+      }
       timLfRefresh(true);
     } else {
-      showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(res) + ") — الملف محفوظ على هذا الجهاز فقط.", "warning");
+      if (!quiet) showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(res) + ") — الملف محفوظ على هذا الجهاز فقط.", "warning");
     }
+    if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, res);
     return res;
   }
 
@@ -7420,18 +7648,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // cloud row (tim_rep_upload_lecture). One cloud row per chosen
   // target group (multi-group). Returns {ok, ids, id, data} like the
   // doctor path, so the submit handler and the retry paths share it.
-  async function timLfRepUpload(file, meta) {
+  async function timLfRepUpload(file, meta, quiet) {
     if (!file) return { ok: false, reason: "no-file" };
     if (file.size > TIM_LF_MAX_BYTES) {
-      showToast("⚠️ الملف أكبر من 6MB — حُفظ على هذا الجهاز فقط ولم يُرفع إلى السحابة.", "warning");
+      if (!quiet) showToast("⚠️ الملف أكبر من 6MB — حُفظ على هذا الجهاز فقط ولم يُرفع إلى السحابة.", "warning");
       return { ok: false, reason: "too-big" };
     }
-    showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
+    const _dupP = (typeof timLfRegisterUploading === "function") ? timLfRegisterUploading(file && file.name, file && file.size) : null;
+    if (_dupP) {
+      const _r = await Promise.race([_dupP, new Promise(function (_res) { setTimeout(function () { _res({ ok: false, reason: "upload-timeout" }); }, 130000); })]);
+      if (_r && _r.ok) return { ok: true, already: true, ids: _r.ids || (_r.id ? [_r.id] : []), id: _r.id || (_r.data && _r.data.id) || "", data: _r.data || null };
+      return _r || { ok: false };
+    }
+    // Finished-upload dedupe, as in timLfDoctorUpload (P28).
+    if (typeof timLfWasUploaded === "function" && timLfWasUploaded(file.name, file.size)) return { ok: true, already: true, id: (typeof timLfUploadedId === "function") ? timLfUploadedId(file.name, file.size) : "" };
+    if (!quiet) showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
     let b64 = "";
     try {
       b64 = await timLfBlobToBase64(file);
     } catch (e) {
-      showToast("تعذّرت قراءة الملف — حُفظ على هذا الجهاز فقط.", "error");
+      if (!quiet) showToast("تعذّرت قراءة الملف — حُفظ على هذا الجهاز فقط.", "error");
+      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "error", error: "read-failed" });
       return { ok: false, kind: "error", error: "read-failed" };
     }
     const m = meta || {};
@@ -7450,25 +7687,34 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       p_target_group: groups[0] || "All",
       p_target_groups: groups.join(",")
     }, 120000);
-    if (!res.ok) return res;
+    if (!res.ok) { if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, res); return res; }
     const d = res.data;
     if (!d || d.ok !== true) {
+      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الرفع." });
       return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الرفع." };
     }
     timLfMarkLocalCloud(m.localId, (d.ids && d.ids[0]) || "", m.fileName || file.name, file && file.size);
-    timLfNoteUploaded(m.fileName || file.name, file && file.size);
-    showToast("تم رفع الملف إلى السحابة — سيصل لكل الطلاب", "success");
+    timLfNoteUploaded(m.fileName || file.name, file && file.size, (d.ids && d.ids[0]) || "");
+    // Same verified-proof rule as P22 (Doctor path): the direct
+    // paths (outbox/retry) re-read the cloud before claiming.
+    const _repOk = { ok: true, ids: d.ids || [], id: (d.ids && d.ids[0]) || "", data: d };
+    if (!quiet) {
+      const _vok = _repOk.id ? await timLfVerifyInCloud([_repOk.id]) : false;
+      if (_vok) showToast("✅ تم رفع الملف إلى السحابة — تأكدنا من ظهوره في السحابة.", "success");
+      else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
+    }
     timLfRefresh(true);
-    return { ok: true, ids: d.ids || [], id: (d.ids && d.ids[0]) || "", data: d };
+    if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, _repOk);
+    return _repOk;
   }
 
   // Role-aware upload dispatcher: a Representative uploads through
   // the JWT Rep RPC; everyone else through the code path. The submit
   // handler, the retry button and the outbox retry all share it, so
   // a Rep's local-only file can be re-uploaded exactly like anyone's.
-  async function timLfUploadForRole(file, meta) {
-    if (typeof ui !== "undefined" && ui && ui.role === "Representative") return await timLfRepUpload(file, meta);
-    return await timLfDoctorUpload(file, meta);
+  async function timLfUploadForRole(file, meta, quiet) {
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") return await timLfRepUpload(file, meta, quiet);
+    return await timLfDoctorUpload(file, meta, quiet);
   }
 
   // CLOUD-VERIFIED proof: re-read the cloud lecture list and confirm
@@ -8537,8 +8783,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         saveState();
         renderApp();
         timLfRefresh(true);
+        try { await timLfPurgeDownloadedCopy83(id); } catch (e) {}
         const _v = await timLfVerifyGoneFromCloud(id);
-        if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب.", "success");
+        if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب، وحُذفت نسخته من هذا الجهاز.", "success");
         else if (_v === "still-there") showToast("⚠️ الخادم قبل الحذف لكن الملف ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
         else showToast("تم الحذف لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد.", "warning");
       } else {
@@ -8546,16 +8793,30 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       return;
     }
-    const res = await timLfDelete(code, id);
-    if (res.ok) {
+    // PHASE 2 FIX 2 (row 11): a bound doctor deletes his OWN files
+    // (code = his private job-number code; the §67 server rule
+    // refuses anyone else's row). Admin/Super Admin as before.
+    let _delRes;
+    if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+      const _dc = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : null;
+      if (!_dc) { showToast("انتهت الجلسة — سجّل دخولك برقم الوظيفة من جديد.", "error"); return; }
+      _delRes = await timLfDelete(_dc, id);
+    } else {
+      _delRes = await timLfDelete(code, id);
+    }
+    if (_delRes.ok) {
+      try { await timLfPurgeDownloadedCopy83(id); } catch (e) {}
       state.lectureCloudCache = timLfItems().filter(x => x.id !== id);
       timLfState.lastSig = JSON.stringify(state.lectureCloudCache);
       saveState();
-      showToast("تم حذف الملف من السحابة.", "success");
       renderApp();
       timLfRefresh(true);
+      const _v = await timLfVerifyGoneFromCloud(id);
+      if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب، وحُذفت نسخته من هذا الجهاز.", "success");
+      else if (_v === "still-there") showToast("⚠️ الخادم قبل الحذف لكن الملف ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
+      else showToast("تم الحذف لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد.", "warning");
     } else {
-      showToast("تعذّر حذف الملف من السحابة (" + timLfReasonText(res) + ").", "error");
+      showToast("تعذّر حذف الملف من السحابة (" + timLfReasonText(_delRes) + ").", "error");
     }
   }
 
@@ -8572,24 +8833,293 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return false; }
   }
 
-  function timLfAskDelete(id) {
-    if (ui.role !== "Admin" && ui.role !== "Super Admin" && ui.role !== "Representative") {
-      showToast("حذف الملفات السحابية للأدمن والسوبر أدمن والمندوب (ملفاته فقط).", "error");
-      return;
-    }
-    const item = timLfItems().find(x => x.id === id) || {};
-    // PHASE 2 FIX 1: a Representative deletes ONLY his own uploads,
-    // with a plain-Arabic confirmation (no code — he holds none).
-    // Anything else is refused up front, with the reason on screen.
-    if (ui.role === "Representative") {
-      if (!timLfIsRepOwnUpload(item)) {
-        showToast("المندوب يحذف فقط الملفات التي رفعها هو — هذا الملف رفعه غيرك، فاطلب حذفه من الأدمن أو السوبر أدمن.", "error");
+
+  // ---- PHASE 2 FIX 2 (rows 9/10/11/13): shared delete machinery ----
+  // timLfCanDeleteCloudRow(item): may THIS session delete this cloud
+  // row? Admin/Super Admin: any row. Representative: only his own
+  // uploads (stamped uploader email). Bound doctor: only rows whose
+  // stored doctor_name equals his account name (the §67 server rule
+  // — the server refuses anything else, so the client must not offer
+  // the button). Everyone else: no.
+  function timLfCanDeleteCloudRow(item) {
+    try {
+      const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+      if (role === "Admin" || role === "Super Admin") return { ok: true };
+      if (role === "Representative") {
+        if (timLfIsRepOwnUpload(item)) return { ok: true };
+        return { ok: false, reason: "المندوب يحذف فقط الملفات التي رفعها هو." };
+      }
+      if (role === "Doctor") {
+        const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        const nm = b && b.name ? String(b.name).trim() : "";
+        const dn = item ? String(item.doctor_name || item.doctor || "").trim() : "";
+        if (nm && dn && nm === dn) {
+          if (typeof timGetDoctorSessionCode === "function" && timGetDoctorSessionCode()) return { ok: true };
+          return { ok: false, reason: "سجّل دخولك برقم الوظيفة أولاً — الحذف يتطلب رمز حساب الدكتور الخاص بك." };
+        }
+        return { ok: false, reason: "الدكتور يحذف فقط الملفات التي رفعها هو — هذا الملف رفعه غيرك." };
+      }
+      return { ok: false, reason: "حذف الملفات السحابية للأدمن والسوبر أدمن والمندوب (ملفاته فقط) والدكتور (ملفاته فقط)." };
+    } catch (e) { return { ok: false, reason: "تعذّر التحقق من الصلاحية." }; }
+  }
+
+  // Purge every on-device copy of a deleted cloud file (row 10): the
+  // §83 auto-download record (keyed by the cloud id), the library blob
+  // (keyed by the local twin id or the cloud id), and the in-memory §83
+  // index. Best-effort — a purge failure never blocks the delete.
+  async function timLfPurgeDownloadedCopy83(cloudId) {
+    try {
+      if (!cloudId) return;
+      const id = String(cloudId);
+      try { if (typeof timLibDbDel83 === "function") await timLibDbDel83(id); } catch (e) {}
+      try { if (typeof timLib83State !== "undefined" && timLib83State && timLib83State.savedIds) delete timLib83State.savedIds[id]; } catch (e) {}
+      try { if (typeof idbDeleteBlob === "function") await idbDeleteBlob(id); } catch (e) {}
+      try {
+        const twins = (typeof extState !== "undefined" && extState && Array.isArray(extState.libraryFiles)) ? extState.libraryFiles : [];
+        for (const f of twins) {
+          if (f && f.cloudId === id && typeof idbDeleteBlob === "function") { try { await idbDeleteBlob(f.id); } catch (e) {} }
+        }
+      } catch (e) {}
+    } catch (e) { /* purge is best-effort; the delete itself already happened */ }
+  }
+
+  // Programmatic cloud delete with verification, no toasts:
+  // {ok, verified:"verified"|"still-there"|"unverified", error}.
+  // Picks the delete path by role (Rep JWT / Doctor private code /
+  // Admin-SA session code) and purges on-device copies.
+  async function timLfDeleteCloudRowVerified(id) {
+    try {
+      if (!id) return { ok: false, verified: "unverified", error: "لا يوجد معرّف للملف." };
+      const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+      let res;
+      if (role === "Representative") {
+        res = await timRepDeleteLectureRpc(id);
+      } else if (role === "Doctor") {
+        const dc = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : null;
+        if (!dc) return { ok: false, verified: "unverified", error: "انتهت الجلسة — سجّل دخولك برقم الوظيفة من جديد." };
+        res = await timLfDelete(dc, id);
+      } else {
+        const code = ((typeof timGetSessionCode === "function") ? timGetSessionCode() : null)
+          || ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null);
+        if (!code) return { ok: false, verified: "unverified", error: "يلزم رمز الأدمن أو السوبر أدمن." };
+        res = await timLfDelete(code, id);
+      }
+      if (!res || !res.ok) return { ok: false, verified: "unverified", error: (res && res.error) || "رفض الخادم الحذف." };
+      try { await timLfPurgeDownloadedCopy83(id); } catch (e) {}
+      try {
+        state.lectureCloudCache = timLfItems().filter(x => x.id !== id);
+        timLfState.lastSig = JSON.stringify(state.lectureCloudCache);
+        saveState();
+      } catch (e) {}
+      const v = await timLfVerifyGoneFromCloud(id);
+      return { ok: true, verified: v };
+    } catch (e) { return { ok: false, verified: "unverified", error: String((e && e.message) || e) }; }
+  }
+
+  // Shared core for "a local library file with a possible cloud row
+  // must go from the cloud too" (row 13): resolves the cloud row
+  // (cloudId, else fileName+size), checks the caller's rights,
+  // deletes + verifies + purges, and removes the local record.
+  // Returns {status, reason} — no toasts (callers word them).
+  // status: verified | unverified | local-only | no-row | no-rights |
+  // failed | no-local.
+  async function timLfDeleteLocalTwinFromCloud(localId) {
+    try {
+      const meta = (typeof extState !== "undefined" && extState && Array.isArray(extState.libraryFiles))
+        ? extState.libraryFiles.find(f => f && f.id === localId) : null;
+      if (!meta) return { status: "no-local", reason: "الملف غير موجود في مكتبة هذا الجهاز." };
+      const maybeCloud = !!(meta.cloudId || meta.cloudStatus === "uploaded" || meta.cloudStatus === "pending");
+      if (!maybeCloud) return { status: "local-only", reason: "" };
+      let cid = meta.cloudId || "";
+      if (!cid) {
+        const row = timLfItems().find(x => x && x.file_name === meta.fileName && Number(x.size_bytes || 0) === Number(meta.sizeBytes || 0));
+        if (row) cid = row.id;
+      }
+      if (!cid) return { status: "no-row", reason: "تعذّر العثور على نسخة هذا الملف في السحابة." };
+      const item = timLfItems().find(x => x.id === cid) || { id: cid, doctor_name: meta.doctor || "", uploaded_by_email: "" };
+      const can = (typeof timLfCanDeleteCloudRow === "function") ? timLfCanDeleteCloudRow(item) : { ok: false, reason: "لا يمكنك حذف هذا الملف." };
+      if (!can.ok) return { status: "no-rights", reason: can.reason || "لا يمكنك حذف هذا الملف." };
+      const del = await timLfDeleteCloudRowVerified(cid);
+      if (!del.ok) return { status: "failed", reason: del.error || "تعذّر الحذف من السحابة." };
+      try { await idbDeleteBlob(localId); } catch (e) {}
+      try { extState.libraryFiles = extState.libraryFiles.filter(f => f.id !== localId); saveExtState(); } catch (e) {}
+      return { status: del.verified === "verified" ? "verified" : "unverified", reason: "" };
+    } catch (e) { return { status: "failed", reason: String((e && e.message) || e) }; }
+  }
+
+  // PHASE 2 FIX 2 (row 13): trashing a library file must reach the
+  // cloud when the file has a cloud row — a "delete" that only hides
+  // the local copy while students still see the file is a bug.
+  // Cloud-backed: confirm, then delete from the cloud (caller's
+  // rights), verify it is gone, and remove the local record.
+  // Local-only: soft-trash as before, and say so honestly.
+  async function timLfTrashLocalFile(id) {
+    try {
+      const meta = extState.libraryFiles.find(f => f.id === id);
+      if (!meta) return;
+      const maybeCloud = !!(meta.cloudId || meta.cloudStatus === "uploaded" || meta.cloudStatus === "pending");
+      if (!maybeCloud) {
+        meta.deleted = true; logAudit("DELETE_FILE", "نقل لسلة المحذوفات: " + meta.title); saveExtState(); renderApp();
+        showToast("تم نقل الملف إلى سلة المحذوفات — هذا الملف محلي فقط ولم يكن في السحابة.", "info");
         return;
       }
+      openModal("🗑️ حذف ملف من المكتبة", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">هذا الملف <strong>${escapeHtml(meta.title || meta.fileName || "")}</strong> له نسخة في السحابة تظهر للطلاب. حذفه من هنا سيحذف <strong>النسخة السحابية أيضاً</strong> (بعد التحقق من اختفائها)، وليس النسخة المحلية فقط.</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">إن أردت إبقاءه في السحابة وإخفاءه من هذا الجهاز فقط، ألغِ الآن واستخدم زر «إخفاء» بدلاً من الحذف.</p>
+      </div>
+    `, () => {
+        (async () => {
+          const r = await timLfDeleteLocalTwinFromCloud(id);
+          if (r.status === "verified") {
+            logAudit("DELETE_FILE", "حذف من السحابة والمكتبة (تم التحقق): " + meta.title);
+            renderApp();
+            showToast("✅ تم حذف الملف من السحابة نهائياً — تأكدنا أنه لم يعد ظاهراً لأي طالب، وحُذف من هذا الجهاز.", "success");
+          } else if (r.status === "local-only" || r.status === "no-row") {
+            meta.deleted = true; saveExtState(); renderApp();
+            showToast("تم نقل الملف إلى سلة المحذوفات — لم تكن له نسخة سحابية.", "info");
+          } else if (r.status === "unverified") {
+            renderApp();
+            showToast("تم الحذف لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد.", "warning");
+          } else {
+            showToast("تعذّر حذف الملف من السحابة (" + (r.reason || "رفض الخادم") + ") — لم يُحذف شيء.", "error");
+          }
+        })();
+      }, "🗑️ حذف من السحابة أيضاً", "bg-rose-600 hover:bg-rose-700");
+    } catch (e) { showToast("تعذّر حذف الملف.", "error"); }
+  }
+
+  // ---- replace (Fix 2, row 9) --------------------------------------
+  // One-click replace: the NEW file is saved locally and uploaded
+  // FIRST (so a failed upload never deletes the good row), verified
+  // in the cloud, and only then is the OLD row deleted and verified
+  // gone — ONE honest toast for the whole action. Same rights as
+  // delete. A true in-place UPDATE of the cloud row was not used:
+  // it would need a new untested server function, while delete +
+  // re-upload reuses the already-deployed, verified delete/upload
+  // RPCs (the new row gets a fresh 48-hour clock — said on screen).
+  async function timLfReplaceLectureFile(id, file, newTitle, targetLabels) {
+    try {
+      const old = timLfItems().find(x => x.id === id) || {};
+      if (!file) { showToast("اختر الملف الجديد أولاً.", "warning"); return; }
+      if (file.size > TIM_LF_MAX_BYTES) { showToast("الملف الجديد أكبر من 6 MB (حد السحابة) — ارفع نسخة أصغر.", "error"); return; }
+      const labels = (typeof timMultiGroupParse === "function") ? timMultiGroupParse(targetLabels) : [];
+      if (!labels.length) { showToast("اختر مجموعة واحدة على الأقل.", "error"); return; }
+      const encoded = (typeof timMultiGroupEncode === "function") ? timMultiGroupEncode(labels) : labels.join(" | ");
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && typeof timDoctorPublishTargetAllowedMulti === "function") {
+        const sc = timDoctorPublishTargetAllowedMulti(labels, "");
+        if (!sc.ok) { showToast(sc.reason || "هذا الهدف خارج نطاقك.", "error"); return; }
+      }
+      const title = (newTitle || "").trim() || old.title || file.name;
+      // The new bytes are saved locally FIRST (same pattern as every
+      // upload): the upload below marks this record by localId, so
+      // the old twin is never mistaken for the new file.
+      const newLocalId = "pdf_rp_" + Date.now();
+      try { await idbPutBlob(newLocalId, file); } catch (e) {}
+      const meta = { subject: old.subject || "", title: title, doctor: old.doctor_name || "", batch: old.batch || "", targetDate: old.target_date || "", startTime: old.start_time || "", division: (typeof timDivFromValue87 === "function") ? (timDivFromValue87(encoded) || old.division || "") : (old.division || ""), targetGroup: encoded, targetGroups: labels, fileName: file.name, mime: file.type || "application/pdf" };
+      extState.libraryFiles.unshift({ id: newLocalId, title: title, fileName: file.name, mimeType: file.type || "application/pdf", sizeBytes: file.size, subject: meta.subject, category: "محاضرات", doctor: meta.doctor, targetGroup: encoded, description: "استبدال لملف سحابي", published: true, version: 1, deleted: false, uploadedAt: new Date().toISOString(), cloudStatus: "pending", _timLfCloudMeta: Object.assign({}, meta) });
+      saveExtState();
+      showToast("☁️ جارٍ رفع الملف الجديد إلى السحابة…", "info");
+      let up = null;
+      try { up = await timLfUploadForRole(file, Object.assign({}, meta, { localId: newLocalId }), true); } catch (e2) { up = { ok: false }; }
+      if (!up || !up.ok) {
+        try { timLfSetCloudStatus(newLocalId, "local-only"); } catch (e) {}
+        showToast("تعذّر رفع الملف الجديد (" + timLfReasonText(up) + ") — الملف القديم ما زال في مكانه ولم يتغير شيء.", "error");
+        try { renderApp(); } catch (e) {}
+        return;
+      }
+      const newId = up.id || (up.ids && up.ids[0]) || (up.data && up.data.id) || "";
+      const verifiedNew = newId ? await timLfVerifyInCloud([newId]) : false;
+      if (!verifiedNew) {
+        showToast("تم رفع الملف الجديد لكن تعذّر التأكد من السحابة — الملف القديم ما زال في مكانه، افتح المكتبة من جهاز آخر للتأكد.", "warning");
+        try { renderApp(); } catch (e) {}
+        return;
+      }
+      // The new row is live — now delete the old row and verify it is gone.
+      const del = await timLfDeleteCloudRowVerified(id);
+      if (del.ok && del.verified === "verified") {
+        try {
+          extState.libraryFiles = extState.libraryFiles.filter(f => !(f && f.cloudId === id));
+          saveExtState();
+        } catch (e) {}
+        showToast("✅ تم استبدال الملف — الجديد ظهر للطلاب (تم التحقق) والقديم حُذف من السحابة (تم التحقق).", "success");
+      } else if (del.ok) {
+        showToast("الملف الجديد منشور (تم التحقق)، لكن تعذّر التأكد من حذف القديم — افتح المكتبة وتأكد أن القديم اختفى، أو احذفه يدوياً.", "warning");
+      } else {
+        showToast("الملف الجديد منشور (تم التحقق)، لكن القديم ما زال في السحابة (" + (del.error || "تعذّر الحذف") + ") — احذفه من بطاقته.", "error");
+      }
+      try { timLfRefresh(true); } catch (e) {}
+      try { renderApp(); } catch (e) {}
+    } catch (e) { showToast("تعذّر الاستبدال — لم يتغير شيء.", "error"); }
+  }
+
+  function timLfAskReplace(id) {
+    const item = timLfItems().find(x => x.id === id) || {};
+    const can = (typeof timLfCanDeleteCloudRow === "function") ? timLfCanDeleteCloudRow(item) : { ok: false, reason: "لا يمكنك استبدال هذا الملف." };
+    if (!can.ok) { showToast(can.reason || "لا يمكنك استبدال هذا الملف.", "error"); return; }
+    const cur = (typeof timMultiGroupParse === "function") ? timMultiGroupParse(item.target_group || "") : [String(item.target_group || "")];
+    const curSel = (cur.indexOf("All") !== -1 && typeof timMultiGroupOptionsForDoctor === "function") ? timMultiGroupOptionsForDoctor().labels : cur;
+    openModal("🔄 استبدال ملف سحابي", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيُرفع الملف الجديد <strong>أولاً</strong> ويُتحقَّق من ظهوره للطلاب، ثم يُحذف القديم (<strong>${escapeHtml(item.title || item.file_name || "")}</strong>) ويُتحقَّق من اختفائه — كل ذلك في خطوة واحدة. إن فشل الرفع الجديد يبقى القديم في مكانه ولا يتغير شيء. (الملف الجديد يبدأ ساعة 48 ساعة جديدة.)</p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الملف الجديد (PDF)</label>
+          <input id="timlf-replace-file" type="file" accept=".pdf,.pptx,.docx" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان الجديد</label>
+          <input id="timlf-replace-title" type="text" value="${escapeHtml(item.title || "")}" class="w-full text-xs p-2 rounded-xl border border-slate-300" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المجموعات المستهدفة</label>
+          <div id="timlf-replace-groups-box" class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto rounded-xl border border-slate-300 bg-white p-2">${(typeof timMultiGroupCheckboxHtml === "function") ? timMultiGroupCheckboxHtml("rp", curSel) : ""}</div>
+        </div>
+        <p class="text-[11px] text-slate-500 leading-relaxed">الحد الأقصى للملف الجديد 6 MB (حد السحابة). بعد الاستبدال تبقى نسخة الملف القديم على أجهزة من نزّلوه من قبل — لا يمكن سحبها عن بُعد.</p>
+      </div>
+    `, () => {
+      const inp = document.getElementById("timlf-replace-file");
+      const file = inp && inp.files && inp.files[0];
+      if (!file) { showToast("اختر الملف الجديد أولاً.", "warning"); return true; }
+      const title = (document.getElementById("timlf-replace-title") || {}).value || "";
+      const labels = (typeof timMultiGroupSelectedFromDom === "function") ? timMultiGroupSelectedFromDom("rp") : [];
+      if (!labels.length) { showToast("اختر مجموعة واحدة على الأقل.", "warning"); return true; }
+      timLfReplaceLectureFile(id, file, title, labels);
+    }, "🔄 استبدال الملف", "bg-indigo-600 hover:bg-indigo-700");
+    try {
+      if (typeof timMultiGroupBindBox === "function") timMultiGroupBindBox("rp");
+      const boxes = Array.from(document.querySelectorAll('[data-tim-mg-check="rp"]'));
+      const allBox = document.querySelector('[data-tim-mg-all="rp"]');
+      if (allBox && boxes.length && boxes.every(function (x) { return x.checked; })) allBox.checked = true;
+    } catch (e) {}
+  }
+
+  function timLfAskDelete(id) {
+    const item = timLfItems().find(x => x.id === id) || {};
+    // PHASE 2 FIX 2 (row 11): the uploading doctor may delete his OWN
+    // file (the §67 server already allowed it — the client never
+    // offered it). Rights are decided in one place.
+    const _can = (typeof timLfCanDeleteCloudRow === "function") ? timLfCanDeleteCloudRow(item) : { ok: false, reason: "حذف الملفات السحابية للأدمن والسوبر أدمن والمندوب (ملفاته فقط) والدكتور (ملفاته فقط)." };
+    if (!_can.ok) { showToast(_can.reason || "لا يمكنك حذف هذا الملف.", "error"); return; }
+    // PHASE 2 FIX 1: a Representative deletes ONLY his own uploads,
+    // with a plain-Arabic confirmation (no code — he holds none).
+    if (ui.role === "Representative") {
       openModal("🗑️ حذف ملف سحابي", `
       <div class="space-y-3">
         <p class="text-xs text-slate-600 leading-relaxed">سيُحذف الملف <strong>${escapeHtml(item.title || item.file_name || "")}</strong> من السحابة نهائياً ولن يعود ظاهراً لأي طالب. هذا الملف رفعته أنت، ويمكنك إعادة رفعه لاحقاً إن أخطأت.</p>
-        <p class="text-[11px] text-slate-500 leading-relaxed">بعد الحذف نعيد قراءة السحابة ونتأكد أنه اختفى فعلاً قبل أن نخبرك أنه تم.</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">بعد الحذف نعيد قراءة السحابة ونتأكد أنه اختفى فعلاً قبل أن نخبرك أنه تم. ملاحظة: من نزّل الملف من قبل قد تبقى لديه نسخة على جهازه — لا يمكن سحبها عن بُعد.</p>
+      </div>
+    `, () => {
+        timLfDoDelete(null, id);
+      }, "🗑️ حذف نهائي", "bg-rose-600 hover:bg-rose-700");
+      return;
+    }
+    // PHASE 2 FIX 2 (row 11): a bound doctor deletes his OWN file —
+    // his private job-number code proves him (no code is typed here).
+    if (ui.role === "Doctor") {
+      openModal("🗑️ حذف ملف سحابي", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">سيُحذف الملف <strong>${escapeHtml(item.title || item.file_name || "")}</strong> من السحابة نهائياً ولن يعود ظاهراً لأي طالب. هذا الملف رفعته أنت، ويمكنك إعادة رفعه لاحقاً إن أخطأت.</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">بعد الحذف نعيد قراءة السحابة ونتأكد أنه اختفى فعلاً قبل أن نخبرك أنه تم. ملاحظة: من نزّل الملف من قبل قد تبقى لديه نسخة على جهازه — لا يمكن سحبها عن بُعد.</p>
       </div>
     `, () => {
         timLfDoDelete(null, id);
@@ -8601,6 +9131,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     openModal("🗑️ حذف ملف سحابي", `
       <div class="space-y-3">
         <p class="text-xs text-slate-600 leading-relaxed">سيُحذف الملف <strong>${escapeHtml(item.title || item.file_name || "")}</strong> من السحابة نهائياً ولن يعود ظاهراً لأي طالب. أدخل رمز الأدمن أو السوبر أدمن للتأكيد.</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">بعد الحذف نعيد قراءة السحابة ونتأكد أنه اختفى فعلاً قبل أن نخبرك أنه تم. ملاحظة: من نزّل الملف من قبل قد تبقى لديه نسخة على جهازه — لا يمكن سحبها عن بُعد.</p>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">رمز الحذف</label>
           <input id="timlf-del-code" type="password" autocomplete="off" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="••••••••" />
@@ -8623,7 +9154,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // email) — and the card says so plainly, with how to correct a
     // wrong upload (delete, then re-upload the right file).
     const isRepOwn = (typeof timLfIsRepOwnUpload === "function") ? timLfIsRepOwnUpload(f) : false;
-    const canDelete = isAdmin || isRepOwn;
+    // PHASE 2 FIX 2 (row 11): the uploading doctor sees delete /
+    // replace on his OWN files too (bound name + private code).
+    const isDoctorOwn = (typeof timLfCanDeleteCloudRow === "function" && ui.role === "Doctor") ? timLfCanDeleteCloudRow(f).ok : false;
+    const canDelete = isAdmin || isRepOwn || isDoctorOwn;
     return `
       <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 flex flex-col justify-between gap-3">
         <div>
@@ -8639,16 +9173,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div class="text-[11px] text-slate-600 mt-2 space-y-0.5">
             ${f.doctor_name ? `<div>👨‍⚕️ <strong>الدكتور:</strong> ${escapeHtml(f.doctor_name)}</div>` : ''}
             ${f.batch ? `<div>👥 <strong>الدفعة:</strong> ${escapeHtml(f.batch)}</div>` : ''}
+            ${f.target_group ? `<div>👥 <strong>المستهدف:</strong> ${escapeHtml((typeof timMultiGroupDisplay === "function") ? timMultiGroupDisplay(f.target_group) : f.target_group)}</div>` : ''}
             ${f.target_date ? `<div>📅 <strong>تاريخ المحاضرة:</strong> ${escapeHtml(f.target_date)}${f.start_time ? ' • <span class="font-en" dir="ltr">' + escapeHtml(f.start_time) + '</span>' : ''}</div>` : ''}
             ${f.created_at ? `<div>☁️ <strong>رُفع إلى السحابة:</strong> ${escapeHtml(String(f.created_at).slice(0, 10))}</div>` : ''}
             ${(f.uploaded_by_name || f.uploaded_by_role) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ''}
             ${isRepOwn ? `<div class="text-emerald-700 font-bold">📤 رفعتها أنت — لحذفها أو استبدالها اضغط «حذف من السحابة» بالأسفل ثم ارفع الملف الصحيح.</div>` : ''}
+            ${isDoctorOwn ? `<div class="text-emerald-700 font-bold">📤 رفعتها أنت — لحذفها أو استبدالها اضغط «حذف من السحابة» أو «استبدال» بالأسفل.</div>` : ''}
+            ${canDelete ? `<div class="text-slate-500">لتصحيح ملف خاطئ: «استبدال» يرفع الصحيح ويحذف القديم في خطوة واحدة، أو «حذف من السحابة» ثم ارفع الصحيح — والحذف يُتحقَّق منه من السحابة.</div>` : ''}
           </div>
         </div>
         <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
           <button data-timlf-open="${escapeHtml(f.id)}" type="button" class="px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">فتح</button>
           ${canDownload ? `<button data-timlf-dl="${escapeHtml(f.id)}" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold">تنزيل</button>` : ''}
           ${canDownload ? `<button data-timlf-share86="${escapeHtml(f.id)}" type="button" class="px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold">🔗 مشاركة</button>` : ''}
+          ${canDelete && !(opts && opts.noDelete) ? `<button data-timlf-replace="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-indigo-700 hover:underline">استبدال</button>` : ''}
           ${canDelete && !(opts && opts.noDelete) ? `<button data-timlf-del="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline ms-auto">حذف من السحابة</button>` : ''}
         </div>
       </div>`;
@@ -8668,10 +9206,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
       if (!li) return items;
       const pracLabel = "Practical Group " + String(li.prac).padStart(2, "0");
-      const own = [pracLabel, li.theoLabel, "All", ""];
+      const own = [pracLabel, li.theoLabel].filter(Boolean);
       return (items || []).filter(f => {
         const tg = String((f && (f.target_group || f.targetGroup)) || "").trim();
-        return own.indexOf(tg) !== -1;
+        // PHASE 2 FIX 2 (multi-group, C2): an encoded target
+        // ("Practical Group 05 | Practical Group 17") matches
+        // when ANY of its labels is the student's own — the old
+        // exact-match failed every multi-group file for every
+        // student. "All" / legacy untargeted rows still match.
+        return (typeof timMultiGroupVisibleForStudent === "function")
+          ? timMultiGroupVisibleForStudent(tg, own)
+          : own.indexOf(tg) !== -1;
       });
     } catch (e) { return items; }
   }
@@ -8835,10 +9380,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const li = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
       if (li) {
         const pracLabel = "Practical Group " + String(li.prac).padStart(2, "0");
-        const own = [pracLabel, li.theoLabel, "All", ""];
+        const own = [pracLabel, li.theoLabel].filter(Boolean);
+        // PHASE 2 FIX 2 (multi-group, C3): parse the (possibly
+        // multi-group) target — a file is his when ANY of its
+        // groups is his, or it is "All" / a legacy untargeted row.
         items = items.filter(f => {
           const tg = String((f && (f.target_group || f.targetGroup)) || "").trim();
-          return own.indexOf(tg) !== -1;
+          return (typeof timMultiGroupVisibleForStudent === "function")
+            ? timMultiGroupVisibleForStudent(tg, own)
+            : own.indexOf(tg) !== -1;
         });
       }
     } catch (e) {}
@@ -8866,6 +9416,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (["student-portal", "library", "doctor-portal"].indexOf(ui.activeView) !== -1) {
       timLfRefresh(false);
     }
+    // MULTIGROUP (Fix 2): wire the "تحديد الكل" + per-group
+    // checkboxes wherever they rendered (doctor portal "dp",
+    // library "lib", replace dialog "rp").
+    try { if (typeof timMultiGroupBindBox === "function") { timMultiGroupBindBox("dp"); timMultiGroupBindBox("lib"); timMultiGroupBindBox("rp"); } } catch (e) {}
     document.querySelectorAll("[data-timlf-open]").forEach(b =>
       b.addEventListener("click", () => timLfOpen(b.getAttribute("data-timlf-open"))));
     document.querySelectorAll("[data-timlf-dl]").forEach(b =>
@@ -8874,10 +9428,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       b.addEventListener("click", () => timLfShareCard86(b.getAttribute("data-timlf-share86"))));
     document.querySelectorAll("[data-timlf-del]").forEach(b =>
       b.addEventListener("click", () => timLfAskDelete(b.getAttribute("data-timlf-del"))));
+    document.querySelectorAll("[data-timlf-replace]").forEach(b =>
+      b.addEventListener("click", () => timLfAskReplace(b.getAttribute("data-timlf-replace"))));
 
     // Doctor Portal form: the existing submit handler (bindV31Events)
     // keeps doing the local plan + IndexedDB save untouched. This
     // SECOND listener only mirrors an attached file to the cloud.
+    // PHASE 2 FIX 2 (row 15 + C4): the mirror no longer toasts on its
+    // own and no longer uploads fire-and-forget — it stores its upload
+    // promise on the form, QUIET, and the base handler awaits it and
+    // owns the single honest toast. The base handler is registered
+    // after this listener, so it always runs second and finds the
+    // promise. The mirror's own gates refuse exactly the cases the
+    // base handler refuses (no bound doctor, no doctor name,
+    // out-of-scope target, invalid PDF), so a stored promise is never
+    // left unclaimed with a silent success.
     const form = document.getElementById("dp-publish-form");
     if (form && !form.dataset.timLfHooked) {
       form.dataset.timLfHooked = "1";
@@ -8891,39 +9456,68 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           // the old state.doctors[0] fallback uploaded as another doctor.
           const _bDoc = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
           if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && !_bDoc) return;
+          // Same doctor resolution as the base handler (Fix 2): no
+          // "دكتور المادة" fallback — without a real name the base
+          // handler refuses, and so must the mirror.
           const _selDoc = (document.getElementById("dp-doctor-sel") || {}).value || "";
           const docName = (typeof ui !== "undefined" && ui && ui.role === "Doctor")
-            ? _bDoc.name
-            : (_selDoc || (extState.doctorProfile && extState.doctorProfile.doctorName) || "دكتور المادة");
-          // PUBLISH-SCOPE 2026-12-07: the cloud mirror must refuse
-          // out-of-scope targets too — the local plan was already
-          // refused above, but a stale or tampered form must never
-          // mirror a file outside the doctor's scope.
-          if (typeof timDoctorPublishTargetAllowed === "function") {
-            const _sc = timDoctorPublishTargetAllowed(val("dp-group"), val("dp-type"));
-            if (!_sc.ok) { showToast(_sc.reason || "هذا الهدف خارج نطاقك.", "error"); return; }
+            ? ((_bDoc && _bDoc.name) ? _bDoc.name : "")
+            : (_selDoc || (extState.doctorProfile && extState.doctorProfile.doctorName) || "");
+          if (!docName) return;
+          // MULTIGROUP (Fix 2, C4): the target is the checked groups;
+          // scope is checked over ALL of them, exactly like the base
+          // handler. An out-of-scope pick refuses the mirror too.
+          const _mgSel = (typeof timMultiGroupSelectedFromDom === "function") ? timMultiGroupSelectedFromDom("dp") : [];
+          const _mgOpts = (typeof timMultiGroupOptionsForDoctor === "function") ? timMultiGroupOptionsForDoctor() : null;
+          const _mgLabels = (typeof timMultiGroupCollapseAll === "function") ? timMultiGroupCollapseAll(_mgSel, _mgOpts) : _mgSel;
+          if (!_mgLabels.length) return;
+          if (typeof timDoctorPublishTargetAllowedMulti === "function") {
+            const _sc = timDoctorPublishTargetAllowedMulti(_mgLabels, val("dp-type"));
+            if (!_sc.ok) return;
           }
+          const _mgEncoded = (typeof timMultiGroupEncode === "function") ? timMultiGroupEncode(_mgLabels) : _mgLabels.join(" | ");
           // FIX1 (U3): never mirror a file we already uploaded (the
-          // hook can fire before the base handler saves the record).
-          if (typeof timLfWasUploaded === "function" && timLfWasUploaded(file.name, file.size)) return;
-          timLfDoctorUpload(file, {
-            subject: val("dp-subject"),
-            title: val("dp-topic"),
-            doctor: docName,
-            batch: val("dp-batch"),
-            targetDate: val("dp-date"),
-            startTime: val("dp-start"),
-            // REPCLOUD90 (§90): the plan's OWN division + target
-            // group ride the upload explicitly (dp-type is an
-            // ACTIVITY_TYPES id — the §87 mapper turns it into
-            // 'theo'/'prac'/''; dp-group is the label verbatim),
-            // so the stored row is filed by the doctor's choice
-            // itself, not only by §87's plan derivation.
-            division: (typeof timDivFromValue87 === "function") ? (timDivFromValue87(val("dp-type")) || "") : "",
-            targetGroup: val("dp-group"),
-            fileName: file.name,
-            mime: file.type || "application/pdf"
-          });
+          // hook can fire before the base handler saves the record) —
+          // resolve as already-uploaded so the base handler awaits
+          // this instead of uploading twice.
+          if (typeof timLfWasUploaded === "function" && timLfWasUploaded(file.name, file.size)) {
+            form.__timLfMirror = { key: file.name + "|" + file.size, promise: Promise.resolve({ ok: true, already: true, id: (typeof timLfUploadedId === "function") ? timLfUploadedId(file.name, file.size) : "" }) };
+            return;
+          }
+          form.__timLfMirror = {
+            key: file.name + "|" + file.size,
+            promise: (async () => {
+              try {
+                // Same PDF-header check as the base handler: an
+                // invalid PDF must never reach the cloud.
+                if (/\.pdf$/i.test(file.name || "")) {
+                  try {
+                    const head = await file.slice(0, 5).text();
+                    if (!head.startsWith("%PDF-")) return { ok: false, reason: "bad-pdf" };
+                  } catch (e) {}
+                }
+                return await timLfDoctorUpload(file, {
+                  subject: val("dp-subject"),
+                  title: val("dp-topic"),
+                  doctor: docName,
+                  batch: val("dp-batch"),
+                  targetDate: val("dp-date"),
+                  startTime: val("dp-start"),
+                  // REPCLOUD90 (§90): the plan's OWN division + target
+                  // group ride the upload explicitly (dp-type is an
+                  // ACTIVITY_TYPES id — the §87 mapper turns it into
+                  // 'theo'/'prac'/''; the encoded multi-group value
+                  // rides verbatim), so the stored row is filed by
+                  // the doctor's choice itself, not only by §87's
+                  // plan derivation.
+                  division: (typeof timDivFromValue87 === "function") ? (timDivFromValue87(val("dp-type")) || "") : "",
+                  targetGroup: _mgEncoded,
+                  fileName: file.name,
+                  mime: file.type || "application/pdf"
+                }, true);
+              } catch (e) { return { ok: false, reason: "mirror-error" }; }
+            })()
+          };
         } catch (e) { /* cloud mirror is best-effort; the local flow is untouched */ }
       });
     }
@@ -11084,11 +11678,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }));
     grid.querySelectorAll("[data-toggle-pub]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-toggle-pub"));
-      if (meta) { meta.published = !meta.published; saveExtState(); renderApp(); }
+      if (meta) { meta.published = !meta.published; saveExtState(); renderApp(); if (!meta.published && (meta.cloudId || meta.cloudStatus === "uploaded")) showToast("أُخفي الملف من مكتبة هذا الجهاز فقط — نسخته السحابية ما زالت ظاهرة للطلاب. لسحبها نهائياً احذفه من بطاقته السحابية («حذف من السحابة»).", "warning"); }
     }));
     grid.querySelectorAll("[data-del-pdf]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-del-pdf"));
-      if (meta) { meta.deleted = true; logAudit("DELETE_FILE", "نقل لسلة المحذوفات: " + meta.title); saveExtState(); renderApp(); }
+      if (meta) { timLfTrashLocalFile(meta.id); }
     }));
     grid.querySelectorAll("[data-restore-pdf]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-restore-pdf"));
@@ -11797,6 +12391,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timDivFromValue87(v) {
     const s = String(v == null ? "" : v).trim();
     if (!s) return "";
+    // MULTIGROUP (Fix 2, C10): an encoded multi-group value
+    // carries several labels — mixed prac+theo decides nothing,
+    // a single division across all labels decides that division.
+    if (s.indexOf("|") !== -1) {
+      const parts = s.split("|").map(function (x) { return String(x || "").trim(); }).filter(Boolean);
+      const divs = parts.map(function (x) { return timDivFromValue87(x); }).filter(Boolean);
+      if (!divs.length) return "";
+      if (divs.some(function (d) { return d !== divs[0]; })) return "";
+      return divs[0];
+    }
     if (s === "prac" || s === "Practical" || s === "Practical Lectures" ||
         s === "Clinical Training" || s === "عملي" || /^Practical Group\b/i.test(s)) return "prac";
     if (s === "theo" || s === "Theoretical" || s === "Theoretical Lectures" ||
@@ -12057,14 +12661,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // The mirror itself: hand the file + the mapped meta to the
   // lecture-cloud upload orchestration (timLfDoctorUpload —
   // size cap, session-code resolution / code prompt, the RPC,
-  // the honest toasts, the cloud-list refresh). Fire-and-
-  // forget: the local save has already happened in the base
-  // handler and must never wait on, or break from, the mirror.
-  function timRepCloudMirror90(file, f) {
+  // the honest toasts, the cloud-list refresh). The local save
+  // has already happened in the base handler; the mirror must
+  // never break the form (see the Fix-2 note on the function).
+  // Returns the upload promise (Fix 2): the base handler awaits it
+  // and owns the single honest toast; quiet=true suppresses the
+  // orchestration's own toasts. A mirror fault still never breaks
+  // the form — it resolves as a failed upload instead.
+  function timRepCloudMirror90(file, f, quiet) {
     try {
-      if (!file || typeof timLfDoctorUpload !== "function") return;
+      if (!file || typeof timLfDoctorUpload !== "function") return Promise.resolve({ ok: false, reason: "no-file" });
       const fields = f || {};
-      timLfDoctorUpload(file, {
+      return timLfDoctorUpload(file, {
         subject: fields.subject || "",
         title: fields.title || file.name,
         doctor: timRepCloudUploaderName90(fields.doctor),
@@ -12075,8 +12683,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         targetGroup: fields.targetGroup || "",
         fileName: file.name,
         mime: file.type || "application/pdf"
-      });
-    } catch (e) { /* the local save stands; a mirror fault must never break the form */ }
+      }, !!quiet);
+    } catch (e) { /* the local save stands; a mirror fault must never break the form */ return Promise.resolve({ ok: false, reason: "mirror-error" }); }
   }
 
   // Delegated submit hook (capture phase, installed once; it
@@ -12105,14 +12713,48 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!file) return;
         const isPdf = (file.type === "application/pdf") || /\.pdf$/i.test(file.name || "");
         if (!isPdf) return;
-        timRepCloudMirror90(file, {
-          subject: val("lib-subject"),
-          title: val("lib-title"),
-          doctor: val("lib-doctor"),
-          category: val("lib-category"),
-          targetGroup: val("lib-target-group"),
-          targetDate: timRepCloudToday90()
-        });
+        // PHASE 2 FIX 2 (row 15 + C5): the mirror stores its upload
+        // promise (QUIET) for the base handler to await — the base
+        // handler owns the single honest toast. Without this the
+        // capture-phase mirror AND the awaited base handler uploaded
+        // the same file twice. The mirror's own gates refuse exactly
+        // the cases the base handler refuses, so a stored promise is
+        // never left unclaimed with a silent success.
+        // MULTIGROUP (C5): the mirror carries the same checked
+        // groups as the base handler (and refuses an out-of-scope
+        // pick for a Doctor before mirroring anything).
+        const _mgSel90 = (typeof timMultiGroupSelectedFromDom === "function") ? timMultiGroupSelectedFromDom("lib") : [];
+        const _mgLabels90 = (typeof timMultiGroupCollapseAll === "function") ? timMultiGroupCollapseAll(_mgSel90, (typeof timMultiGroupOptionsForDoctor === "function") ? timMultiGroupOptionsForDoctor() : null) : _mgSel90;
+        if (!_mgLabels90.length) return;
+        if (role === "Doctor" && typeof timDoctorPublishTargetAllowedMulti === "function") {
+          const _sc90 = timDoctorPublishTargetAllowedMulti(_mgLabels90, "");
+          if (!_sc90.ok) return;
+        }
+        const _mgEncoded90 = (typeof timMultiGroupEncode === "function") ? timMultiGroupEncode(_mgLabels90) : _mgLabels90.join(" | ");
+        try {
+          window.__timLfLibMirror = {
+            key: file.name + "|" + file.size,
+            promise: (async () => {
+              try {
+                if (typeof timLfWasUploaded === "function" && timLfWasUploaded(file.name, file.size)) return { ok: true, already: true, id: (typeof timLfUploadedId === "function") ? timLfUploadedId(file.name, file.size) : "" };
+                if (/\.pdf$/i.test(file.name || "")) {
+                  try {
+                    const head = await file.slice(0, 5).text();
+                    if (!head.startsWith("%PDF-")) return { ok: false, reason: "bad-pdf" };
+                  } catch (e) {}
+                }
+                return await timRepCloudMirror90(file, {
+                  subject: val("lib-subject"),
+                  title: val("lib-title"),
+                  doctor: val("lib-doctor"),
+                  category: val("lib-category"),
+                  targetGroup: _mgEncoded90,
+                  targetDate: timRepCloudToday90()
+                }, true);
+              } catch (e) { return { ok: false, reason: "mirror-error" }; }
+            })()
+          };
+        } catch (e) { /* a mirror fault must never break the upload form */ }
       } catch (err) { /* a mirror hook must never break the upload form */ }
     }, true);
   }
@@ -21015,7 +21657,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     group.lectures[slotIdx] = createEmptyLecture();
     saveState();
     renderApp();
-    showToast("تم مسح المحاضرة " + (slotIdx + 1) + " من " + group.name, "info");
+    // PHASE 2 FIX 2 (row 13): a schedule cell carries no file —
+    // clearing it never touches a plan or a cloud file. Say so
+    // plainly, with where the file actually lives.
+    showToast("تم مسح المحاضرة " + (slotIdx + 1) + " من جدول " + group.name + " فقط — خطتها وملفها (إن وُجدا) لم يُحذفا؛ لحذف الملف من السحابة احذفه من المكتبة («حذف من السحابة»).", "info");
   }
 
   function copyLecture(groupId, slotIdx) {
@@ -22712,7 +23357,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           disabledPracticalIds: []
         },
         files: {
-          maxFileSizeMB: 25,
+          maxFileSizeMB: 6, // PHASE 2 FIX 2 (row 16): the cloud cap is 6 MB — the form default must match it
           allowedExtensions: [".pdf", ".pptx", ".ppt", ".docx", ".xlsx", ".csv"],
           keepVersions: true,
           retentionDays: 30,
@@ -23645,7 +24290,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <i data-lucide="book-open-check" class="w-5 h-5 text-rose-600"></i>
               <span>المكتبة الأكاديمية – Academic Library (رفع وفتح ملفات PDF الحقيقية)</span>
             </h2>
-            <p class="text-xs text-slate-500">تخزين فعلي للملفات داخل قاعدة بيانات المتصفح (IndexedDB) • الحد الأقصى: ${filesCfg.maxFileSizeMB} MB • الصيغ المسموحة: ${escapeHtml(filesCfg.allowedExtensions.join(", "))}</p>
+            <p class="text-xs text-slate-500">تخزين فعلي للملفات داخل قاعدة بيانات المتصفح (IndexedDB) • الحد الأقصى: ${Math.min(Number(filesCfg.maxFileSizeMB) || 6, 6)} MB (حد السحابة) • الصيغ المسموحة: ${escapeHtml(filesCfg.allowedExtensions.join(", "))}</p>
           </div>
           <div class="flex items-center gap-2">
             <span class="text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200 px-3 py-1.5 rounded-xl">${extState.libraryFiles.filter(f => !f.deleted).length} ملف نشط</span>
@@ -23671,18 +24316,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 ${ui.role === "Doctor" ? `<option value="${escapeHtml(timLibDoctorName90())}">${escapeHtml(timLibDoctorName90() || "— الدكتور / صاحب الملف —")}</option>` : `<option value="">— الدكتور / صاحب الملف —</option>
                 ${state.doctors.map(d => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}</option>`).join("")}`}
               </select>
-              ${ui.role === "Representative" ? `<select id="lib-target-group" multiple size="6" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
-                <option value="All" selected>جميع الطلاب (الدفعة 11)</option>
-                <option value="Group A – البنات">Group A – البنات</option>
-                <option value="Group B – العيال">Group B – العيال</option>
-                ${Array.from({ length: 19 }, (_, i) => `<option value="Practical Group ${String(i + 1).padStart(2, "0")}">Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}
-              </select>
-              <p class="text-[11px] text-slate-500 leading-relaxed sm:col-span-2">💡 يمكنك اختيار أكثر من مجموعة (اضغط Ctrl أثناء النقر) — تُرفع المحاضرة لكل مجموعة تختارها. اختيار «جميع الطلاب» وحده يكفي للكل.</p>` : `<select id="lib-target-group" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
-                ${ui.role === "Doctor" ? (function () { const b = timBoundDoctor(); const opts = []; if (b) { (b.pracGroups || []).forEach(g => opts.push(`<option value="Practical Group ${String(g).padStart(2, "0")}">Practical Group ${String(g).padStart(2, "0")}</option>`)); (b.theoGroups || []).forEach(t => opts.push(`<option value="Group ${t} – ${t === "A" ? "البنات" : "العيال"}">Group ${t} – ${t === "A" ? "البنات" : "العيال"}</option>`)); } return opts.length ? opts.join("") : `<option value="">— لا توجد مجموعات مربوطة —</option>`; })() : `<option value="All">جميع الطلاب (الدفعة 11)</option>
-                <option value="Group A – البنات">Group A – البنات</option>
-                <option value="Group B – العيال">Group B – العيال</option>
-                ${Array.from({ length: 19 }, (_, i) => `<option value="Practical Group ${String(i + 1).padStart(2, "0")}">Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}`}
-              </select>`}
+              <div class="sm:col-span-2">
+                <div class="text-[11px] font-bold text-slate-600 mb-1">المجموعات المستهدفة — اختر واحدة أو أكثر (ملف المحاضرة فقط، بلا وقت أو مكان)</div>
+                <div id="lib-groups-box" class="text-xs p-2 rounded-xl border border-slate-300 bg-white flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                  ${timMultiGroupCheckboxHtml("lib")}
+                </div>
+                <p class="text-[11px] text-slate-500 leading-relaxed mt-1">«تحديد الكل» يحدد كل مجموعاتك المعينة دفعة واحدة (للدكتور: مجموعاته فقط، وليس كل الدفعة أبداً) — أو اختر مجموعة مجموعة. الملف يصل فقط للمجموعات المحددة. من رفع ملفاً بالخطأ يحذفه من بطاقته («حذف من السحابة») أو يستبدله بزر «استبدال» — والحذف يُتحقَّق منه من السحابة.</p>
+              </div>
               <select id="lib-link-activity" class="text-xs p-2 rounded-xl border border-slate-300 bg-white">
                 <option value="">— ربط بمحاضرة محددة (اختياري) —</option>
                 ${extState.activities.map(a => `<option value="${a.id}">${escapeHtml(a.subject)} — ${escapeHtml(a.targetGroup)} (${escapeHtml(a.day)})</option>`).join("")}
@@ -23695,6 +24335,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                   <input id="lib-published" type="checkbox" checked />
                   <span>منشور للطلاب</span>
                 </label>
+                <span class="text-[11px] text-slate-500 leading-relaxed">إلغاء التحديد = يبقى الملف على هذا الجهاز فقط ولا يصل إلى السحابة أبداً. لإخفاء ملف منشور من الطلاب احذفه من بطاقته السحابية («حذف من السحابة») — الإخفاء من هنا يخفيه محلياً فقط.</span>
               </div>
               <button type="submit" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-5 py-2 rounded-xl transition">رفع وحفظ الملف</button>
             </div>
@@ -23731,10 +24372,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 ${f.description ? `<p class="text-xs text-slate-600 mt-1">${escapeHtml(f.description)}</p>` : ''}
                 <div class="text-[11px] text-slate-600 mt-2 space-y-0.5">
                   <div>👨‍⚕️ <strong>الدكتور:</strong> ${escapeHtml(f.doctor || "—")}</div>
-                  <div>👥 <strong>المستهدف:</strong> ${escapeHtml(f.targetGroup || "All")} • ${f.published ? '<span class="text-emerald-700 font-bold">منشور</span>' : '<span class="text-amber-700 font-bold">خاص بالإدارة</span>'}</div>
+                  <div>👥 <strong>المستهدف:</strong> ${(typeof timMultiGroupDisplay === "function") ? escapeHtml(timMultiGroupDisplay(f.targetGroup || "All")) : escapeHtml(f.targetGroup || "All")} • ${f.published ? '<span class="text-emerald-700 font-bold">منشور</span>' : '<span class="text-amber-700 font-bold">خاص بالإدارة</span>'}</div>
                   <div>📅 <strong>تاريخ الرفع:</strong> ${escapeHtml((f.uploadedAt || "").slice(0, 10))}</div>
                   ${(f.uploadedByName || f.uploadedByRole) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ""}
-                  ${f.cloudStatus === "local-only" ? `<div class="text-amber-700 font-bold">⚠️ محفوظ على هذا الجهاز فقط — لم يصل إلى السحابة بعد</div>` : (f.cloudStatus === "pending" ? `<div class="text-slate-500">⏳ تتم مزامنة السحابة…</div>` : "")}
+                  ${f.cloudStatus === "too-big" ? `<div class="text-rose-700 font-bold">⛔ أكبر من حد السحابة (6 MB) — لن يُرفع أبداً؛ ارفع نسخة أصغر أو قسّم الملف</div>` : (f.cloudStatus === "local-only" ? `<div class="text-amber-700 font-bold">⚠️ محفوظ على هذا الجهاز فقط — لم يصل إلى السحابة بعد</div>` : (f.cloudStatus === "pending" ? `<div class="text-slate-500">⏳ تتم مزامنة السحابة…</div>` : ""))}
                 </div>
               </div>
               <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5">
@@ -24333,7 +24974,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } else if (t === "files") {
       panelHtml = `
         <form id="gs-files-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div><label class="font-bold block mb-1">الحد الأقصى لحجم الملف (MB)</label><input id="gs-maxmb" type="number" min="1" max="100" value="${s.files.maxFileSizeMB}" class="w-full p-2 rounded-xl border border-slate-300 font-en" /></div>
+          <div><label class="font-bold block mb-1">الحد الأقصى لحجم الملف (MB)</label><input id="gs-maxmb" type="number" min="1" max="6" value="${s.files.maxFileSizeMB}" class="w-full p-2 rounded-xl border border-slate-300 font-en" /></div>
           <div><label class="font-bold block mb-1">الصيغ المسموحة (مفصولة بفاصلة)</label><input id="gs-exts" value="${escapeHtml(s.files.allowedExtensions.join(","))}" dir="ltr" class="w-full p-2 rounded-xl border border-slate-300 font-en" /></div>
           <div><label class="font-bold block mb-1">مدة الاحتفاظ بالمحذوفات (أيام)</label><input id="gs-retdays" type="number" min="1" max="365" value="${s.files.retentionDays}" class="w-full p-2 rounded-xl border border-slate-300 font-en" /></div>
           <div class="sm:col-span-3 flex justify-end"><button type="submit" class="bg-[#5B63F6] text-white font-bold px-5 py-2 rounded-xl">حفظ إعدادات المكتبة</button></div>
@@ -24566,8 +25207,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const inp = document.getElementById("lib-file-input");
       const file = inp && inp.files && inp.files[0];
       if (!file) { showToast("اختر ملفاً أولاً.", "warning"); return; }
-      const maxBytes = (Number(extState.settings.files.maxFileSizeMB) || 25) * 1024 * 1024;
-      if (file.size > maxBytes) { showToast("حجم الملف يتجاوز الحد المسموح (" + extState.settings.files.maxFileSizeMB + " MB).", "error"); return; }
+      // PHASE 2 FIX 2 (row 15): the §90 mirror (capture phase) may
+      // already be uploading this file — take its promise here and
+      // await it below instead of uploading twice.
+      let _mirrorP = null;
+      try {
+        const _m = (typeof window !== "undefined" && window.__timLfLibMirror) ? window.__timLfLibMirror : null;
+        if (_m && _m.key === (file.name + "|" + file.size) && _m.promise) { _mirrorP = _m.promise; window.__timLfLibMirror = null; }
+      } catch (e) {}
+      // PHASE 2 FIX 2 (row 16): the cloud cap is 6 MB — the form
+      // must refuse anything bigger UP FRONT, naming the real cap,
+      // instead of saving it and promising an automatic retry that
+      // can never succeed. A setting above 6 MB is capped here.
+      const _cloudCapMB = 6;
+      const _cfgMB = Number(extState.settings.files.maxFileSizeMB) || _cloudCapMB;
+      const _effMB = Math.min(_cfgMB, _cloudCapMB);
+      const maxBytes = _effMB * 1024 * 1024;
+      if (file.size > maxBytes) { showToast("حجم الملف (" + (file.size / (1024 * 1024)).toFixed(1) + " MB) يتجاوز حد السحابة (" + _effMB + " MB) — ارفع نسخة أصغر (اضغط الملف أو قسّمه)، فالسحابة لا تقبل أكثر من 6 MB.", "error"); return; }
       const ext = "." + (file.name.split(".").pop() || "").toLowerCase();
       if (!extState.settings.files.allowedExtensions.map(x => x.toLowerCase().trim()).includes(ext)) {
         showToast("نوع الملف غير مسموح به وفق إعدادات المكتبة (" + ext + ").", "error");
@@ -24583,6 +25239,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           }
         } catch (err) {}
       }
+      // MULTIGROUP (Fix 2, C6): the target is the checked groups —
+      // one or more; "تحديد الكل" for a bound doctor means his
+      // groups only, never the whole batch (CollapseAll).
+      const _mgSel = (typeof timMultiGroupSelectedFromDom === "function") ? timMultiGroupSelectedFromDom("lib") : [];
+      const _mgOpts = (typeof timMultiGroupOptionsForDoctor === "function") ? timMultiGroupOptionsForDoctor() : null;
+      const _mgLabels = (typeof timMultiGroupCollapseAll === "function") ? timMultiGroupCollapseAll(_mgSel, _mgOpts) : _mgSel;
+      if (!_mgLabels.length) { showToast("اختر مجموعة واحدة على الأقل من المجموعات المستهدفة.", "error"); return; }
+      const _mgEncoded = (typeof timMultiGroupEncode === "function") ? timMultiGroupEncode(_mgLabels) : _mgLabels.join(" | ");
       const id = "pdf_" + Date.now();
       await idbPutBlob(id, file);
       const linkedActId = document.getElementById("lib-link-activity").value;
@@ -24595,7 +25259,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         subject: document.getElementById("lib-subject").value,
         category: document.getElementById("lib-category").value,
         doctor: document.getElementById("lib-doctor").value,
-        targetGroup: document.getElementById("lib-target-group").value,
+        targetGroup: _mgEncoded,
         description: document.getElementById("lib-desc").value.trim(),
         published: document.getElementById("lib-published").checked,
         linkedActivityId: linkedActId,
@@ -24612,16 +25276,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         meta.doctor = _b.name || "";
         const _allowedSubj = (typeof timDoctorAcctPortalSubjects === "function") ? timDoctorAcctPortalSubjects(state.subjects).map(s => s.name) : [];
         if (_allowedSubj.length && _allowedSubj.indexOf(meta.subject) < 0) { showToast("لا يمكنك رفع محاضرة لمادة خارج مادتك.", "error"); return; }
-        const _tg = String(meta.targetGroup || "");
-        if (_tg.indexOf("Practical Group") === 0) {
-          const _n = parseInt(_tg.replace(/[^0-9]/g, ""), 10);
-          if ((_b.pracGroups || []).indexOf(_n) < 0 && (_b.pracGroups || []).indexOf(String(_n)) < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
-        } else if (_tg.indexOf("Group A") === 0) {
-          if ((_b.theoGroups || []).indexOf("A") < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
-        } else if (_tg.indexOf("Group B") === 0) {
-          if ((_b.theoGroups || []).indexOf("B") < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
-        } else {
-          showToast("اختر المجموعة المستهدفة من مجموعاتك.", "error"); return;
+        // MULTIGROUP (Fix 2, C6): EVERY checked group must be one
+        // of the doctor's assigned groups — one out-of-scope label
+        // refuses the whole upload, before anything is saved.
+        const _tgLabels = (typeof timMultiGroupParse === "function") ? timMultiGroupParse(meta.targetGroup) : [String(meta.targetGroup || "")];
+        for (let _ti = 0; _ti < _tgLabels.length; _ti++) {
+          const _tg = String(_tgLabels[_ti] || "");
+          if (_tg === "All") { showToast("لا يمكنك رفع محاضرة لكل الدفعة — يمكنك الرفع لمجموعاتك المعينة فقط.", "error"); return; }
+          if (_tg.indexOf("Practical Group") === 0) {
+            const _n = parseInt(_tg.replace(/[^0-9]/g, ""), 10);
+            if ((_b.pracGroups || []).indexOf(_n) < 0 && (_b.pracGroups || []).indexOf(String(_n)) < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
+          } else if (_tg.indexOf("Group A") === 0) {
+            if ((_b.theoGroups || []).indexOf("A") < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
+          } else if (_tg.indexOf("Group B") === 0) {
+            if ((_b.theoGroups || []).indexOf("B") < 0) { showToast("لا يمكنك رفع محاضرة لمجموعة خارج مجموعاتك.", "error"); return; }
+          } else {
+            showToast("اختر المجموعة المستهدفة من مجموعاتك.", "error"); return;
+          }
         }
       }
       // FIX1 (U2/U3): the library file now ALSO uploads to the cloud
@@ -24631,15 +25302,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // PHASE 2 FIX 1: the Representative multi-select — collect every
       // chosen group (the plain .value above is only the first one).
       // The Rep RPC writes one cloud row per group.
-      if (_isRepUpload) {
-        try {
-          const _tgEl = document.getElementById("lib-target-group");
-          const _sel = _tgEl && _tgEl.selectedOptions ? Array.from(_tgEl.selectedOptions).map(o => o.value).filter(Boolean) : [];
-          meta.targetGroups = _sel.length ? _sel : [meta.targetGroup || "All"];
-          meta.targetGroup = meta.targetGroups[0];
-        } catch (e) { meta.targetGroups = [meta.targetGroup || "All"]; }
-      }
-      const _div = /Practical Group/.test(String(meta.targetGroup || "")) ? "prac" : (/Group [AB]/.test(String(meta.targetGroup || "")) ? "theo" : "");
+      // PHASE 2 FIX 2 (C6): the Representative's groups are the
+      // same checked labels (the old multi-select is gone) — the
+      // Rep RPC writes one cloud row per group.
+      if (_isRepUpload) meta.targetGroups = _mgLabels.slice();
+      const _div = (typeof timDivFromValue87 === "function") ? (timDivFromValue87(meta.targetGroup) || "") : (/Practical Group/.test(String(meta.targetGroup || "")) ? "prac" : (/Group [AB]/.test(String(meta.targetGroup || "")) ? "theo" : ""));
       meta._timLfCloudMeta = { subject: meta.subject, title: meta.title, doctor: meta.doctor, targetGroup: meta.targetGroup, division: _div, batch: "", targetDate: "", startTime: "", fileName: meta.fileName, mime: meta.mimeType };
       if (_isRepUpload) meta._timLfCloudMeta.targetGroups = meta.targetGroups;
       extState.libraryFiles.unshift(meta);
@@ -24649,24 +25316,32 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       logAudit("UPLOAD_PDF", "رفع ملف حقيقي: " + meta.title + " (" + file.name + ")");
       saveExtState();
+      // PHASE 2 FIX 2 (row 14): "غير منشور للطلاب" means local-only
+      // by the uploader's own choice — the file must NOT reach the
+      // cloud while unchecked (the old code uploaded it anyway).
+      if (!meta.published) {
+        meta.cloudStatus = "local-only"; saveExtState(); renderApp();
+        showToast("تم الحفظ على هذا الجهاز فقط — الملف غير منشور للطلاب، فلن يصل إلى السحابة حتى تفعّل «منشور للطلاب» وتعيد رفعه.", "info");
+        return;
+      }
       let _up = null;
-      if (_isRepUpload) { try { _up = await timLfUploadForRole(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id })); } catch (e2) { _up = { ok: false }; } }
-      else { try { _up = await timLfDoctorUpload(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id })); } catch (e2) { _up = { ok: false }; } }
+      showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
+      if (_mirrorP) { try { _up = await _mirrorP; } catch (e2) { _up = { ok: false }; } }
+      else if (_isRepUpload) { try { _up = await timLfUploadForRole(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id }), true); } catch (e2) { _up = { ok: false }; } }
+      else { try { _up = await timLfDoctorUpload(file, Object.assign({}, meta._timLfCloudMeta, { localId: meta.id }), true); } catch (e2) { _up = { ok: false }; } }
       if (!_up || !_up.ok) { meta.cloudStatus = "local-only"; saveExtState(); }
       renderApp();
       if (_up && _up.ok) {
-        if (_isRepUpload) {
-          // CLOUD-VERIFIED proof (Fix 1 usability rule): re-read the
-          // cloud list and confirm every new row is really there
-          // before claiming success — a toast alone is not proof.
-          const _ids = (_up.ids && _up.ids.length ? _up.ids : (_up.id ? [_up.id] : []));
-          const _verified = _ids.length ? await timLfVerifyInCloud(_ids) : false;
-          if (_verified) showToast("✅ تم رفع المحاضرة إلى السحابة وتأكدنا من ظهورها لطلاب المجموعات المختارة.", "success");
-          else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
-        } else showToast("تم رفع وحفظ الملف في المكتبة والسحابة!", "success");
+        // CLOUD-VERIFIED proof (Fix 1 usability rule, now for every
+        // role): re-read the cloud and confirm the new row is really
+        // there before claiming success — a toast alone is not proof.
+        const _ids = (_up.ids && _up.ids.length ? _up.ids : (_up.id ? [_up.id] : ((_up.data && _up.data.id) ? [_up.data.id] : [])));
+        const _verified = _ids.length ? await timLfVerifyInCloud(_ids) : false;
+        if (_verified) showToast("✅ تم رفع المحاضرة إلى السحابة وتأكدنا من ظهورها لطلاب المجموعات المختارة.", "success");
+        else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
       }
       else if (_isRepUpload) showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(_up) + ") — الملف محفوظ على هذا الجهاز فقط، وأعد المحاولة من زر «إعادة الرفع».", "warning");
-      else showToast("تم الحفظ على هذا الجهاز — تتم مزامنة السحابة… (سيُعاد الرفع تلقائياً أو من زر «إعادة الرفع»)", "info");
+      else showToast("تم الحفظ على هذا الجهاز — تعذّر الرفع إلى السحابة (" + timLfReasonText(_up) + ") — سيُعاد الرفع تلقائياً أو من زر «إعادة الرفع».", "warning");
     });
 
     const libSearch = document.getElementById("lib-search");
@@ -24693,6 +25368,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const id = b.getAttribute("data-timlf-retry");
       const f = extState.libraryFiles.find(x => x.id === id);
       if (!f) return;
+      // PHASE 2 FIX 2 (row 16): never retry a terminal oversize
+      // file, and never retry an unpublished one (local-only by
+      // the uploader's own choice).
+      if (f.cloudStatus === "too-big" || Number(f.sizeBytes || 0) > TIM_LF_MAX_BYTES) { showToast("هذا الملف أكبر من 6 MB (حد السحابة) — لن يُرفع أبداً. ارفع نسخة أصغر.", "error"); return; }
+      if (f.published === false) { showToast("الملف غير منشور للطلاب — فعّل «منشور للطلاب» أولاً ثم أعد الرفع.", "warning"); return; }
       const blob = await idbGetBlob(id);
       if (!blob) { showToast("تعذّر العثور على الملف محلياً لإعادة رفعه.", "error"); return; }
       const file = (typeof File !== "undefined") ? new File([blob], f.fileName || "lecture.pdf", { type: f.mimeType || "application/pdf" }) : blob;
@@ -24707,11 +25387,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }));
     document.querySelectorAll("[data-toggle-pub]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-toggle-pub"));
-      if (meta) { meta.published = !meta.published; saveExtState(); renderApp(); }
+      if (meta) { meta.published = !meta.published; saveExtState(); renderApp(); if (!meta.published && (meta.cloudId || meta.cloudStatus === "uploaded")) showToast("أُخفي الملف من مكتبة هذا الجهاز فقط — نسخته السحابية ما زالت ظاهرة للطلاب. لسحبها نهائياً احذفه من بطاقته السحابية («حذف من السحابة»).", "warning"); }
     }));
     document.querySelectorAll("[data-del-pdf]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-del-pdf"));
-      if (meta) { meta.deleted = true; logAudit("DELETE_FILE", "نقل لسلة المحذوفات: " + meta.title); saveExtState(); renderApp(); }
+      if (meta) { timLfTrashLocalFile(meta.id); }
     }));
     document.querySelectorAll("[data-restore-pdf]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-restore-pdf"));
@@ -25019,10 +25699,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const gsFiles = document.getElementById("gs-files-form");
     if (gsFiles) gsFiles.addEventListener("submit", e => {
       e.preventDefault();
-      extState.settings.files.maxFileSizeMB = parseInt(document.getElementById("gs-maxmb").value, 10) || 25;
+      const _gsMB = parseInt(document.getElementById("gs-maxmb").value, 10) || 6;
+      extState.settings.files.maxFileSizeMB = Math.min(Math.max(_gsMB, 1), 6); // PHASE 2 FIX 2 (row 16): the cloud cap is 6 MB — a bigger setting is clamped here, never silently honoured
       extState.settings.files.allowedExtensions = document.getElementById("gs-exts").value.split(",").map(x => x.trim()).filter(Boolean);
       extState.settings.files.retentionDays = parseInt(document.getElementById("gs-retdays").value, 10) || 30;
-      saveExtState(); renderApp(); showToast("تم حفظ إعدادات المكتبة والملفات.", "success");
+      saveExtState(); renderApp(); showToast(_gsMB > 6 ? "تم حفظ إعدادات المكتبة والملفات — الحد الأقصى للسحابة 6 MB، فقُصرت القيمة إلى 6." : "تم حفظ إعدادات المكتبة والملفات.", "success");
     });
 
     const gsPdf = document.getElementById("gs-pdf-form");
@@ -26145,12 +26826,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 ${extState.batches.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join("")}
               </select>
             </div>
-            <div>
-              <label class="font-bold block mb-1">المجموعة المستهدفة</label>
-              <select id="dp-group" required class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold">
-                ${timDoctorPublishGroupOptionsHtml()}
-              </select>
-            </div>
+            <div class="sm:col-span-2">
+              <label class="font-bold block mb-1">المجموعات المستهدفة — اختر واحدة أو أكثر</label>
+              <div id="dp-groups-box" class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto rounded-xl border border-slate-300 bg-white p-2">
+                ${timMultiGroupCheckboxHtml("dp")}
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">«تحديد الكل» يحدد كل مجموعاتك المعينة دفعة واحدة، أو اختر مجموعة مجموعة — ملف المحاضرة يصل فقط للمجموعات المحددة. هذا الاختيار للملف فقط، ولا يضيف وقتاً أو مكاناً أو جدولاً.</p>
             <div>
               <label class="font-bold block mb-1">المادة</label>
               <select id="dp-subject" required class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold">
@@ -26377,7 +27058,6 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         : (_selDoc || extState.doctorProfile.doctorName || "");
       if (!docName) { showToast((ui.role === "Doctor") ? "النشر يتطلب حساب دكتور مربوط — سجّل دخولك برقم الوظيفة أو بـ Google أولاً." : "اختر الدكتور أولاً.", "error"); return; }
       const batch = document.getElementById("dp-batch").value;
-      const targetGroup = document.getElementById("dp-group").value;
       const subject = document.getElementById("dp-subject").value;
       const activityType = document.getElementById("dp-type").value;
       const lectureDate = document.getElementById("dp-date").value;
@@ -26392,16 +27072,41 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const hasQuiz = document.getElementById("dp-quiz").checked;
       const needsCoat = document.getElementById("dp-coat").checked;
 
-      // PUBLISH-SCOPE 2026-12-07: refuse out-of-scope targets even
-      // if the form was tampered with — a bound doctor may only
-      // publish to his own assigned groups and his own division.
-      const _scopeCheck = (typeof timDoctorPublishTargetAllowed === "function") ? timDoctorPublishTargetAllowed(targetGroup, activityType) : { ok: true };
-      if (!_scopeCheck.ok) { showToast(_scopeCheck.reason || "هذا الهدف خارج نطاقك.", "error"); return; }
+      // MULTIGROUP (Fix 2, C8): the target is the checked groups —
+      // one or more of the doctor's assigned groups, or "تحديد الكل"
+      // for all of them. The plan below stays ONE single-group plan
+      // per selected group (the existing plan shape is unchanged);
+      // the FILE carries all groups at once.
+      const _mgSel = (typeof timMultiGroupSelectedFromDom === "function") ? timMultiGroupSelectedFromDom("dp") : [];
+      const _mgOpts = (typeof timMultiGroupOptionsForDoctor === "function") ? timMultiGroupOptionsForDoctor() : null;
+      const _mgLabels = (typeof timMultiGroupCollapseAll === "function") ? timMultiGroupCollapseAll(_mgSel, _mgOpts) : _mgSel;
+      if (!_mgLabels.length) { showToast("اختر مجموعة واحدة على الأقل من مجموعاتك.", "error"); return; }
+      const _mgScope = (typeof timDoctorPublishTargetAllowedMulti === "function") ? timDoctorPublishTargetAllowedMulti(_mgLabels, activityType) : { ok: true };
+      if (!_mgScope.ok) { showToast(_mgScope.reason || "هذا الهدف خارج نطاقك.", "error"); return; }
+      const _mgEncoded = (typeof timMultiGroupEncode === "function") ? timMultiGroupEncode(_mgLabels) : _mgLabels.join(" | ");
+      const targetGroup = _mgLabels[0];
 
       let pdfFileId = "";
       const fileInp = document.getElementById("dp-pdf-file");
       const file = fileInp && fileInp.files && fileInp.files[0];
+      // PHASE 2 FIX 2 (row 15): the cloud mirror (bindTimLfEvents,
+      // registered before this handler) may already be uploading
+      // this file — take its promise here and await it below
+      // instead of uploading twice.
+      let _dpMirrorP = null;
+      let _fileTooBig = false;
       if (file) {
+        try {
+          const _fm = document.getElementById("dp-publish-form");
+          const _mm = _fm ? _fm.__timLfMirror : null;
+          if (_mm && _mm.key === (file.name + "|" + file.size) && _mm.promise) { _dpMirrorP = _mm.promise; _fm.__timLfMirror = null; }
+        } catch (e) {}
+        // PHASE 2 FIX 2 (row 16): the cloud cap is 6 MB — an
+        // oversize file is refused UP FRONT (the plan is still
+        // published; the file is simply not attached).
+        if (file.size > TIM_LF_MAX_BYTES) _fileTooBig = true;
+      }
+      if (file && !_fileTooBig) {
         const ext = "." + (file.name.split(".").pop() || "").toLowerCase();
         if (ext === ".pdf") {
           try {
@@ -26424,37 +27129,100 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           fileName: file.name,
           mimeType: file.type || "application/pdf",
           sizeBytes: file.size,
-          subject, category: "محاضرات نظري", doctor: docName, targetGroup,
+          subject, category: "محاضرات نظري", doctor: docName, targetGroup: _mgEncoded,
           description: "مرفوع من بوابة الدكتور للدفعة: " + batch + " (" + lectureDate + ")",
           published: true, version: 1, deleted: false, uploadedAt: new Date().toISOString(),
           cloudStatus: "pending",
-          _timLfCloudMeta: { subject: subject, title: subject + " – " + topic, doctor: docName, batch: batch, targetDate: lectureDate, startTime: startTime, division: (typeof timDivFromValue87 === "function") ? (timDivFromValue87(activityType) || "") : "", targetGroup: targetGroup, fileName: file.name, mime: file.type || "application/pdf" }
+          _timLfCloudMeta: { subject: subject, title: subject + " – " + topic, doctor: docName, batch: batch, targetDate: lectureDate, startTime: startTime, division: (typeof timDivFromValue87 === "function") ? (timDivFromValue87(activityType) || "") : "", targetGroup: _mgEncoded, fileName: file.name, mime: file.type || "application/pdf" }
         });
       }
 
-      extState.doctorTomorrowPlans.unshift({
-        id: "plan_" + Date.now(),
-        doctor: docName, batch, targetGroup, subject, activityType,
-        lectureDate, day: engDay, startTime, endTime, location, status,
-        topic, prepNotes, hasQuiz, needsCoat, pdfFileId,
-        createdAt: new Date().toISOString()
+      // MULTIGROUP (Fix 2, C8): one single-group plan per selected
+      // group — the plan shape (and every reader of it) is
+      // unchanged, so each selected group sees exactly its own plan
+      // and a non-selected group sees none.
+      _mgLabels.forEach(function (_mgLabel, _mgIdx) {
+        extState.doctorTomorrowPlans.unshift({
+          id: "plan_" + Date.now() + "_" + _mgIdx,
+          doctor: docName, batch, targetGroup: _mgLabel, subject, activityType,
+          lectureDate, day: engDay, startTime, endTime, location, status,
+          topic, prepNotes, hasQuiz, needsCoat, pdfFileId,
+          createdAt: new Date().toISOString()
+        });
       });
       extState.announcements.unshift({
         id: "ann_doc_" + Date.now(),
-        title: "محاضرة " + subject + " (" + batch + " – " + targetGroup + ")",
+        title: "محاضرة " + subject + " (" + batch + " – " + ((typeof timMultiGroupDisplay === "function") ? timMultiGroupDisplay(_mgEncoded) : _mgEncoded) + ")",
         body: docName + ": سنأخذ بتاريخ " + lectureDate + " (" + (DAY_AR_MAP[engDay] || engDay) + ") موضوع: " + topic + (prepNotes ? " | التحضير: " + prepNotes : ""),
         at: new Date().toISOString()
       });
       logAudit("DOCTOR_PUBLISH_TOMORROW", docName + " نشر محاضرة غداً (" + subject + " – " + batch + ")");
       saveExtState();
       if (isGithubConfigured() && ghCfg.autoPush) githubPushAllData(true);
-      renderApp();
-      showToast("تم نشر محاضرة الغد بنجاح — تُزامَن نسختها السحابية الآن.", "success");
+      // PHASE 2 FIX 2 (row 15): "نُشر" is said ONLY when the cloud
+      // answered. With a file attached, await the mirror's upload
+      // (or upload here when the mirror never ran) and verify the
+      // row in the cloud before claiming success; a failure is
+      // reported honestly and the file stays local-only for retry
+      // from the Library. Without a file the plan alone is the
+      // publish, and the old toast stands.
+      let _up = null;
+      if (file && !_fileTooBig) {
+        showToast("☁️ جارٍ رفع ملف المحاضرة إلى السحابة…", "info");
+        if (_dpMirrorP) { try { _up = await _dpMirrorP; } catch (e2) { _up = { ok: false }; } }
+        else {
+          try {
+            const _meta = { subject: subject, title: subject + " – " + topic, doctor: docName, batch: batch, targetDate: lectureDate, startTime: startTime, division: (typeof timDivFromValue87 === "function") ? (timDivFromValue87(activityType) || "") : "", targetGroup: _mgEncoded, fileName: file.name, mime: file.type || "application/pdf", localId: pdfFileId || undefined };
+            _up = await timLfDoctorUpload(file, _meta, true);
+          } catch (e2) { _up = { ok: false }; }
+        }
+        if (_up && _up.ok) {
+          if (_up.already) {
+            renderApp();
+            showToast("تم نشر محاضرة الغد بنجاح — ملفها مرفوع مسبقاً إلى السحابة.", "success");
+          } else {
+            const _id = _up.id || (_up.data && _up.data.id) || "";
+            const _verified = _id ? await timLfVerifyInCloud([_id]) : false;
+            if (pdfFileId && typeof timLfSetCloudStatus === "function") timLfSetCloudStatus(pdfFileId, "uploaded");
+            renderApp();
+            if (_verified) showToast("✅ تم نشر محاضرة الغد ورفع ملفها إلى السحابة — تأكدنا من ظهوره لطلاب المجموعات المختارة.", "success");
+            else showToast("تم نشر الخطة ورفع الملف، لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
+          }
+        } else {
+          if (pdfFileId && typeof timLfSetCloudStatus === "function") timLfSetCloudStatus(pdfFileId, "local-only");
+          renderApp();
+          showToast("تم نشر خطة المحاضرة، لكن ملفها لم يصل إلى السحابة (" + timLfReasonText(_up) + ") — الملف محفوظ على هذا الجهاز فقط، وأعد رفعه من المكتبة.", "warning");
+        }
+      } else if (file && _fileTooBig) {
+        renderApp();
+        showToast("تم نشر خطة المحاضرة، لكن ملفها أكبر من 6 MB (حد السحابة) فلم يُرفق — ارفع نسخة أصغر من المكتبة.", "warning");
+      } else {
+        renderApp();
+        showToast("تم نشر محاضرة الغد بنجاح.", "success");
+      }
     });
 
-    document.querySelectorAll("[data-dp-del]").forEach(b => b.addEventListener("click", () => {
-      extState.doctorTomorrowPlans = extState.doctorTomorrowPlans.filter(p => p.id !== b.getAttribute("data-dp-del"));
-      saveExtState(); renderApp(); showToast("تم حذف خطة المحاضرة.", "info");
+    document.querySelectorAll("[data-dp-del]").forEach(b => b.addEventListener("click", async () => {
+      const _pid = b.getAttribute("data-dp-del");
+      const _plan = extState.doctorTomorrowPlans.find(p => p.id === _pid) || null;
+      const _pdfId = _plan ? (_plan.pdfFileId || "") : "";
+      extState.doctorTomorrowPlans = extState.doctorTomorrowPlans.filter(p => p.id !== _pid);
+      saveExtState(); renderApp();
+      // PHASE 2 FIX 2 (row 13): a plan's attached file may live in
+      // the cloud — deleting the plan must also delete the file
+      // (caller's rights, verified), or say honestly that it didn't.
+      if (!_pdfId) { showToast("تم حذف خطة المحاضرة.", "info"); return; }
+      const _r = await timLfDeleteLocalTwinFromCloud(_pdfId);
+      if (_r.status === "verified") {
+        renderApp();
+        showToast("✅ تم حذف خطة المحاضرة وملفها من السحابة — تأكدنا أن الملف لم يعد ظاهراً لأي طالب.", "success");
+      } else if (_r.status === "local-only" || _r.status === "no-row" || _r.status === "no-local") {
+        showToast("تم حذف خطة المحاضرة — ملفها كان محلياً فقط ولم يكن في السحابة.", "info");
+      } else if (_r.status === "unverified") {
+        showToast("تم حذف الخطة، لكن تعذّر التأكد من حذف ملفها من السحابة — افتح المكتبة من جهاز آخر للتأكد.", "warning");
+      } else {
+        showToast("تم حذف الخطة، لكن ملفها ما زال في السحابة (" + (_r.reason || "تعذّر الحذف") + ") — احذفه من المكتبة أو اطلب من الأدمن.", "warning");
+      }
     }));
   }
 
@@ -27815,14 +28583,46 @@ function timGetAnySessionCode() {
   // wrote must not be written twice (the mirror hook may fire before
   // the base handler saves the local record, and a retry re-sends).
   const _timLfUploadedKeys = new Map();
-  function timLfNoteUploaded(fileName, size) {
-    try { _timLfUploadedKeys.set(String(fileName || "") + "|" + String(size || ""), Date.now()); } catch (e) {}
+  function timLfNoteUploaded(fileName, size, cloudId) {
+    try { _timLfUploadedKeys.set(String(fileName || "") + "|" + String(size || ""), { at: Date.now(), id: String(cloudId || "") }); } catch (e) {}
+  }
+  function timLfUploadedId(fileName, size) {
+    try { const e = _timLfUploadedKeys.get(String(fileName || "") + "|" + String(size || "")); return (e && e.id) || ""; } catch (err) { return ""; }
   }
   function timLfWasUploaded(fileName, size) {
     try {
-      const at = _timLfUploadedKeys.get(String(fileName || "") + "|" + String(size || ""));
+      const e = _timLfUploadedKeys.get(String(fileName || "") + "|" + String(size || ""));
+      const at = (e && typeof e === "object") ? e.at : e;
       return !!(at && (Date.now() - at) < 10 * 60 * 1000);
-    } catch (e) { return false; }
+    } catch (err) { return false; }
+  }
+  // PHASE 2 FIX 2 (row 15, harness F9 race): IN-FLIGHT uploads.
+  // One deferred per fingerprint while its upload runs: the first
+  // caller owns the upload, every later caller awaits the same
+  // result instead of writing the row a second time.
+  const _timLfUploading = new Map();
+  function timLfUploadingKey(fileName, size) { return String(fileName || "") + "|" + Number(size || 0); }
+  function timLfRegisterUploading(fileName, size) {
+    try {
+      const k = timLfUploadingKey(fileName, size);
+      if (_timLfUploading.has(k)) return _timLfUploading.get(k).promise;
+      let _resolve = null;
+      const promise = new Promise(function (r) { _resolve = r; });
+      _timLfUploading.set(k, { promise: promise, resolve: _resolve });
+      return null;
+    } catch (e) { return null; }
+  }
+  function timLfFinishUploading(fileName, size, result) {
+    try {
+      const k = timLfUploadingKey(fileName, size);
+      const e = _timLfUploading.get(k);
+      if (!e) return;
+      _timLfUploading.delete(k);
+      if (typeof e.resolve === "function") e.resolve(result || { ok: false });
+    } catch (err) {}
+  }
+  function timLfIsUploading(fileName, size) {
+    try { return _timLfUploading.has(timLfUploadingKey(fileName, size)); } catch (e) { return false; }
   }
   // Mark the local copy of a lecture with its cloud state (id + row id),
   // matching by local id, else by fileName+size (the mirror hook may
@@ -27864,6 +28664,16 @@ function timGetAnySessionCode() {
       const pending = list.filter(f => f && (f.cloudStatus === "local-only" || f.cloudStatus === "pending"));
       for (const f of pending) {
         try {
+          // PHASE 2 FIX 2 (row 16): an oversize file can NEVER
+          // upload (cloud cap 6 MB) — mark it terminal ("too-big")
+          // so the outbox never retries it and never toasts about
+          // it again. An unpublished file is local-only by choice
+          // and is never auto-retried either.
+          if (Number(f.sizeBytes || 0) > TIM_LF_MAX_BYTES) { if (f.cloudStatus !== "too-big") { f.cloudStatus = "too-big"; if (typeof saveExtState === "function") saveExtState(); } continue; }
+          if (f.published === false) continue;
+          // In-flight right now (P24): the uploader owns these
+          // bytes — the outbox must not write them a second time.
+          if (typeof timLfIsUploading === "function" && timLfIsUploading(f.fileName, f.sizeBytes)) continue;
           if (timLfWasUploaded(f.fileName, f.sizeBytes)) { timLfMarkLocalCloud(f.id, null, f.fileName, f.sizeBytes); continue; }
           const blob = await idbGetBlob(f.id);
           if (!blob) continue;
@@ -31921,7 +32731,9 @@ async function timCodesPollCheck() {
           }
         }
       }
-      if (!known) return null; // genuinely unbound → legacy free choice
+      if (!known) return null; // genuinely unbound → null; the
+      // enforcement (timDoctorPublishTargetAllowed) refuses a
+      // Doctor with no scope, and the picker shows no groups.
       if (!pracGroups.length && !theoGroups.length) {
         return { division: division || "both", groupLabels: [], noGroups: true };
       }
@@ -31971,7 +32783,17 @@ async function timCodesPollCheck() {
   // even if the scoped <select> options are bypassed.
   function timDoctorPublishTargetAllowed(targetGroup, activityType) {
     const scope = timDoctorPublishScope();
-    if (!scope) return { ok: true };
+    // PHASE 2 FIX 2 (C9, harness F2.14): a Doctor with NO scope
+    // at all (unbound, no owner row) has no groups to publish
+    // to — fail CLOSED. Other roles publish through their own
+    // gates and never reach this check unscoped, so they keep
+    // the legacy allow.
+    if (!scope) {
+      if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
+        return { ok: false, reason: "لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها." };
+      }
+      return { ok: true };
+    }
     if (scope.noGroups) {
       return { ok: false, reason: "لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها." };
     }
@@ -34878,10 +35700,16 @@ async function timCodesPollCheck() {
   function timFix3FileVisibleForStudent(f, mg) {
     const tg = String((f && f.target_group) || "");
     if (!tg) return { visible: false, unknown: true };
-    if (tg === "All") return { visible: true, unknown: false };
+    // PHASE 2 FIX 2 (multi-group, C11): the target may hold
+    // several groups ("A | B") — visible when ANY of them is the
+    // student's own group (or "All").
+    const list = (typeof timMultiGroupParse === "function") ? timMultiGroupParse(tg) : [tg];
+    if (list.indexOf("All") !== -1) return { visible: true, unknown: false };
     const theoLabel = timFix3TheoLabel(mg);
-    if (theoLabel && tg === theoLabel) return { visible: true, unknown: false };
-    if (mg.prac && tg === "Practical Group " + String(mg.prac).padStart(2, "0")) return { visible: true, unknown: false };
+    const own = [];
+    if (theoLabel) own.push(theoLabel);
+    if (mg.prac) own.push("Practical Group " + String(mg.prac).padStart(2, "0"));
+    for (let i = 0; i < list.length; i++) if (own.indexOf(list[i]) !== -1) return { visible: true, unknown: false };
     return { visible: false, unknown: false };
   }
 
