@@ -12272,8 +12272,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (TIM_ROSTER94.loading) return false;
     const now = Date.now();
     if (!force && TIM_ROSTER94.lastAttemptAt && now - TIM_ROSTER94.lastAttemptAt < 30000) return false;
-    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-    if (!code) { TIM_ROSTER94.status = "no-code"; return false; } // pre-gate: no proven code yet — stay silent
+    let code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    if (!code) {
+      // ROSTER-RECOVERY 2026-12-09 (owner: sheet stays empty after
+      // refresh): the doctor portal can be open with NO session code
+      // held — offline/saved boot entry never mints one, and a refused
+      // mint still opens the portal. The old pre-gate then refused to
+      // fetch on EVERY render ("no-code" forever) with no recovery and
+      // no way back. Try to re-mint from the bound doctor's verified
+      // job number first; only if that fails do we report why.
+      code = await timDoctorRecoverSessionCode();
+      if (!code) {
+        TIM_ROSTER94.status = (TIM_ROSTER94.recoverError === "not_found") ? "no-doctor-row" : "no-code";
+        TIM_ROSTER94.lastAttemptAt = now; // throttle recovery attempts too
+        return false;
+      }
+    }
     TIM_ROSTER94.loading = true;
     TIM_ROSTER94.lastAttemptAt = now;
     try {
@@ -12315,6 +12329,64 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return TIM_ROSTER94.loaded;
   }
 
+  // ROSTER-RECOVERY 2026-12-09: re-mint a job-number session when
+  // the doctor portal is open but no session code is held in memory
+  // (offline/saved boot entry, or a mint that was refused at entry).
+  // Candidates, in order: the bound doctor's job number, the local
+  // users row for the current Google identity, and the integrity-
+  // checked offline record. Minting re-proves the SAME job number
+  // this device already verified — it grants nothing new, and it
+  // never runs for non-doctor personas. Returns the code, or null.
+  // The last failure reason lands on TIM_ROSTER94.recoverError
+  // ("not_found" = the job number has no Doctor row in the cloud).
+  async function timDoctorRecoverSessionCode() {
+    try {
+      if (typeof timGetAnySessionCode === "function" && timGetAnySessionCode()) return timGetAnySessionCode();
+      if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return null;
+      TIM_ROSTER94.recoverError = null;
+      try { if (!supabaseClient && typeof initSupabase === "function") { await initSupabase(true); } } catch (e) {}
+      const cands = [];
+      const push = function (j) {
+        const v = (typeof timGoogleNormJobNum === "function") ? timGoogleNormJobNum(j) : String(j || "").trim();
+        if (v && cands.indexOf(v) === -1) cands.push(v);
+      };
+      try { const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null; if (b && b.jobNumber) push(b.jobNumber); } catch (e) {}
+      try {
+        const em = (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "";
+        if (em && typeof timGoogleLoadUsers === "function") {
+          const row = timGoogleLoadUsers().find(function (u) { return (typeof timGoogleNormEmail === "function" ? timGoogleNormEmail(u.email) : String(u.email || "").trim().toLowerCase()) === em; });
+          if (row && row.jobNumber) push(row.jobNumber);
+        }
+      } catch (e) {}
+      try {
+        if (typeof timOfflineLoadSession === "function") {
+          const rec = await timOfflineLoadSession();
+          if (rec && String(rec.role || "") === "Doctor" && rec.jobNumber) push(rec.jobNumber);
+        }
+      } catch (e) {}
+      if (!cands.length) { TIM_ROSTER94.recoverError = "no-job"; return null; }
+      for (let i = 0; i < cands.length; i++) {
+        const r = await timDoctorMintJobSession({ jobNumber: cands[i] });
+        if (r && r.ok) return timGetAnySessionCode();
+        if (r && r.error) TIM_ROSTER94.recoverError = r.error;
+      }
+      return null;
+    } catch (e) { return null; }
+  }
+
+  // Manual retry from the empty-sheet banner — clears the throttle and
+  // re-runs the fetch (which re-attempts the session recovery first).
+  // Assigned on window so the banner's inline onclick can call it.
+  async function timRosterRetry94() {
+    try {
+      TIM_ROSTER94.lastAttemptAt = 0;
+      TIM_ROSTER94.loading = false;
+      await timRosterFetch94(true);
+      if (typeof renderApp === "function") renderApp();
+    } catch (e) {}
+  }
+  try { if (typeof window !== "undefined") window.timRosterRetry94 = timRosterRetry94; } catch (e) {}
+
   // Bind-chain hook (renderApp): start the roster fetch as soon as
   // a proven session exists; a no-op in every other state.
   function timRosterEnsure94() {
@@ -12329,12 +12401,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       if (typeof TIM_ROSTER_BASE !== "undefined" && TIM_ROSTER_BASE && TIM_ROSTER_BASE.length) return "";
       if (TIM_ROSTER94.status === "loaded") return "";
-      const msg = TIM_ROSTER94.status === "no-code" ? "الكشف فارغ — سجّل دخولك أولاً ليجلب التطبيق أسماء الطلاب من السحابة."
+      const msg = TIM_ROSTER94.status === "no-doctor-row" ? "الكشف فارغ — رقم الوظيفة غير موجود في السحابة؛ اطلب من المشرف العام إعادة إضافة حسابك كدكتور."
+        : TIM_ROSTER94.status === "no-code" ? "الكشف فارغ — سجّل دخولك أولاً ليجلب التطبيق أسماء الطلاب من السحابة."
         : TIM_ROSTER94.status === "missing" ? "الكشف فارغ — ملف tim_privacy94.sql غير مشغّل بعد على الخادم؛ أخبر المشرف العام بتشغيله."
         : TIM_ROSTER94.status === "offline" ? "الكشف فارغ — تعذّر الاتصال بالسحابة؛ تحقق من الإنترنت وحاول مرة أخرى."
         : TIM_ROSTER94.status === "refused" ? "الكشف فارغ — رفض الخادم جلب الأسماء؛ تحقق من رمز الدخول وأعد المحاولة."
         : "الكشف فارغ — جارٍ جلب الأسماء من السحابة… إن بقي فارغاً تحقق من الإنترنت وملف tim_privacy94.sql.";
-      return `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-800">⚠️ ${msg}</div>`;
+      return `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-800">⚠️ ${msg} <button type="button" onclick="timRosterRetry94()" class="mt-2 px-3 py-1.5 rounded-lg bg-[#5B63F6] text-white text-xs font-extrabold shadow-sm">🔄 إعادة تفعيل الكشف</button></div>`;
     } catch (e) { return ""; }
   }
 
@@ -17846,6 +17919,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const r = await timDoctorMintJobSession(entry);
     if (r.ok) return r;
     if (r.error === "rpc_missing") showToast("دخلت صفحتك، لكن أدوات السحابة (الكشف والمحاضرات) تحتاج تشغيل ملف tim_doctor_job_session.sql — أخبر المشرف العام.", "warning");
+    else if (r.error === "not_found") showToast("رقم الوظيفة غير موجود في السحابة — الكشف والمحاضرات لن يعملا حتى يعيد المشرف العام إضافة حسابك كدكتور.", "warning");
     else if (r.error !== "no-job") showToast("تعذّر تفعيل أدوات السحابة لهذه الجلسة — تحقق من الإنترنت وحاول إعادة الدخول.", "warning");
     return r;
   }
