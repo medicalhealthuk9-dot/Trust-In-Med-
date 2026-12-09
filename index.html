@@ -4244,20 +4244,25 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       d.division = (document.getElementById("te-doc-division") || {}).value || d.division || "both"; // DOCTOR_ACCOUNTS67 (§67)
       d.active = !document.getElementById("te-doc-active") || document.getElementById("te-doc-active").checked; // DOCTOR_ACCOUNTS67 (§67)
       saveState();
-      if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); // CATALOG_SYNC (§64)
+      // PHASE 2 FIX 6: no success toast after a warning — the final
+      // message reflects BOTH the catalog publish and the Google-row
+      // sync, and says local-only when either leg failed.
+      const _pubD = (typeof timCatalogsAfterSave === "function") ? timCatalogsAfterSave() : false; // CATALOG_SYNC (§64)
       if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(d, (document.getElementById("te-doc-code") || {}).value || ""); // DOCTOR_ACCOUNTS67 (§67): mirror the account (+ a typed new code) to the cloud
       // FIX 2 (A9): the doctor's Google row must follow the catalog
       // edit (subject / type / active) — the old code left the row
       // stale, so the portal subject diverged from the catalog.
+      let _syncD = { ok: true };
       if (d.googleEmail) {
         try {
           const _prev = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(d.googleEmail)) : null;
-          const _syncD = await timGoogleAdminSaveUser({ email: d.googleEmail, name: d.name, role: "Doctor", subject: (d.subjects && d.subjects[0]) || ((_prev && _prev.subject) || ""), jobNumber: (_prev && _prev.jobNumber) || d.jobNumber || "", doctorType: (d.division === "theo" || d.division === "prac") ? d.division : ((_prev && _prev.doctorType) || ""), pracGroup: (_prev && _prev.pracGroup) || "", theoGroups: (_prev && _prev.theoGroups) || "", active: d.active !== false });
-          if (!_syncD.ok) showToast("تم تحديث الدكتور محلياً — تعذّرت مزامنة حسابه السحابي: " + timGoogleAdminRpcErrorText(_syncD.error), "warning");
-        } catch (e) {}
+          _syncD = await timGoogleAdminSaveUser({ email: d.googleEmail, name: d.name, role: "Doctor", subject: (d.subjects && d.subjects[0]) || ((_prev && _prev.subject) || ""), jobNumber: (_prev && _prev.jobNumber) || d.jobNumber || "", doctorType: (d.division === "theo" || d.division === "prac") ? d.division : ((_prev && _prev.doctorType) || ""), pracGroup: (_prev && _prev.pracGroup) || "", theoGroups: (_prev && _prev.theoGroups) || "", active: d.active !== false });
+        } catch (e) { _syncD = { ok: false, error: "cloud_unavailable" }; }
       }
       renderApp();
-      showToast("تم تحديث بيانات الدكتور.", "success");
+      if (_syncD.ok && _pubD) showToast("✅ تم تحديث بيانات الدكتور — وحُفظت محلياً وأُرسلت للنشر للسحابة.", "success");
+      else if (_syncD.ok) showToast("تم تحديث بيانات الدكتور — لكن النشر للسحابة لم يتم (حُفظت على هذا الجهاز فقط) — اضغط «نشر» ليصل لكل الأجهزة.", "warning");
+      else showToast("تم تحديث الدكتور محلياً — تعذّرت مزامنة حسابه السحابي: " + timGoogleAdminRpcErrorText(_syncD.error), "warning");
     }, "حفظ التعديل");
   }
 
@@ -4294,9 +4299,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       lab.defaultFloor = document.getElementById("te-lab-floor").value;
       lab.defaultSubject = document.getElementById("te-lab-subject").value;
       saveState();
-      if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); // CATALOG_SYNC (§64)
+      const _pubL = (typeof timCatalogsAfterSave === "function") ? timCatalogsAfterSave() : false; // CATALOG_SYNC (§64)
       renderApp();
-      showToast("تم تحديث بيانات المعمل.", "success");
+      if (_pubL) showToast("✅ تم تحديث بيانات المعمل — وحُفظت محلياً وأُرسلت للنشر للسحابة.", "success");
+      else showToast("تم تحديث بيانات المعمل — لكن النشر للسحابة لم يتم (حُفظ على هذا الجهاز فقط) — اضغط «نشر» ليصل لكل الأجهزة.", "warning");
     }, "حفظ التعديل");
   }
 
@@ -4351,9 +4357,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       s.defaultDoctorId = document.getElementById("te-sub-doc").value || "";
       s.defaultLabId = document.getElementById("te-sub-lab").value || "";
       saveState();
-      if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); // CATALOG_SYNC (§64)
+      const _pubS = (typeof timCatalogsAfterSave === "function") ? timCatalogsAfterSave() : false; // CATALOG_SYNC (§64)
       renderApp();
-      showToast("تم تحديث بيانات المادة.", "success");
+      if (_pubS) showToast("✅ تم تحديث بيانات المادة — وحُفظت محلياً وأُرسلت للنشر للسحابة.", "success");
+      else showToast("تم تحديث بيانات المادة — لكن النشر للسحابة لم يتم (حُفظت على هذا الجهاز فقط) — اضغط «نشر» ليصل لكل الأجهزة.", "warning");
     }, "حفظ التعديل");
   }
 
@@ -4363,9 +4370,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!s) return;
     openModal("حذف المادة", `
       <div class="space-y-3">
-        <p class="text-xs text-slate-600 leading-relaxed">سيتم حذف المادة <strong>${escapeHtml(s.name)}</strong> من قوائم المواد. المحاضرات المجدولة باسمها تبقى كما هي، وأرقام سجل التقرير القديمة تبقى محفوظة كأرشيف — الحذف لا يمس الجدول ولا السجل، لكن المادة لن تظهر في القوائم والتقارير بعد ذلك.</p>
+        <p class="text-xs text-slate-600 leading-relaxed">سيتم حذف المادة <strong>${escapeHtml(s.name)}</strong> من قوائم المواد. المحاضرات المجدولة باسمها تبقى كما هي، وأرقام سجل التقرير القديمة تبقى محفوظة كأرشيف — الحذف لا يمس الجدول ولا السجل، لكن المادة لن تظهر في القوائم والتقارير بعد ذلك. كما تُمسح المادة من حسابات الدكاترة المرتبطين بها في السحابة (يبقى لهم أول مادة أخرى إن وُجدت).</p>
       </div>
-    `, () => {
+    `, async () => {
       state.subjects = (state.subjects || []).filter(x => x !== s);
       // SMART_BUNDLE (section 38): tombstone the name so the
       // derived subject lists (timLedgerSubjectNames) keep it out
@@ -4376,9 +4383,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!Array.isArray(state.timHiddenSubjects)) state.timHiddenSubjects = [];
       if (state.timHiddenSubjects.indexOf(s.name) === -1) state.timHiddenSubjects.push(s.name);
       saveState();
-      if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); // CATALOG_SYNC (§64)
+      const _pubDel = (typeof timCatalogsAfterSave === "function") ? timCatalogsAfterSave() : false; // CATALOG_SYNC (§64)
+      // PHASE 2 FIX 6: the deleted subject is also cleared from every
+      // doctor's Google row (their remaining first subject, or none)
+      // — the old code left it there, so the doctor portal kept
+      // showing a deleted subject.
+      let _cleared = 0, _clearFailed = 0;
+      try {
+        const _users = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers() : [];
+        const _docs = _users.filter(u => (u.role === "Doctor") && u.subject === s.name);
+        for (const _du of _docs) {
+          try {
+            const _cat = (state.doctors || []).find(d => timGoogleNormEmail(d.googleEmail || "") === timGoogleNormEmail(_du.email));
+            const _rest = (_cat && Array.isArray(_cat.subjects)) ? _cat.subjects.filter(x => x !== s.name) : [];
+            const _r = await timGoogleAdminSaveUser({ email: _du.email, name: _du.name, role: "Doctor", subject: _rest[0] || "", jobNumber: _du.jobNumber || "", doctorType: _du.doctorType || "", pracGroup: _du.pracGroup || "", theoGroups: _du.theoGroups || "", active: _du.active !== false });
+            if (_r && _r.ok) _cleared++; else _clearFailed++;
+          } catch (e) { _clearFailed++; }
+        }
+      } catch (e) {}
       renderApp();
-      showToast("تم حذف المادة من القوائم.", "success");
+      showToast(_clearFailed ? ("تم حذف المادة من القوائم — لكن مسحها من حسابات " + _clearFailed + " دكتور في السحابة تعذّر — أعد المحاولة من «المستخدمون (Google)».") : ("✅ تم حذف المادة من القوائم" + (_cleared ? (" ومُسحت من حسابات " + _cleared + " دكتور.") : ".") + (_pubDel ? " وأُرسلت للنشر للسحابة." : " (حُفظت على هذا الجهاز فقط — اضغط «نشر» ليصل لكل الأجهزة.)")), _clearFailed ? "warning" : "success");
     }, "حذف المادة", "bg-rose-600 hover:bg-rose-700");
   }
 
@@ -4995,7 +5019,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAddHubUi.lastPlaced = placed;
       timAddHubUi.action = null;
       renderApp();
-      showToast(_subSynced ? (placed ? "تمت إضافة المادة وربطها بالدكتور وترتيبها في الجدول." : "تمت إضافة المادة وربطها بالدكتور — ونُشرت للطلاب.") : "⚠️ أُضيفت المادة محلياً لكن ربطها بالدكتور لم يصل إلى السحابة — الدكتور قد لا يرى مادته حتى تتم المزامنة. أعد المحاولة من بطاقة «إضافة مادة».", _subSynced ? "success" : "warning");
+      showToast(_subSynced ? (placed ? "تمت إضافة المادة وربطها بالدكتور وترتيبها في الجدول." : "تمت إضافة المادة وربطها بالدكتور — لكنها لم تُوضع في الجدول بعد (ألغيت «وضعها في الجدول»)، فلن تظهر للطلاب حتى تُوضع في الجدول ثم يُنشر.") : "⚠️ أُضيفت المادة محلياً لكن ربطها بالدكتور لم يصل إلى السحابة — الدكتور قد لا يرى مادته حتى تتم المزامنة. أعد المحاولة من بطاقة «إضافة مادة».", _subSynced ? "success" : "warning");
     });
     document.querySelectorAll("[data-action='tim-addhub-del-doc']").forEach(btn => {
       btn.addEventListener("click", () => timAddHubDeleteDoctor(btn.getAttribute("data-id")));
@@ -5045,6 +5069,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // never touches another. The 'official' row keeps ONLY the report
   // + catalogs now (prac/theo/publishedAt are stripped from it).
   async function timPublishAllToCloud(code, scope) {
+    // PHASE 2 FIX 6: never publish demo data — a demo lecture reaching
+    // students would look official. Clear the demo first.
+    if (typeof state !== "undefined" && state && state.isDemoMode) throw new Error("المثال التوضيحي مفعّل الآن — امسح المثال من الشريط الأصفر أعلى الصفحة («مسح المثال») ثم انشر الجدول الحقيقي.");
     // CONSISTENCY_FIX (assemble section 45): occupy the shared
     // ledger cloud-publish slot (progress_ledger.js) for the whole
     // call, so a ledger save landing mid-publish sets `pending`
@@ -5188,6 +5215,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <button type="button" id="all-pub-close" class="absolute top-4 left-4 text-slate-400 hover:text-slate-600 text-xl font-bold">✕</button>
         <h3 class="text-lg font-extrabold text-slate-800 mb-1">📣 نشر الكل للطلاب والدكاترة</h3>
         <p class="text-xs text-slate-500 mb-4">بضغطة واحدة يُنشر <b>الجدول (العملي + النظري)</b> و<b>تقرير التقدم</b> معاً. النشر يُحفظ في السحابة دفعة واحدة (كل النطاقات أو لا شيء)، ويظهر للطلاب عند فتحهم بوابتهم — خلال 30 ثانية من فتح الصفحة. النشر يتم برمز الجلسة الحالية — بدون كتابة رمز جديد. (إن انتهت الجلسة، سجّل دخولك من جديد.)</p>
+        ${state.isDemoMode ? '<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5 leading-relaxed">⚠️ المثال التوضيحي مفعّل الآن — النشر متوقف حتى تمسح المثال من الشريط الأصفر أعلى الصفحة («مسح المثال»)، حتى لا تصل محاضرات وهمية للطلاب.</p>' : ''}
         ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 أنت داخل بحساب المندوب (Google) — النشر يُسجَّل باسمك، ويظهر لكل الطلاب والدكاترة عند فتحهم بوابتهم. بعد النشر نتحقق من السحابة قبل أن نخبرك أنه تم. لإلغاء نشر مجموعة أخطأت فيها، اختر نطاقها بالأسفل واضغط «إلغاء نشر النطاق المختار».</p>` : ''}
         <label class="block text-xs font-bold text-slate-600 mb-1 mt-3">نطاق النشر</label>
         <select id="all-pub-scope" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
@@ -5220,6 +5248,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <p id="all-pub-scopes-status" class="text-[11px] text-slate-500 mb-2">جارٍ جلب حالة النشر…</p>
           <div class="flex gap-2">
             <button type="button" id="all-pub-unpublish" class="flex-1 bg-white border border-rose-300 text-rose-700 font-bold py-2 rounded-xl text-xs">🗑️ إلغاء نشر النطاق المختار</button>
+            ${ui.role === "Representative" ? '' : `<button type="button" id="all-pub-unpublish-all" class="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs">🗑️ إلغاء نشر الكل</button>`}
           </div>
           <p class="text-[11px] text-slate-400 mt-1">إلغاء النشر يحذف الجدول المنشور لهذا النطاق من السحابة — فيختفي من بوابات الطلاب عند فتحها، ونعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك. الجدول المحلي لا يتأثر.</p>
         </div>
@@ -5291,6 +5320,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         else if (_v2) showToast("⚠️ النطاق ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
         else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
       })();
+    });
+    // PHASE 2 FIX 6 (audit #18): bulk unpublish — confirm, wipe,
+    // then VERIFY by re-reading the scopes before claiming it.
+    const unpubAllBtn = modal.querySelector("#all-pub-unpublish-all");
+    if (unpubAllBtn) unpubAllBtn.addEventListener("click", () => {
+      if (typeof openModal !== "function") return;
+      openModal("🗑️ إلغاء نشر كل الجداول", `
+        <div class="space-y-3">
+          <p class="text-xs text-slate-600 leading-relaxed">سيُحذف <strong>الجدول المنشور كاملاً</strong> (كل النطاقات: العملي 1–19 والنظري A/B) من السحابة — فيختفي من بوابات كل الطلاب عند فتحها.</p>
+          <p class="text-xs text-slate-600 leading-relaxed">الجدول المحلي وتقرير التقدم لا يتأثران — يمكنك إعادة النشر في أي وقت من هذه النافذة. بعد الإلغاء نعيد قراءة السحابة للتأكد أنه اختفى فعلاً.</p>
+        </div>
+      `, async () => {
+        const _d = await timDeleteAllPublishedScopes();
+        if (!_d.ok) { showToast("تعذّر إلغاء نشر الكل — " + ((_d.failed || []).join("، ") || "خطأ غير معروف"), "error"); return; }
+        const _v = await timFix3VerifyScopesRpc();
+        const _gone = !!(_v && _v.scopes && typeof _v.scopes === "object" && !Object.keys(_v.scopes).length);
+        close();
+        if (_gone) showToast("✅ تم إلغاء نشر كل الجداول — تأكدنا من السحابة أنها لم تعد تظهر لأي طالب.", "success");
+        else if (_v) showToast("⚠️ بعض النطاقات ما زالت ظاهرة في السحابة — أعد المحاولة أو أخبر السوبر أدمن.", "error");
+        else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
+      }, "🗑️ إلغاء نشر الكل", "bg-rose-600 hover:bg-rose-700");
     });
     modal.querySelector("#all-pub-confirm").addEventListener("click", () => {
       // FIX1 (U9/U11): the retained session code is the proof — no
@@ -6032,7 +6082,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function timAssistantDoctorHelp() {
-    return "أنا المساعد الذكي 🤖 — أجيب عن محاضراتك من جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور) (نفس ما يظهر في بوابتك)، وعن التقدم من التقرير المنشور. جرّب:\n• ايش عندي غداً؟\n• ايش عندي يوم الاثنين؟\n• محاضراتي هذا الأسبوع\n• كم باقي للدفعة 11؟\n• كم أخذت المجموعة 1 في الباثولوجي؟\n• ملخص الدفعة\n• من دكتور الباثولوجي؟\n• ما هي مواد د. خلدون؟";
+    return "أنا المساعد الذكي 🤖 — أجيب عن محاضراتك من الجدول المنشور (نفس ما يظهر في بوابتك)، وعن التقدم من التقرير المنشور. جرّب:\n• ايش عندي غداً؟\n• ايش عندي يوم الاثنين؟\n• محاضراتي هذا الأسبوع\n• كم باقي للدفعة 11؟\n• كم أخذت المجموعة 1 في الباثولوجي؟\n• ملخص الدفعة\n• من دكتور الباثولوجي؟\n• ما هي مواد د. خلدون؟";
   }
 
   // ---- Published-data facade -----------------------------------
@@ -6534,7 +6584,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const docName = timAssistantFindDoctor(qn) || timAssistantProfileDoctor();
     const subj = timAssistantFindSubjectFrom(qn, timPublishedSubjectNames(facade, true));
 
-    if (/(مواد|يدرس|يشرح)/.test(qn) && timAssistantFindDoctor(qn)) return timAssistantDoctorSubjectsAnswer(timAssistantFindDoctor(qn), "live");
+    if (/(مواد|يدرس|يشرح)/.test(qn) && timAssistantFindDoctor(qn)) return timAssistantDoctorSubjectsAnswer(timAssistantFindDoctor(qn), "published");
     if (subj && qn.indexOf("دكتور") !== -1 && !/(باقي|ناقص)/.test(qn)) {
       const docs = timAssistantDoctorsFor(subj);
       return docs.length ? ("دكتور " + subj + ": " + docs.join("، ") + ".") : ("لا يوجد دكتور مسجل لمادة " + subj + " بعد.");
@@ -6549,21 +6599,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const namedDayD = timAssistantFindWeekdayExact(qn);
     if (namedDayD && !/(باقي|ناقص|متبقي|ملخص)/.test(qn)) {
       const dayLabel = timAssistantWeekdayLabel(namedDayD);
-      const dl = timLiveLecturesForDay(namedDayD);
+      // PHASE 2 FIX 6: the doctor's lectures come from the PUBLISHED scopes (below), never the live draft grid.
       const planInfo = (typeof getOffsetDayInfo === "function") ? getOffsetDayInfo(timAssistantWeekdayOffset(namedDayD)) : null;
       const planDate = planInfo ? planInfo.isoDate : null;
       const fmt = x => "• " + x.lec.subject + " — " + (x.kind === "prac" ? x.groupName : "نظري " + x.groupKey) + (x.lec.startTime ? " • " + x.lec.startTime : "") + (x.lec.doctor ? " • " + x.lec.doctor : "");
       const named = timAssistantFindDoctor(qn);
       if (named || docName) {
         const who = named || docName;
-        const mine = dl.prac.concat(dl.theo).filter(x => x.lec.doctor === who);
+        const pub = timFix6PublishedLecturesForDoctor(namedDayD, who);
+        const mine = pub.prac.concat(pub.theo);
         const myPlans = timAssistantPlansDedup(timAssistantPlansForDoctor(who, planDate, namedDayD), mine.map(x => x.lec));
         if (!mine.length && !myPlans.length) {
           return namedDayD === "Friday"
             ? "يوم الجمعة ليس من أيام الجدول الدراسي — ولا توجد محاضرات منشورة باسم " + who + " لذلك اليوم."
-            : "لا توجد محاضرات مجدولة باسم " + who + " يوم " + dayLabel + " في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).";
+            : "لا توجد محاضرات منشورة باسم " + who + " يوم " + dayLabel + " في الجدول المنشور.";
         }
-        const lines = ["محاضرات " + who + " — يوم " + dayLabel + " (من جدول التطبيق الحالي على هذا الجهاز — مسودة قد تختلف عن المنشور):"];
+        const lines = ["محاضرات " + who + " — يوم " + dayLabel + " (من الجدول المنشور):"];
         mine.forEach(x => lines.push(fmt(x)));
         if (myPlans.length) { lines.push("📌 محاضرات منشورة للطلاب:"); myPlans.forEach(p => lines.push("• " + timAssistantPlanLine(p))); }
         return lines.join("\n");
@@ -6574,12 +6625,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     if (/(الاسبوع|اسبوع)/.test(qn)) {
       if (!docName) return "لم أعرف أي دكتور تقصد — اختر اسمك من قائمة الدكاترة في بوابتك أولاً، أو ضمّن اسم الدكتور في سؤالك (مثال: محاضرات د. خلدون هذا الأسبوع).";
-      const lines = ["محاضرات " + docName + " هذا الأسبوع (جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور)):"];
+      const lines = ["محاضرات " + docName + " هذا الأسبوع (من الجدول المنشور):"];
       const weekPlans = timAssistantPlansForDoctor(docName, null, null);
       let total = 0;
       DAYS.forEach(d => {
-        const dl = timLiveLecturesForDay(d.value);
-        const mine = dl.prac.concat(dl.theo).filter(x => x.lec.doctor === docName);
+        const pub = timFix6PublishedLecturesForDoctor(d.value, docName);
+        const mine = pub.prac.concat(pub.theo);
         const dayPlans = timAssistantPlansDedup(weekPlans.filter(p => p.day === d.value), mine.map(x => x.lec));
         if (mine.length || dayPlans.length) {
           total += mine.length + dayPlans.length;
@@ -6588,7 +6639,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           dayPlans.forEach(p => lines.push("• 📌 منشورة للطلاب: " + timAssistantPlanLine(p)));
         }
       });
-      if (!total) return "لا توجد محاضرات مجدولة باسم " + docName + " هذا الأسبوع في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).";
+      if (!total) return "لا توجد محاضرات منشورة باسم " + docName + " هذا الأسبوع في الجدول المنشور.";
       lines.push("المجموع: " + total + " محاضرة.");
       return lines.join("\n");
     }
@@ -6596,17 +6647,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (/(غدا|الغد|بكره|باكر)/.test(qn)) {
       const target = timNextGridDay(new Date());
       if (!target) return "تعذر تحديد يوم غداً الدراسي.";
-      const dl = timLiveLecturesForDay(target.dayValue);
+      // PHASE 2 FIX 6: the doctor's lectures come from the PUBLISHED scopes (below), never the live draft grid.
       const planInfo = (typeof getOffsetDayInfo === "function") ? getOffsetDayInfo(target.offset || 0) : null;
       const planDate = planInfo ? planInfo.isoDate : null;
       const fmt = x => "• " + x.lec.subject + " — " + (x.kind === "prac" ? x.groupName : "نظري " + x.groupKey) + (x.lec.startTime ? " • " + x.lec.startTime : "") + (x.lec.doctor ? " • " + x.lec.doctor : "");
       const named = timAssistantFindDoctor(qn);
       if (named || docName) {
         const who = named || docName;
-        const mine = dl.prac.concat(dl.theo).filter(x => x.lec.doctor === who);
+        const pub = timFix6PublishedLecturesForDoctor(target.dayValue, who);
+        const mine = pub.prac.concat(pub.theo);
         const myPlans = timAssistantPlansDedup(timAssistantPlansForDoctor(who, planDate, target.dayValue), mine.map(x => x.lec));
-        if (!mine.length && !myPlans.length) return "لا توجد محاضرات مجدولة باسم " + who + " غداً (يوم " + target.dayLabel + ") في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).";
-        const lines = ["محاضرات " + who + " غداً — يوم " + target.dayLabel + " (من جدول التطبيق الحالي على هذا الجهاز — مسودة قد تختلف عن المنشور):"];
+        if (!mine.length && !myPlans.length) return "لا توجد محاضرات منشورة باسم " + who + " غداً (يوم " + target.dayLabel + ") في الجدول المنشور.";
+        const lines = ["محاضرات " + who + " غداً — يوم " + target.dayLabel + " (من الجدول المنشور):"];
         mine.forEach(x => lines.push(fmt(x)));
         if (myPlans.length) { lines.push("📌 محاضرات منشورة للطلاب:"); myPlans.forEach(p => lines.push("• " + timAssistantPlanLine(p))); }
         return lines.join("\n");
@@ -6668,7 +6720,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timAssistantAdminTomorrowText() {
     const target = timNextGridDay(new Date());
     if (!target) return "تعذر تحديد يوم غداً الدراسي.";
-    const lines = ["محاضرات غداً — يوم " + target.dayLabel + " (من الجدول الحالي):"];
+    const lines = ["محاضرات غداً — يوم " + target.dayLabel + " (من الجدول الحالي — مسودة، غير منشورة بعد):"];
     let any = false;
     (state.groups || []).forEach(g => {
       if (g.day !== target.dayValue) return;
@@ -6755,7 +6807,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timAssistantPlanText(plan) {
     if (!plan.target) return "تعذر تحديد يوم غداً الدراسي.";
     const lines = ["خطة محاضرات غداً — يوم " + plan.target.dayLabel + " (مبنية على أكثر المواد بقاءً لكل مجموعة):",
-      "⚠️ الوقت والدكتور والمعمل في هذه الخطة افتراضية حسب قالب الجدول — أكّدها قبل النشر. وتخطيتُ أي اقتراح يتعارض مع دكتور أو معمل مشغول أو مادة مكررة في نفس اليوم."];
+      "⚠️ الوقت والدكتور والمعمل في هذه الخطة ليست محجوزة بعد — أخذتها من الدكتور والمعمل الافتراضيين المسجَّلين للمادة ومن وقت خانة الجدول، فأكّدها قبل النشر. وتخطيتُ أي اقتراح يتعارض مع دكتور أو معمل مشغول أو مادة مكررة في نفس اليوم."];
     if (!plan.items.length) lines.push("لا توجد محاضرات مقترحة: إما اكتملت كل المجموعات، أو لا توجد خانات فارغة غداً للمجموعات المتأخرة.");
     plan.items.forEach(it => {
       lines.push("• " + (it.kind === "prac" ? it.groupName : "نظري " + it.groupKey) + " ← " + it.subject + " — الخانة " + (it.slotIdx + 1) + (it.time ? " (" + it.time + ")" : "") + (it.doctor ? " — الدكتور: " + it.doctor + " (افتراضي)" : " — الدكتور: غير محدد بعد") + (it.lab ? " — المعمل: " + it.lab + " (افتراضي)" : "") + " — باقي لها " + it.rem + " في هذه المادة");
@@ -6834,7 +6886,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (applied > 0) { if (typeof timStageMarkApplied === "function") timStageMarkApplied(applied); }
     else if (typeof timStageCancelEmpty === "function") timStageCancelEmpty();
     renderApp();
-    timAssistantUi.msgs.push({ from: "bot", text: "تمت إضافة " + applied + " محاضرة ليوم الغد (" + plan.target.dayLabel + ")" + (skippedNow ? " — وتخطيت " + skippedNow + " لأن خاناتها لم تعد فارغة." : ".") + "\n📝 أُضيفت كمسودة غير محفوظة — اضغط «💾 حفظ ونشر» أعلى الجدول الرئيسي (أو قل لي «احفظ») لتصل للجميع، وإن أعدت تحميل الصفحة تختفي نهائياً. (المحاضرات المضافة بحالة «Not Taken» ولم يُحتسب أيٌّ منها في سجل التقدم.)\n⚠️ تنبيه: الدكتور/المعمل/الوقت في هذه المحاضرات افتراضية من قالب المادة — أكّدها في «الجدول الرئيسي» قبل النشر." });
+    timAssistantUi.msgs.push({ from: "bot", text: "تمت إضافة " + applied + " محاضرة ليوم الغد (" + plan.target.dayLabel + ")" + (skippedNow ? " — وتخطيت " + skippedNow + " لأن خاناتها لم تعد فارغة." : ".") + "\n📝 أُضيفت كمسودة غير محفوظة — اضغط «💾 حفظ ونشر» أعلى الجدول الرئيسي (أو قل لي «احفظ») لتصل للجميع، وإن أعدت تحميل الصفحة تختفي نهائياً. (المحاضرات المضافة بحالة «Not Taken» ولم يُحتسب أيٌّ منها في سجل التقدم.)\n⚠️ تنبيه: الدكتور/المعمل/الوقت في هذه المحاضرات من الدكتور والمعمل الافتراضيين للمادة ووقت الخانة — ليست محجوزة بعد، أكّدها في «الجدول الرئيسي» قبل النشر." });
     timAssistantRenderMsgs();
     showToast("أُضيفت " + applied + " محاضرة كمسودة — بانتظار «حفظ ونشر»", "success");
   }
@@ -6892,7 +6944,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (namedDayA && /(محاضرات|جدول|ايش|ما هي|ماهي)/.test(qn) && !/(ناقص|باقي|متبقي|اخذت)/.test(qn)) {
       if (namedDayA === "Friday") return "يوم الجمعة ليس من أيام الجدول الدراسي (الجدول من السبت إلى الخميس) — لا توجد محاضرات مجدولة فيه.";
       const dayLabel = timAssistantWeekdayLabel(namedDayA);
-      const lines = ["محاضرات يوم " + dayLabel + " (من الجدول الحالي):"];
+      const lines = ["محاضرات يوم " + dayLabel + " (من الجدول الحالي — مسودة، غير منشورة بعد):"];
       let any = false;
       (state.groups || []).forEach(g => {
         if (g.day !== namedDayA) return;
@@ -6926,7 +6978,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <div class="tim-gloss-card rounded-2xl border border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-3" style="background:linear-gradient(to left,#eef2ff,#ffffff);">
         <div>
           <h3 class="text-sm font-extrabold text-indigo-700">🤖 اسأل المساعد الذكي</h3>
-          <p class="text-[11px] text-slate-500">${isDoc ? "اسأل عن محاضراتك غداً، المتبقي للدفعة 11، وملخص الدفعة — يجيب من جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور) والتقرير المنشور، ويعمل بدون إنترنت." : "اسأل عن محاضراتك غداً واليوم، المتبقي لمجموعتك، وجدولك الأسبوعي — يجيب من الجدول والتقرير المنشورَين فقط، ويعمل بدون إنترنت."}</p>
+          <p class="text-[11px] text-slate-500">${isDoc ? "اسأل عن محاضراتك غداً، المتبقي للدفعة 11، وملخص الدفعة — يجيب من الجدول المنشور والتقرير المنشور، ويعمل بدون إنترنت." : "اسأل عن محاضراتك غداً واليوم، المتبقي لمجموعتك، وجدولك الأسبوعي — يجيب من الجدول والتقرير المنشورَين فقط، ويعمل بدون إنترنت."}</p>
         </div>
         <button id="${isDoc ? "dp" : "sp"}-assistant-btn" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm transition">🤖 اسأل المساعد الذكي</button>
       </div>`;
@@ -7988,8 +8040,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
         if (!supabaseClient) return { ok: false, kind: "offline", error: "لا يوجد اتصال بالسحابة." };
         const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-        if (!code) return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
-        const args = { p_code: code, p_reg_id: String(regId || "").trim(), p_exam_name: String(examName || "").trim(),
+        // PHASE 2 FIX 6: a Representative holds no staff code — pass
+        // "" so the server proves him by Google JWT (uploader-only).
+        if (!code && ui.role !== "Representative") return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
+        const args = { p_code: code || "", p_reg_id: String(regId || "").trim(), p_exam_name: String(examName || "").trim(),
           p_subject: subject ? String(subject) : null, p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" };
         const r = await timWithTimeout(supabaseClient.rpc("tim_delete_student_results", args), 12000);
         if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "انتهت مهلة الاتصال بالسحابة." };
@@ -8011,9 +8065,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
         if (!supabaseClient) return { ok: false, kind: "offline", error: "لا يوجد اتصال بالسحابة." };
         const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-        if (!code) return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
+        // PHASE 2 FIX 6: a Representative holds no staff code — pass
+        // "" so the server proves him by Google JWT (uploader-only).
+        if (!code && ui.role !== "Representative") return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
         const r = await timWithTimeout(supabaseClient.rpc("tim_delete_student_exam", {
-          p_code: code, p_exam_name: String(examName || "").trim(),
+          p_code: code || "", p_exam_name: String(examName || "").trim(),
           p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : ""
         }), 15000);
         if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "انتهت مهلة الاتصال بالسحابة." };
@@ -8052,8 +8108,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // who loses the result, what happens, and how to verify.
   function timResultsAskDelete() {
     try {
-      if (typeof ui !== "undefined" && ui && ui.role !== "Super Admin" && ui.role !== "Admin") {
-        showToast("حذف النتائج للسوبر أدمن والأدمن فقط.", "error"); return;
+      // PHASE 2 FIX 6: a Representative may delete ONLY results he
+      // uploaded himself — the server enforces uploader-only via JWT.
+      if (typeof ui !== "undefined" && ui && ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative") {
+        showToast("حذف النتائج للسوبر أدمن والأدمن، وللمندوب نتائجه التي رفعها فقط.", "error"); return;
       }
       const exEl = document.getElementById("tim-results-del-exam");
       const rgEl = document.getElementById("tim-results-del-reg");
@@ -16310,6 +16368,321 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
 
+  // =====================================================================
+  // PHASE 2 FIX 6 — Admin / Super Admin tools: cloud RPC wrappers +
+  // shared helpers. Every wrapper returns {ok, ...} and never throws;
+  // kind "missing" means tim_admin_tools_fix6.sql has not run yet.
+  // =====================================================================
+  function timFix6RpcErrorText(res) {
+    if (!res) return "خطأ غير معروف";
+    if (res.kind === "missing") return "ملف tim_admin_tools_fix6.sql غير مشغّل في السحابة بعد — أخبر السوبر أدمن بتشغيله من لوحة Supabase.";
+    if (res.kind === "offline") return "لا يوجد اتصال بالسحابة.";
+    return res.error || "خطأ غير معروف من الخادم";
+  }
+
+  // A retained staff code, asking once when an admin write needs one
+  // (Rep/Google-only callers get null — their RPCs prove by JWT).
+  async function timFix6SessionCode() {
+    try {
+      const c = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (c) return c;
+      if (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin") && typeof timAdminEnsureCode === "function") return await timAdminEnsureCode(true);
+    } catch (e) {}
+    return null;
+  }
+
+  async function timFix6DeleteStudentRosterRpc(regId) {
+    try {
+      const code = await timFix6SessionCode();
+      const r = await timAttRpc("tim_admin_delete_student", { p_code: code || "", p_reg_id: String(regId || "").trim(), p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" }, 12000);
+      if (!r.ok) return { ok: false, error: timFix6RpcErrorText(r) };
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "رفض الخادم الحذف.") };
+      if (!d.verified_gone) return { ok: false, error: "الخادم قبل الحذف لكن الطالب ما زال ظاهراً في السحابة — أعد المحاولة." };
+      return { ok: true, deletedRoster: d.deleted_roster, linksRevoked: d.links_revoked };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  }
+
+  async function timFix6SetStudentActiveRpc(regId, active) {
+    try {
+      const code = await timFix6SessionCode();
+      const r = await timAttRpc("tim_admin_set_student_active", { p_code: code || "", p_reg_id: String(regId || "").trim(), p_active: !!active, p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" }, 12000);
+      if (!r.ok) return { ok: false, error: timFix6RpcErrorText(r) };
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "رفض الخادم التغيير.") };
+      if (!d.verified) return { ok: false, error: "الخادم قبل التغيير لكن الحالة في السحابة لم تتطابق — أعد المحاولة." };
+      return { ok: true, active: !!d.active };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  }
+
+  // Natural lecture key — stable across devices (local activity ids
+  // are not). Used for cloud confirmations.
+  function timFix6LectureKey(a) {
+    if (!a) return "";
+    return [String(a.subject || ""), String(a.day || ""), String(a.startTime || ""), String(a.targetGroup || "")].join("|");
+  }
+
+  async function timFix6ConfirmLectureRpc(o) {
+    try {
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      const r = await timAttRpc("tim_confirm_lecture", {
+        p_code: code || "", p_lecture_key: o.key, p_subject: o.subject || "", p_day: o.day || "",
+        p_start_time: o.startTime || "", p_target_group: o.targetGroup || "", p_status: o.status,
+        p_note: "", p_doctor_name: o.doctorName || null,
+        p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : ""
+      }, 12000);
+      if (!r.ok) return { ok: false, error: timFix6RpcErrorText(r) };
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "رفض الخادم التأكيد.") };
+      return { ok: true, verified: !!d.verified, recordedBy: d.recorded_by || "", status: d.status || o.status };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  }
+
+  let timFix6ConfLastFetch = 0;
+  async function timFix6RefreshConfirmations() {
+    try {
+      const now = Date.now();
+      if (now - timFix6ConfLastFetch < 30000 && Array.isArray(window.__timFix6Confirmations)) return;
+      timFix6ConfLastFetch = now;
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      const r = await timAttRpc("tim_list_confirmations", { p_code: code || "", p_limit: 200 }, 12000);
+      if (r.ok && r.data && r.data.ok) {
+        window.__timFix6Confirmations = Array.isArray(r.data.items) ? r.data.items : [];
+        window.__timFix6ConfCloud = true;
+      } else {
+        window.__timFix6ConfCloud = false;
+      }
+      if (typeof ui !== "undefined" && ui && ui.activeView === "coordination" && extUi.coordTab === "confirmations" && typeof renderApp === "function") renderApp();
+    } catch (e) { try { window.__timFix6ConfCloud = false; } catch (e2) {} }
+  }
+
+  let timFix6AuditLastFetch = 0;
+  async function timFix6RefreshAuditCloud() {
+    try {
+      const now = Date.now();
+      if (now - timFix6AuditLastFetch < 30000 && Array.isArray(window.__timFix6AuditCloud)) return;
+      timFix6AuditLastFetch = now;
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!code) { window.__timFix6AuditCloudOk = false; return; }
+      const r = await timAttRpc("tim_list_audit", { p_code: code, p_limit: 100 }, 12000);
+      if (r.ok && r.data && r.data.ok) {
+        window.__timFix6AuditCloud = Array.isArray(r.data.entries) ? r.data.entries : [];
+        window.__timFix6AuditCloudOk = true;
+      } else {
+        window.__timFix6AuditCloudOk = false;
+      }
+      if (typeof ui !== "undefined" && ui && ui.activeView === "coordination" && extUi.coordTab === "audit" && typeof renderApp === "function") renderApp();
+    } catch (e) { try { window.__timFix6AuditCloudOk = false; } catch (e2) {} }
+  }
+
+  // Refresh whichever Coordination tab is open (throttled inside;
+  // the announcements fetch is NOT forced here — it throttles
+  // itself at 30 s, and the tab click forces it).
+  function timFix6CoordTabRefresh() {
+    try {
+      if (typeof ui === "undefined" || !ui || ui.activeView !== "coordination") return;
+      if (extUi.coordTab === "announcements" && typeof timAnnFetch84 === "function") timAnnFetch84(false);
+      if (extUi.coordTab === "confirmations") timFix6RefreshConfirmations();
+      if (extUi.coordTab === "audit") timFix6RefreshAuditCloud();
+    } catch (e) {}
+  }
+
+  // Project one approved unified activity into the publishable grids
+  // (prac group lectures / theo day slots). The publish path only
+  // ever publishes state.groups + state.theoSchedule — an activity
+  // that never lands here can never reach a student, however many
+  // times it is "approved". Idempotent: the same subject+day+time
+  // in the same group is never added twice.
+  function timFix6ProjectActivityToGrids(a) {
+    try {
+      if (!a || !a.subject) return { projected: false, reason: "لا توجد مادة في المحاضرة." };
+      const tg = String(a.targetGroup || "");
+      const pm = tg.match(/Practical Group\s*0*(\d{1,2})/);
+      if (pm) {
+        const n = parseInt(pm[1], 10);
+        const g = (state.groups || []).find(x => x && Number(x.id) === n);
+        if (!g) return { projected: false, reason: "المجموعة العملية غير موجودة." };
+        if (g.day && a.day && g.day !== a.day) return { projected: false, reason: "يوم المحاضرة (" + a.day + ") يختلف عن يوم المجموعة (" + g.day + ") — ضعها في يوم المجموعة أولاً." };
+        if (!Array.isArray(g.lectures)) g.lectures = [];
+        const dup = g.lectures.some(l => l && l.subject === a.subject && String(l.startTime || "") === String(a.startTime || ""));
+        if (dup) return { projected: true, duplicate: true };
+        const lec = { subject: a.subject, doctor: a.doctor || "", startTime: a.startTime || "", endTime: a.endTime || "", lab: a.location || "", floor: "", status: "Not Taken", title: a.title || "" };
+        const free = g.lectures.findIndex(l => !l || !l.subject);
+        if (free !== -1) g.lectures[free] = lec; else g.lectures.push(lec);
+        return { projected: true };
+      }
+      const tm = tg.match(/Group\s*([AB])/);
+      if (tm) {
+        const letter = tm[1];
+        if (typeof ensureTheoSchedule === "function") ensureTheoSchedule();
+        if (!state.theoSchedule[letter]) state.theoSchedule[letter] = {};
+        if (!Array.isArray(state.theoSchedule[letter][a.day])) state.theoSchedule[letter][a.day] = [];
+        const arr = state.theoSchedule[letter][a.day];
+        const dup = arr.some(l => l && l.subject === a.subject && String(l.startTime || "") === String(a.startTime || ""));
+        if (dup) return { projected: true, duplicate: true };
+        const lec = { subject: a.subject, doctor: a.doctor || "", startTime: a.startTime || "", endTime: a.endTime || "", lab: a.location || "", floor: "", status: "Not Taken", title: a.title || "" };
+        const free = arr.findIndex(l => !l || !l.subject);
+        if (free !== -1) arr[free] = lec; else arr.push(lec);
+        return { projected: true };
+      }
+      return { projected: false, reason: "المجموعة المستهدفة غير معروفة («" + tg + "») — حدّد مجموعة عملية أو نظرية." };
+    } catch (e) { return { projected: false, reason: String((e && e.message) || e) }; }
+  }
+
+  // Publish the current grids to the cloud and VERIFY by re-read
+  // (timPublishAllToCloud throws unless the scopes verify). Returns
+  // {ok} — never toasts success itself; the caller owns the message.
+  async function timFix6PublishApproved() {
+    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    const isRep = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+    if (!code && !isRep) throw new Error("انتهت الجلسة — سجّل دخولك من جديد ثم أعد المحاولة.");
+    await timPublishAllToCloud(code, "all");
+    return { ok: true };
+  }
+
+  // Approve the whole smart-schedule draft AND publish it. The
+  // draft is cleared only after the cloud verifies the publish —
+  // on failure the draft stays, so nothing is lost and nothing is
+  // claimed. Same merge semantics as before: pinned activities
+  // survive, everything else is replaced by the draft.
+  async function timFix6ApproveDraftAndPublish() {
+    try {
+      const draft = (extState.draftSchedule || []).slice();
+      if (!draft.length) { showToast("لا يوجد جدول مقترح بانتظار الاعتماد.", "info"); return; }
+      const pinnedIds = new Set(extState.activities.filter(a => a.pinned).map(a => a.id));
+      const merged = draft.filter(d => !pinnedIds.has(d.id));
+      merged.forEach(item => { item.approved = true; });
+      extState.activities = [...extState.activities.filter(a => pinnedIds.has(a.id)), ...merged];
+      const notProjected = [];
+      merged.forEach(item => {
+        const pr = timFix6ProjectActivityToGrids(item);
+        if (!pr.projected) notProjected.push(item.subject + " (" + (pr.reason || "") + ")");
+      });
+      saveExtState(); saveState();
+      try {
+        await timFix6PublishApproved();
+      } catch (e) {
+        showToast("اعتُمد الجدول محلياً وأُضيف للجدول، لكن النشر للسحابة تعذّر — " + ((e && e.message) || "خطأ غير معروف") + " — الجدول المقترح ما زال محفوظاً، أعد المحاولة من زر النشر.", "error");
+        renderApp();
+        return;
+      }
+      extState.draftSchedule = [];
+      extState.unscheduledReport = [];
+      logAudit("APPROVE_SMART_SCHEDULE", "اعتماد ونشر الجدول المقترح رسمياً (" + merged.length + " محاضرة)");
+      saveExtState();
+      renderApp();
+      showToast("✅ تم اعتماد الجدول ونشره رسمياً للجميع — تأكدنا من السحابة أن الطلاب يرونه." + (notProjected.length ? " (ملاحظة: " + notProjected.length + " محاضرة لم تُدرج في شبكة النشر: " + notProjected.slice(0, 3).join("، ") + ")" : ""), "success");
+    } catch (e) { showToast("تعذّر اعتماد الجدول — " + String((e && e.message) || e), "error"); }
+  }
+
+  // Approve ONE lecture AND publish it. On publish failure the
+  // lecture keeps its local approval but is marked publishFailed,
+  // so the table shows "معتمد محلياً — بانتظار النشر" instead of
+  // claiming an official approval that never reached a student.
+  async function timFix6ApproveLectureAndPublish(a) {
+    try {
+      a.approved = true;
+      a.publishFailed = false;
+      const pr = timFix6ProjectActivityToGrids(a);
+      if (!pr.projected) {
+        a.publishFailed = true;
+        saveExtState(); saveState(); renderApp();
+        showToast("اعتُمدت المحاضرة محلياً فقط — لم تُدرج في شبكة النشر: " + (pr.reason || "") + " صحّحها ثم أعد الاعتماد.", "warning");
+        return;
+      }
+      saveExtState(); saveState();
+      try {
+        await timFix6PublishApproved();
+      } catch (e) {
+        a.publishFailed = true;
+        saveExtState(); renderApp();
+        showToast("اعتُمدت المحاضرة محلياً وأُضيفت للجدول، لكن النشر للسحابة تعذّر — " + ((e && e.message) || "خطأ غير معروف") + " — أعد المحاولة من زر النشر.", "error");
+        return;
+      }
+      a.publishFailed = false;
+      logAudit("APPROVE_LECTURE", "اعتماد محاضرة " + a.subject + " ونشرها");
+      saveExtState(); renderApp();
+      showToast("✅ تم اعتماد المحاضرة رسمياً ونشرها — تأكدنا من السحابة أنها تظهر للطلاب.", "success");
+    } catch (e) { showToast("تعذّر اعتماد المحاضرة — " + String((e && e.message) || e), "error"); }
+  }
+
+  // PURE (smoke-tested): may this bound doctor hear about this
+  // roster student? The student's prac group must be one of the
+  // doctor's prac groups, or his theo group (from gender) one of
+  // the doctor's theo groups. Anything else is refused.
+  function timFix6DoctorScope(bound, st) {
+    if (!bound) return { ok: false, reason: "لا أستطيع إثبات نطاقك كدكتور — سجّل دخولك برقم الوظيفة أو بـ Google أولاً، ثم اسألني عن طالب من مجموعاتك." };
+    const prac = Array.isArray(bound.pracGroups) ? bound.pracGroups.map(x => String(x)) : [];
+    const theo = Array.isArray(bound.theoGroups) ? bound.theoGroups.map(x => String(x).toUpperCase()) : [];
+    const gNum = String((st && st.group != null) ? st.group : "");
+    const gTheo = (st && st.gender === "أنثى") ? "A" : "B";
+    if ((gNum && prac.indexOf(gNum) !== -1) || theo.indexOf(gTheo) !== -1) return { ok: true };
+    const scopeTxt = (prac.length ? "عملي " + prac.join("، ") : "") + (prac.length && theo.length ? " و" : "") + (theo.length ? "نظري " + theo.join(" و") : "");
+    return { ok: false, reason: "هذا الطالب خارج نطاقك — أنت تدرّس " + (scopeTxt || "لا مجموعات محددة بعد") + " فقط، فلا أستطيع عرض سجله. اسألني عن طالب من مجموعاتك." };
+  }
+
+  // PURE (smoke-tested): the doctor's lectures on one grid day from
+  // the PUBLISHED scopes only — never the local draft grid.
+  function timFix6PublishedLecturesForDoctor(dayValue, docName) {
+    const out = { prac: [], theo: [] };
+    try {
+      const cache = (typeof state !== "undefined" && state && state.publishedScheduleCache && typeof state.publishedScheduleCache === "object") ? state.publishedScheduleCache : null;
+      if (!cache || !cache.scopes || !docName) return out;
+      Object.keys(cache.scopes).forEach(id => {
+        const f = cache.scopes[id]; if (!f || typeof f !== "object") return;
+        (Array.isArray(f.prac) ? f.prac : []).forEach(g => {
+          if (!g || g.day !== dayValue) return;
+          (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => {
+            if (l && l.subject && l.doctor === docName) out.prac.push({ lec: l, kind: "prac", groupName: g.name || ("Practical Group " + g.id) });
+          });
+        });
+        ["A", "B"].forEach(k => {
+          const days = (f.theo && f.theo[k]) || {};
+          (Array.isArray(days[dayValue]) ? days[dayValue] : []).forEach(l => {
+            if (l && l.subject && l.doctor === docName) out.theo.push({ lec: l, kind: "theo", groupKey: k });
+          });
+        });
+      });
+    } catch (e) {}
+    return out;
+  }
+
+  // Student edit modal (Students view): cloud-first — the row is
+  // synced to the cloud BEFORE the local list changes, so a failed
+  // sync can never leave the two lists disagreeing.
+  function timFix6OpenStudentEditModal(st) {
+    if (!st) return;
+    if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("تعديل الطلاب للإدارة فقط.", "error"); return; }
+    if (typeof openModal !== "function") return;
+    openModal("✏️ تعديل الطالب", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">تعديل بيانات الطالب <strong>${escapeHtml(st.name || "")}</strong> (رقم القيد <strong class="font-en">${escapeHtml(st.studentCode || "")}</strong> — رقم القيد نفسه لا يتغيّر من هنا؛ لتغييره احذف الطالب وأعد إضافته). يُحفظ التعديل في السحابة فوراً ويظهر للطالب عند فتح بوابته.</p>
+        <div><label class="block text-xs font-bold text-slate-700 mb-1">اسم الطالب الرباعي</label><input id="tim-fix6-stu-name" type="text" value="${escapeHtml(st.name || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" /></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="block text-xs font-bold text-slate-700 mb-1">التقسيم النظري</label><select id="tim-fix6-stu-theo" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white"><option value="Group A – البنات" ${st.theoGroup === "Group A – البنات" ? "selected" : ""}>Group A – البنات (نظري)</option><option value="Group B – العيال" ${st.theoGroup === "Group B – العيال" ? "selected" : ""}>Group B – العيال (نظري)</option></select></div>
+          <div><label class="block text-xs font-bold text-slate-700 mb-1">المجموعة العملية</label><select id="tim-fix6-stu-prac" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white">${Array.from({ length: 19 }, (_, i) => `<option value="${i + 1}" ${String(st.pracGroup) === String(i + 1) ? "selected" : ""}>Practical Group ${String(i + 1).padStart(2, "0")}</option>`).join("")}</select></div>
+        </div>
+        <div><label class="block text-xs font-bold text-slate-700 mb-1">الدفعة</label><input id="tim-fix6-stu-batch" type="text" value="${escapeHtml(st.batch || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" /></div>
+      </div>
+    `, async () => {
+      const name = ((document.getElementById("tim-fix6-stu-name") || {}).value || "").trim();
+      const theo = ((document.getElementById("tim-fix6-stu-theo") || {}).value || "");
+      const prac = ((document.getElementById("tim-fix6-stu-prac") || {}).value || "");
+      const batch = ((document.getElementById("tim-fix6-stu-batch") || {}).value || "").trim();
+      if (!name) { showToast("اسم الطالب مطلوب.", "error"); return; }
+      const row = { reg_id: timGoogleNormRegId(st.studentCode), name: name, group_name: String(prac || ""), theo_group: theo, prac_group: String(prac || ""), batch: batch, gender: null, active: (st.active !== false), updated_at: new Date().toISOString() };
+      try {
+        const _c = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+        if (!_c && typeof timAdminEnsureCode === "function") await timAdminEnsureCode(true);
+        const rr = await timGoogleRosterSyncRpc([row]);
+        if (!rr.ok) { showToast("تعذّر حفظ التعديل في السحابة — " + timGoogleAdminRpcErrorText(rr.error) + " — بقيت البيانات القديمة.", "error"); return; }
+      } catch (e) { showToast("تعذّر حفظ التعديل في السحابة — تحقق من الاتصال وحاول مرة أخرى.", "error"); return; }
+      st.name = name; st.theoGroup = theo; st.pracGroup = prac ? Number(prac) : st.pracGroup; st.batch = batch;
+      saveExtState(); renderApp();
+      showToast("✅ تم تعديل بيانات الطالب في السحابة.", "success");
+    }, "حفظ التعديل");
+  }
+
   // SHA-256 of "tim::" + code, hex — the SAME hash the server computes
   // in tim_hash_code (tim_access_codes.sql). Plaintext codes are NEVER
   // stored anywhere; only this hash is saved.
@@ -18797,11 +19170,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (noZero !== norm) variants.push(noZero);
       for (const v of variants) {
         let res = null;
-        try { res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender").eq("reg_id", v).maybeSingle(), 6000); } catch (e) { res = null; }
+        try { res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender,active").eq("reg_id", v).maybeSingle(), 6000); } catch (e) { res = null; }
         if (!res || res.__timTimeout) return { match: null, cloudError: true };
         if (res.error) return { match: null, cloudError: true }; // table missing / RLS — treat as unreachable
         if (res.data) {
           const d = res.data;
+          // PHASE 2 FIX 6: a disabled student exists in the cloud
+          // roster but must NEVER verify — report him as disabled,
+          // not as "not found" and never as a match.
+          if (d.active === false) return { match: null, cloudError: false, disabled: true, disabledName: d.name || "" };
           return { match: { source: "cloud", name: d.name || "", id: String(d.reg_id), group: d.group_name || "", theoGroup: d.theo_group || "", pracGroup: d.prac_group || "", batch: d.batch || "", gender: d.gender || "" }, cloudError: false };
         }
       }
@@ -18813,7 +19190,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   async function timGoogleFindStudentsByRegIdCloud(regId) {
     const c = await timGoogleCloudStudentByRegId(regId);
     if (!c.cloudError) {
-      return { matches: c.match ? [c.match] : [], totalStudents: c.match ? 1 : 0, cloudUsed: true, cloudError: false, cloudChecked: true };
+      return { matches: c.match ? [c.match] : [], totalStudents: c.match ? 1 : 0, cloudUsed: true, cloudError: false, cloudChecked: true, disabled: !!c.disabled, disabledName: c.disabledName || "" };
     }
     const local = timGoogleFindStudentsByRegId(regId);
     return { matches: local.matches, totalStudents: local.totalStudents, rosterLoaded: local.rosterLoaded, cloudUsed: false, cloudError: true, cloudChecked: false };
@@ -18871,10 +19248,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       const list = (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) ? extState.students : [];
       list.forEach(s2 => {
-        if (!s2 || s2.active === false) return;
+        // PHASE 2 FIX 6: disabled students ARE sent now, carrying
+        // active:false — the old skip left the cloud believing a
+        // disabled/deleted student was still active forever.
+        if (!s2) return;
         const id = timGoogleNormRegId(s2.studentCode);
         if (!id) return;
-        byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.pracGroup || s2.studentGroup || ""), theo_group: String(s2.theoGroup || ""), prac_group: (s2.pracGroup != null && String(s2.pracGroup) !== "") ? String(s2.pracGroup) : null, batch: String(s2.batch || ""), gender: null, updated_at: new Date().toISOString() };
+        byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.pracGroup || s2.studentGroup || ""), theo_group: String(s2.theoGroup || ""), prac_group: (s2.pracGroup != null && String(s2.pracGroup) !== "") ? String(s2.pracGroup) : null, batch: String(s2.batch || ""), gender: null, active: (s2.active !== false), updated_at: new Date().toISOString() };
       });
     } catch (e) {}
     try {
@@ -19078,8 +19458,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (theo && cur.theoGroup !== theo) { cur.theoGroup = theo; changed++; }
         if (prac != null && cur.pracGroup !== prac) { cur.pracGroup = prac; changed++; }
         if (batch && cur.batch !== batch) { cur.batch = batch; changed++; }
+        // PHASE 2 FIX 6: the cloud active flag is authoritative —
+        // a disabled student stays disabled after a re-download
+        // (never silently resurrected as active), and a re-enabled
+        // one comes back.
+        if (r.active === false && cur.active !== false) { cur.active = false; changed++; }
+        else if (r.active !== false && cur.active === false) { cur.active = true; changed++; }
       } else {
-        extState.students.push({ id: "stu_cloud_" + id, name: name || id, studentCode: id, theoGroup: theo || "", pracGroup: prac != null ? prac : 1, batch: batch, active: true });
+        extState.students.push({ id: "stu_cloud_" + id, name: name || id, studentCode: id, theoGroup: theo || "", pracGroup: prac != null ? prac : 1, batch: batch, active: (r.active !== false) });
         byCode[id] = extState.students[extState.students.length - 1];
         changed++;
       }
@@ -19105,7 +19491,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!supabaseClient) return { ok: false, msg: "no-supabase" };
       let rows = [];
       for (let from = 0; from < 5000; from += 1000) {
-        const res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender").order("reg_id").range(from, from + 999), 6000);
+        const res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender,active").order("reg_id").range(from, from + 999), 6000);
         if (!res || res.__timTimeout || res.error) return { ok: false, msg: "cloud-error" };
         const page = res.data || [];
         rows = rows.concat(page);
@@ -19781,6 +20167,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // is unreachable. Never "not found" for a number that may live
         // in the cloud when the local list is the only source and empty.
         const found = await timGoogleFindStudentsByRegIdCloud(val);
+        // PHASE 2 FIX 6: a disabled student is refused HERE with
+        // his real reason — never "not found", never a code prompt.
+        if (found && found.disabled) { showErr("هذا الطالب معطّل من الإدارة — لا يمكنه الدخول برقم القيد. راجع المشرف العام لإعادة تفعيله."); return; }
         // PHASE 2 FIX 5 (student #2): record WHERE the number was
         // verified — the pick screen below shows it, so a cloud
         // verification is never silently a local-list verification.
@@ -20875,7 +21264,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             </div>`;
           }).join("") : '<div class="tim-gloss-card rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs font-bold text-slate-400">لم يدخل أحد بإيميل Google بعد — أول طالب يدخل سيظهر هنا تلقائياً بإيميله ورقم قيده ومجموعته.</div>'}
         </div>
-        ${timExamResultsCardHtml()}
+        ${timExamResultsCardHtml()}${timExamResultsDeleteCardHtmlRep()}
       </div>
     `;
   }
@@ -21043,7 +21432,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // under Stage 1.
       const _saCode = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId || ""), p_code: _saCode || "" }), 8000);
-      if (!r || r.__timTimeout || r.error || !r.data || !r.data.ok) { box.innerHTML = '<p class="text-xs text-slate-500">لا توجد بيانات حضور محفوظة لهذا الطالب بعد.</p>'; return; }
+      // PHASE 2 FIX 6 (audit #38): a fetch FAILURE must never render
+      // as "no attendance yet" — timeout and server refusal each get
+      // their own honest message. A genuine empty register (ok:true,
+      // no entries) still renders the empty summary below.
+      if (!r || r.__timTimeout) { box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ تعذّر الاتصال بالسحابة لعرض ملخص الحضور — تحقق من الإنترنت ثم أعد فتح صفحة الطالب.</p>'; return; }
+      if (r.error || !r.data || !r.data.ok) { box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ تعذّر جلب ملخص الحضور من السحابة — أعد المحاولة. (هذا لا يعني أن الطالب بلا حضور؛ الجلب نفسه فشل.)</p>'; return; }
       const d = r.data;
       const entries = Array.isArray(d.entries) ? d.entries : [];
       const perSubj = {};
@@ -21262,7 +21656,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const perm = timGoogleManagePermission(ui.role, target);
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
       const label = ((target && target.name) ? target.name + " — " : "") + em;
-      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
+      const _isStuDel = !!(target && target.role === "Student" && target.linkedStudentId);
+      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً" + (_isStuDel ? "، وسيُحذف الطالب أيضاً من سجل الطلاب السحابي نهائياً — فلن يستطيع الدخول برقم القيد بعدها أبداً (للتراجع أعد إضافته من «إضافة طالب جديد»)." : "، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم."))) return;
       const _del = await timGoogleAdminDeleteUser(em);
       if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
       // FIX 2 (A9): deleting a Doctor also revokes his §67
@@ -21281,8 +21676,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         else showToast("حُذف الحساب من القائمة، لكن حسابات الدكتور السحابية لم تُحذف — " + ((_gone2 && _gone2.note) || "أعد المحاولة أو أخبر السوبر أدمن."), "warning");
         return;
       }
+      // PHASE 2 FIX 6: deleting a STUDENT's Google account also
+      // removes him from the cloud roster and revokes his link/code
+      // — otherwise the "deleted" student still verifies by رقم القيد.
+      let _rosterNote = "";
+      if (target && target.role === "Student" && target.linkedStudentId) {
+        try {
+          const _rr = await timFix6DeleteStudentRosterRpc(target.linkedStudentId);
+          _rosterNote = _rr.ok ? " وحُذف من سجل الطلاب السحابي نهائياً (رقم قيده لم يعد يتحقق)." : " ⚠️ لكن حذفه من سجل الطلاب السحابي تعذّر — " + (_rr.error || "أعد المحاولة") + " — وقد يتحقق رقم قيده حتى الآن.";
+        } catch (e) { _rosterNote = " ⚠️ لكن حذفه من سجل الطلاب السحابي تعذّر — أعد المحاولة."; }
+      }
       renderApp();
-      showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
+      showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم." + _rosterNote, "success");
     }));
     document.querySelectorAll("[data-gu-quick-rep]").forEach(b => b.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") return; // FIX 2 (A16): the button renders for SA only — the handler must match.
@@ -21733,7 +22138,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const perm = timGoogleManagePermission(ui.role, target);
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
       const label = ((target && target.name) ? target.name + " — " : "") + em;
-      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم.")) return;
+      const _isStuDel = !!(target && target.role === "Student" && target.linkedStudentId);
+      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً" + (_isStuDel ? "، وسيُحذف الطالب أيضاً من سجل الطلاب السحابي نهائياً — فلن يستطيع الدخول برقم القيد بعدها أبداً (للتراجع أعد إضافته من «إضافة طالب جديد»)." : "، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم."))) return;
       const _del = await timGoogleAdminDeleteUser(em);
       if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
       // FIX 2 (A9): deleting a Doctor also revokes his §67
@@ -21751,8 +22157,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         else showToast("حُذف الحساب من القائمة، لكن حسابات الدكتور السحابية لم تُحذف — " + ((_gone2 && _gone2.note) || "أعد المحاولة أو أخبر السوبر أدمن."), "warning");
         return;
       }
+      // PHASE 2 FIX 6: deleting a STUDENT's Google account also
+      // removes him from the cloud roster and revokes his link/code
+      // — otherwise the "deleted" student still verifies by رقم القيد.
+      let _rosterNote = "";
+      if (target && target.role === "Student" && target.linkedStudentId) {
+        try {
+          const _rr = await timFix6DeleteStudentRosterRpc(target.linkedStudentId);
+          _rosterNote = _rr.ok ? " وحُذف من سجل الطلاب السحابي نهائياً (رقم قيده لم يعد يتحقق)." : " ⚠️ لكن حذفه من سجل الطلاب السحابي تعذّر — " + (_rr.error || "أعد المحاولة") + " — وقد يتحقق رقم قيده حتى الآن.";
+        } catch (e) { _rosterNote = " ⚠️ لكن حذفه من سجل الطلاب السحابي تعذّر — أعد المحاولة."; }
+      }
       renderApp();
-      showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم.", "success");
+      showToast("✓ تم حذف الحساب " + em + " — سيُطلب منه رقم القيد عند دخوله القادم." + _rosterNote, "success");
     }));
     document.querySelectorAll("[data-google-toggle]").forEach(btn => btn.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") return;
@@ -22275,6 +22691,32 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       </div>`;
   }
 
+  // PHASE 2 FIX 6: the Representative's own delete-only card — a Rep
+  // uploads results from the Library (§90) but never saw the delete
+  // section, so a wrong upload could never be removed by its owner.
+  // Reuses the same input ids as the SA/Admin card (only one of the
+  // two cards ever renders), so the same binding + confirm flow work.
+  function timExamResultsDeleteCardHtmlRep() {
+    if (ui.role !== "Representative") return "";
+    return `
+      <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-5 space-y-3 text-xs">
+        <div>
+          <h2 class="text-base font-extrabold text-rose-700">🗑️ حذف نتيجة رفعتَها بالخطأ</h2>
+          <p class="text-slate-500">أنت تستطيع حذف <b>نتائجك التي رفعتها أنت فقط</b> — نتائج رفعها الأدمن أو السوبر أدمن لا يحذفها إلا هما. اكتب اسم الاختبار ورقم قيد الطالب والمادة — أو احذف الاختبار كاملاً إن كنت رافعه كله. الحذف نهائي من السحابة، ونعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك.</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div><label class="font-bold text-slate-600 block mb-1">اسم الاختبار *</label><input id="tim-results-del-exam" type="text" placeholder="مثال: اختبار منتصف الفصل" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+          <div><label class="font-bold text-slate-600 block mb-1">نطاق الحذف</label><select id="tim-results-del-scope" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm"><option value="single">نتيجة طالب واحد في مادة واحدة</option><option value="exam">الاختبار كاملاً (كل الطلاب)</option></select></div>
+          <div><label class="font-bold text-slate-600 block mb-1">رقم قيد الطالب *</label><input id="tim-results-del-reg" type="text" inputmode="numeric" placeholder="مثال: 27120034" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+          <div><label class="font-bold text-slate-600 block mb-1">المادة *</label><input id="tim-results-del-subject" type="text" placeholder="مثال: Pathology" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+        </div>
+        <div class="flex flex-wrap gap-2 items-center">
+          <button id="tim-results-del-btn" type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4 py-2 rounded-xl shadow-sm">🗑️ حذف النتيجة</button>
+        </div>
+        <div id="tim-results-del-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
+      </div>`;
+  }
+
   function timExamResultsCardHtml() {
     // Visible ONLY to Super Admin and Admin (inside the "المستخدمون
     // (Google)" panel — a مندوب sees the panel but never this card).
@@ -22322,6 +22764,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function bindTimExamResultsEvents() {
+    // PHASE 2 FIX 6: the delete button binds FIRST — the Rep-only
+    // card has no parse button, and the old early return left its
+    // delete button dead.
+    const delBtn0 = document.getElementById("tim-results-del-btn");
+    if (delBtn0 && !delBtn0.dataset.timResDelBound) { delBtn0.dataset.timResDelBound = "1"; delBtn0.addEventListener("click", () => { timResultsAskDelete(); }); }
     const parseBtn = document.getElementById("tim-results-parse-btn");
     if (!parseBtn || parseBtn.dataset.timResBound) return;
     parseBtn.dataset.timResBound = "1";
@@ -22392,8 +22839,6 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
     });
     if (saveBtn) saveBtn.addEventListener("click", () => { timResultsSavePending(); });
-    const delBtn = document.getElementById("tim-results-del-btn");
-    if (delBtn && !delBtn.dataset.timResDelBound) { delBtn.dataset.timResDelBound = "1"; delBtn.addEventListener("click", () => { timResultsAskDelete(); }); }
   }
 
   async function timResultsSavePending() {
@@ -24635,6 +25080,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
       if (code && typeof supabaseClient !== "undefined" && supabaseClient && typeof timLfRpc === "function") {
         timLfRpc("tim_log_audit", { p_code: code, p_action: String(action || ""), p_details: String(details || ""), p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" }).catch(function () {});
+      } else if (typeof supabaseClient !== "undefined" && supabaseClient && typeof timLfRpc === "function") {
+        // PHASE 2 FIX 6: a Google-JWT admin holds no session code —
+        // mirror through the JWT endpoint instead, so his actions
+        // still reach the cloud audit log (actor stamped server-side).
+        timLfRpc("tim_log_audit_jwt", { p_action: String(action || ""), p_details: String(details || "") }).catch(function () {});
       }
     } catch (e2) {}
   }
@@ -25479,6 +25929,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           `).join("") : `<div class="md:col-span-2 lg:col-span-3 tim-gloss-card rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد ملفات في المكتبة حالياً. ارفع أول ملف PDF حقيقي من النموذج أعلاه.</div>`}
         </div>
         <div id="lib-cloud86">${renderTimLfLibrarySection()}</div>
+        ${timLibSettingsCardHtml83()}
       </div>
     `;
   }
@@ -25504,6 +25955,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <h2 class="text-base font-extrabold text-[#5B63F6]">إدارة الطلاب والمجموعات (النظري A/B والعملي 01–19)</h2>
             <p class="text-xs text-slate-500">فصل كامل بين التقسيم النظري (Group A للبنات / Group B للعيال) والتقسيم العملي (19 مجموعة) مع استيراد CSV/Excel وجدول كل طالب</p>
             <p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1.5">تنبيه: هذا هو سجلّ التطبيق الداخلي للطلاب — وهو منفصل تماماً عن كشف أسماء الكلية الرسمي (450 طالباً) الذي يستخدمه «كشف الحضور» للتحضير. التعديل هنا لا يغيّر كشف الحضور، والتعديل في إدارة الكشف لا يغيّر هذا السجل.</p>
+            <div class="text-[11px] leading-relaxed bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-2 mt-1.5 text-slate-700">
+              <strong class="text-[#5B63F6]">دليل هذه الصفحة (للإدارة):</strong>
+              • <strong>تعديل:</strong> يغيّر الاسم والمجموعات في السحابة فوراً — ويظهر للطالب عند فتح بوابته.
+              • <strong>تعطيل:</strong> يوقف دخول الطالب برقم القيد فوراً (يبقى اسمه في القائمة معطّلاً) — و<strong>تفعيل</strong> يعيده.
+              • <strong>حذف:</strong> يحذف الطالب من سجل السحابة نهائياً ويلغي ربطه ورمزه الشخصي — فلا يستطيع الدخول بعدها أبداً، ولا يمكن التراجع إلا بإعادة إضافته.
+              • بعد كل إجراء نعيد قراءة السحابة للتأكد — وإن رأيت رسالة خطأ فالتغيير لم يتم.
+            </div>
           </div>
           <div class="flex flex-wrap gap-2">
             <span class="text-xs font-bold bg-[#EBF4FB] text-[#5B63F6] px-3 py-1.5 rounded-xl">إجمالي الطلاب: ${extState.students.length}</span>
@@ -25606,6 +26064,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                   <td class="p-3">${st.active !== false ? '<span class="text-emerald-700 font-bold">نشط</span>' : '<span class="text-rose-600 font-bold">معطّل</span>'}</td>
                   <td class="p-3 text-center space-x-1 space-x-reverse">
                     <button data-stu-sched="${st.id}" type="button" class="px-2.5 py-1 rounded-lg bg-[#EBF4FB] text-[#5B63F6] font-bold">جدول الطالب</button>
+                    ${canEdit ? `<button data-stu-edit="${st.id}" type="button" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 font-bold">تعديل</button>` : ''}
                     ${canEdit ? `<button data-stu-toggle="${st.id}" type="button" class="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold">${st.active !== false ? 'تعطيل' : 'تفعيل'}</button>` : ''}
                     ${hasPerm("canDelete") ? `<button data-stu-del="${st.id}" type="button" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">حذف</button>` : ''}
                   </td>
@@ -25635,13 +26094,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div>
             <h2 class="text-base font-extrabold text-[#5B63F6]">مركز التنسيق الأكاديمي (Academic Coordination Center)</h2>
             <p class="text-xs text-slate-500">إدارة الجداول المقترحة، طلبات التعديل، تأكيدات الدكاترة، الإعلانات الرسمية، وسجل العمليات الكامل</p>
+            <div class="text-[11px] leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2 mt-2 text-slate-700">
+              <strong class="text-[#5B63F6]">دليل المركز:</strong>
+              • <strong>اعتمادات الجداول:</strong> اعتماد محاضرة أو جدول يعني نشره للطلاب في السحابة — ونعيد قراءة السحابة للتأكد قبل أن نقول «نُشرت». إن فشل النشر تبقى المحاضرة «معتمدة محلياً — بانتظار النشر» فتعيد المحاولة من زر النشر.
+              • <strong>تأكيدات الدكاترة:</strong> الدكتور يؤكد محاضراته بنفسه من بوابته؛ والإدارة تستطيع تسجيل التأكيد نيابةً عنه عند الضرورة، ويُذكر من سجّله.
+              • <strong>الإعلانات:</strong> تُنشر للسحابة وتظهر لكل الطلاب لمدة أسبوع — ويمكن حذفها من هنا في أي وقت.
+              • <strong>سجل العمليات:</strong> سجل السحابة لكل أجهزة الإدارة معاً، مع بحث.
+            </div>
           </div>
           <div class="flex flex-wrap gap-1.5">
             ${[
               ["proposals", "اعتمادات الجداول (" + (pendingActivities.length + (extState.draftSchedule.length ? 1 : 0)) + ")"],
               ["confirmations", "تأكيدات الدكاترة"],
-              ["announcements", "الإعلانات (" + extState.announcements.length + ")"],
-              ["audit", "سجل العمليات (" + extState.auditLog.length + ")"]
+              ["announcements", "الإعلانات (" + ((typeof timAnn84State !== "undefined" && timAnn84State.items.length) || extState.announcements.length) + ")"],
+              ["audit", "سجل العمليات (" + ((Array.isArray(window.__timFix6AuditCloud) && window.__timFix6AuditCloudOk) ? window.__timFix6AuditCloud.length : extState.auditLog.length) + ")"]
             ].map(([id, lbl]) => `
               <button data-coord-tab="${id}" type="button" class="text-xs font-bold px-3 py-1.5 rounded-xl border ${extUi.coordTab === id ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">${lbl}</button>
             `).join("")}
@@ -25658,9 +26124,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${extUi.coordTab === "proposals" ? `
           <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
             <h3 class="font-bold text-sm text-[#5B63F6]">الجداول والمحاضرات المقترحة بانتظار الاعتماد الرسمي</h3>
+            <p class="text-[11px] text-slate-600 leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">الاعتماد هنا يعني النشر للطلاب: كل محاضرة تعتمدها تُدرج في الجدول المنشور وتُرسل للسحابة فوراً — ونعيد قراءة السحابة للتأكد قبل أن نقول «نُشرت». إن فشل النشر تبقى المحاضرة معتمدة محلياً فقط وتظهر بعلامة «بانتظار النشر» فتعيد المحاولة من زر النشر.</p>
+            ${extState.draftSchedule.length ? `<div class="p-3 rounded-xl bg-amber-100 border-2 border-amber-400 flex flex-wrap items-center justify-between gap-2 text-xs"><div><strong>📋 جدول مقترح من محرك الجدولة الذكي (${extState.draftSchedule.length} محاضرة)</strong> — الاعتماد ينشره كاملاً للطلاب.</div>${canApprove ? `<button id="coord-approve-draft-btn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 rounded-lg">✓ اعتماد الجدول ونشره رسمياً</button>` : '<span class="text-amber-800 font-bold">بانتظار المسؤول</span>'}</div>` : ''}
             ${pendingActivities.length ? pendingActivities.map(a => `
               <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div><strong>${escapeHtml(a.subject)}</strong> (${escapeHtml(a.activityType)}) • ${escapeHtml(a.targetGroup)} • ${escapeHtml(a.day)} ${escapeHtml(a.startTime)}–${escapeHtml(a.endTime)} • ${escapeHtml(a.doctor || "—")}</div>
+                <div><strong>${escapeHtml(a.subject)}</strong> (${escapeHtml(a.activityType)}) • ${escapeHtml(a.targetGroup)} • ${escapeHtml(a.day)} ${escapeHtml(a.startTime)}–${escapeHtml(a.endTime)} • ${escapeHtml(a.doctor || "—")}${a.publishFailed ? ' <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">⚠️ معتمد محلياً — بانتظار النشر</span>' : ''}</div>
                 ${canApprove ? `<button data-as-approve="${a.id}" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1 rounded-lg">اعتماد رسمي ✓</button>` : '<span class="text-amber-800 font-bold">بانتظار المسؤول</span>'}
               </div>
             `).join("") : '<div class="text-xs text-slate-500">لا توجد محاضرات معلقة بانتظار الاعتماد حالياً.</div>'}
@@ -25670,59 +26138,94 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${extUi.coordTab === "confirmations" ? `
           <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
             <h3 class="font-bold text-sm text-[#5B63F6]">تأكيدات الدكاترة على المحاضرات المجدولة</h3>
+            <p class="text-[11px] text-slate-600 leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">تأكيد الدكتور يُسجَّل في السحابة ويظهر هنا للجميع: الدكتور يؤكد محاضراته بنفسه من بوابته، والإدارة تستطيع تسجيل التأكيد «نيابةً عنه» عند الضرورة مع ذكر من سجّله. الطالب لا يرى هذه التأكيدات.</p>
             ${extState.activities.length ? extState.activities.map(a => {
               const conf = extState.doctorConfirmations[a.id];
+              const key = timFix6LectureKey(a);
+              const cloudConf = (Array.isArray(window.__timFix6Confirmations) ? window.__timFix6Confirmations.find(c => c.lecture_key === key) : null);
+              const eff = cloudConf || conf;
+              const statusTxt = eff ? (eff.status === 'Confirmed' ? '✓ مؤكد' : 'طلب تعديل') : 'بانتظار التأكيد';
+              const statusCls = eff ? (eff.status === 'Confirmed' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800') : '';
+              const byTxt = eff ? (' — ' + escapeHtml(eff.recorded_by || eff.by || '')) : '';
+              const isDoc = ui.role === "Doctor";
+              const boundDoc = isDoc && (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+              const own = !!(isDoc && boundDoc && a.doctor && boundDoc.name === a.doctor);
+              const showBtns = (isDoc && own) || canApprove;
               return `
                 <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div><strong>${escapeHtml(a.doctor || "غير محدد")}</strong> — ${escapeHtml(a.subject)} (${escapeHtml(a.targetGroup)}) • ${escapeHtml(a.day)} ${escapeHtml(a.startTime)}</div>
                   <div class="flex items-center gap-2">
-                    ${conf ? `<span class="px-2 py-0.5 rounded-full font-bold ${conf.status === 'Confirmed' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${conf.status === 'Confirmed' ? '✓ مؤكد' : 'طلب تعديل'}</span>` : '<span class="text-slate-400">بانتظار التأكيد</span>'}
-                    ${(ui.role === "Doctor" || canApprove) ? `
-                      <button data-doc-confirm="${a.id}" data-status="Confirmed" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold">تأكيد</button>
-                      <button data-doc-confirm="${a.id}" data-status="ChangeRequested" type="button" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white font-bold">طلب تعديل</button>
+                    ${eff ? `<span class="px-2 py-0.5 rounded-full font-bold ${statusCls}">${statusTxt}${byTxt}</span>` : '<span class="text-slate-400">بانتظار التأكيد</span>'}
+                    ${showBtns ? `
+                      <button data-doc-confirm="${a.id}" data-key="${escapeHtml(key)}" data-subject="${escapeHtml(a.subject)}" data-day="${escapeHtml(a.day)}" data-time="${escapeHtml(a.startTime)}" data-group="${escapeHtml(a.targetGroup)}" data-doctor="${escapeHtml(a.doctor || "")}" data-status="Confirmed" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold">${canApprove && !own ? 'تأكيد نيابةً' : 'تأكيد'}</button>
+                      <button data-doc-confirm="${a.id}" data-key="${escapeHtml(key)}" data-subject="${escapeHtml(a.subject)}" data-day="${escapeHtml(a.day)}" data-time="${escapeHtml(a.startTime)}" data-group="${escapeHtml(a.targetGroup)}" data-doctor="${escapeHtml(a.doctor || "")}" data-status="ChangeRequested" type="button" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white font-bold">طلب تعديل</button>
                     ` : ''}
                   </div>
                 </div>
               `;
             }).join("") : '<div class="text-xs text-slate-500">لا توجد محاضرات في الجدول الشامل بعد.</div>'}
+            ${window.__timFix6ConfCloud === false ? '<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">⚠️ تعذّرت قراءة تأكيدات السحابة — المعروض أعلاه محلي فقط، أعد فتح الصفحة للتأكد.</p>' : ''}
           </div>
         ` : ''}
 
         ${extUi.coordTab === "announcements" ? `
           <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
-            ${canAdd ? `
+            <p class="text-[11px] text-slate-600 leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">الإعلانات هنا تُنشر للسحابة وتظهر لجميع الطلاب في بواباتهم لمدة أسبوع (قابلة للحذف من هنا في أي وقت). الإعلانات القديمة المحفوظة على هذا الجهاز فقط تظهر أسفل بعلامة «محلي فقط» — انشرها من جديد إن أردت أن يراها الطلاب.</p>
+            ${timAnnCanManage84() ? `
               <form id="coord-ann-form" class="flex flex-wrap gap-2">
                 <input id="ann-title" type="text" required placeholder="عنوان الإعلان الأكاديمي..." class="text-xs p-2 rounded-xl border border-slate-300 flex-1 min-w-[200px]" />
                 <input id="ann-body" type="text" required placeholder="تفاصيل الإعلان للدفعة..." class="text-xs p-2 rounded-xl border border-slate-300 flex-[2] min-w-[240px]" />
-                <button type="submit" class="bg-[#5B63F6] text-white text-xs font-bold px-4 py-2 rounded-xl">نشر إعلان</button>
+                <button type="submit" class="bg-[#5B63F6] text-white text-xs font-bold px-4 py-2 rounded-xl">نشر إعلان للجميع</button>
               </form>
-            ` : ''}
+            ` : '<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">نشر الإعلانات للسوبر أدمن والأدمن فقط — الدكتور والمندوب والطالب يقرؤون الإعلانات ولا ينشرونها.</p>'}
             <div class="space-y-2">
-              ${extState.announcements.length ? extState.announcements.map(an => `
+              ${timAnn84State.items.length ? timAnn84State.items.map(an => `
                 <div class="p-3 rounded-xl bg-rose-50/60 border border-rose-200 text-xs">
-                  <div class="flex justify-between"><strong class="text-[#5B63F6]">📢 ${escapeHtml(an.title)}</strong><span class="text-slate-400 font-en">${escapeHtml((an.at || "").slice(0, 16).replace("T", " "))}</span></div>
+                  <div class="flex justify-between gap-2"><strong class="text-[#5B63F6]">📢 ${escapeHtml(an.title)}</strong><span class="text-slate-400 font-en">${escapeHtml((an.created_at || "").slice(0, 16).replace("T", " "))}</span></div>
                   <p class="text-slate-700 mt-1">${escapeHtml(an.body)}</p>
+                  ${timAnnCanManage84() ? `<button data-coord-ann-del="${an.id}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold">حذف الإعلان</button>` : ''}
                 </div>
               `).join("") : '<div class="text-xs text-slate-500">لا توجد إعلانات منشورة حالياً.</div>'}
+              ${extState.announcements.length ? extState.announcements.filter(an => !timAnn84State.items.some(c => c.title === an.title && c.body === an.body)).map(an => `
+                <div class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-xs">
+                  <div class="flex justify-between gap-2"><strong class="text-slate-600">📢 ${escapeHtml(an.title)}</strong><span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">محلي فقط — لا يراه الطلاب</span></div>
+                  <p class="text-slate-700 mt-1">${escapeHtml(an.body)}</p>
+                  ${timAnnCanManage84() ? `<button data-coord-ann-republish="${escapeHtml(an.id)}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold">انشر للجميع</button>` : ''}
+                </div>
+              `).join("") : ''}
             </div>
           </div>
         ` : ''}
 
         ${extUi.coordTab === "audit" ? `
-          <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 overflow-x-auto">
+          <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+            <p class="text-[11px] text-slate-600 leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">سجل العمليات من السحابة (كل أجهزة الإدارة معاً) — وإن تعذّر الاتصال يعرض سجل هذا الجهاز فقط مع تنبيه. ابحث بالإجراء أو المستخدم أو التفاصيل.</p>
+            <input id="tim-fix6-audit-filter" type="text" placeholder="ابحث في السجل (مثال: حذف، اعتماد، اسم مستخدم)..." value="${escapeHtml(window.__timFix6AuditFilter || "")}" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white" />
+            ${window.__timFix6AuditCloudOk ? `<p class="text-[11px] font-bold text-emerald-700">☁️ سجل السحابة (${(window.__timFix6AuditCloud || []).length} عملية)</p>` : '<p class="text-[11px] font-bold text-amber-700">⚠️ تعذّرت قراءة سجل السحابة — المعروض أدناه من هذا الجهاز فقط.</p>'}
+            <div class="overflow-x-auto">
             <table class="w-full text-right text-xs">
-              <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">الوقت</th><th class="p-2.5">المستخدم / الدور</th><th class="p-2.5">الإجراء</th><th class="p-2.5">التفاصيل</th></tr></thead>
+              <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">الوقت</th><th class="p-2.5">المستخدم / الدور</th><th class="p-2.5">الإجراء</th><th class="p-2.5">التفاصيل</th><th class="p-2.5">المصدر</th></tr></thead>
               <tbody class="divide-y divide-slate-100">
-                ${extState.auditLog.slice(0, 60).map(l => `
+                ${(() => {
+                  const q = String(window.__timFix6AuditFilter || "").trim().toLowerCase();
+                  const cloudRows = (window.__timFix6AuditCloudOk && Array.isArray(window.__timFix6AuditCloud)) ? window.__timFix6AuditCloud.map(e => ({ at: e.created_at || e.at || "", actor: e.actor || "", role: e.role || "", action: e.action || "", details: e.details || "", src: "سحابة" })) : [];
+                  const localRows = extState.auditLog.slice(0, 60).map(l => ({ at: l.at || "", actor: l.actor || "", role: l.role || "", action: l.action || "", details: l.details || "", src: "هذا الجهاز" }));
+                  const rows = cloudRows.length ? cloudRows : localRows;
+                  const f = q ? rows.filter(r => (r.action + " " + r.actor + " " + r.details + " " + r.role).toLowerCase().includes(q)) : rows;
+                  if (!f.length) return '<tr><td colspan="5" class="p-4 text-center text-slate-500">لا توجد عمليات مطابقة.</td></tr>';
+                  return f.slice(0, 60).map(l => `
                   <tr>
                     <td class="p-2 font-en text-slate-500">${escapeHtml((l.at || "").slice(0, 19).replace("T", " "))}</td>
                     <td class="p-2 font-bold text-[#5B63F6]">${escapeHtml(l.actor)} (${escapeHtml(l.role)})</td>
                     <td class="p-2 font-en font-bold text-rose-700">${escapeHtml(l.action)}</td>
                     <td class="p-2 text-slate-700">${escapeHtml(l.details)}</td>
+                    <td class="p-2 text-slate-500">${escapeHtml(l.src)}</td>
                   </tr>
-                `).join("")}
+                `).join("");
+                })()}
               </tbody>
             </table>
+            </div>
           </div>
         ` : ''}
       </div>
@@ -25832,13 +26335,28 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // --- VIEW F: ACCOUNTS & 5-ROLE PERMISSIONS ---
   function renderAccountsView() {
+    // PHASE 2 FIX 6: the Accounts view is Super Admin ONLY — the
+    // sidebar hid it for Admin/Rep but the route was open, so any
+    // Admin/Rep could open it directly and edit the local accounts
+    // (audit #40). It stays routable so a direct open renders this
+    // locked notice, like Settings.
+    if (ui.role !== "Super Admin") {
+      return `
+      <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-8 text-center space-y-2 max-w-xl mx-auto mt-6">
+        <div class="text-3xl">🔒</div>
+        <h2 class="text-base font-extrabold text-rose-700">إدارة الحسابات والصلاحيات للسوبر أدمن فقط</h2>
+        <p class="text-xs text-slate-600">هذه الصفحة للسوبر أدمن فقط — فهي تتحكم في الحسابات المحلية على هذا الجهاز وصلاحيات الأدوار. إن احتجت تغييراً في الصلاحيات أو الحسابات، راجع المشرف العام.</p>
+        <p class="text-[11px] text-slate-500">ملاحظة: الصلاحيات هنا محلية على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى، ولا تغيّر صلاحيات الدخول السحابية (رموز الدخول وأرقام الوظيفة وحسابات Google تُدار من «المستخدمون (Google)» و«الإعدادات»).</p>
+      </div>
+    `;
+    }
     const canManage = hasPerm("canAccessSettings") && (ui.role === "Super Admin" || ui.role === "Admin" || ui.role === "Representative");
     return `
       <div class="space-y-4">
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-base font-extrabold text-[#5B63F6]">إدارة الحسابات والصلاحيات الخمسية (5-Role Access Control)</h2>
-            <p class="text-xs text-slate-500">الأدوار: Super Admin • Admin • Doctor • Representative • Student — كل صلاحية تُفرض فعلياً على جميع الوحدات</p>
+            <p class="text-xs text-slate-500">الأدوار: Super Admin • Admin • Doctor • Representative • Student — الصلاحيات هنا محلية على هذا الجهاز فقط، وتُفرض على واجهة هذا الجهاز؛ صلاحيات الدخول الحقيقية (رموز الدخول وأرقام الوظيفة وحسابات Google) تُدار من السحابة.</p>
             <p class="text-[11px] font-bold text-amber-700 mt-1">⚠️ هذه الحسابات والصلاحيات تُطبق على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى.</p>
           </div>
           <div class="flex flex-wrap gap-1.5">
@@ -25896,7 +26414,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 return `
                   <tr>
                     <td class="p-2 text-right font-extrabold text-[#5B63F6]">${r}</td>
-                    ${keys.map(k => `<td class="p-2"><input type="checkbox" data-perm-role="${r}" data-perm-key="${k}" ${p[k] ? "checked" : ""} ${(!canManage || r === "Super Admin") ? "disabled" : ""} /></td>`).join("")}
+                    ${keys.map(k => k === "canAccessSettings" ? `<td class="p-2"><input type="checkbox" data-perm-role="${r}" data-perm-key="${k}" ${p[k] ? "checked" : ""} disabled title="صلاحية الإعدادات للنظام — لا تُغيَّر من هنا" /><span class="block text-[9px] font-bold text-slate-400 mt-0.5">🔒 نظام</span></td>` : `<td class="p-2"><input type="checkbox" data-perm-role="${r}" data-perm-key="${k}" ${p[k] ? "checked" : ""} ${(!canManage || r === "Super Admin") ? "disabled" : ""} /></td>`).join("")}
                   </tr>
                 `;
               }).join("")}
@@ -26223,17 +26741,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       showToast("تم توليد الجدول الذكي المقترح بنجاح (بانتظار الاعتماد).", "success");
     });
     const asAppDraft = document.getElementById("as-approve-draft-btn");
-    if (asAppDraft) asAppDraft.addEventListener("click", () => {
+    if (asAppDraft) asAppDraft.addEventListener("click", async () => {
       if (!hasPerm("canApprove")) { showToast("الاعتماد الرسمي حصري للمسؤول.", "error"); return; }
-      extState.draftSchedule.forEach(item => { item.approved = true; });
-      const pinnedIds = new Set(extState.activities.filter(a => a.pinned).map(a => a.id));
-      extState.activities = [...extState.activities.filter(a => pinnedIds.has(a.id)), ...extState.draftSchedule.filter(d => !pinnedIds.has(d.id))];
-      extState.draftSchedule = [];
-      extState.unscheduledReport = [];
-      logAudit("APPROVE_SMART_SCHEDULE", "اعتماد ونشر الجدول المقترح رسمياً");
-      saveExtState();
-      renderApp();
-      showToast("تم اعتماد الجدول ونشره رسمياً للجميع!", "success");
+      // PHASE 2 FIX 6: the draft is approved AND published to the
+      // cloud, and cleared only after the cloud verifies it.
+      await timFix6ApproveDraftAndPublish();
+    });
+    const coordAppDraft = document.getElementById("coord-approve-draft-btn");
+    if (coordAppDraft) coordAppDraft.addEventListener("click", async () => {
+      if (!hasPerm("canApprove")) { showToast("الاعتماد الرسمي حصري للمسؤول.", "error"); return; }
+      await timFix6ApproveDraftAndPublish();
     });
     const asDiscDraft = document.getElementById("as-discard-draft-btn");
     if (asDiscDraft) asDiscDraft.addEventListener("click", () => { extState.draftSchedule = []; extState.unscheduledReport = []; saveExtState(); renderApp(); });
@@ -26250,11 +26767,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const a = extState.activities.find(x => x.id === b.getAttribute("data-as-dup"));
       if (a) { const cp = Object.assign({}, a, { id: "act_" + Date.now(), pinned: false }); extState.activities.unshift(cp); saveExtState(); renderApp(); showToast("تم نسخ المحاضرة.", "success"); }
     }));
-    document.querySelectorAll("[data-as-approve]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-as-approve]").forEach(b => b.addEventListener("click", async () => {
       // BTN-FIX 2026-12-07: was a silent return — now tells the user why nothing happened.
       if (!hasPerm("canApprove")) { showToast("اعتماد المحاضرات للمسؤول فقط.", "warning"); return; }
       const a = extState.activities.find(x => x.id === b.getAttribute("data-as-approve"));
-      if (a) { a.approved = true; logAudit("APPROVE_LECTURE", "اعتماد محاضرة " + a.subject); saveExtState(); renderApp(); showToast("تم اعتماد المحاضرة رسمياً.", "success"); }
+      // PHASE 2 FIX 6: approval now PUBLISHES to the cloud and verifies
+      // (project into the grids + timPublishAllToCloud) — never a local
+      // flag with an official toast again.
+      if (a) await timFix6ApproveLectureAndPublish(a);
     }));
     document.querySelectorAll("[data-as-del]").forEach(b => b.addEventListener("click", () => {
       // BTN-FIX 2026-12-07: was a silent return — now tells the user why nothing happened.
@@ -26578,39 +27098,128 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     document.querySelectorAll("[data-stu-sched]").forEach(b => b.addEventListener("click", () => { extUi.selectedStudentId = b.getAttribute("data-stu-sched"); renderApp(); }));
     const stuCloseS = document.getElementById("stu-close-sched");
     if (stuCloseS) stuCloseS.addEventListener("click", () => { extUi.selectedStudentId = null; renderApp(); });
-    document.querySelectorAll("[data-stu-toggle]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-stu-toggle]").forEach(b => b.addEventListener("click", async () => {
       // PHASE2-D (P9): roster mutation — admin only.
       if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
       const s = extState.students.find(x => x.id === b.getAttribute("data-stu-toggle"));
-      if (s) { s.active = s.active === false ? true : false; saveExtState(); renderApp(); }
+      if (!s || !s.studentCode) return;
+      // PHASE 2 FIX 6: disable/enable is a CLOUD write first — the
+      // local flag flips only after the server confirms, so a
+      // "disabled" student can never still verify by رقم القيد.
+      const want = s.active === false ? true : false;
+      const r = await timFix6SetStudentActiveRpc(s.studentCode, want);
+      if (!r.ok) { showToast("تعذّر " + (want ? "تفعيل" : "تعطيل") + " الطالب — " + (r.error || "خطأ غير معروف") + " — بقيت حالته كما هي.", "error"); return; }
+      s.active = want; saveExtState(); renderApp();
+      showToast(want ? "✅ تم تفعيل الطالب في السحابة — يستطيع الدخول برقم القيد من جديد." : "✅ تم تعطيل الطالب في السحابة — رقم قيده لن يتحقق بعد الآن.", "success");
     }));
     document.querySelectorAll("[data-stu-del]").forEach(b => b.addEventListener("click", async () => {
       // PHASE2-D (P9): roster mutation — admin only.
       if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
-      extState.students = extState.students.filter(x => x.id !== b.getAttribute("data-stu-del"));
-      saveExtState(); renderApp();
-      // PHASE2-D (C5): a failed cloud sync is warned, not silent.
-      if (typeof timStudentsSyncToast === "function") await timStudentsSyncToast(null);
+      const s = extState.students.find(x => x.id === b.getAttribute("data-stu-del"));
+      if (!s) return;
+      // PHASE 2 FIX 6: delete propagates to the CLOUD roster and
+      // revokes the student's link + personal code — the local row
+      // is removed only after the server proves him gone.
+      if (typeof openModal !== "function") return;
+      openModal("🗑️ حذف طالب", `
+        <div class="space-y-3">
+          <p class="text-xs text-slate-600 leading-relaxed">سيُحذف الطالب <strong>${escapeHtml(s.name || "")}</strong> (رقم القيد <strong class="font-en">${escapeHtml(s.studentCode || "")}</strong>) نهائياً من <strong>سجل الطلاب السحابي</strong>.</p>
+          <p class="text-xs text-slate-600 leading-relaxed">ماذا يحدث؟ يُلغى ربط حساب Google الخاص به ويُمسح رمزه الشخصي — فلن يستطيع الدخول برقم القيد أو بالرمز بعد الحذف. نتائجه وسجل حضوره القديم يبقيان أرشيفاً ولا يُحذفان.</p>
+          <p class="text-[11px] text-slate-500 leading-relaxed">للتراجع بعد الحذف: أعد إضافة الطالب من نموذج الإضافة أعلاه بنفس رقم القيد. بعد الحذف نعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك.</p>
+        </div>
+      `, async () => {
+        const r = await timFix6DeleteStudentRosterRpc(s.studentCode);
+        if (!r.ok) { showToast("تعذّر حذف الطالب من السحابة — " + (r.error || "خطأ غير معروف") + " — بقي في القائمة.", "error"); return; }
+        extState.students = extState.students.filter(x => x.id !== s.id);
+        saveExtState(); renderApp();
+        showToast("✅ حُذف الطالب من السحابة نهائياً — تأكدنا بإعادة القراءة أن رقم قيده لم يعد يتحقق." + (r.linksRevoked ? (" (أُلغي ربط " + r.linksRevoked + " حساب.)") : ""), "success");
+      }, "🗑️ حذف نهائياً", "bg-rose-600 hover:bg-rose-700");
+    }));
+
+    document.querySelectorAll("[data-stu-edit]").forEach(b => b.addEventListener("click", () => {
+      const s = extState.students.find(x => x.id === b.getAttribute("data-stu-edit"));
+      if (s) timFix6OpenStudentEditModal(s);
     }));
 
     // Coordination Center events
-    document.querySelectorAll("[data-coord-tab]").forEach(b => b.addEventListener("click", () => { extUi.coordTab = b.getAttribute("data-coord-tab"); renderApp(); }));
-    document.querySelectorAll("[data-doc-confirm]").forEach(b => b.addEventListener("click", () => {
-      // PHASE2-D (P9): coordination mutation — admin only.
-      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("هذه الصفحة للإدارة فقط.", "error"); return; }
+    // PHASE 2 FIX 6: refresh the cloud-backed tabs when the view opens.
+    try { if (typeof timFix6CoordTabRefresh === "function") timFix6CoordTabRefresh(); } catch (e) {}
+    document.querySelectorAll("[data-coord-tab]").forEach(b => b.addEventListener("click", () => {
+      extUi.coordTab = b.getAttribute("data-coord-tab");
+      // PHASE 2 FIX 6: the Coordination tabs read from the CLOUD —
+      // fetch fresh on every open so the admin never acts on a stale
+      // local copy.
+      if (extUi.coordTab === "announcements") { try { if (typeof timAnnFetch84 === "function") timAnnFetch84(true); } catch (e) {} }
+      if (extUi.coordTab === "confirmations") { try { if (typeof timFix6RefreshConfirmations === "function") timFix6RefreshConfirmations(); } catch (e) {} }
+      if (extUi.coordTab === "audit") { try { if (typeof timFix6RefreshAuditCloud === "function") timFix6RefreshAuditCloud(); } catch (e) {} }
+      renderApp();
+    }));
+    // PHASE 2 FIX 6: audit search — "change" (blur/Enter), never
+    // "input", or every keystroke would re-render and steal focus.
+    const auditFilter = document.getElementById("tim-fix6-audit-filter");
+    if (auditFilter) auditFilter.addEventListener("change", () => { window.__timFix6AuditFilter = auditFilter.value; renderApp(); });
+    document.querySelectorAll("[data-doc-confirm]").forEach(b => b.addEventListener("click", async () => {
       const id = b.getAttribute("data-doc-confirm");
       const st = b.getAttribute("data-status");
-      extState.doctorConfirmations[id] = { status: st, by: ui.role, at: new Date().toISOString() };
-      logAudit("DOCTOR_CONFIRMATION", "حالة تأكيد المحاضرة: " + st);
-      saveExtState(); renderApp(); showToast("تم تسجيل تأكيد الدكتور.", "success");
+      const key = b.getAttribute("data-key") || "";
+      const subject = b.getAttribute("data-subject") || "";
+      const day = b.getAttribute("data-day") || "";
+      const time = b.getAttribute("data-time") || "";
+      const group = b.getAttribute("data-group") || "";
+      const attrDoctor = b.getAttribute("data-doctor") || "";
+      // PHASE 2 FIX 6: confirmations are a CLOUD write (tim_confirm_lecture).
+      // A doctor confirms only his own lectures; SA/Admin record ON BEHALF
+      // of the named doctor (the server records who really recorded it).
+      const isDoc = ui.role === "Doctor";
+      let doctorName = attrDoctor;
+      if (isDoc) {
+        const bound = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        if (!bound || !bound.name) { showToast("لا أستطيع إثبات هويتك كدكتور — سجّل دخولك برقم الوظيفة أو بـ Google أولاً.", "error"); return; }
+        if (attrDoctor && bound.name !== attrDoctor) { showToast("هذه المحاضرة لدكتور آخر — تستطيع تأكيد محاضراتك أنت فقط.", "error"); return; }
+        doctorName = bound.name;
+      } else {
+        if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("تأكيد المحاضرات للدكتور صاحبها أو للإدارة فقط.", "error"); return; }
+        if (!doctorName) { showToast("لا يمكن تسجيل التأكيد نيابةً — اسم الدكتور غير معروف لهذه المحاضرة.", "error"); return; }
+      }
+      if (!key) { showToast("تعذّر تأكيد هذه المحاضرة — مفتاحها غير معروف (محاضرة قديمة بلا مجموعة).", "error"); return; }
+      const r = await timFix6ConfirmLectureRpc({ key, subject, day, startTime: time, targetGroup: group, status: st, doctorName });
+      if (!r.ok) { showToast("تعذّر تسجيل التأكيد في السحابة — " + (r.error || "خطأ غير معروف"), "error"); return; }
+      extState.doctorConfirmations[id] = { status: st, by: r.recordedBy || ui.role, at: new Date().toISOString() };
+      logAudit("DOCTOR_CONFIRMATION", "تأكيد محاضرة " + subject + ": " + st + (r.recordedBy ? " (سجّلها: " + r.recordedBy + ")" : ""));
+      saveExtState();
+      try { timFix6ConfLastFetch = 0; await timFix6RefreshConfirmations(); } catch (e) {}
+      renderApp();
+      showToast("✅ تم تسجيل تأكيد الدكتور في السحابة — يظهر الآن لكل الإدارة.", "success");
     }));
     const annForm = document.getElementById("coord-ann-form");
-    if (annForm) annForm.addEventListener("submit", e => {
+    if (annForm) annForm.addEventListener("submit", async e => {
       e.preventDefault();
-      extState.announcements.unshift({ id: "ann_" + Date.now(), title: document.getElementById("ann-title").value.trim(), body: document.getElementById("ann-body").value.trim(), at: new Date().toISOString() });
-      logAudit("POST_ANNOUNCEMENT", "نشر إعلان: " + document.getElementById("ann-title").value.trim());
-      saveExtState(); renderApp(); showToast("تم نشر الإعلان بنجاح.", "success");
+      // PHASE 2 FIX 6: Coordination announcements are the cloud §84
+      // announcements — timAnnPost84 toasts only after the new id is
+      // seen back from the cloud. The local-only duplicate is gone.
+      const title = document.getElementById("ann-title").value.trim();
+      const body = document.getElementById("ann-body").value.trim();
+      if (!title || !body) { showToast("اكتب عنوان الإعلان وتفاصيله.", "error"); return; }
+      await timAnnPost84(title, body);
+      logAudit("POST_ANNOUNCEMENT", "نشر إعلان: " + title);
     });
+    // PHASE 2 FIX 6: cloud announcement delete (verified-gone) and
+    // one-click republication of a local-only announcement.
+    document.querySelectorAll("[data-coord-ann-del]").forEach(b => b.addEventListener("click", () => {
+      const id = b.getAttribute("data-coord-ann-del");
+      if (typeof timAnnAskDelete84 === "function") timAnnAskDelete84(id);
+    }));
+    document.querySelectorAll("[data-coord-ann-republish]").forEach(b => b.addEventListener("click", async () => {
+      const an = extState.announcements.find(x => x.id === b.getAttribute("data-coord-ann-republish"));
+      if (!an) return;
+      await timAnnPost84(an.title, an.body);
+      // timAnnPost84 toasts itself; drop the local copy only when
+      // the cloud list now shows the same announcement.
+      try {
+        const seen = (typeof timAnn84State !== "undefined" && timAnn84State.items || []).some(x => x.title === an.title && x.body === an.body);
+        if (seen) { extState.announcements = extState.announcements.filter(x => x.id !== an.id); saveExtState(); renderApp(); }
+      } catch (e) {}
+    }));
 
     // Reports Center events
     document.querySelectorAll("[data-rep-type]").forEach(b => b.addEventListener("click", () => { extUi.reportType = b.getAttribute("data-rep-type"); renderApp(); }));
@@ -26658,7 +27267,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       e.preventDefault();
       extState.accounts.push({ id: "acc_" + Date.now(), name: document.getElementById("acc-name").value.trim(), email: document.getElementById("acc-email").value.trim(), role: document.getElementById("acc-role").value, active: true });
       logAudit("CREATE_ACCOUNT", "إنشاء حساب: " + document.getElementById("acc-name").value.trim());
-      saveExtState(); renderApp(); showToast("تم إنشاء الحساب بنجاح.", "success");
+      saveExtState(); renderApp(); showToast("تم إنشاء الحساب على هذا الجهاز فقط — للدخول الحقيقي (رمز أو Google) أضف الحساب من «المستخدمون (Google)» أو «الإعدادات».", "success");
     });
     document.querySelectorAll("[data-acc-impersonate]").forEach(b => b.addEventListener("click", () => {
       const acc = extState.accounts.find(a => a.id === b.getAttribute("data-acc-impersonate"));
@@ -26675,11 +27284,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }));
     document.querySelectorAll("[data-perm-role]").forEach(cb => cb.addEventListener("change", () => {
       const r = cb.getAttribute("data-perm-role"), k = cb.getAttribute("data-perm-key");
+      // PHASE 2 FIX 6: "الإعدادات" is a system permission — it is
+      // never editable from this matrix (its cell is disabled).
+      if (k === "canAccessSettings") { cb.checked = !cb.checked; showToast("صلاحية «الإعدادات» للنظام ولا تُغيَّر من هذه المصفوفة.", "error"); return; }
       if (!extState.rolePermissions[r]) extState.rolePermissions[r] = createDefaultRolePermissions()[r];
       extState.rolePermissions[r][k] = cb.checked;
       logAudit("UPDATE_PERMISSION", "تعديل صلاحية " + k + " لدور " + r + " = " + cb.checked);
       saveExtState(); renderApp();
-      showToast("تم تحديث الصلاحية وتطبيقها فوراً.", "success");
+      showToast("تم تحديث الصلاحية على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى ولا تغيّر صلاحيات الدخول السحابية.", "success");
     }));
 
     // Global Settings 13-Tab Events
@@ -28092,8 +28704,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 ${it.topic ? `<div class="text-[#7C83FD] font-semibold mt-0.5">📌 الموضوع: ${escapeHtml(it.topic)}</div>` : ''}
               </div>
               <div class="flex items-center gap-1.5">
-                <button data-doc-confirm="${it.id}" data-status="Confirmed" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">✓ تأكيد الحضور</button>
-                <button data-doc-confirm="${it.id}" data-status="ChangeRequested" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold">طلب تأجيل</button>
+                <button data-doc-confirm="${it.id}" data-key="${escapeHtml(timFix6LectureKey(it))}" data-subject="${escapeHtml(it.subject)}" data-day="${escapeHtml(it.day)}" data-time="${escapeHtml(it.startTime)}" data-group="${escapeHtml(it.targetGroup)}" data-doctor="${escapeHtml(it.doctor || "")}" data-status="Confirmed" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">✓ تأكيد الحضور</button>
+                <button data-doc-confirm="${it.id}" data-key="${escapeHtml(timFix6LectureKey(it))}" data-subject="${escapeHtml(it.subject)}" data-day="${escapeHtml(it.day)}" data-time="${escapeHtml(it.startTime)}" data-group="${escapeHtml(it.targetGroup)}" data-doctor="${escapeHtml(it.doctor || "")}" data-status="ChangeRequested" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold">طلب تأجيل</button>
               </div>
             </div>
           `).join("") : '<div class="text-xs text-slate-500">لا توجد محاضرات مجدولة في هذا اليوم لهذا الدكتور.</div>'}
@@ -29252,120 +29864,11 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
     }
   }
 
-  function renderSecurityCodesSetupPanel() {
-    ensureSecurityLockState();
-    const lk = extState.securityLock;
-
-    // If locked and current user is NOT Super Admin -> show strict Super Admin Unlock Screen!
-    if (lk.superAdminLocked && !isSuperAdminAuthorized()) {
-      return `
-        <div class="tim-gloss-card rounded-2xl border-2 border-rose-400 p-6 max-w-xl mx-auto text-center space-y-3">
-          <div class="text-3xl">🔒</div>
-          <h2 class="text-base font-extrabold text-rose-700">إعدادات النظام ورموز الدخول مقفلة حصرياً للسوبر أدمن</h2>
-          <p class="text-xs text-slate-600 leading-relaxed">
-            أنت حالياً بدور <strong>${escapeHtml(ui.role)}</strong>.
-            ${ui.role === "Admin" ? "لديك صلاحية رفع المحاضرات وإدارة الجداول والملفات، لكن لا يمكنك تعديل إعدادات النظام أو الرموز." : "لا يمكنك الوصول إلى إعدادات النظام."}
-            <br/>لفتح الإعدادات وتغيير أي شيء في النظام، أدخل <strong>رمز السوبر أدمن</strong> أدناه:
-          </p>
-          <form id="sa-unlock-inline-form" class="flex flex-wrap justify-center gap-2 pt-2">
-            <input id="sa-unlock-inp" type="password" required placeholder="أدخل رمز السوبر أدمن..." class="text-xs p-2.5 rounded-xl border border-slate-300 font-en font-bold w-60" />
-            <button type="submit" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow-sm">فتح بصلاحية السوبر أدمن</button>
-          </form>
-          <div class="pt-1">
-            <button id="sa-open-gate-btn" type="button" class="text-xs font-bold text-[#7C83FD] hover:underline">تبديل الحساب / تسجيل الخروج</button>
-          </div>
-        </div>
-      `;
-    }
-
-    const s1Done = Boolean(lk.studentCodeEnabled && lk.studentCode);
-    const s2Done = Boolean(lk.doctorEmailEnabled && lk.doctorEmails.length);
-    const s3Done = Boolean(lk.adminCodeEnabled && lk.adminCode);
-    const s4Done = Boolean(lk.superAdminLocked && lk.superAdminCode);
-
-    return `
-      <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-5 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 class="text-base font-extrabold text-[#5B63F6] flex items-center gap-2">
-              <span>🔐 إعداد رموز الدخول وقفل السوبر أدمن (4 خطوات بالترتيب)</span>
-            </h2>
-            <p class="text-xs text-slate-500">فعّل الرموز بالترتيب: (1) الطالب ← (2) الدكتور ← (3) الأدمن ← (4) السوبر أدمن. بعد تفعيل الخطوة 4 تُقفل جميع الإعدادات والرموز تحت السوبر أدمن فقط.</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-extrabold px-3 py-1 rounded-full ${s4Done ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-              ${s4Done ? '🔒 محمي بالسوبر أدمن' : '🔓 بانتظار التفعيل النهائي'}
-            </span>
-            ${s4Done ? `<button id="sa-lock-now-btn" type="button" class="bg-[#5B63F6] hover:bg-rose-600 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition">قفل وخروج لشاشة الرمز</button>` : ''}
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
-          <!-- STEP 1: STUDENT UNIFIED CODE -->
-          <form id="step1-student-form" class="p-4 rounded-2xl border ${s1Done ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/70'} space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="font-extrabold text-[#5B63F6]">1️⃣ الخطوة الأولى: تفعيل رمز الطالب الموحد</span>
-              <span class="text-[11px] font-bold ${s1Done ? 'text-emerald-700' : 'text-slate-400'}">${s1Done ? '✓ مفعّل' : 'غير مفعّل'}</span>
-            </div>
-            <p class="text-[11px] text-slate-500">رمز واحد موحد لجميع الطلاب — يسمح بالمشاهدة وتنزيل ملفات PDF فقط دون أي تعديل.</p>
-            <div class="flex gap-2">
-              <input id="s1-code" type="text" dir="ltr" required value="${escapeHtml(lk.studentCode)}" placeholder="مثال: BATCH11" class="flex-1 p-2 rounded-xl border border-slate-300 bg-white font-en font-bold" />
-              <button type="submit" class="bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold px-4 py-2 rounded-xl">حفظ وتفعيل</button>
-            </div>
-          </form>
-
-          <!-- STEP 2: DOCTORS PERSONAL EMAILS -->
-          <div class="p-4 rounded-2xl border ${s2Done ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/70'} space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="font-extrabold text-[#5B63F6]">2️⃣ الخطوة الثانية: تفعيل دخول الدكاترة بالإيميلات الشخصية</span>
-              <span class="text-[11px] font-bold ${s2Done ? 'text-emerald-700' : 'text-slate-400'}">${s2Done ? '✓ مفعّل (' + lk.doctorEmails.length + ')' : 'غير مفعّل'}</span>
-            </div>
-            <form id="step2-doc-form" class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              <input id="s2-name" type="text" required placeholder="اسم الدكتور" class="p-2 rounded-xl border border-slate-300 bg-white" />
-              <input id="s2-email" type="email" dir="ltr" required placeholder="doctor@gmail.com" class="p-2 rounded-xl border border-slate-300 bg-white font-en" />
-              <select id="s2-sub" class="p-2 rounded-xl border border-slate-300 bg-white font-bold">${state.subjects.map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join("")}</select>
-              <button type="submit" class="sm:col-span-3 bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold py-1.5 rounded-xl">+ إضافة إيميل دكتور وتفعيل دخول الدكاترة</button>
-            </form>
-            <div class="max-h-24 overflow-y-auto space-y-1">
-              ${lk.doctorEmails.map(d => `
-                <div class="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-[11px]">
-                  <span><strong>${escapeHtml(d.name)}</strong> — <span class="font-en text-indigo-700">${escapeHtml(d.email)}</span> (${escapeHtml((d.subjects || []).join(", "))})</span>
-                  <button data-s2-del="${d.id}" type="button" class="text-rose-600 font-bold">✕</button>
-                </div>
-              `).join("")}
-            </div>
-          </div>
-
-          <!-- STEP 3: ADMIN CODE (UPLOAD LECTURES ONLY, NO SYSTEM CHANGES) -->
-          <form id="step3-admin-form" class="p-4 rounded-2xl border ${s3Done ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/70'} space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="font-extrabold text-[#5B63F6]">3️⃣ الخطوة الثالثة: تفعيل رمز الأدمن (رفع المحاضرات فقط)</span>
-              <span class="text-[11px] font-bold ${s3Done ? 'text-emerald-700' : 'text-slate-400'}">${s3Done ? '✓ مفعّل' : 'غير مفعّل'}</span>
-            </div>
-            <p class="text-[11px] text-slate-500">الأدمن يرفع المحاضرات ويدير الجداول والملفات، لكنه <strong>ممنوع تماماً</strong> من تغيير أي شيء في إعدادات النظام أو الرموز.</p>
-            <div class="flex gap-2">
-              <input id="s3-code" type="text" dir="ltr" required value="${escapeHtml(lk.adminCode)}" placeholder="مثال: ADMIN-11" class="flex-1 p-2 rounded-xl border border-slate-300 bg-white font-en font-bold" />
-              <button type="submit" class="bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold px-4 py-2 rounded-xl">حفظ وتفعيل</button>
-            </div>
-          </form>
-
-          <!-- STEP 4: SUPER ADMIN MASTER CODE & LOCK -->
-          <form id="step4-super-form" class="p-4 rounded-2xl border-2 ${s4Done ? 'border-rose-500 bg-rose-50/60' : 'border-amber-300 bg-amber-50/50'} space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="font-extrabold text-rose-800">4️⃣ الخطوة الرابعة (الأخيرة): تعيين رمز السوبر أدمن وقفل النظام</span>
-              <span class="text-[11px] font-extrabold ${s4Done ? 'text-rose-700' : 'text-amber-700'}">${s4Done ? '👑 مقفل ومفعّل' : 'الخطوة النهائية'}</span>
-            </div>
-            <p class="text-[11px] text-slate-600">بمجرد تفعيل رمز السوبر أدمن، تندرج كل الرموز وإعدادات النظام تحته حصراً، ولن يستطيع أحد تغييرها إلا بإدخال رمز السوبر أدمن.</p>
-            <div class="flex gap-2">
-              <input id="s4-code" type="text" dir="ltr" required value="${escapeHtml(lk.superAdminCode)}" placeholder="أدخل رمز السوبر أدمن الخاص بك..." class="flex-1 p-2 rounded-xl border border-rose-300 bg-white font-en font-bold" />
-              <button type="submit" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4 py-2 rounded-xl shadow-sm">${s4Done ? 'تحديث الرمز' : 'تفعيل السوبر أدمن والقفل 🔒'}</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    `;
-  }
-
+  // PHASE 2 FIX 6: renderSecurityCodesSetupPanel (the legacy 4-step
+  // codes panel) is RETIRED — it had zero callers and its step forms
+  // belong to the old lock system that coexisted with the live §79
+  // gate. bindSecurityLockEvents() below is still called at boot
+  // and stays.
   function bindSecurityLockEvents() {
     const s1 = document.getElementById("step1-student-form");
     if (s1) s1.addEventListener("submit", e => {
@@ -32553,10 +33056,14 @@ async function timCodesPollCheck() {
       // silent auto-publish returns false and the catalogs stay
       // local — say so honestly instead of letting the handler's
       // "تم تحديث بيانات المادة" toast imply the cloud got it.
+      // PHASE 2 FIX 6: return whether the cloud publish was kicked,
+      // so the caller's final toast can say local-only vs published.
       if (timCatalogsAutoPublish() === false) {
         try { showToast("حُفظ على هذا الجهاز فقط — اضغط «نشر» ليصل لكل الأجهزة.", "warning"); } catch (e2) {}
+        return false;
       }
-    } catch (e) { /* never break a save */ }
+      return true;
+    } catch (e) { return false; }
   }
 
   // Boot fetch (staff roles only): one fire-and-forget pull of the
@@ -33731,7 +34238,7 @@ async function timCodesPollCheck() {
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-4">
       <div>
         <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">🎛️ التحكم بالتحضير</h3>
-        <p class="text-[11px] text-slate-500 mt-0.5">لوحة الإدارة وحدها (أدمن / سوبر أدمن): إدارة الكشوفات المحفوظة في السحابة، إيقاف أو إعادة صلاحية التحضير للدكتور أو المندوب/المندوبة، واستخراج كشف حضور كامل لأي طالب — كل إجراء هنا يُحفظ في السحابة ويسري على كل الأجهزة فوراً.</p>
+        <p class="text-[11px] text-slate-500 mt-0.5">لوحة الإدارة وحدها (أدمن / سوبر أدمن): إدارة الكشوفات المحفوظة في السحابة، إيقاف أو إعادة صلاحية التحضير للدكتور أو المندوب/المندوبة، واستخراج كشف حضور كامل لأي طالب — إيقاف الدكتور يُحفظ في السحابة ويسري على كل الأجهزة فوراً؛ أما إيقاف المندوب فعلى واجهة التطبيق فقط (انظر ملاحظة زر المندوب أدناه).</p>
       </div>
 
       <div class="pt-1 space-y-2.5">
@@ -33742,7 +34249,7 @@ async function timCodesPollCheck() {
           <input id="timattctl-doc-toggle" type="checkbox" ${flags.doctor ? "checked" : ""} class="w-5 h-5 shrink-0 accent-[#5B63F6]" />
         </label>
         <label class="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-white cursor-pointer">
-          <span class="text-xs font-bold text-slate-700">المندوب/المندوبة يستطيع التحضير <span class="block text-[10px] font-normal text-slate-400 mt-0.5">إيقافها يجعل كشوفات المندوب للقراءة فقط داخل التطبيق (المندوب يعمل برمز الأدمن، فالمنع على مستوى واجهة التطبيق).</span></span>
+          <span class="text-xs font-bold text-slate-700">المندوب/المندوبة يستطيع التحضير <span class="block text-[10px] font-normal text-slate-400 mt-0.5">إيقافها يجعل كشوفات المندوب للقراءة فقط داخل التطبيق فقط — وليست منعاً من الخادم: المندوب يعمل برمز الأدمن نفسه، فلا يستطيع الخادم تمييزه. لإيقاف المندوب نهائياً: غيّر رمز الأدمن من «الإعدادات» (سوبر أدمن)، أو أزل دوره من «المستخدمون (Google)».</span></span>
           <input id="timattctl-rep-toggle" type="checkbox" ${flags.rep ? "checked" : ""} class="w-5 h-5 shrink-0 accent-[#5B63F6]" />
         </label>
         <div class="flex flex-wrap items-center gap-2">
@@ -36409,15 +36916,22 @@ async function timCodesPollCheck() {
       if (!cache && !out.plans.length) out.noSchedule = true;
       return out;
     }
+    // PHASE 2 FIX 6 (audit #48): a doctor's day answers come from the
+    // PUBLISHED scopes only — never the local draft grid. Admin keeps
+    // the working grid (labelled as draft by the callers).
+    if (role === "doctor") {
+      const pub = timFix6PublishedLecturesForDoctor(target.dayValue, doctorForPlans || "");
+      out.prac = pub.prac.map(x => ({ lec: x.lec, label: x.groupName || "" }));
+      out.theo = pub.theo.map(x => ({ lec: x.lec, label: "نظري " + x.groupKey }));
+      const gridLecs = pub.prac.concat(pub.theo).map(x => x.lec);
+      out.plans = timAssistantPlansDedup(timAssistantPlansForDoctor(doctorForPlans || "", iso, target.dayValue), gridLecs);
+      return out;
+    }
     const dl = timLiveLecturesForDay(target.dayValue);
     out.prac = dl.prac.map(x => ({ lec: x.lec, label: x.groupName || "" }));
     out.theo = dl.theo.map(x => ({ lec: x.lec, label: "نظري " + x.groupKey }));
     const gridLecs = dl.prac.concat(dl.theo).map(x => x.lec);
-    if (role === "doctor") {
-      out.plans = timAssistantPlansDedup(timAssistantPlansForDoctor(doctorForPlans || "", iso, target.dayValue), gridLecs);
-    } else {
-      out.plans = timAssistantPlansDedup(timAssistantPlanRows().filter(p => timAssistantPlanTimeMatch(p, iso, target.dayValue)), gridLecs);
-    }
+    out.plans = timAssistantPlansDedup(timAssistantPlanRows().filter(p => timAssistantPlanTimeMatch(p, iso, target.dayValue)), gridLecs);
     return out;
   }
 
@@ -36633,20 +37147,51 @@ async function timCodesPollCheck() {
     if (st && timAssistantUi.attAmbiguous && timAssistantUi.attAmbiguous.length > 1) {
       return "وجدت أكثر من طالب بهذا الاسم — أيّهم تقصد؟ " + timAssistantUi.attAmbiguous.map(n => "«" + n + "»").join("، ") + " — اكتب الاسم الرباعي كاملاً.";
     }
+    // PHASE 2 FIX 6 (audit #47): a doctor hears ONLY about students
+    // in his own groups — never the whole register, and never without
+    // a proven scope (job-number / Google-bound doctor).
+    if (A.role === "doctor") {
+      const bound = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (!bound) return "لا أستطيع إثبات نطاقك كدكتور — سجّل دخولك برقم الوظيفة أو بـ Google أولاً، ثم اسألني عن طالب من مجموعاتك.";
+      if (st) {
+        const scope = timFix6DoctorScope(bound, st);
+        if (!scope.ok) return scope.reason;
+      } else {
+        return "لم أعرف أي طالب تقصد — اكتب الاسم الرباعي كاملاً، وأستطيع إخبارك عن طلاب مجموعاتك في موادك فقط (عملي " + ((bound.pracGroups || []).join("، ") || "—") + "، نظري " + ((bound.theoGroups || []).join(" و") || "—") + ").";
+      }
+    }
     const sheets = timAssistantAttSheets5();
     if (st) {
       if (!sheets.length) {
+        if (A.role === "doctor") return "وجدت الطالب " + st.name + " (المجموعة " + st.group + ")، لكن لا توجد كشوف حضور في نطاقك محمّلة على هذا الجهاز بعد — افتح «كشف الحضور» لموادك ومجموعاتك أولاً ليُجلب من السحابة ثم اسألني مجدداً. (إن كنت تدخل برمز الدكتور المشترك فقط دون رقم وظيفة أو Google، لا أستطيع إثبات نطاقك — سجّل دخولك برقم الوظيفة.)";
         return "وجدت الطالب " + st.name + " (المجموعة " + st.group + ")، لكن سجل الحضور لم يُحمّل على هذا الجهاز بعد — افتح «كشف الحضور» أولاً ليُجلب من السحابة ثم اسألني مجدداً.";
       }
-      const rec = timAttStudentRecord(st.key);
-      const held = timAttStudentHeldBySubject(st);
+      // PHASE 2 FIX 6: a doctor's answer is filtered to HIS subjects
+      // only — counts recomputed from the filtered entries.
+      let rec = timAttStudentRecord(st.key);
+      let held = timAttStudentHeldBySubject(st);
+      let docSubs = null;
+      if (A.role === "doctor") {
+        const bound = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        docSubs = (bound && Array.isArray(bound.subjects)) ? bound.subjects : [];
+        if (docSubs.length) {
+          rec = Object.assign({}, rec, { entries: rec.entries.filter(e => docSubs.indexOf(e.subject) !== -1), todayEntries: rec.todayEntries.filter(e => docSubs.indexOf(e.subject) !== -1) });
+          rec.presentCount = rec.entries.filter(e => e.status === "P").length;
+          rec.absentCount = rec.entries.filter(e => e.status === "A").length;
+          rec.daysCount = new Set(rec.entries.filter(e => e.status === "P").map(e => e.date)).size;
+          const held2 = {};
+          Object.keys(held).forEach(k => { if (docSubs.indexOf(k) !== -1) held2[k] = held[k]; });
+          held = held2;
+        }
+      }
       const lines = ["سجل حضور " + st.name + " — " + timAssistantGroupName(st.group) + ":"];
       lines.push("• حضرت " + rec.presentCount + " محاضرة في " + rec.daysCount + " يوم حضور، وغابت عنه " + rec.absentCount + " محاضرة.");
       Object.keys(held).slice(0, 6).forEach(s => {
         const att = rec.entries.filter(e => e.subject === s && e.status === "P").length;
         lines.push("• " + s + ": حضر " + att + " من " + held[s] + " (محاضرات محفوظة في نطاقه).");
       });
-      const todaySubs = timAttTodayScopeSubjects(st);
+      const todaySubsAll = timAttTodayScopeSubjects(st);
+      const todaySubs = (docSubs && docSubs.length) ? todaySubsAll.filter(s => docSubs.indexOf(s) !== -1) : todaySubsAll;
       if (rec.todayEntries.length) lines.push("• اليوم: " + rec.todayEntries.map(e => e.subject + " (" + (e.status === "P" ? "حاضر ✓" : "غائب ✗") + ")").join("، ") + ".");
       else if (todaySubs.length) lines.push("• اليوم: توجد كشوف محفوظة في نطاقه (" + todaySubs.join("، ") + ") ولم تُسجَّل له علامة فيها بعد.");
       else lines.push("• اليوم: لا كشوف محفوظة في نطاقه بعد.");
@@ -36667,7 +37212,7 @@ async function timCodesPollCheck() {
     lines.push("أشهر سببين لعدم ظهور المحاضرة:");
     lines.push("١) انتهت مدة الـ48 ساعة في السحابة فحُذفت منها — إن كانت قد حُفظت في جهازك تجدها في المكتبة ← «📚 مكتبتي في جهازي»، وتفتح بدون إنترنت.");
     lines.push("٢) لم تُرفع أو لم تُنشر بعد من الدكتور أو الإدارة.");
-    lines.push("وتأكد أيضاً: أن «الحفظ التلقائي في مكتبتي» مفعّل من الإعدادات، وافتح المكتبة مرة وأنت متصل بالإنترنت بعد رفع المحاضرة.");
+    lines.push("وتأكد أيضاً: أن «الحفظ التلقائي في مكتبتي» مفعّل من بطاقة «📥 الحفظ التلقائي في مكتبتي» أسفل صفحة «📚 المكتبة الأكاديمية»، وافتح المكتبة مرة وأنت متصل بالإنترنت بعد رفع المحاضرة.");
     const subj = A.fileSubject || A.subject;
     if (subj) {
       const m = timAssistantMatchFiles5(A);
@@ -36757,7 +37302,7 @@ async function timCodesPollCheck() {
       entries.slice(0, 3).forEach(e => lines.push("• " + (e.plan ? timAssistantPlanLine(e.plan) : ((e.label ? e.label + " — " : "") + timAssistantLecLine(e.lec))) + " (" + e.kind + ")"));
       return lines.join("\n");
     }
-    return "لا توجد محاضرات قادمة مجدولة" + (subj ? " في " + subj : "") + (doctor ? " باسم " + doctor : "") + " في الأيام السبعة القادمة" + (A.role === "student" ? " في الجدول المنشور." : " في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).");
+    return "لا توجد محاضرات قادمة مجدولة" + (subj ? " في " + subj : "") + (doctor ? " باسم " + doctor : "") + " في الأيام السبعة القادمة" + (A.role === "student" || A.role === "doctor" ? " في الجدول المنشور." : " في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).");
   }
 
   function timAssistantDoctorWeekAnswer5(A) {
@@ -36776,7 +37321,7 @@ async function timCodesPollCheck() {
       rows.theo.forEach(r => lines.push("• نظري: " + (r.label ? r.label + " — " : "") + timAssistantLecLine(r.lec)));
       rows.plans.forEach(p => lines.push("• 📌 منشورة: " + timAssistantPlanLine(p)));
     });
-    const src = A.role === "student" ? "الجدول المنشور" : "جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور)";
+    const src = A.role === "student" || A.role === "doctor" ? "الجدول المنشور" : "جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور)";
     if (!total) {
       let extra = "";
       try {
@@ -36804,7 +37349,7 @@ async function timCodesPollCheck() {
       rows.theo.forEach(r => lines.push("• نظري: " + (r.label ? r.label + " — " : "") + timAssistantLecLine(r.lec)));
       rows.plans.forEach(p => lines.push("• 📌 منشورة: " + timAssistantPlanLine(p)));
     });
-    const src = A.role === "student" ? "الجدول المنشور" : "جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور)";
+    const src = A.role === "student" || A.role === "doctor" ? "الجدول المنشور" : "جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور)";
     if (!total) return "لا توجد محاضرات " + subj + " مجدولة هذا الأسبوع في " + src + ".";
     return "محاضرات " + subj + " هذا الأسبوع (من " + src + ") — " + total + " محاضرة:\n" + lines.join("\n");
   }
@@ -36860,10 +37405,10 @@ async function timCodesPollCheck() {
         if (rows.unlinked) { ans = "لم يتم ربط رقم قيدك بمجموعة بعد — اربط رقم قيدك من صفحتك الشخصية أولاً."; break; }
         if (rows.noSchedule) { ans = "لم يتم نشر الجدول بعد — سأجيبك فور نشر الإدارة للجدول."; break; }
         if (!rows.prac.length && !rows.theo.length && !rows.plans.length) {
-          ans = "لا توجد محاضرات مجدولة باسم " + A.doctor + " " + target.word + " (" + target.dayLabel + ")" + (A.role === "student" ? " في الجدول المنشور." : " في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).");
+          ans = "لا توجد محاضرات مجدولة باسم " + A.doctor + " " + target.word + " (" + target.dayLabel + ")" + (A.role === "student" || A.role === "doctor" ? " في الجدول المنشور." : " في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).");
           break;
         }
-        ans = timAssistantDayText5("محاضرات " + A.doctor + " " + target.word + " — " + target.dayLabel + (A.role === "student" ? " (من الجدول المنشور)" : " (من جدول التطبيق الحالي على هذا الجهاز — مسودة قد تختلف عن المنشور)") + ":", rows);
+        ans = timAssistantDayText5("محاضرات " + A.doctor + " " + target.word + " — " + target.dayLabel + (A.role === "student" || A.role === "doctor" ? " (من الجدول المنشور)" : " (من جدول التطبيق الحالي على هذا الجهاز — مسودة قد تختلف عن المنشور)") + ":", rows);
         break;
       }
       case "subject_day": {
@@ -36874,10 +37419,10 @@ async function timCodesPollCheck() {
         if (rows.unlinked) { ans = "لم يتم ربط رقم قيدك بمجموعة بعد — اربط رقم قيدك من صفحتك الشخصية أولاً."; break; }
         if (rows.noSchedule) { ans = "لم يتم نشر الجدول بعد — سأجيبك فور نشر الإدارة للجدول."; break; }
         if (!rows.prac.length && !rows.theo.length && !rows.plans.length) {
-          ans = "لا توجد محاضرات " + A.subject + " " + target.word + " (" + target.dayLabel + ")" + (A.role === "student" ? " في الجدول المنشور." : " في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).");
+          ans = "لا توجد محاضرات " + A.subject + " " + target.word + " (" + target.dayLabel + ")" + (A.role === "student" || A.role === "doctor" ? " في الجدول المنشور." : " في جدول التطبيق الحالي على هذا الجهاز (مسودة قد تختلف عن المنشور).");
           break;
         }
-        ans = timAssistantDayText5("محاضرات " + A.subject + " " + target.word + " — " + target.dayLabel + (A.role === "student" ? " (من الجدول المنشور)" : " (من جدول التطبيق الحالي على هذا الجهاز — مسودة قد تختلف عن المنشور)") + ":", rows);
+        ans = timAssistantDayText5("محاضرات " + A.subject + " " + target.word + " — " + target.dayLabel + (A.role === "student" || A.role === "doctor" ? " (من الجدول المنشور)" : " (من جدول التطبيق الحالي على هذا الجهاز — مسودة قد تختلف عن المنشور)") + ":", rows);
         break;
       }
       case "subject_week": ans = timAssistantSubjectWeekAnswer5(A); break;
@@ -38903,7 +39448,22 @@ async function timCodesPollCheck() {
 
   function navigateToView(viewId, subPage) {
     let nextView = viewId || "master-schedule";
-    if (timViewBlockedForRole(nextView)) nextView = timRoleHomeView();
+    if (timViewBlockedForRole(nextView)) {
+      // PHASE 2 FIX 6: never silently redirect — say WHY this page
+      // is closed to this role (Settings/Accounts render their own
+      // locked notices instead, so they need no toast here).
+      try {
+        if (typeof showToast === "function") {
+          if (nextView === "about") showToast("صفحة «عن التطبيق» للسوبر أدمن فقط — فيها أدوات النشر وروابط السحابة.", "info");
+          else if (nextView === "google-users") showToast("«المستخدمون (Google)» للسوبر أدمن والأدمن والمندوب فقط.", "info");
+          else if (nextView === "sa-student-page") showToast("صفحة الطالب الإدارية للسوبر أدمن فقط.", "info");
+          else if (nextView === "attendance-sheets") showToast("كشوف الحضور للسوبر أدمن والأدمن والمندوب فقط.", "info");
+          else if (nextView === "add-hub") showToast("إضافة الدكاترة والمواد للسوبر أدمن والأدمن فقط.", "info");
+          else showToast("هذه الصفحة غير متاحة لدورك الحالي — عدت إلى صفحتك الرئيسية.", "info");
+        }
+      } catch (e) {}
+      nextView = timRoleHomeView();
+    }
     const nextSub = (typeof subPage === "undefined") ? null : subPage;
     if (ui.activeView === nextView && ui.aboutSubPage === nextSub) return;
 

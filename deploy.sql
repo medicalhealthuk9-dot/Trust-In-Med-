@@ -126,6 +126,33 @@
 --      NEVER re-run an earlier file afterwards or the FIX-5 gate
 --      silently drops — put later changes in a NEW file appended here.)
 --
+--  17. tim_admin_tools_fix6.sql             (FIX 6, 2026-12-10 — NEW,
+--      run once, AFTER #16 tim_student_plans_fix5.sql: Admin / Super
+--      Admin tools. Adds tim_students.active; REDEFINES
+--      tim_students_sync so a row carrying 'active' applies it (a row
+--      without the key preserves the stored value, so old clients can
+--      never resurrect a disabled student); tim_admin_delete_student
+--      (deletes the roster row + revokes the student's Google link and
+--      personal code, server-verified gone) and
+--      tim_admin_set_student_active (disable/enable, verified);
+--      REDEFINES tim_get_attendance so a Doctor with a bound identity
+--      (job-number session or §67 code) receives ONLY his own
+--      subjects/groups, a Doctor holding only the shared Doctor code
+--      receives an EMPTY register (fail closed), SA/Admin keep the
+--      full register; tim_list_audit (cloud audit read-back) and
+--      tim_log_audit_jwt (JWT mirror for Google-only admins);
+--      tim_lecture_confirmations + tim_confirm_lecture +
+--      tim_list_confirmations (cloud doctor confirmations, doctor
+--      self-only, SA/Admin on-behalf with recorded_by).
+--      WARNING: never re-run tim_accounts_fix2.sql (#13) afterwards
+--      (it would redefine tim_students_sync to the upsert-only form
+--      and delete/disable propagation would silently stop), and never
+--      re-run tim_attendance_register_scope.sql (#6) afterwards (it
+--      would redefine tim_get_attendance to the unscoped form and the
+--      AI doctor leak would reopen). Until #17 runs, the client
+--      refuses deletes/disables/confirmations with an honest
+--      "SQL not run yet" message instead of pretending success.
+--
 --  OWNER SQL STILL TO RUN (from the student audit — the client now
 --  names each file honestly instead of failing silently):
 --   * tim_rate_limit.sql (#7) — online code-guessing lockout; until
