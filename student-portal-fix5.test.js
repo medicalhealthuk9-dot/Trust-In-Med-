@@ -131,7 +131,7 @@ section("1. Cloud lectures (audit #19 — fresh device sees cloud lectures)");
 
 {
   const ctx = cloudCtx(fixtureCache());
-  const F = loadFns(ctx, ["timTheoLetter", "timStudentHasGroup", "timFilterScopesForStudent", "timFix5ProfileGroups", "timFix5CloudLectures", "timFix5LecturesSource", "parseTimeToMinutes"]);
+  const F = loadFns(ctx, ["timTheoLetter", "timStudentHasGroup", "timFilterScopesForStudent", "timFix5ProfileGroups", "timFix5CloudLectures", "timFix5LecturesSource", "parseTimeToMinutes", "timGenderNorm", "timTheoLetterFor"]);
   const week = F.timFix5CloudLectures(student17B, "week");
   check("week list has own prac + own theo only (3 lectures)", week.length === 3, "got " + week.length + ": " + week.map(w => w.subject + "/" + w.day).join(", "));
   check("no group-5 lecture leaks in (Anatomy absent)", !week.some(w => w.subject === "Anatomy"));
@@ -146,13 +146,17 @@ section("1. Cloud lectures (audit #19 — fresh device sees cloud lectures)");
   check("unlinked profile gets no cloud lectures", F.timFix5CloudLectures({}, "week").length === 0);
   check("profile groups: prac 17 + theo B derived from the profile", JSON.stringify(F.timFix5ProfileGroups(student17B)) === JSON.stringify({ prac: "17", theo: "B", batch: "Batch 11" }));
   check("profile groups: prac 5 with no theo derives A (1-9 rule)", F.timFix5ProfileGroups({ pracGroup: 5 }).theo === "A");
+  // PHASE 2 FIX 8 (leftover): the gender normaliser + theo-letter
+  // helper are loaded above — the cloud 'انثى' spelling must work.
+  check("Fix 8: timGenderNorm('انثى') is F, 'ذكر' is M, unknown is ''", F.timGenderNorm("انثى") === "F" && F.timGenderNorm("ذكر") === "M" && F.timGenderNorm("؟؟") === "");
+  check("Fix 8: timTheoLetterFor girl -> A, boy -> B, unknown+no group -> ''", F.timTheoLetterFor("أنثى", 17) === "A" && F.timTheoLetterFor("ذكر", 17) === "B" && F.timTheoLetterFor("", null) === "");
 }
 
 section("2. Lecture source honesty (audit #13/#19/#21)");
 
 {
   const ctx = cloudCtx(fixtureCache());
-  const F = loadFns(ctx, ["timTheoLetter", "timStudentHasGroup", "timFilterScopesForStudent", "timFix5ProfileGroups", "timFix5LecturesSource"]);
+  const F = loadFns(ctx, ["timTheoLetter", "timStudentHasGroup", "timFilterScopesForStudent", "timFix5ProfileGroups", "timFix5LecturesSource", "timGenderNorm", "timTheoLetterFor"]);
   check("cloud cache, own scopes present -> cloud", F.timFix5LecturesSource(student17B).kind === "cloud");
   check("cloud cache carries publishedAt", F.timFix5LecturesSource(student17B).publishedAt === "2026-12-10T08:00:00Z");
   ctx.state.publishedScheduleCache = { scopes: {} };
@@ -177,7 +181,7 @@ section("3. collectStudentLectures: cloud-first, labelled local fallback, unlink
     { doctor: "Dr X", batch: "Batch 11", targetGroup: "Practical Group 5", subject: "Anatomy", lectureDate: "2026-12-12", day: "Saturday", startTime: "12:00", endTime: "13:00", location: "Hall", status: "مؤكدة من الدكتور", topic: "T5", activityType: "Theoretical Lectures" },
   ];
   ctx.state.groups = [{ id: 17, day: "Saturday", lectures: [{ subject: "LOCAL-ONLY", doctor: "Dr L", startTime: "07:00", endTime: "08:00", lab: "", floor: "", status: "Not Taken" }] }];
-  const F = loadFns(ctx, ["timTheoLetter", "timStudentHasGroup", "timFilterScopesForStudent", "timFix5ProfileGroups", "timFix5CloudLectures", "timFix5LecturesSource", "timFix5PlansForStudent", "parseTimeToMinutes", "collectStudentLectures"]);
+  const F = loadFns(ctx, ["timTheoLetter", "timStudentHasGroup", "timFilterScopesForStudent", "timFix5ProfileGroups", "timFix5CloudLectures", "timFix5LecturesSource", "timFix5PlansForStudent", "parseTimeToMinutes", "collectStudentLectures", "timGenderNorm", "timTheoLetterFor"]);
   const today = F.collectStudentLectures(student17B, "today");
   check("cloud mode: local grid lecture is NOT in the list", !today.some(w => w.subject === "LOCAL-ONLY"));
   check("cloud mode: own-group doctor plan IS in the list", today.some(w => w.topic === "T17"));

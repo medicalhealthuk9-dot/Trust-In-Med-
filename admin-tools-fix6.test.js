@@ -136,11 +136,27 @@ section("1. Lecture key (timFix6LectureKey)");
   check("null activity -> empty key", F.timFix6LectureKey(null) === "");
 }
 
+section("1b. Fix 8 theo letter (timGenderNorm / timTheoLetterFor)");
+
+{
+  const ctx = makeCtx();
+  const F = loadFns(ctx, ["timGenderNorm", "timTheoLetterFor"]);
+  check("gender 'أنثى' (hamza) normalises to F", F.timGenderNorm("أنثى") === "F");
+  check("gender 'انثى' (plain alef) normalises to F", F.timGenderNorm("انثى") === "F");
+  check("gender 'F' / 'female' normalise to F", F.timGenderNorm("F") === "F" && F.timGenderNorm("female") === "F");
+  check("gender 'ذكر' normalises to M", F.timGenderNorm("ذكر") === "M");
+  check("gender 'M' / 'male' normalise to M", F.timGenderNorm("M") === "M" && F.timGenderNorm("male") === "M");
+  check("unknown / null gender normalises to '' (never guessed)", F.timGenderNorm("غير معروف") === "" && F.timGenderNorm(null) === "" && F.timGenderNorm("") === "");
+  check("girl -> A, boy -> B", F.timTheoLetterFor("أنثى", 17) === "A" && F.timTheoLetterFor("ذكر", 17) === "B");
+  check("unknown gender falls back to prac number (17 -> B, 3 -> A)", F.timTheoLetterFor("", 17) === "B" && F.timTheoLetterFor("", 3) === "A");
+  check("unknown gender + unknown group -> '' (never defaults to A)", F.timTheoLetterFor("", null) === "" && F.timTheoLetterFor(null, null) === "");
+}
+
 section("2. Doctor scope (timFix6DoctorScope) — audit #47");
 
 {
   const ctx = makeCtx();
-  const F = loadFns(ctx, ["timFix6DoctorScope"]);
+  const F = loadFns(ctx, ["timFix6DoctorScope", "timGenderNorm", "timTheoLetterFor"]);
   const bound = { name: "Dr P", subjects: ["Pathology"], pracGroups: ["17"], theoGroups: ["B"] };
   check("own prac group (17, male) -> allowed", F.timFix6DoctorScope(bound, { group: 17, gender: "ذكر" }).ok === true);
   check("own prac group (17, female) -> allowed via prac", F.timFix6DoctorScope(bound, { group: 17, gender: "أنثى" }).ok === true);
@@ -240,7 +256,7 @@ section("7. Lifecycle: AI doctor scoping (fixture register)");
   // answer is filtered to his subjects only (the unit tests above
   // prove the scope gate; here the full filter is exercised).
   const ctx = makeCtx();
-  const F = loadFns(ctx, ["timFix6DoctorScope"]);
+  const F = loadFns(ctx, ["timFix6DoctorScope", "timGenderNorm", "timTheoLetterFor"]);
   const bound = { name: "Dr P", subjects: ["Pathology"], pracGroups: ["17"], theoGroups: ["B"] };
   const register = [
     { subject: "Pathology", kind: "prac", grp: "17", status: "P", date: "2026-12-02" },
@@ -342,7 +358,7 @@ section("12. Catalog toasts, publish modal, misc");
   check("SA attendance summary distinguishes failure from empty", html.indexOf("تعذّر الاتصال بالسحابة لعرض ملخص الحضور") !== -1 && html.indexOf("تعذّر جلب ملخص الحضور من السحابة") !== -1);
   check("legacy 4-step codes panel is retired (zero callers)", html.indexOf("function renderSecurityCodesSetupPanel") === -1);
   check("bindSecurityLockEvents still exists and is still called", html.indexOf("function bindSecurityLockEvents") !== -1 && html.indexOf("bindSecurityLockEvents();") !== -1);
-  check("attendance-control Rep toggle says how to revoke for real", html.indexOf("لإيقاف المندوب نهائياً") !== -1);
+  check("attendance-control Rep toggle says how to revoke for real", html.indexOf("هذا هو مفتاح إيقاف تحضير المندوب") !== -1);
   check("Library view renders the auto-save card for every role", extractFn(html, "renderLibraryView").indexOf("timLibSettingsCardHtml83()") !== -1);
 }
 

@@ -174,6 +174,21 @@
 --      re-run tim_my_attendance.sql (it would resurrect the
 --      un-gated one-argument tim_get_my_attendance overload).
 --
+--  19. tim_exam_dates.sql               (FIX 9, 2026-12-10 — NEW,
+--      run once, AFTER #18 tim_rep_attendance_fix8.sql: exam
+--      countdown. Adds tim_exam_dates (title, subject nullable,
+--      exam_date, notes, created_by, created_at) + three RPCs:
+--      tim_list_exam_dates (batch-public read, no code — exam
+--      dates are batch-wide public academic info, no per-student
+--      data), tim_publish_exam_date / tim_delete_exam_date
+--      (Admin/Super Admin code only, via tim_validate_code).
+--      Until #19 runs, the countdown card says honestly
+--      "مواعيد الاختبارات غير مفعّلة بعد على الخادم" and the
+--      Admin card shows the same notice; nothing is invented.
+--      NEVER re-run an earlier file afterwards or the FIX-9
+--      RPCs silently drop — put later changes in a NEW file
+--      appended here.
+--
 --  OWNER SQL STILL TO RUN (from the student audit — the client now
 --  names each file honestly instead of failing silently):
 --   * tim_rate_limit.sql (#7) — online code-guessing lockout; until

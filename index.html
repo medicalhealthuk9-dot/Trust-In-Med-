@@ -398,6 +398,9 @@
           <span class="hidden sm:inline">كيفية استخدام التطبيق</span>
         </button>
 
+        <!-- PHASE 2 FIX 9 (G1): persistent online/offline pill — the app previously had no online/offline listeners at all. -->
+        <span id="tim-net-pill" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg border transition bg-emerald-500/20 text-emerald-100 border-emerald-300/30">🟢 متصل</span>
+
         <button id="header-role-btn" type="button" class="inline-flex items-center gap-1.5 bg-[#E6F8F8] text-[#5B63F6] hover:bg-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm transition">
           <i data-lucide="shield-check" class="w-3.5 h-3.5 text-[#0EA5A4]"></i>
           <span id="header-role-text" class="hidden sm:inline">طالب</span>
@@ -5371,12 +5374,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       } catch (e) { if (st) st.textContent = "تعذّر جلب حالة النشر."; }
     })();
     modal.querySelector("#all-pub-verify").addEventListener("click", () => { timFix3VerifyPublishedFromCloud(); });
+    // PHASE 2 FIX 9 (E1): single-scope unpublish now confirms first
+    // (like bulk unpublish) — it names the exact scope and who
+    // loses the schedule. Cancel = nothing unpublished.
     modal.querySelector("#all-pub-unpublish").addEventListener("click", () => {
       const scopeSel = document.getElementById("all-pub-scope");
       const scope = scopeSel ? scopeSel.value : "all";
       if (scope === "all") { showErr("اختر نطاقاً واحداً لإلغاء نشره — لا يمكن إلغاء نشر «الكل» دفعة واحدة."); return; }
       const id = "sched-" + scope;
-      (async () => {
+      if (typeof openModal !== "function") return;
+      openModal("🗑️ إلغاء نشر نطاق", `
+        <div class="space-y-3">
+          <p class="text-xs text-slate-600 leading-relaxed">سيُحذف <strong>الجدول المنشور لنطاق ${escapeHtml(timFix9ScopeLabel(scope))}</strong> من السحابة — فيختفي من بوابات طلاب هذا النطاق عند فتحها.</p>
+          <p class="text-xs text-slate-600 leading-relaxed">الجدول المحلي لا يتأثر — يمكنك إعادة النشر في أي وقت من هذه النافذة. بعد الإلغاء نعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك.</p>
+        </div>
+      `, async () => {
         const _u = await timUnpublishScope(id);
         if (!_u.ok) { showErr("تعذّر إلغاء النشر — " + timGoogleAdminRpcErrorText(_u.error)); return; }
         // PHASE 2 FIX 1 (Rep): cloud-verified proof — re-read the
@@ -5402,7 +5414,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (_gone2) showToast("✅ تم إلغاء نشر " + id + " — تأكدنا من السحابة أنه لم يعد يظهر للطلاب.", "success");
         else if (_v2) showToast("⚠️ النطاق ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
         else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
-      })();
+      }, "🗑️ إلغاء نشر النطاق", "bg-rose-600 hover:bg-rose-700");
     });
     // PHASE 2 FIX 6 (audit #18): bulk unpublish — confirm, wipe,
     // then VERIFY by re-reading the scopes before claiming it.
@@ -21405,7 +21417,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             </div>`;
           }).join("") : '<div class="tim-gloss-card rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs font-bold text-slate-400">لم يدخل أحد بإيميل Google بعد — أول طالب يدخل سيظهر هنا تلقائياً بإيميله ورقم قيده ومجموعته.</div>'}
         </div>
-        ${timExamResultsCardHtml()}${timExamResultsDeleteCardHtmlRep()}
+        ${timExamResultsCardHtml()}${timExamDatesCardHtml()}${timExamResultsDeleteCardHtmlRep()}
       </div>
     `;
   }
@@ -22910,6 +22922,48 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // delete button dead.
     const delBtn0 = document.getElementById("tim-results-del-btn");
     if (delBtn0 && !delBtn0.dataset.timResDelBound) { delBtn0.dataset.timResDelBound = "1"; delBtn0.addEventListener("click", () => { timResultsAskDelete(); }); }
+    // PHASE 2 FIX 9 (A5): exam-dates card — publish + delete (the
+    // delete confirms first and names the exam and its date).
+    const exAdd = document.getElementById("tim-examdate-add-btn");
+    if (exAdd && !exAdd.dataset.timEx9Bound) {
+      exAdd.dataset.timEx9Bound = "1";
+      exAdd.addEventListener("click", async () => {
+        const tEl = document.getElementById("tim-examdate-title");
+        const dEl = document.getElementById("tim-examdate-date");
+        const sEl = document.getElementById("tim-examdate-subject");
+        const nEl = document.getElementById("tim-examdate-notes");
+        const stEl = document.getElementById("tim-examdate-status");
+        const setEx = (t, kind) => { if (!stEl) return; stEl.textContent = t; stEl.classList.remove("hidden"); stEl.className = "text-xs font-bold p-2.5 rounded-xl border " + (kind === "error" ? "bg-rose-50 border-rose-200 text-rose-800" : kind === "ok" ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-sky-50 border-sky-200 text-sky-800"); };
+        const title = tEl ? tEl.value.trim() : "";
+        const date = dEl ? dEl.value : "";
+        if (!title) { setEx("أدخل اسم الاختبار أولاً.", "error"); if (tEl) tEl.focus(); return; }
+        if (!date) { setEx("اختر تاريخ الاختبار أولاً.", "error"); if (dEl) dEl.focus(); return; }
+        setEx("⏳ جارٍ نشر موعد الاختبار في السحابة…", "info");
+        const r = await timFix9ExamDatePublish(title, date, sEl ? sEl.value.trim() : "", nEl ? nEl.value.trim() : "");
+        if (!r.ok) { setEx("تعذّر نشر الموعد — " + (r.error || "خطأ غير معروف"), "error"); return; }
+        setEx("✅ تم نشر موعد الاختبار — يظهر الآن في العد التنازلي للطلاب.", "ok");
+        renderApp();
+      });
+    }
+    document.querySelectorAll("[data-tim-examdate-del]").forEach(b => {
+      if (b.dataset.timEx9Bound) return;
+      b.dataset.timEx9Bound = "1";
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-tim-examdate-del");
+        const label = b.getAttribute("data-tim-examdate-label") || "اختبار";
+        if (typeof openModal !== "function") return;
+        openModal("🗑️ حذف موعد اختبار", `
+          <div class="space-y-3">
+            <p class="text-xs text-slate-600 leading-relaxed">سيُحذف نهائياً من السحابة موعد الاختبار: <strong>${escapeHtml(label)}</strong> — لن يظهر في العد التنازلي لأي طالب بعد الحذف.</p>
+          </div>
+        `, async () => {
+          const r = await timFix9ExamDateDelete(id);
+          if (!r.ok) { showToast("تعذّر حذف موعد الاختبار — " + (r.error || "خطأ غير معروف"), "error"); return; }
+          renderApp();
+          showToast("✅ تم حذف موعد الاختبار.", "success");
+        }, "🗑️ حذف الموعد", "bg-rose-600 hover:bg-rose-700");
+      });
+    });
     const parseBtn = document.getElementById("tim-results-parse-btn");
     if (!parseBtn || parseBtn.dataset.timResBound) return;
     parseBtn.dataset.timResBound = "1";
@@ -27650,7 +27704,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   const portalUi = {
     studentDayTab: "tomorrow", // 'today' | 'tomorrow' | 'week'
-    doctorDayTab: "tomorrow"
+    doctorDayTab: "tomorrow",
+    // PHASE 2 FIX 9 (B1+B3): student lecture search + filters.
+    studentLecSearch: "",
+    studentLecType: "all", // 'all' | 'theo' | 'prac'
+    studentLecSubject: "all"
   };
 
   function getOffsetDayInfo(offsetDays) {
@@ -28601,6 +28659,424 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // attendance, NO results, NO personal lecture list and NO files.
   // What it is, who sees what, and how to get back are written on
   // the screen itself. The personal composition below is unchanged.
+  // =====================================================================
+  // PHASE 2 FIX 9 — missing features (gap analysis 2026-12-10):
+  // A2 what's-new inbox, A3 reminder toggles, A5 exam countdown
+  // (+ tim_exam_dates.sql — run as #19, AFTER Fix 8's #18),
+  // B1+B3 lecture search + filters, C1 attendance % + 75%
+  // warning, E1/E2 confirm dialogs, G1 online/offline header
+  // pill. All in-app only, cloud-first, scoped per group/type.
+  // Deliberately NOT added: push/SMS, in-app chat, dark mode,
+  // English UI, calendar sync, video streaming, GPA, guardian
+  // alerts (gap analysis §H — paid service / new account /
+  // invented rules / another worker's scope).
+  // =====================================================================
+
+  // ---- A5: exam dates — cloud state ------------------------------------
+  // tim_list_exam_dates is batch-public (no code needed to read);
+  // publish/delete prove Admin/Super Admin through the session
+  // code, exactly like announcements (§84). Until
+  // tim_exam_dates.sql runs, kind === "missing" and every card
+  // says so honestly instead of inventing a date.
+  const timExamDatesState = {
+    data: null, kind: "", loading: false, error: "",
+    loadedAt: 0, offlineSnapshot: false, subjectFilter: ""
+  };
+
+  function timFix9ExamDatesCacheSave(rows) {
+    try { if (typeof localStorage !== "undefined") localStorage.setItem("timFix9ExamDatesCache", JSON.stringify({ at: Date.now(), rows: rows || [] })); } catch (e) {}
+  }
+  function timFix9ExamDatesCacheLoad() {
+    try {
+      if (typeof localStorage === "undefined") return null;
+      const raw = localStorage.getItem("timFix9ExamDatesCache");
+      if (!raw) return null;
+      const v = JSON.parse(raw);
+      return (v && Array.isArray(v.rows)) ? v.rows : null;
+    } catch (e) { return null; }
+  }
+
+  async function timFix9ExamDatesLoad(force) {
+    if (timExamDatesState.loading) return;
+    if (!force && timExamDatesState.data && Date.now() - timExamDatesState.loadedAt < 60000) return;
+    timExamDatesState.loading = true;
+    try {
+      const r = await timLfRpc("tim_list_exam_dates", {}, 8000);
+      timExamDatesState.loading = false;
+      if (!r.ok) {
+        timExamDatesState.kind = r.kind || "error";
+        timExamDatesState.error = r.error || "";
+        if (r.kind === "offline" || r.kind === "error") {
+          const cached = timFix9ExamDatesCacheLoad();
+          if (cached) { timExamDatesState.data = cached; timExamDatesState.offlineSnapshot = true; }
+        }
+      } else if (Array.isArray(r.data)) {
+        timExamDatesState.data = r.data;
+        timExamDatesState.kind = "ok";
+        timExamDatesState.error = "";
+        timExamDatesState.offlineSnapshot = false;
+        timExamDatesState.loadedAt = Date.now();
+        timFix9ExamDatesCacheSave(r.data);
+      } else if (r.data && r.data.ok === false) {
+        timExamDatesState.kind = "error";
+        timExamDatesState.error = r.data.error || "";
+      }
+    } catch (e) {
+      timExamDatesState.loading = false;
+      timExamDatesState.kind = "offline";
+      timExamDatesState.error = String((e && e.message) || e);
+      const cached = timFix9ExamDatesCacheLoad();
+      if (cached) { timExamDatesState.data = cached; timExamDatesState.offlineSnapshot = true; }
+    }
+    // In-place refresh of the countdown card (never a full
+    // renderApp here — the student may be typing in the search
+    // box when the dates arrive).
+    try {
+      const box = (typeof document !== "undefined") ? document.getElementById("tim-fix9-countdown-box") : null;
+      if (box) box.outerHTML = timFix9ExamCountdownHtml(timExamDatesState.subjectFilter || "");
+    } catch (e) {}
+  }
+
+  // ---- A5: pure date helpers (vm-testable) ------------------------------
+  // Days from today (local calendar days) to an exam date
+  // (YYYY-MM-DD). null when the date is missing/unparseable.
+  function timFix9DaysUntil(dateStr, nowMs) {
+    if (!dateStr) return null;
+    const s = String(dateStr).trim();
+    const t = Date.parse(s.length <= 10 ? s + "T00:00:00" : s);
+    if (!isFinite(t)) return null;
+    const now = (typeof nowMs === "number") ? nowMs : Date.now();
+    const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+    return Math.round((t - d0.getTime()) / 86400000);
+  }
+
+  // The next upcoming exam (today counts). null when none is
+  // upcoming. Past dates drop off automatically.
+  function timFix9NextExam(dates, nowMs) {
+    if (!Array.isArray(dates)) return null;
+    let best = null, bestDays = Infinity;
+    dates.forEach(d => {
+      if (!d || !d.exam_date) return;
+      const n = timFix9DaysUntil(d.exam_date, nowMs);
+      if (n === null || n < 0) return;
+      if (n < bestDays) { bestDays = n; best = d; }
+    });
+    return best ? { exam: best, days: bestDays } : null;
+  }
+
+  // ---- A5: countdown card ------------------------------------------------
+  function timFix9ExamCountdownHtml(subjectFilter) {
+    const st = timExamDatesState;
+    st.subjectFilter = subjectFilter || "";
+    const wrap = inner => `<div id="tim-fix9-countdown-box" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-1.5">${inner}</div>`;
+    if (st.kind === "missing") return wrap(`<div class="text-sm font-extrabold text-[#5B63F6]">⏳ العد التنازلي للاختبار القادم</div><p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">مواعيد الاختبارات غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_exam_dates.sql في Supabase.</p>`);
+    if (!st.data && st.loading) return wrap(`<div class="text-sm font-extrabold text-[#5B63F6]">⏳ العد التنازلي للاختبار القادم</div><p class="text-[11px] text-slate-500">⏳ جارٍ جلب مواعيد الاختبارات من السحابة…</p>`);
+    if (!st.data) return wrap(`<div class="text-sm font-extrabold text-[#5B63F6]">⏳ العد التنازلي للاختبار القادم</div><p class="text-[11px] text-slate-500">تعذّر جلب مواعيد الاختبارات الآن (${escapeHtml(st.error || "تحقق من الاتصال")}) — أعد فتح الصفحة للمحاولة.</p>`);
+    const rows = (st.data || []).filter(d => !subjectFilter || !d.subject || String(d.subject) === String(subjectFilter));
+    const next = timFix9NextExam(rows);
+    const snap = st.offlineSnapshot ? `<p class="text-[11px] font-extrabold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">📴 دون اتصال — آخر موعد محفوظ على هذا الجهاز.</p>` : "";
+    if (!next) return wrap(`<div class="text-sm font-extrabold text-[#5B63F6]">⏳ العد التنازلي للاختبار القادم</div><p class="text-[11px] text-slate-500">لم تُنشر مواعيد اختبارات بعد${subjectFilter ? " لمادتك" : ""} — ستظهر هنا فور نشر الإدارة لموعد.</p>${snap}`);
+    const ex = next.exam;
+    const when = next.days === 0 ? "اليوم" : next.days === 1 ? "غداً" : ("بعد " + next.days + " يوم");
+    return wrap(`<div class="text-sm font-extrabold text-[#5B63F6]">⏳ العد التنازلي للاختبار القادم</div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div><div class="text-sm font-extrabold text-slate-800">${escapeHtml(ex.title || "اختبار")}${ex.subject ? ` — <span class="text-[#5B63F6]">${escapeHtml(ex.subject)}</span>` : ""}</div>
+        <div class="text-[11px] text-slate-500">📅 ${escapeHtml(String(ex.exam_date || ""))}${ex.notes ? " • " + escapeHtml(ex.notes) : ""}</div></div>
+        <span class="text-sm font-extrabold text-white bg-rose-600 px-3 py-1.5 rounded-xl">${escapeHtml(when)}</span>
+      </div>${snap}`);
+  }
+
+  // Doctor home: the same countdown, filtered to the bound
+  // doctor's own subject when one is known (batch-wide dates
+  // otherwise — never another doctor's subject list).
+  function timFix9DoctorCountdownHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return "";
+    let subj = "";
+    try {
+      const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (b) subj = String(b.subject || (Array.isArray(b.subjects) ? (b.subjects[0] || "") : "") || "");
+    } catch (e) {}
+    try { if (!timExamDatesState.data && !timExamDatesState.loading) timFix9ExamDatesLoad(false); } catch (e) {}
+    return timFix9ExamCountdownHtml(subj);
+  }
+
+  // ---- A5: Admin/Super Admin publish + delete (code-proven) ------------
+  async function timFix9ExamDatePublish(title, date, subject, notes) {
+    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    if (!code) return { ok: false, kind: "locked", error: "انتهت الجلسة — سجّل دخولك من جديد." };
+    const r = await timLfRpc("tim_publish_exam_date", { p_code: code, p_title: title, p_exam_date: date, p_subject: subject || null, p_notes: notes || null }, 10000);
+    if (!r.ok) return r;
+    if (r.data && r.data.ok === false) return { ok: false, kind: "rejected", error: r.data.error || "رفض الخادم الطلب." };
+    await timFix9ExamDatesLoad(true);
+    return { ok: true };
+  }
+  async function timFix9ExamDateDelete(id) {
+    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    if (!code) return { ok: false, kind: "locked", error: "انتهت الجلسة — سجّل دخولك من جديد." };
+    const r = await timLfRpc("tim_delete_exam_date", { p_code: code, p_id: id }, 10000);
+    if (!r.ok) return r;
+    if (r.data && r.data.ok === false) return { ok: false, kind: "rejected", error: r.data.error || "رفض الخادم الطلب." };
+    await timFix9ExamDatesLoad(true);
+    return { ok: true };
+  }
+
+  function timExamDatesCardHtml() {
+    if (typeof ui === "undefined" || !ui || (ui.role !== "Super Admin" && ui.role !== "Admin")) return "";
+    try { if (!timExamDatesState.data && !timExamDatesState.loading) timFix9ExamDatesLoad(false); } catch (e) {}
+    const st = timExamDatesState;
+    const rows = Array.isArray(st.data) ? st.data : [];
+    return `
+      <div class="tim-gloss-card rounded-2xl border-2 border-sky-300 p-5 space-y-3 text-xs">
+        <div>
+          <h2 class="text-base font-extrabold text-sky-700">📅 مواعيد الاختبارات (العد التنازلي للطلاب)</h2>
+          <p class="text-slate-500">انشر موعد اختبار — يظهر لكل الطلاب في صفحتهم عداد «بعد X يوم»، وللدكتور مواعيد مادته فقط. المواعيد معلومة عامة للدفعة، لا بيانات شخصية. الحذف نهائي ويحتاج تأكيداً يسمّي الاختبار وتاريخه.</p>
+          ${st.kind === "missing" ? `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5 font-bold">⚠️ مواعيد الاختبارات غير مفعّلة بعد على الخادم — شغّل ملف tim_exam_dates.sql في Supabase (رقم 19 في deploy.sql).</p>` : ""}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div><label class="font-extrabold text-sky-700 block mb-1">اسم الاختبار *</label><input id="tim-examdate-title" type="text" placeholder="مثال: اختبار منتصف الفصل" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+          <div><label class="font-extrabold text-sky-700 block mb-1">التاريخ *</label><input id="tim-examdate-date" type="date" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+          <div><label class="font-extrabold text-sky-700 block mb-1">المادة (اختياري — يراها دكتورها فقط في عداده)</label><input id="tim-examdate-subject" type="text" placeholder="مثال: Pathology" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+          <div><label class="font-extrabold text-sky-700 block mb-1">ملاحظة (اختياري)</label><input id="tim-examdate-notes" type="text" placeholder="مثال: يشمل المحاضرات 1–6" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="tim-examdate-add-btn" type="button" class="bg-sky-600 hover:bg-sky-700 text-white font-extrabold px-5 py-2.5 rounded-xl shadow-md">➕ نشر موعد الاختبار</button>
+        </div>
+        <div id="tim-examdate-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
+        <div class="space-y-1.5">
+          ${rows.length ? rows.map(d => `
+            <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div><span class="font-extrabold text-slate-800">${escapeHtml(d.title || "اختبار")}</span> <span class="text-slate-500">— ${escapeHtml(String(d.exam_date || ""))}${d.subject ? " • " + escapeHtml(d.subject) : ""}${d.notes ? " • " + escapeHtml(d.notes) : ""}</span></div>
+              <button data-tim-examdate-del="${escapeHtml(String(d.id || ""))}" data-tim-examdate-label="${escapeHtml((d.title || "اختبار") + " — " + String(d.exam_date || ""))}" type="button" class="px-3 py-1.5 rounded-lg bg-rose-100 text-rose-700 font-bold">🗑️ حذف</button>
+            </div>`).join("") : `<p class="text-[11px] text-slate-500">لا توجد مواعيد منشورة بعد — انشر أول موعد من الأعلى.</p>`}
+        </div>
+      </div>`;
+  }
+
+  // ---- A2: what's-new inbox ----------------------------------------------
+  // The seen marker is local only (one timestamp); the items
+  // themselves always come from the cloud, already scoped to the
+  // student's own groups by the RPCs that fetched them.
+  function timFix9SeenAt() {
+    try { if (typeof localStorage !== "undefined") return localStorage.getItem("timFix9SeenAt") || null; } catch (e) {}
+    return null;
+  }
+  function timFix9SetSeenAt(ts) {
+    try { if (typeof localStorage !== "undefined") localStorage.setItem("timFix9SeenAt", ts); } catch (e) {}
+  }
+  function timFix9WhatsNewItems(lectures, announcements, publishedAt, seenTs) {
+    const seen = Date.parse(seenTs || "") || 0;
+    const items = [];
+    (Array.isArray(lectures) ? lectures : []).forEach(f => {
+      const t = Date.parse(f.created_at || "") || 0;
+      if (t > seen) items.push({ kind: "lecture", at: t, title: f.title || f.subject || "ملف محاضرة", sub: [f.subject, f.doctor_name].filter(Boolean).join(" — "), id: f.id });
+    });
+    (Array.isArray(announcements) ? announcements : []).forEach(a => {
+      const t = Date.parse(a.created_at || "") || 0;
+      if (t > seen) items.push({ kind: "ann", at: t, title: a.title || "تعميم جديد", sub: a.created_by || "الإدارة", id: a.id });
+    });
+    const pt = Date.parse(publishedAt || "") || 0;
+    if (pt > seen) items.push({ kind: "schedule", at: pt, title: "جدول جديد منشور لمجموعتك", sub: "", id: "sched" });
+    items.sort((a, b) => b.at - a.at);
+    return items.slice(0, 20);
+  }
+  function timFix9WhatsNewHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Student") return "";
+    let seen = timFix9SeenAt();
+    if (!seen) {
+      // First visit: pin "now" so the first paint is not a flood
+      // of old items (same init-watermark idea as §84.1).
+      seen = new Date().toISOString();
+      timFix9SetSeenAt(seen);
+    }
+    let lectures = [];
+    try { lectures = timLfOwnGroupItems(timLfItems()); } catch (e) { lectures = []; }
+    let anns = [];
+    try { anns = (typeof timAnn84State !== "undefined" && timAnn84State.items) || []; } catch (e) { anns = []; }
+    let pubAt = "";
+    try {
+      const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+      const cache = (state.publishedScheduleCache && lg) ? timFilterScopesForStudent(state.publishedScheduleCache, lg) : null;
+      pubAt = (cache && cache.publishedAt) || ((typeof window !== "undefined" && window.__timFix5LecturesPublishedAt) ? window.__timFix5LecturesPublishedAt : "");
+    } catch (e) { pubAt = ""; }
+    const items = timFix9WhatsNewItems(lectures, anns, pubAt, seen);
+    const icon = k => k === "lecture" ? "📄" : k === "ann" ? "📢" : "📅";
+    return `
+    <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">🆕 آخر المستجدات ${items.length ? `<span class="text-[11px] font-extrabold text-white bg-rose-600 px-2 py-0.5 rounded-full">${items.length}</span>` : ""}</h3>
+        ${items.length ? `<button id="tim-fix9-mark-read" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تعليم الكل كمقروء</button>` : ""}
+      </div>
+      ${items.length ? `<div class="space-y-1.5">${items.map(it => `
+        <div class="flex items-start gap-2 p-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-xs">
+          <span>${icon(it.kind)}</span>
+          <div class="min-w-0"><div class="font-extrabold text-slate-800">${escapeHtml(it.title)}</div>${it.sub ? `<div class="text-slate-500">${escapeHtml(it.sub)}</div>` : ""}</div>
+          <span class="mr-auto shrink-0 text-[10px] text-slate-400">${escapeHtml(new Date(it.at).toLocaleDateString("ar"))}</span>
+        </div>`).join("")}</div>`
+      : `<p class="text-[11px] text-slate-500">لا جديد منذ زيارتك الأخيرة — كل ملف محاضرة أو تعميم أو جدول منشور لمجموعتك سيظهر هنا.</p>`}
+    </div>`;
+  }
+
+  // ---- A3: honour the reminder toggles (in-app only) --------------------
+  // The toggles in Settings (§3.9) were saved but never read.
+  // Master OFF → no reminder cards at all. A sub-toggle OFF →
+  // its card is hidden and a line says reminders are off. A
+  // reminder is only ever computed from data the app already
+  // fetched for the student's own groups; when the cloud has
+  // not answered, the card says so instead of inventing one.
+  function timFix9ReminderCardsHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Student") return "";
+    const n = (typeof extState !== "undefined" && extState.settings && extState.settings.notifications) || {};
+    if (!n.enabled) return "";
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    let lecHtml = "";
+    if (n.lectureReminders) {
+      let tomorrow = [];
+      try { tomorrow = collectStudentLectures(prof, "tomorrow") || []; } catch (e) { tomorrow = []; }
+      const src = (typeof window !== "undefined" && window.__timFix5LecturesSource) || "loading";
+      const cloudOk = ["cloud", "cloud-empty"].indexOf(src) !== -1;
+      if (!tomorrow.length) {
+        lecHtml = `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">🔕 لا توجد محاضرات منشورة لمجموعتك غداً بعد.</div>`;
+      } else {
+        const bits = tomorrow.map(it => escapeHtml(it.subject) + " (" + escapeHtml(formatDisplayTime(it.startTime) || "") + ")").join("، ");
+        lecHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900"><strong>⏰ تذكير: محاضرات الغد (${tomorrow.length}):</strong> ${bits}${cloudOk ? "" : " — من نسخة محفوظة، تحقق من السحابة عند الاتصال."}</div>`;
+      }
+    } else {
+      lecHtml = `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">🔕 تذكير المحاضرات متوقف من الإعدادات.</div>`;
+    }
+    let exHtml = "";
+    if (n.examReminders) {
+      const next = timFix9NextExam(Array.isArray(timExamDatesState.data) ? timExamDatesState.data : []);
+      if (next) {
+        const when = next.days === 0 ? "اليوم" : next.days === 1 ? "غداً" : ("بعد " + next.days + " يوم");
+        exHtml = `<div class="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900"><strong>⏰ تذكير: الاختبار القادم «${escapeHtml(next.exam.title || "اختبار")}» ${escapeHtml(when)}</strong>${next.exam.subject ? " — مادة " + escapeHtml(next.exam.subject) : ""}.</div>`;
+      } else if (timExamDatesState.kind === "missing") {
+        exHtml = `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">⏰ تذكير الاختبارات: مواعيد الاختبارات غير مفعّلة بعد على الخادم.</div>`;
+      } else {
+        exHtml = `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">⏰ تذكير الاختبارات: لا توجد مواعيد اختبارات منشورة بعد.</div>`;
+      }
+    } else {
+      exHtml = `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">🔕 تذكير الاختبارات متوقف من الإعدادات.</div>`;
+    }
+    return `<div class="space-y-2">${lecHtml}${exHtml}</div>`;
+  }
+
+  // ---- A2+A3+A5: student home cards ---------------------------------------
+  function timFix9StudentHomeCardsHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Student") return "";
+    try { if (!timExamDatesState.data && !timExamDatesState.loading) timFix9ExamDatesLoad(false); } catch (e) {}
+    return timFix9WhatsNewHtml() + timFix9ReminderCardsHtml() + timFix9ExamCountdownHtml("");
+  }
+
+  // ---- B1+B3: student lecture search + filters (client-side only, ------
+  // over the already-fetched, already-scoped list — no new fetch,
+  // no new SQL, no cross-group data).
+  function timFix9LectureDiv(it) {
+    try { if (typeof timPortalDivision87 === "function") return timPortalDivision87(it); } catch (e) {}
+    return (it && it.activityType === "Practical Lectures") ? "prac" : "theo";
+  }
+  function timFix9FilterLectures(items, q, type, subject) {
+    const query = String(q || "").trim().toLowerCase();
+    return (items || []).filter(it => {
+      if (!it) return false;
+      if (type === "theo" && timFix9LectureDiv(it) !== "theo") return false;
+      if (type === "prac" && timFix9LectureDiv(it) !== "prac") return false;
+      if (subject && subject !== "all" && String(it.subject || "") !== subject) return false;
+      if (!query) return true;
+      const hay = [it.subject, it.doctor, it.topic, it.title, it.activityType].map(x => String(x || "").toLowerCase()).join(" ");
+      return hay.indexOf(query) !== -1;
+    });
+  }
+
+  // ---- C1: attendance % + <75% warning (display only — nothing -------
+  // written, no new SQL; computed from the same caller-bound RPC
+  // data the summary card already renders).
+  function timFix9AttPct(present, held) {
+    const h = Number(held) || 0, p = Number(present) || 0;
+    if (h <= 0) return null;
+    return Math.round((p / h) * 100);
+  }
+  function timFix9LowAttSubjects(rows) {
+    const out = [];
+    (rows || []).forEach(r => {
+      if (!r || !r.subject) return;
+      const pct = timFix9AttPct(r.present, r.held);
+      if (pct !== null && pct < 75) out.push({ subject: r.subject, pct: pct });
+    });
+    return out;
+  }
+
+  // ---- E1: scope label for the unpublish confirm -------------------------
+  function timFix9ScopeLabel(scope) {
+    if (scope === "theo-A") return "النظري — Group A (البنات)";
+    if (scope === "theo-B") return "النظري — Group B (العيال)";
+    if (/^prac-\d+$/.test(String(scope || ""))) return "العملي — المجموعة " + String(scope).slice(5);
+    if (scope === "all") return "الكل — العملي (1–19) + النظري (A/B)";
+    return String(scope || "");
+  }
+
+  // ---- G1: persistent online/offline header pill --------------------------
+  // Driven by window online/offline events + navigator.onLine —
+  // the file previously had NO such listeners, so a student who
+  // lost connection mid-session got no visible signal. The pill
+  // never claims "متصل" unless the browser reports online.
+  let timFix9NetInitDone = false;
+  function timFix9NetPillUpdate() {
+    try {
+      const el = (typeof document !== "undefined") ? document.getElementById("tim-net-pill") : null;
+      if (!el) return;
+      const online = (typeof navigator !== "undefined" && typeof navigator.onLine === "boolean") ? navigator.onLine : true;
+      el.textContent = online ? "🟢 متصل" : "📴 دون اتصال — تُعرض نسخة محفوظة";
+      el.className = "inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg border transition " + (online ? "bg-emerald-500/20 text-emerald-100 border-emerald-300/30" : "bg-amber-500/30 text-amber-100 border-amber-300/40");
+    } catch (e) {}
+  }
+  function timFix9NetInit() {
+    if (timFix9NetInitDone) return;
+    timFix9NetInitDone = true;
+    try {
+      if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+        window.addEventListener("online", timFix9NetPillUpdate);
+        window.addEventListener("offline", timFix9NetPillUpdate);
+      }
+    } catch (e) {}
+  }
+
+  // ---- B1: search refresh (§86 pattern — typing never rebuilds --------
+  // the view, so focus/caret/IME survive; only the agenda list is
+  // transplanted from an off-DOM render, and its PDF buttons are
+  // rebound scoped to the transplanted container).
+  let _timFix9LecSearchTimer = 0;
+  function timFix9LecSearchInput(e) {
+    portalUi.studentLecSearch = e.target.value;
+    clearTimeout(_timFix9LecSearchTimer);
+    _timFix9LecSearchTimer = setTimeout(timFix9LecSearchRefresh, 150);
+  }
+  function timFix9LecSearchRefresh() {
+    const box = (typeof document !== "undefined") ? document.getElementById("tim-fix9-lec-list") : null;
+    if (!box || typeof renderStudentPortalView !== "function") { timFix9LecSearchFullRender(); return; }
+    let fresh = null;
+    try {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = renderStudentPortalView();
+      fresh = tmp.querySelector("#tim-fix9-lec-list");
+    } catch (e) { fresh = null; }
+    if (!fresh) { timFix9LecSearchFullRender(); return; }
+    box.innerHTML = fresh.innerHTML;
+    try {
+      box.querySelectorAll("[data-open-pdf]").forEach(btn => btn.addEventListener("click", () => openInAppPdfViewer(btn.getAttribute("data-open-pdf"))));
+    } catch (e) {}
+  }
+  function timFix9LecSearchFullRender() {
+    const el = (typeof document !== "undefined") ? document.getElementById("tim-fix9-lec-search") : null;
+    const pos = (el && typeof el.selectionStart === "number") ? el.selectionStart : null;
+    renderApp();
+    const back = (typeof document !== "undefined") ? document.getElementById("tim-fix9-lec-search") : null;
+    if (back) {
+      back.focus();
+      const at = (pos === null) ? back.value.length : Math.min(pos, back.value.length);
+      try { back.setSelectionRange(at, at); } catch (e) {}
+    }
+  }
+
   function timFix5StudentPortalHtml() {
     if (typeof timGoogleViewingGeneric !== "undefined" && timGoogleViewingGeneric) {
       return `
@@ -28627,7 +29103,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try { if (prof.studentId && !String(prof.studentName || "").trim() && typeof timGoogleEnsureStudentName === "function") timGoogleEnsureStudentName(prof.googleEmail || "", prof.studentId, ""); } catch (e) {}
     const todayInfo = getOffsetDayInfo(0);
     const tomorrowInfo = getOffsetDayInfo(1);
-    const items = collectStudentLectures(prof, portalUi.studentDayTab);
+    const itemsAll = collectStudentLectures(prof, portalUi.studentDayTab);
+    // PHASE 2 FIX 9 (B1+B3): search + filters over the already-
+    // fetched, already-scoped list — no new fetch, no leak.
+    const items = timFix9FilterLectures(itemsAll, portalUi.studentLecSearch, portalUi.studentLecType, portalUi.studentLecSubject);
     const tabTitle = portalUi.studentDayTab === "tomorrow"
       ? `محاضرات غداً (${tomorrowInfo.arDay} – ${tomorrowInfo.isoDate})`
       : portalUi.studentDayTab === "today"
@@ -28707,6 +29186,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div id="sp-my-results-box" class="hidden border-t border-indigo-200 pt-3 space-y-2 text-xs"></div>
           </div>`;
         })()}
+        ${timFix9StudentHomeCardsHtml()}
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -28726,10 +29206,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <button data-sp-tab="today" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'today' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">📅 اليوم (${todayInfo.arDay})</button>
             <button data-sp-tab="week" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'week' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">🗓️ الأسبوع كامل</button>
           </div>
+          ${itemsAll.length ? `
+          <!-- PHASE 2 FIX 9 (B1+B3): search + filters — client-side only, over the student's own scoped list. -->
+          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+            <div class="relative flex-1 min-w-[160px]">
+              <input id="tim-fix9-lec-search" type="search" value="${escapeHtml(portalUi.studentLecSearch || "")}" placeholder="🔎 ابحث في محاضراتك: مادة / دكتور / موضوع…" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />
+            </div>
+            <select id="tim-fix9-lec-type" class="text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold">
+              <option value="all" ${portalUi.studentLecType === "all" ? "selected" : ""}>الكل (نظري + عملي)</option>
+              <option value="theo" ${portalUi.studentLecType === "theo" ? "selected" : ""}>📖 نظري فقط</option>
+              <option value="prac" ${portalUi.studentLecType === "prac" ? "selected" : ""}>🧪 عملي فقط</option>
+            </select>
+            <select id="tim-fix9-lec-subject" class="text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold">
+              <option value="all">كل المواد</option>
+              ${[...new Set(itemsAll.map(it => it.subject).filter(Boolean))].sort().map(s => `<option value="${escapeHtml(s)}" ${portalUi.studentLecSubject === s ? "selected" : ""}>${escapeHtml(s)}</option>`).join("")}
+            </select>
+          </div>` : ""}
         </div>
 
         <!-- Agenda Cards -->
-        <div class="space-y-3">
+        <div id="tim-fix9-lec-list" class="space-y-3">
           <div class="flex items-center justify-between px-1">
             <h3 class="text-sm font-extrabold text-white drop-shadow-xs">${tabTitle} (${items.length} محاضرات)</h3>
           </div>
@@ -28783,7 +29279,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           })() : `
             <div class="tim-gloss-card rounded-2xl border border-slate-200 p-8 text-center space-y-1.5">
               <div class="text-2xl">✨</div>
-              ${timFix5LecturesEmptyHtml(tabTitle)}
+              ${(itemsAll.length && !items.length) ? "🔎 لا توجد محاضرات مطابقة لبحثك أو الفلتر في مجموعتك — جرّب كلمة أخرى أو غيّر الفلتر." : timFix5LecturesEmptyHtml(tabTitle)}
             </div>
           `}
         </div>
@@ -28838,6 +29334,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${timGoogleDoctorSubjectCardHtml()}
 
         ${timGoogleDoctorCodeCardHtml()}
+
+        ${timFix9DoctorCountdownHtml()}
 
         <!-- Doctor's Teaching Load -->
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-2.5">
@@ -29040,6 +29538,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const spPrac = document.getElementById("sp-prac");
     if (spPrac) spPrac.addEventListener("change", e => { extState.studentProfile.pracGroup = parseInt(e.target.value, 10); saveExtState(); renderApp(); });
     document.querySelectorAll("[data-sp-tab]").forEach(b => b.addEventListener("click", () => { portalUi.studentDayTab = b.getAttribute("data-sp-tab"); renderApp(); }));
+    // PHASE 2 FIX 9 (B1+B3): lecture search (debounced, §86 pattern)
+    // + filters, and (A2) mark-all-read for the what's-new inbox.
+    const f9Search = document.getElementById("tim-fix9-lec-search");
+    if (f9Search) f9Search.addEventListener("input", timFix9LecSearchInput);
+    const f9Type = document.getElementById("tim-fix9-lec-type");
+    if (f9Type) f9Type.addEventListener("change", e => { portalUi.studentLecType = e.target.value; renderApp(); });
+    const f9Subj = document.getElementById("tim-fix9-lec-subject");
+    if (f9Subj) f9Subj.addEventListener("change", e => { portalUi.studentLecSubject = e.target.value; renderApp(); });
+    const f9MarkRead = document.getElementById("tim-fix9-mark-read");
+    if (f9MarkRead) f9MarkRead.addEventListener("click", () => { timFix9SetSeenAt(new Date().toISOString()); renderApp(); showToast("تم تعليم كل المستجدات كمقروءة.", "success"); });
 
     const spPdfBtn = document.getElementById("sp-export-pdf-btn");
     if (spPdfBtn) spPdfBtn.addEventListener("click", () => {
@@ -29266,10 +29774,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
     });
 
+    // PHASE 2 FIX 9 (E2): deleting a tomorrow plan now confirms
+    // first — it names the plan (subject + topic + date + group)
+    // and says the attached cloud file goes with it. Cancel =
+    // nothing deleted.
     document.querySelectorAll("[data-dp-del]").forEach(b => b.addEventListener("click", async () => {
       const _pid = b.getAttribute("data-dp-del");
       const _plan = extState.doctorTomorrowPlans.find(p => p.id === _pid) || null;
       const _pdfId = _plan ? (_plan.pdfFileId || "") : "";
+      if (typeof openModal !== "function") return;
+      const _planLabel = _plan ? [_plan.subject, _plan.topic, _plan.lectureDate ? ((DAY_AR_MAP[_plan.day] || _plan.day || "") + " " + _plan.lectureDate) : "", _plan.targetGroup, _plan.doctor].filter(Boolean).join(" — ") : "خطة محاضرة الغد";
+      openModal("🗑️ حذف خطة محاضرة الغد", `
+        <div class="space-y-3">
+          <p class="text-xs text-slate-600 leading-relaxed">سيُحذف نهائياً: <strong>${escapeHtml(_planLabel)}</strong> — لن تظهر هذه الخطة لطلاب المجموعة المستهدفة بعد الحذف.</p>
+          ${_pdfId ? `<p class="text-xs text-rose-700 font-bold leading-relaxed">⚠️ ملف المحاضرة المرفق بهذه الخطة سيُحذف أيضاً من السحابة لجميع الطلاب.</p>` : `<p class="text-xs text-slate-600 leading-relaxed">لا يوجد ملف مرفق بهذه الخطة.</p>`}
+        </div>
+      `, async () => {
       extState.doctorTomorrowPlans = extState.doctorTomorrowPlans.filter(p => p.id !== _pid);
       saveExtState(); renderApp();
       // PHASE 2 FIX 2 (row 13): a plan's attached file may live in
@@ -29287,6 +29807,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       } else {
         showToast("تم حذف الخطة، لكن ملفها ما زال في السحابة (" + (_r.reason || "تعذّر الحذف") + ") — احذفه من المكتبة أو اطلب من الأدمن.", "warning");
       }
+      }, "🗑️ حذف الخطة", "bg-rose-600 hover:bg-rose-700");
     }));
   }
 
@@ -32671,6 +33192,12 @@ async function timCodesPollCheck() {
     if (stu.batch) groupBits.push(esc(stu.batch));
     if (stu.theo_label) groupBits.push(esc(stu.theo_label));
     if (stu.prac_group) groupBits.push("المجموعة العملية " + esc(stu.prac_group));
+    // PHASE 2 FIX 9 (C1): per-subject % + the <75% warning list
+    // (display only — nothing written, no new SQL).
+    const attRows9 = subjList.map(s => ({ subject: s, present: (bySubject[s] || []).filter(e => e.status === "P").length, held: held[s] || (bySubject[s] || []).length }));
+    const attPctBySubj9 = {};
+    attRows9.forEach(r => { attPctBySubj9[r.subject] = timFix9AttPct(r.present, r.held); });
+    const lowAtt9 = timFix9LowAttSubjects(attRows9);
     return `
     <div class="space-y-3">
       ${st.offlineSnapshot ? `<p class="text-[11px] font-extrabold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">📴 دون اتصال — آخر نسخة محفوظة من ملخص حضورك.</p>` : ""}
@@ -32686,6 +33213,7 @@ async function timCodesPollCheck() {
         <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200"><div class="text-base font-extrabold text-rose-700">${absent}</div><div class="text-[10px] font-bold text-rose-800">محاضرة غبتها</div></div>
         <div class="p-2.5 rounded-xl bg-sky-50 border border-sky-200"><div class="text-base font-extrabold text-sky-700">${Object.keys(days).length}</div><div class="text-[10px] font-bold text-sky-800">يوم حضور</div></div>
       </div>
+      ${lowAtt9.length ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900">⚠️ حضورك في ${lowAtt9.map(x => esc(x.subject) + " " + x.pct + "%").join("، ")} — أقل من 75%. راجع الدكتور / الإدارة قبل أن يؤثر على وضعك.</div>` : ""}
 
       <div>
         <h4 class="text-xs font-extrabold text-slate-700 mb-1.5">حالتي اليوم (${esc(timAttDateLabel(d.today_date))})</h4>
@@ -32706,7 +33234,7 @@ async function timCodesPollCheck() {
         <h4 class="text-xs font-extrabold text-slate-700">سجلي الكامل حسب المادة</h4>
         ${subjList.map(subj => `
           <div>
-            <div class="text-[11px] font-extrabold text-slate-500 mb-1">${esc(subj)} — حضرت ${(bySubject[subj] || []).filter(e => e.status === "P").length} من ${held[subj] || (bySubject[subj] || []).length}</div>
+            <div class="text-[11px] font-extrabold text-slate-500 mb-1">${esc(subj)} — حضرت ${(bySubject[subj] || []).filter(e => e.status === "P").length} من ${held[subj] || (bySubject[subj] || []).length}${(attPctBySubj9[subj] === null || attPctBySubj9[subj] === undefined) ? "" : " (" + attPctBySubj9[subj] + "%)"}</div>
             <div class="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
               ${(bySubject[subj] || []).map(e => `
                 <div class="flex items-center justify-between gap-2 p-2 bg-white">
@@ -40951,6 +41479,8 @@ async function timCodesPollCheck() {
       timHelpBtn.classList.toggle("hidden", gateOpen);
       timHelpBtn.classList.toggle("inline-flex", !gateOpen);
     }
+    // PHASE 2 FIX 9 (G1): keep the connectivity pill live on every render.
+    try { timFix9NetInit(); timFix9NetPillUpdate(); } catch (e) {}
 
     document.querySelectorAll(".nav-btn").forEach(btn => {
       btn.classList.toggle("active", btn.getAttribute("data-view") === ui.activeView);
