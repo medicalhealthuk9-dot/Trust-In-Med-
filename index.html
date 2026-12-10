@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b1e2f24c9860" />
+  <meta name="tim-build" content="e837ae6933a1" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "b1e2f24c9860";
+  const TIM_BUILD_ID = "e837ae6933a1";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -10397,6 +10397,60 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       </div>`;
   }
 
+  // FIX15 — per-subject library on the STUDENT personal page.
+  // The personal page showed lectures only as a flat today/tomorrow
+  // list (renderTimLfStudentCloudSection). The owner (2026-12-10)
+  // wants every subject's lectures in its own library on the
+  // student page: «ضروري أن ينزلين كل مادة إلى مكتبتها». This
+  // section reads the SAME in-scope cloud list (timLfOwnGroupItems
+  // — own groups + 'All' ملزمة, fail-closed when unlinked) and
+  // groups it by subject with the §85 helper, one visible library
+  // block per subject. No fetch here: the background sync (§15)
+  // and the view binder keep the list fresh. Cards reuse
+  // timLfCardHtml, so a cached file carries its §83 «محفوظ دون
+  // إنترنت» badge, and the header counts how many are already
+  // saved offline in the app. All guards are defensive: a missing
+  // helper degrades to an empty string, never a broken page.
+  function renderTimLfStudentSubjectLibrary15() {
+    try {
+      if (typeof timLfState !== "undefined" && timLfState && timLfState.available === false) {
+        return `<div class="tim-gloss-card rounded-2xl border border-amber-200 p-4 text-xs text-amber-700 font-bold">📚 مكتبة موادّي غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_my_schedule_lecture_files.sql في Supabase.</div>`;
+      }
+      const _li15 = (typeof timLinkedStudentInfo === "function") ? timLinkedStudentInfo() : null;
+      if ((typeof ui !== "undefined" && ui && ui.role === "Student") && !_li15) {
+        return `<div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 text-xs text-slate-600 font-bold">📚 مكتبة موادّي تظهر هنا حسب مجموعتك فقط — اربط رقم قيدك أولاً من صفحتك الشخصية لعرض ملفات مجموعتك.</div>`;
+      }
+      if (!timLfState || !timLfState.lastFetchAt) return "";
+      if (typeof timLfItems !== "function" || typeof timLfOwnGroupItems !== "function") return "";
+      let items = timLfOwnGroupItems(timLfItems());
+      const prof15 = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      if (prof15.batch) items = items.filter(f => !f.batch || f.batch === prof15.batch);
+      const _stale15 = (typeof navigator !== "undefined" && navigator && navigator.onLine === false)
+        ? `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">📴 دون اتصال — هذه قائمة محفوظة قد تكون قديمة؛ الملفات الجديدة تظهر عند الاتصال بالإنترنت.</p>`
+        : ((typeof window !== "undefined" && window.__timFix5LfState === "error")
+          ? `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2">⚠️ تعذّر تحديث قائمة الملفات من السحابة الآن — المعروض قد يكون قديماً.</p>` : "");
+      if (!items.length) {
+        return `<div class="tim-gloss-card rounded-2xl border border-indigo-200 p-4 space-y-2">${_stale15}<h3 class="text-sm font-extrabold text-[#5B63F6]">📚 مكتبة موادّي — كل مادة في مكتبتها</h3><p class="text-xs text-slate-500">لا توجد ملفات لمجموعتك بعد — عندما يرفع دكتور أو مندوب ملف محاضرة أو ملزمة، يظهر هنا في مكتبة مادته ويُحفظ تلقائياً في جهازك.</p></div>`;
+      }
+      const savedIds15 = (typeof timLib83State !== "undefined" && timLib83State && timLib83State.savedIds) ? timLib83State.savedIds : {};
+      const savedCount15 = items.filter(f => f && f.id && savedIds15[f.id]).length;
+      const groups15 = (typeof timLibSubjectGroupsOf85 === "function")
+        ? timLibSubjectGroupsOf85(items)
+        : ((typeof timLibGroup83 === "function") ? timLibGroup83(items) : [{ subject: "عام", items: items }]);
+      const head15 = `<div class="flex flex-wrap items-center justify-between gap-2 px-1">
+          <h3 class="text-sm font-extrabold text-[#5B63F6]">📚 مكتبة موادّي — كل مادة في مكتبتها (${items.length})</h3>
+          <span class="text-[10px] font-bold text-emerald-700">📴 محفوظ في التطبيق دون إنترنت: ${savedCount15} من ${items.length}</span>
+        </div>
+        <p class="text-[11px] text-slate-500 px-1">تُحفظ الملفات تلقائياً في التطبيق على جهازك دون إنترنت فور نشرها في السحابة — دون أن تضغط شيئاً، وليست في مجلد التنزيلات.</p>`;
+      const block15 = g => `
+      <div class="space-y-3">
+        <h4 class="text-sm font-extrabold text-[#5B63F6] px-1">📖 ${escapeHtml(g.subject)} (${g.items.length})</h4>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${g.items.map(f => timLfCardHtml(f, { noDelete: true })).join("")}</div>
+      </div>`;
+      return `<div class="tim-gloss-card rounded-2xl border border-indigo-200 p-4 space-y-3">${_stale15}${head15}${groups15.map(block15).join("")}</div>`;
+    } catch (e) { return ""; }
+  }
+
   // ---- binding ------------------------------------------------------------
   function bindTimLfEvents() {
     if (["student-portal", "library", "doctor-portal"].indexOf(ui.activeView) !== -1) {
@@ -12214,6 +12268,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       parts.push('<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">⬇️ تُحفظ الآن في جهازك…</span>');
     } else if (timLib83State.savedIds[f.id] || timLibLocalTwin83(f)) {
       parts.push('<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">✓ محفوظة في جهازك</span>');
+      // FIX15: the offline marker the owner asked for — the file is
+      // cached inside the app and opens without internet. It is
+      // NOT in the phone's Downloads folder (browsers block silent
+      // downloads); the in-app cache is the honest save.
+      parts.push('<span class="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">📴 محفوظ دون إنترنت</span>');
     }
     const rem = timLibRemainingLabel83(f.created_at);
     if (rem) parts.push('<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">' + escapeHtml(rem) + "</span>");
@@ -12573,6 +12632,95 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return r;
     };
   }
+
+  // ============================================================ FIX15
+  // AUTOMATIC OFFLINE SAVE — background sync (owner, 2026-12-10):
+  // «أول ما ينشر إلى السحابة... تحفظ عنده مباشرة أول ما يفتح
+  // الإنترنت... تنزل تلقائيا على هواتف الطلاب اللي معاهم حساب
+  // Google». The §83 auto-download already saves every in-scope
+  // file into IndexedDB, but it only ever ran after timLfRefresh
+  // — and timLfRefresh only ran when a lecture view rendered or
+  // the tab came back to the foreground. A file published while
+  // the app sat open (or while the student was on another view)
+  // was never fetched until he navigated. There was no periodic
+  // refresh, no `online` hook and no boot hook for lectures.
+  // This installer adds all three, student-only, guarded by the
+  // pure gate below (harness-tested): the sync runs only while a
+  // linked student with a proven session (personal code in memory
+  // OR Google account on the profile) is online, auto-save is on,
+  // and 5 minutes passed since the last run. The refresh itself
+  // re-uses the §83 wrapper, so the bytes still go through the
+  // scoped list + the scoped byte RPC — an out-of-scope file is
+  // never fetched, and an already-saved file is never re-fetched.
+  // HONESTY: the save is the in-app IndexedDB cache (the file
+  // opens offline inside the app). A web app cannot silently
+  // write into the phone's Downloads folder — browsers block
+  // that — so no download prompt is ever triggered and nothing
+  // here claims the file lands in Downloads.
+  var timFix15State = { installed: false, lastSyncAt: 0, timer: null };
+  var TIM_FIX15_SYNC_MS = 5 * 60 * 1000;
+
+  // Pure sync gate (harness-tested).
+  function timFix15SyncShouldRun15(o) {
+    const v = o || {};
+    if (v.role !== "Student") return false;
+    if (v.online === false) return false;
+    if (v.hidden) return false;
+    if (!v.autoEnabled) return false;
+    if (!v.linkedRegId) return false;
+    if (!v.hasCode && !v.hasGoogleEmail) return false;
+    if (v.fetching) return false;
+    const last = Number(v.lastSyncAtMs || 0);
+    const now = Number(v.nowMs || 0);
+    const min = Number(v.minIntervalMs || 0);
+    if (last && now - last < min) return false;
+    return true;
+  }
+
+  async function timFix15BackgroundSync15() {
+    try {
+      const on = (typeof timLibAutoEnabled83 === "function") ? timLibAutoEnabled83() : true;
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
+      const code = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : "";
+      const gate = {
+        role: (typeof ui !== "undefined" && ui && ui.role) || "",
+        online: (typeof navigator !== "undefined" && navigator) ? navigator.onLine : true,
+        hidden: (typeof document !== "undefined" && document) ? !!document.hidden : false,
+        autoEnabled: on,
+        linkedRegId: String(prof.studentId || ""),
+        hasCode: !!code,
+        hasGoogleEmail: !!String(prof.googleEmail || ""),
+        fetching: !!(typeof timLfState !== "undefined" && timLfState && timLfState.fetching),
+        nowMs: Date.now(),
+        lastSyncAtMs: timFix15State.lastSyncAt,
+        minIntervalMs: TIM_FIX15_SYNC_MS
+      };
+      if (!timFix15SyncShouldRun15(gate)) return false;
+      timFix15State.lastSyncAt = Date.now();
+      if (typeof timLfRefresh === "function") { try { await timLfRefresh(false); } catch (e) {} }
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function timFix15InstallBackgroundSync15() {
+    try {
+      if (timFix15State.installed) return;
+      timFix15State.installed = true;
+      if (typeof setInterval === "function") {
+        timFix15State.timer = setInterval(function () { try { timFix15BackgroundSync15(); } catch (e) {} }, TIM_FIX15_SYNC_MS);
+      }
+      if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+        window.addEventListener("online", function () { try { setTimeout(function () { timFix15BackgroundSync15(); }, 1500); } catch (e) {} });
+      }
+      // One prompt sync shortly after install (a just-signed-in
+      // student gets new files saved without waiting 5 minutes;
+      // the 30 s refresh throttle makes a duplicate harmless).
+      if (typeof setTimeout === "function") {
+        setTimeout(function () { try { timFix15BackgroundSync15(); } catch (e) {} }, 3000);
+      }
+    } catch (e) {}
+  }
+  try { timFix15InstallBackgroundSync15(); } catch (e) {}
 
   // timLfCardHtml: inject the §83 badge row into every cloud card
   // (Library + Student Portal share this renderer).
@@ -30630,7 +30778,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${renderAnnouncementsView84()}
       </div>`;
     }
-    return renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection() + renderTimAttStudentSection();
+    return renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection() + (typeof renderTimLfStudentSubjectLibrary15 === "function" ? renderTimLfStudentSubjectLibrary15() : "") + renderTimAttStudentSection();
   }
 
   function renderStudentPortalView() {
