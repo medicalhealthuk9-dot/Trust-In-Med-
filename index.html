@@ -12653,6 +12653,37 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return false; }
   }
 
+  // PHASE 2 FIX 12: a Representative POSTS announcements too (his
+  // own publish path is the JWT Rep RPC — he holds no Admin code).
+  // Manage (delete ANY announcement, republish) stays Admin / Super
+  // Admin; the Rep deletes only his own rows (timAnnCanDelete84).
+  function timAnnCanPost84() {
+    try {
+      return typeof ui !== "undefined" && ui &&
+        ["Admin", "Super Admin", "Representative"].indexOf(ui.role) !== -1;
+    } catch (e) { return false; }
+  }
+
+  // PHASE 2 FIX 12: may THIS session delete THIS announcement?
+  // Admin / Super Admin: any row. Representative: only rows he
+  // posted himself (created_by_role + created_by_email match his
+  // own email — the server re-checks the same rule, so a forged
+  // button cannot delete anyone else's announcement). Everyone
+  // else: no.
+  function timAnnCanDelete84(a) {
+    try {
+      const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+      if (role === "Admin" || role === "Super Admin") return true;
+      if (role === "Representative") {
+        if (!a || a.created_by_role !== "Representative") return false;
+        const em = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "").toLowerCase() : "";
+        const up = String((a && a.created_by_email) || "").toLowerCase();
+        return !!em && !!up && em === up;
+      }
+      return false;
+    } catch (e) { return false; }
+  }
+
   // ---- RPC layer ------------------------------------------------------------
   // One round-trip through the decoupled codes client (FIX2), same
   // tagged-result posture as lecture files / attendance: callers
@@ -12732,6 +12763,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       body: String(a.body || ""),
       created_by: String(a.created_by || ""),
       created_by_role: String(a.created_by_role || ""),
+      // PHASE 2 FIX 12: keep the audience + sender email — the Rep
+      // own-delete button needs created_by_email, and the scope is
+      // shown to staff. Older rows / older servers leave them "".
+      created_by_email: String(a.created_by_email || ""),
+      target_scope: String(a.target_scope || "ALL"),
       created_at: String(a.created_at || ""),
       expires_at: String(a.expires_at || "")
     })).sort((x, y) => (Date.parse(y.created_at) || 0) - (Date.parse(x.created_at) || 0));
@@ -12770,6 +12806,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (a && a.created_by) return a.created_by;
     if (a && a.created_by_role === "Super Admin") return "المشرف الأعلى";
     if (a && a.created_by_role === "Admin") return "الإدارة";
+    if (a && a.created_by_role === "Representative") return "المندوب";
     return "الإدارة";
   }
 
@@ -12836,6 +12873,34 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!force && timAnn84State.lastFetchAt && now - timAnn84State.lastFetchAt < 30000) {
       return timAnn84State.items;
     }
+    // PHASE 2 FIX 12: a Representative holds no access code and no
+    // linked رقم القيد, so neither the staff-code list nor the
+    // student-proven list below can ever serve him — his التعاميم
+    // view was always empty. He lists through the JWT Rep RPC
+    // (his Google session proves him; the server returns every
+    // active announcement so he can manage his own).
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      timAnn84State.fetching = true;
+      timAnn84State.lastFetchAt = now;
+      try {
+        const _rep = await timAnnRpc84("tim_rep_list_announcements", {}, 12000);
+        if (_rep.ok && Array.isArray(_rep.data)) {
+          timAnn84State.available = true;
+          const items = timAnnNormalize84(_rep.data);
+          const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
+          const changed = sig !== timAnn84State.sig;
+          timAnn84State.items = items;
+          timAnn84State.sig = sig;
+          timAnn84State.loaded = true;
+          timAnnOnFetch84(items);
+          if (changed && typeof ui !== "undefined" && ui && ui.activeView === "announcements" && typeof renderApp === "function") renderApp();
+        } else if (_rep && _rep.kind === "missing") {
+          timAnn84State.available = false; // SQL not run yet — stay silent
+        }
+      } catch (e) { /* best-effort only */ }
+      timAnn84State.fetching = false;
+      return timAnn84State.items;
+    }
     const code = timAnnSessionCode84();
     if (!code) {
       // PHASE 2 FIX 3 (A3): a Google-only / code-only student holds
@@ -12884,7 +12949,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---- the announcements view ---------------------------------------------------
   function timAnnCardHtml84(a) {
-    const manage = timAnnCanManage84();
+    // PHASE 2 FIX 12: delete is per-announcement — a Rep sees it
+    // only on his own rows (timAnnCanDelete84); Admin / Super Admin
+    // see it on every row.
+    const manage = timAnnCanDelete84(a);
     const rem = timAnnRemainingLabel84(a.expires_at);
     return `
       <div class="tim-gloss-card rounded-2xl border border-amber-200 p-4 space-y-2">
@@ -12902,7 +12970,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function renderAnnouncementsView84() {
-    const manage = timAnnCanManage84();
+    // PHASE 2 FIX 12: the compose button is the POST gate — a
+    // Representative posts too (timAnnCanPost84). Delete buttons
+    // inside the cards are per-announcement (timAnnCanDelete84).
+    const manage = timAnnCanPost84();
     let body;
     if (!timAnn84State.loaded && timAnn84State.available === false) {
       // SQL not run yet (feature-detected): the honest empty
@@ -12931,7 +13002,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---- compose / post -----------------------------------------------------------
   function timAnnOpenCompose84() {
-    if (!timAnnCanManage84()) return;
+    if (!timAnnCanPost84()) return;
     if (typeof openModal !== "function") return;
     const _scopeHtml = (typeof timFix3AnnScopeOptionsHtml === "function") ? timFix3AnnScopeOptionsHtml("ALL") : '<option value="ALL">📣 كل المجموعات (عملي + نظري)</option>';
     openModal("✉️ إرسال تعميم", `
@@ -12977,11 +13048,42 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function timAnnPost84(title, body, hours, targetScope) {
+    const scope = String(targetScope || "ALL");
+    // PHASE 2 FIX 12: a Representative holds no access code, so the
+    // staff-code poster below can never serve him — he posts through
+    // the JWT Rep RPC (his Google session proves him; the server
+    // validates the scope and stamps him as the sender). The
+    // verified-success tail below is shared: it re-lists from the
+    // cloud and claims delivery only when the new id is seen back.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      let repRes = await timAnnRpc84("tim_rep_post_announcement", {
+        p_title: title, p_body: body, p_hours: hours,
+        p_target_scope: scope === "ALL" ? null : scope
+      }, 12000);
+      if (!repRes.ok && repRes.kind === "missing") {
+        showToast("نشر المندوب غير مفعّل بعد على الخادم — اطلب من السوبر أدمن تشغيل ملف tim_role_publish_fix12.sql في Supabase.", "error");
+        return;
+      }
+      if (repRes.ok && repRes.data && repRes.data.ok === true) {
+        const _newId = String((repRes.data && repRes.data.id) || "");
+        await timAnnFetch84(true);
+        const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : true;
+        if (_seen) showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". يراه الطلاب عند فتحهم التعاميم (لا يوجد إشعار فوري).", "success");
+        else showToast("تم الإرسال لكن تعذّر التأكد من ظهوره في السحابة — افتح التعاميم من جهاز آخر للتأكد.", "warning");
+        if (typeof timSndNoteOwnAction81 === "function") { try { timSndNoteOwnAction81(); } catch (e) {} }
+        await timAnnFetch84(true);
+        timAnnMarkSeen84();
+        if (typeof renderApp === "function") renderApp();
+      } else {
+        const msg = (repRes.data && repRes.data.error) || repRes.error || "خطأ غير معروف";
+        showToast("تعذّر إرسال التعميم — " + msg, "error");
+      }
+      return;
+    }
     const code = timAnnSessionCode84();
     if (!code) { showToast("تعذّر الإرسال — لا توجد جلسة صالحة.", "error"); return; }
     // PHASE 2 FIX 3 (A1/A3): the announcement carries its audience
     // (5-arg overload); pre-Fix-3 server → retry with the old 4 args.
-    const scope = String(targetScope || "ALL");
     let res = await timAnnRpc84("tim_post_announcement", {
       p_code: code, p_title: title, p_body: body, p_hours: hours,
       p_target_scope: scope === "ALL" ? null : scope
@@ -13015,8 +13117,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---- delete -------------------------------------------------------------------
   function timAnnAskDelete84(id) {
-    if (!timAnnCanManage84()) return;
     const a = timAnn84State.items.find(x => x.id === id) || {};
+    // PHASE 2 FIX 12: delete is per-announcement — a Rep may only
+    // be asked about his own rows (Admin / Super Admin: any row).
+    if (!timAnnCanDelete84(a)) return;
     if (typeof openModal !== "function") return;
     openModal("🗑️ حذف التعميم", `
       <div class="space-y-3">
@@ -13026,6 +13130,32 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function timAnnDelete84(id) {
+    // PHASE 2 FIX 12: a Representative deletes only his own
+    // announcements, through the JWT Rep RPC (the server checks
+    // created_by_role + created_by_email against his Google JWT).
+    // The verified-gone tail below is shared.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const _a = timAnn84State.items.find(x => x.id === id) || {};
+      if (!timAnnCanDelete84(_a)) { showToast("المندوب يحذف فقط التعاميم التي أرسلها هو.", "error"); return; }
+      const repRes = await timAnnRpc84("tim_rep_delete_announcement", { p_id: id }, 12000);
+      if (!repRes.ok && repRes.kind === "missing") {
+        showToast("حذف المندوب غير مفعّل بعد على الخادم — اطلب من السوبر أدمن تشغيل ملف tim_role_publish_fix12.sql في Supabase.", "error");
+        return;
+      }
+      if (repRes.ok && repRes.data && repRes.data.ok === true) {
+        await timAnnFetch84(true);
+        const _gone = !timAnn84State.items.some(a => a.id === id);
+        if (_gone) {
+          showToast("✅ حُذف التعميم نهائياً من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب.", "success");
+          if (!timAnn84State.items.length) { try { timAnnSetSeenMarker84(new Date().toISOString()); } catch (e) {} }
+        } else showToast("⚠️ الخادم قبل الحذف لكن التعميم ما زال ظاهراً في السحابة — أعد المحاولة.", "error");
+        if (typeof renderApp === "function") renderApp();
+      } else {
+        const msg = (repRes.data && repRes.data.error) || repRes.error || "خطأ غير معروف";
+        showToast("تعذّر حذف التعميم — " + msg, "error");
+      }
+      return;
+    }
     const code = timAnnSessionCode84();
     if (!code) { showToast("تعذّر الحذف — لا توجد جلسة صالحة.", "error"); return; }
     const res = await timAnnRpc84("tim_delete_announcement", { p_code: code, p_id: id }, 12000);
@@ -26415,26 +26545,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${extUi.coordTab === "announcements" ? `
           <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
             <p class="text-[11px] text-slate-600 leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">الإعلانات هنا تُنشر للسحابة وتظهر لجميع الطلاب في بواباتهم لمدة أسبوع (قابلة للحذف من هنا في أي وقت). الإعلانات القديمة المحفوظة على هذا الجهاز فقط تظهر أسفل بعلامة «محلي فقط» — انشرها من جديد إن أردت أن يراها الطلاب.</p>
-            ${timAnnCanManage84() ? `
+            ${timAnnCanPost84() ? `
               <form id="coord-ann-form" class="flex flex-wrap gap-2">
                 <input id="ann-title" type="text" required placeholder="عنوان الإعلان الأكاديمي..." class="text-xs p-2 rounded-xl border border-slate-300 flex-1 min-w-[200px]" />
                 <input id="ann-body" type="text" required placeholder="تفاصيل الإعلان للدفعة..." class="text-xs p-2 rounded-xl border border-slate-300 flex-[2] min-w-[240px]" />
                 <button type="submit" class="bg-[#5B63F6] text-white text-xs font-bold px-4 py-2 rounded-xl">نشر إعلان للجميع</button>
               </form>
-            ` : '<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">نشر الإعلانات للسوبر أدمن والأدمن فقط — الدكتور والمندوب والطالب يقرؤون الإعلانات ولا ينشرونها.</p>'}
+            ` : '<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">نشر الإعلانات للسوبر أدمن والأدمن والمندوب — الدكتور والطالب يقرؤون الإعلانات ولا ينشرونها.</p>'}
             <div class="space-y-2">
               ${timAnn84State.items.length ? timAnn84State.items.map(an => `
                 <div class="p-3 rounded-xl bg-rose-50/60 border border-rose-200 text-xs">
                   <div class="flex justify-between gap-2"><strong class="text-[#5B63F6]">📢 ${escapeHtml(an.title)}</strong><span class="text-slate-400 font-en">${escapeHtml((an.created_at || "").slice(0, 16).replace("T", " "))}</span></div>
                   <p class="text-slate-700 mt-1">${escapeHtml(an.body)}</p>
-                  ${timAnnCanManage84() ? `<button data-coord-ann-del="${an.id}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold">حذف الإعلان</button>` : ''}
+                  ${timAnnCanDelete84(an) ? `<button data-coord-ann-del="${an.id}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold">حذف الإعلان</button>` : ''}
                 </div>
               `).join("") : '<div class="text-xs text-slate-500">لا توجد إعلانات منشورة حالياً.</div>'}
               ${extState.announcements.length ? extState.announcements.filter(an => !timAnn84State.items.some(c => c.title === an.title && c.body === an.body)).map(an => `
                 <div class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-xs">
                   <div class="flex justify-between gap-2"><strong class="text-slate-600">📢 ${escapeHtml(an.title)}</strong><span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">محلي فقط — لا يراه الطلاب</span></div>
                   <p class="text-slate-700 mt-1">${escapeHtml(an.body)}</p>
-                  ${timAnnCanManage84() ? `<button data-coord-ann-republish="${escapeHtml(an.id)}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold">انشر للجميع</button>` : ''}
+                  ${timAnnCanPost84() ? `<button data-coord-ann-republish="${escapeHtml(an.id)}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold">انشر للجميع</button>` : ''}
                 </div>
               `).join("") : ''}
             </div>
@@ -34220,6 +34350,10 @@ async function timCodesPollCheck() {
   function timDpReasonText(res) {
     if (!res) return "سبب غير معروف";
     if (res.kind === "offline") return "لا يوجد اتصال بالإنترنت الآن";
+    // PHASE 2 FIX 12: the plans gate now binds the doctor — say
+    // the true reason instead of the generic "no permission".
+    if (res.error === "doctor_not_bound") return "انشر الخطط من حساب دكتور مربوط برقم الوظيفة — حسابك الحالي بلا ربط";
+    if (res.error === "doctor_mismatch") return "الخطط تُنشر باسمك فقط — لا يمكن النشر باسم دكتور آخر";
     if (res.kind === "rejected") return "الرمز لا يملك صلاحية النشر";
     return res.error || "خطأ غير متوقع";
   }

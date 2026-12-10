@@ -189,6 +189,30 @@
 --      RPCs silently drop — put later changes in a NEW file
 --      appended here.
 --
+--  20. tim_role_publish_fix12.sql       (FIX 12, 2026-12-10 — NEW,
+--      run once, AFTER #12 tim_upload_identity.sql, #13
+--      tim_accounts_fix2.sql, tim_doctor_job_session.sql,
+--      tim_announcements84.sql, tim_announcements_my.sql (Fix 3),
+--      tim_rep_lecture_manage.sql (Fix 1) and tim_doctor_plans.sql
+--      (§65). Role publish-path audit: (F1) tim_publish_doctor_plans
+--      redefined — gate via tim_fx1_any_code_role (shared code, §67
+--      private code, live job-number session token) + Doctor bound
+--      to his own resolved account name (4-arg overload added);
+--      (F2) NEW Rep announcement RPCs (JWT): tim_rep_post_
+--      announcement / tim_rep_list_announcements / tim_rep_delete_
+--      announcement (own-only) + created_by_email column. Until
+--      #20 runs, a job-number doctor's plan publish is refused
+--      (honest local-only warning) and the Rep has no announcement
+--      publish path (honest "not enabled yet" message naming this
+--      file). NEVER re-run tim_doctor_plans.sql afterwards (it
+--      would reinstall the shared-code-only plans gate).
+--      Do not re-run tim_announcements84.sql either (it would
+--      reinstall the shared-code-only announcement gates). FIX 11 owns
+--      tim_list_announcements (its A2 leak fix re-scopes it): the
+--      session-token gate patch for that function is documented in
+--      this file's header — merge it into Fix 11's version, do not
+--      redefine the function here.
+--
 --  OWNER SQL STILL TO RUN (from the student audit — the client now
 --  names each file honestly instead of failing silently):
 --   * tim_rate_limit.sql (#7) — online code-guessing lockout; until
