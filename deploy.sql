@@ -189,6 +189,30 @@
 --      RPCs silently drop — put later changes in a NEW file
 --      appended here.
 --
+--  FIX 11 SQL — tim_upload_target_required_fix11.sql (FIX 11,
+--      2026-12-10 — NEW, run once, AFTER #19 tim_exam_dates.sql
+--      and BEFORE #20 tim_role_publish_fix12.sql. Scoping-leak
+--      server fix: (L1) tim_rep_upload_lecture redefined — an
+--      empty target list returns target_group_required instead of
+--      defaulting to ['All']; (L2) tim_upload_lecture_file (13-arg
+--      ONLY) redefined — a NULL/empty target returns
+--      target_group_required instead of skipping the group check
+--      and storing NULL; (L2 readers) tim_list_my_lecture_files /
+--      tim_get_my_lecture_file redefined — a target-less row is
+--      never served to a student; (A2) tim_list_announcements
+--      redefined — Fix 12 session-token gate patch merged
+--      (job-number doctor accepted as Doctor via
+--      tim_code_role94), Student codes refused outright, row shape
+--      gains target_scope; (S3) NEW tim_get_published_batch —
+--      catalogs + report only, never the schedule. Until this
+--      runs, target-less uploads are refused by the CLIENT only
+--      (the old server defaults still stand) and the student
+--      portals still fetch the whole 'official' row for catalogs
+--      + report. This file has NO dependency on #20 (it does not
+--      reference created_by_email) — it must run BEFORE #20 all
+--      the same, so the merged gate patch is live when the Rep
+--      RPCs arrive. NEVER re-run an earlier file afterwards.
+--
 --  20. tim_role_publish_fix12.sql       (FIX 12, 2026-12-10 — NEW,
 --      run once, AFTER #12 tim_upload_identity.sql, #13
 --      tim_accounts_fix2.sql, tim_doctor_job_session.sql,

@@ -1390,7 +1390,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (timLedgerCloudPub.busy) { timLedgerCloudPub.pending = true; return { ok: false, kind: "pending" }; }
     timLedgerCloudPub.busy = true;
     try {
-      await timPublishAllToCloud(timGetSessionCode());
+      // PHASE 2 FIX 11 (S2): a ledger save publishes the REPORT
+      // only — it must never silently re-publish schedule scopes.
+      await timPublishAllToCloud(timGetSessionCode(), "report-only");
       timLedgerCloudPub.busy = false;
       if (timLedgerCloudPub.pending) { timLedgerCloudPub.pending = false; timLedgerCloudPublishKick(); }
       return { ok: true };
@@ -1415,7 +1417,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof timPublishAllToCloud !== "function") return false;
     if (timLedgerCloudPub.busy) { timLedgerCloudPub.pending = true; return true; }
     let p;
-    try { p = timPublishAllToCloud(timGetSessionCode()); }
+    // PHASE 2 FIX 11 (S2): a ledger save publishes the REPORT
+    // only — it must never silently re-publish schedule scopes.
+    try { p = timPublishAllToCloud(timGetSessionCode(), "report-only"); }
     catch (e) { p = Promise.reject(e); }
     Promise.resolve(p).catch(() => {
       try { showToast("تم الحفظ على هذا الجهاز — تعذّر النشر السحابي الآن، اضغط «نشر» ليصل لكل الأجهزة.", "error"); } catch (e) {}
@@ -2688,6 +2692,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return r.data || null;
   }
 
+  // PHASE 2 FIX 11 (S3): the BATCH-PUBLIC read — catalogs + report
+  // only, NEVER the schedule. The legacy 'official' row still
+  // carries per-group schedule keys (last published 2026-12-07,
+  // before the strip landed), and tim_get_published_schedule
+  // returns the whole payload to any valid code. Students must
+  // never call that reader: this RPC (tim_get_published_batch,
+  // Fix 11 SQL #20) returns only the batch-wide keys, gated the
+  // same way (any role code, or a Google JWT when no code).
+  async function timFetchPublishedBatch() {
+    if (!(await timEnsureCodesClient())) return undefined;
+    const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    const r = await timWithTimeout(supabaseClient.rpc("tim_get_published_batch", { p_code: code || null }), 8000);
+    if (!r || r.__timTimeout || r.error) return undefined;
+    if (r.data && r.data.ok === false) return undefined; // gate refusal
+    return r.data || null;
+  }
+
   function openPublishScheduleModal() {
     // REPCLOUD90 (§90): the Representative persona may publish —
     // his session IS an Admin-code session, which is what the
@@ -2853,8 +2874,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // what the admin published. The SCHEDULE itself comes only
       // from the scoped fetch below; the legacy payload's prac/theo
       // are never read.
+      // PHASE 2 FIX 11 (S3): fetch the batch-public keys through
+      // the scoped batch reader — the whole-schedule payload must
+      // never reach a student device at all, even to be discarded.
       try {
-        const legacy = await timFetchPublishedSchedule();
+        const legacy = await timFetchPublishedBatch();
         if (legacy && typeof legacy === "object" && typeof timApplyPublishedCatalogs === "function") timApplyPublishedCatalogs(legacy);
       } catch (e) { /* catalogs: offline — local lists stay */ }
       const mine = await timFetchMySchedule(); // {scopes} or {scopes:{}, refused:true} or {scopes:{}, missing:true} or undefined
@@ -3759,7 +3783,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // report) in one RPC call via timPublishAllToCloud. The
     // report-only flow below remains only as a fallback for a
     // build without the smart-bundle module.
-    if (typeof timPublishAllToCloud === "function") return timPublishAllToCloud(code);
+    // PHASE 2 FIX 11 (S2): a report publish publishes the REPORT
+    // only — it must never silently re-publish schedule scopes.
+    if (typeof timPublishAllToCloud === "function") return timPublishAllToCloud(code, "report-only");
     const current = await timFetchPublishedSchedule();
     if (current === undefined) {
       // Never publish blind: without the current payload we cannot
@@ -3819,7 +3845,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (ui.activeView !== "student-portal" && ui.activeView !== "doctor-portal") return;
     timReportCloudUi.fetching = true;
     try {
-      const payload = await timFetchPublishedSchedule();
+      // PHASE 2 FIX 11 (S3): the report + catalogs come through
+      // the batch-public reader — the legacy schedule reader must
+      // never be called from a student/doctor portal.
+      const payload = await timFetchPublishedBatch();
       // CATALOG_SYNC (§64): the same payload carries the shared
       // catalogs — apply them (newer-wins) so a doctor/lab/subject
       // change published from another device reaches this device's
@@ -5155,6 +5184,36 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // group (sched-theo-A/B, sched-prac-1..19); publishing one scope
   // never touches another. The 'official' row keeps ONLY the report
   // + catalogs now (prac/theo/publishedAt are stripped from it).
+  // PHASE 2 FIX 11 (S2) — PURE: normalise a publish scope argument
+  // into { reportOnly: bool, scopes: [{kind, group}] }. Throws on a
+  // missing / empty / unknown scope — NEVER defaults to ALL 21
+  // scopes. Valid: "all" (explicit), one scope id ("theo-A" /
+  // "theo-B" / "prac-N"), an array of scope ids, or "report-only"
+  // (report row only, no scopes).
+  function timFix11NormalizePublishScope(scope, allGroups) {
+    if (scope === undefined || scope === null || scope === "") throw new Error("نطاق النشر غير محدد — حدّد نطاقاً قبل النشر؛ النشر بلا نطاق مرفوض حمايةً للطلاب.");
+    const _parse = (s) => {
+      if (s === "theo-A") return { kind: "theo", group: "A" };
+      if (s === "theo-B") return { kind: "theo", group: "B" };
+      const _m = String(s || "").match(/^prac-(\d{1,2})$/);
+      if (_m) return { kind: "prac", group: parseInt(_m[1], 10) };
+      return null;
+    };
+    if (scope === "report-only") return { reportOnly: true, scopes: [] };
+    if (scope === "all") {
+      return { reportOnly: false, scopes: [{ kind: "theo", group: "A" }, { kind: "theo", group: "B" }]
+        .concat((allGroups || []).map(g => ({ kind: "prac", group: g.id }))) };
+    }
+    if (Array.isArray(scope)) {
+      const list = scope.map(_parse).filter(Boolean);
+      if (!list.length) throw new Error("نطاق النشر فارغ — حدّد نطاقاً واحداً على الأقل قبل النشر.");
+      return { reportOnly: false, scopes: list };
+    }
+    const sel = _parse(scope);
+    if (!sel) throw new Error("نطاق النشر غير معروف («" + String(scope) + "») — حدّد نطاقاً صحيحاً قبل النشر.");
+    return { reportOnly: false, scopes: [sel] };
+  }
+
   async function timPublishAllToCloud(code, scope) {
     // PHASE 2 FIX 6: never publish demo data — a demo lecture reaching
     // students would look official. Clear the demo first.
@@ -5178,11 +5237,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // other role still needs a retained session code.
       const _isRepPub = (typeof ui !== "undefined" && ui && ui.role === "Representative");
       if (!_code && !_isRepPub) throw new Error("انتهت الجلسة — سجّل دخولك من جديد.");
-      const sel = (scope === "theo-A" || scope === "theo-B") ? { kind: "theo", group: scope.slice(-1) }
-        : (/^prac-\d+$/.test(scope || "") ? { kind: "prac", group: parseInt(scope.slice(5), 10) } : null);
-      const scopesToPublish = sel ? [sel]
-        : [{ kind: "theo", group: "A" }, { kind: "theo", group: "B" }]
-            .concat((state.groups || []).map(g => ({ kind: "prac", group: g.id })));
+      // PHASE 2 FIX 11 (S2): the scope is REQUIRED — an omitted
+      // scope used to mean "ALL 21 scopes", so a report save, a
+      // ledger save or a catalog save silently re-published (and
+      // un-unpublished) every group.
+      const _norm11 = timFix11NormalizePublishScope(scope, state.groups);
+      const scopesToPublish = _norm11.scopes;
       // Report + catalogs still ride the legacy 'official' row (unchanged).
       const report = timBuildReportPayload();
       const catsAdd64 = (typeof timBuildCatalogsAddition === "function") ? timBuildCatalogsAddition() : null;
@@ -5453,7 +5513,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           await timPublishAllToCloud(code, scope);
           close();
           const _bm = (typeof window !== "undefined" && window.__timFix3BundleMissing) ? " (ملاحظة: النشر الذري غير مفعّل بعد — شغّل ملف tim_publish_schedule_bundle.sql في Supabase؛ تم النشر بالنظام القديم نطاقاً نطاقاً.)" : " — نُشرت كل النطاقات دفعة واحدة وتم التحقق من السحابة.";
-          showToast("✅ تم النشر — الجدول والتقرير محفوظان في السحابة، ويراهما الطلاب والدكاترة عند فتح بوابتهم." + _bm, "success");
+          // PHASE 2 FIX 11 (S2): the toast names the scope that was
+          // actually published — never a bare "للجميع".
+          const _scopeLabel = (typeof timFix3ScopeLabel === "function") ? timFix3ScopeLabel(scope) : String(scope);
+          showToast("✅ تم النشر لـ: " + _scopeLabel + " — الجدول والتقرير محفوظان في السحابة، ويراهما الطلاب والدكاترة عند فتح بوابتهم." + _bm, "success");
         } catch (err) { showErr(err && err.message ? err.message : String(err)); }
       })();
     });
@@ -7868,6 +7931,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // files, in run order — the generic "feature not enabled" line
     // left the مندوب with no idea what to do or whom to tell.
     if (res.error === "rpc_missing_rep") return "دوال المندوب غير مشغَّلة في السحابة بعد — شغّل ملفات SQL الخاصة بالمندوب بالترتيب (tim_rep_upload.sql ثم tim_rep_lecture_manage.sql ثم tim_rep_attendance.sql ثم tim_rep_delete_student.sql) في Supabase مرة واحدة ثم أعد المحاولة";
+    // PHASE 2 FIX 11 (L1/L2): a target-less upload is refused on
+    // purpose — pick at least one group before uploading; a file
+    // with no target group is never uploaded.
+    if (res.error === "target_group_required") return "لم تُحدد مجموعة مستهدفة للملف — حدّد مجموعة واحدة على الأقل قبل الرفع؛ ملف بلا مجموعة لا يُرفع أبداً.";
+    // PHASE 2 FIX 11 (L3): the true reason a Rep / Google-only
+    // upload never landed — name it, so the owner can fix the
+    // account instead of re-uploading forever.
+    if (res.error === "rep_session_required") return "لا توجد جلسة Google نشطة للمندوب — سجّل دخولك بـ Google أولاً ثم أعد الرفع.";
+    if (res.error && String(res.error).indexOf("not authorized: a Representative Google sign-in is required") === 0) return "حساب Google هذا غير مسجّل كمندوب — اطلب من السوبر أدمن ترقيتك إلى مندوب من لوحة المستخدمين.";
+    if (res.reason === "google-only-no-code") return "أنت مسجَّل دخولك بـ Google فقط — رفع الملازم يحتاج رمز الدخول: سجّل خروجك ثم ادخل بالرمز.";
     if (res.kind === "missing") return "ميزة الرفع السحابي غير مفعّلة بعد على الخادم";
     if (res.kind === "offline") return "لا يوجد اتصال بالإنترنت";
     return res.error || "خطأ غير معروف";
@@ -7903,7 +7976,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!code && typeof timDoctorEnsureSessionCode === "function") code = await timDoctorEnsureSessionCode();
     // FIX1 (U9): no free-text code prompt — the retained session
     // code is the proof; without one the user must sign in again.
-    if (!code) { if (!quiet) showToast((typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "انتهت الجلسة — سجّل دخولك من جديد.", "error"); return { ok: false, reason: "no-code" }; }
+    // PHASE 2 FIX 11 (L3): name the true reason. A Google-only
+    // sign-in (Admin / Super Admin / Doctor via Google) holds NO
+    // access code, so the lecture-upload RPC — which demands a
+    // code — refuses every upload and the file stays local-only
+    // forever (this is why tim_lecture_files was empty live).
+    // Never claim "session expired" when the session is fine and
+    // the code is simply absent.
+    if (!code) {
+      const _googleEmail = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "") : "";
+      if (!quiet) showToast(_googleEmail ? "أنت مسجَّل دخولك بـ Google فقط — رفع الملازم يحتاج رمز الدخول: سجّل خروجك ثم ادخل بالرمز، أو اطلب من السوبر أدمن رفع الملف." : ((typeof timDoctorRecoverReasonText === "function") ? timDoctorRecoverReasonText() : "انتهت الجلسة — سجّل دخولك من جديد."), "error");
+      return { ok: false, reason: _googleEmail ? "google-only-no-code" : "no-code" };
+    }
     return await timLfDoUpload(code, file, meta, quiet);
   }
 
@@ -7964,12 +8048,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // an encoded single value ("Practical Group 05 | Practical
   // Group 17") is parsed back into labels — it is NOT one label,
   // and sending it whole made the server refuse the retry/outbox
-  // re-upload as bad_target_group. Never empty: ["All"].
+  // re-upload as bad_target_group.
+  // PHASE 2 FIX 11 (L1) — FAIL CLOSED: a lost/empty target used
+  // to default to ["All"], turning any upload whose selection
+  // was lost (stale outbox meta, retry) into an everyone-visible
+  // row. Now an empty target returns [] and the caller refuses
+  // the upload. An EXPLICIT "All" (user checked every group)
+  // still passes through unchanged.
   function timRepUploadGroups(meta) {
     const m = meta || {};
-    let groups = (m.targetGroups && m.targetGroups.length ? m.targetGroups.slice() : ((typeof timMultiGroupParse === "function") ? timMultiGroupParse(m.targetGroup) : [m.targetGroup || "All"]));
-    if (!groups.length) groups = ["All"];
-    return groups;
+    let groups = (m.targetGroups && m.targetGroups.length ? m.targetGroups.slice() : ((typeof timMultiGroupParse === "function") ? timMultiGroupParse(m.targetGroup) : (m.targetGroup ? [String(m.targetGroup)] : [])));
+    return (groups || []).map(g => String(g).trim()).filter(Boolean);
   }
 
   async function timLfRepUpload(file, meta, quiet) {
@@ -7986,6 +8075,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
     // Finished-upload dedupe, as in timLfDoctorUpload (P28).
     if (typeof timLfWasUploaded === "function" && timLfWasUploaded(file.name, file.size)) return { ok: true, already: true, id: (typeof timLfUploadedId === "function") ? timLfUploadedId(file.name, file.size) : "" };
+    // PHASE 2 FIX 11 (L3): a Representative upload is proven by
+    // his Google JWT — with no Google session on this device the
+    // server can only answer "not authorized". Fail fast with the
+    // true reason instead of a cryptic refusal after reading the
+    // file. (A Google session whose cloud row is not a
+    // Representative is refused by the server; the reason text
+    // names that case too.)
+    const _repEmail = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "") : "";
+    if (!_repEmail) {
+      if (!quiet) showToast("لا توجد جلسة Google نشطة للمندوب على هذا الجهاز — سجّل دخولك بـ Google أولاً ثم أعد الرفع.", "error");
+      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "rejected", error: "rep_session_required" });
+      return { ok: false, kind: "rejected", error: "rep_session_required" };
+    }
     if (!quiet) showToast("☁️ جارٍ رفع الملف إلى السحابة…", "info");
     let b64 = "";
     try {
@@ -7997,6 +8099,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
     const m = meta || {};
     const groups = timRepUploadGroups(m);
+    // PHASE 2 FIX 11 (L1): no target, no upload — refuse honestly
+    // instead of publishing to everyone.
+    if (!groups.length) {
+      if (!quiet) showToast("⚠️ حدّد مجموعة واحدة على الأقل قبل الرفع — ملف بلا مجموعة مستهدفة لا يُرفع أبداً.", "error");
+      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "rejected", error: "target_group_required" });
+      return { ok: false, kind: "rejected", error: "target_group_required" };
+    }
     const res = await timLfRpc("tim_rep_upload_lecture", {
       p_subject: m.subject || "",
       p_title: m.title || "",
@@ -8008,7 +8117,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       p_mime: m.mime || "application/pdf",
       p_data_base64: b64,
       p_division: null, // the server derives the division per target group (a Rep may mix prac + theo targets in one upload)
-      p_target_group: groups[0] || "All",
+      p_target_group: groups[0],
       p_target_groups: groups.join(",")
     }, 120000);
     // PHASE 2 FIX 1b: a missing Rep RPC must name the exact SQL
@@ -8306,7 +8415,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const res = await timAnnRpc84("tim_list_my_announcements", { p_reg_id: regId, p_code: pc }, 12000);
       if (res.ok && Array.isArray(res.data)) {
         timAnn84State.available = true;
-        const items = (typeof timAnnNormalize84 === "function") ? timAnnNormalize84(res.data) : res.data;
+        const _raw = (typeof timAnnNormalize84 === "function") ? timAnnNormalize84(res.data) : res.data;
+        // PHASE 2 FIX 11 (A2) — defence in depth: the scoped server
+        // RPC already filters by the student's own groups; drop any
+        // row whose scope does not match them anyway, so a stale or
+        // wrong server row can never leak across groups.
+        const items = (typeof timAnnScopeVisibleForStudent84 === "function") ? _raw.filter(a => timAnnScopeVisibleForStudent84(a && a.target_scope)) : _raw;
         const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
         const changed = sig !== timAnn84State.sig;
         timAnn84State.items = items;
@@ -11476,9 +11590,47 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // the publish-all modal (a Representative session holds no code:
   // the modal drives the JWT Rep publish branch instead).
   // Resolves { saved, published, needsCode?, error?, count }.
+  // PHASE 2 FIX 11 (S2) — PURE: which scopes changed since
+  // staging began? Diff the live grids against timStage.snapshot
+  // (taken at timStageBegin). Returns null when there is no
+  // snapshot (cannot prove what changed — the caller must refuse
+  // or ask), [] when the snapshot exists but nothing changed.
+  function timFix11StagedScopes() {
+    try {
+      const snap = (typeof timStage !== "undefined" && timStage && timStage.snapshot) ? timStage.snapshot : null;
+      if (!snap) return null;
+      const out = [];
+      const _same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+      const groups = (typeof state !== "undefined" && state && Array.isArray(state.groups)) ? state.groups : [];
+      const snapGroups = Array.isArray(snap.groups) ? snap.groups : [];
+      groups.forEach(g => {
+        if (!g || g.id === undefined || g.id === null || String(g.id) === "") return;
+        const old = snapGroups.find(x => x && String(x.id) === String(g.id));
+        if (!_same(g, old || null)) {
+          const s = "prac-" + parseInt(String(g.id), 10);
+          if (out.indexOf(s) === -1) out.push(s);
+        }
+      });
+      ["A", "B"].forEach(letter => {
+        const cur = (typeof state !== "undefined" && state && state.theoSchedule) ? state.theoSchedule[letter] : undefined;
+        const old = (snap.theo && typeof snap.theo === "object") ? snap.theo[letter] : undefined;
+        if (!_same(cur, old)) {
+          const s = "theo-" + letter;
+          if (out.indexOf(s) === -1) out.push(s);
+        }
+      });
+      return out;
+    } catch (e) { return null; }
+  }
+
   async function timStageCommit() {
     if (!timStage.active) return { saved: false, published: false, reason: "no-draft" };
     const n = timStage.count;
+    // PHASE 2 FIX 11 (S2): the scopes to publish are the grids
+    // that actually changed since staging began — capture BEFORE
+    // the snapshot is cleared below. null = cannot prove what
+    // changed: save locally and refuse to publish blindly.
+    const _stagedScopes = (typeof timFix11StagedScopes === "function") ? timFix11StagedScopes() : null;
     timStageClearDistMsg(); // §60: before timStage.source is reset below
     timStage.active = false;
     timStage.snapshot = null;
@@ -11488,7 +11640,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
     if (code) {
       try {
-        await timPublishAllToCloud(code);
+        if (_stagedScopes === null) {
+          return { saved: true, published: false, count: n, error: "تعذّر تحديد نطاقات المسودة — افتح نافذة النشر وحدد النطاق يدوياً ثم انشر." };
+        }
+        await timPublishAllToCloud(code, _stagedScopes.length ? _stagedScopes : "report-only");
         return { saved: true, published: true, count: n };
       } catch (e) {
         return { saved: true, published: false, count: n, error: (e && e.message) ? e.message : String(e) };
@@ -11569,15 +11724,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof timAssistantRenderMsgs === "function") timAssistantRenderMsgs();
   }
 
-  // «انشر» with a session code: fire the real merged publish
-  // and report the outcome as a follow-up chat message — «تم
-  // النشر» is claimed ONLY on actual RPC success.
+  // «انشر» with a session code: a bare chat word carries no scope
+  // — never publish all 21 scopes on it. Open the publish modal
+  // so the owner picks the scope explicitly; claim nothing until
+  // the modal's own publish confirms.
+  // PHASE 2 FIX 11 (S2).
   async function timStagePublishNow(code) {
-    try {
-      await timPublishAllToCloud(code);
-      timStagePushBot("تم النشر ✓ — الجدول والتقرير المحدّثان وصلا للطلاب والدكاترة الآن.");
-    } catch (e) {
-      timStagePushBot("حاولت النشر لكنه فشل: " + ((e && e.message) ? e.message : String(e)) + " — بقي المنشور كما هو، تحقق من الاتصال وحاول مرة أخرى.");
+    if (typeof openPublishAllModal === "function") {
+      try { openPublishAllModal(); } catch (e) {}
+      timStagePushBot("فتحت نافذة النشر — اختر النطاق (كل المجموعات أو مجموعة واحدة) ثم اضغط «نشر الكل الآن». النشر بلا تحديد لم يعد مسموحاً.");
+    } else {
+      timStagePushBot("تعذّر فتح نافذة النشر — افتح الجدول الرئيسي واضغط زر «نشر» وحدد النطاق.");
     }
   }
 
@@ -12767,11 +12924,34 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // PHASE 2 FIX 12: keep the audience + sender email — the Rep
       // own-delete button needs created_by_email, and the scope is
       // shown to staff. Older rows / older servers leave them "".
+      // PHASE 2 FIX 11 (A2): target_scope is also what the
+      // client-side defence-in-depth filter needs — it must survive
+      // normalisation (the old version dropped it).
       created_by_email: String(a.created_by_email || ""),
       target_scope: String(a.target_scope || "ALL"),
       created_at: String(a.created_at || ""),
       expires_at: String(a.expires_at || "")
     })).sort((x, y) => (Date.parse(y.created_at) || 0) - (Date.parse(x.created_at) || 0));
+  }
+
+  // PHASE 2 FIX 11 (A2) — is this announcement scope visible to the
+  // linked student on THIS device? "ALL" (or missing) = everyone.
+  // An unknown scope trusts the server's scoped list (do not hide
+  // what the server already approved for this student).
+  function timAnnScopeVisibleForStudent84(scope) {
+    const s = String(scope || "ALL");
+    if (!s || s === "ALL") return true;
+    try {
+      const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+      if (!lg) return true;
+      const prac = (lg.prac !== null && lg.prac !== undefined && String(lg.prac) !== "") ? String(parseInt(lg.prac, 10)) : "";
+      const theo = lg.theo ? String(lg.theo).replace(/[^AB]/g, "") : "";
+      if (s === "theo-A") return theo === "A";
+      if (s === "theo-B") return theo === "B";
+      const m = s.match(/^prac-(\d{1,2})$/);
+      if (m) return !!prac && prac === String(parseInt(m[1], 10));
+      return true;
+    } catch (e) { return true; }
   }
 
   // Announcements strictly newer than the marker. A null marker
@@ -12902,11 +13082,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAnn84State.fetching = false;
       return timAnn84State.items;
     }
-    const code = timAnnSessionCode84();
-    if (!code) {
-      // PHASE 2 FIX 3 (A3): a Google-only / code-only student holds
-      // no shared code — fetch through the student-proven RPC
-      // (JWT / personal code) instead of staying silent forever.
+    // PHASE 2 FIX 11 (A2): a student NEVER reads the unscoped list.
+    // The old tim_list_announcements returns EVERY announcement to
+    // any session code — including a girls-only one to a boy holding
+    // the shared student code. Students (and any role we cannot
+    // prove is staff) always go through the student-scoped RPC,
+    // proven by their own linked رقم القيد + personal code / JWT.
+    // Staff (Admin / Super Admin / Doctor) keep the unscoped list
+    // — they manage it. (Representative is handled above.)
+    const _role11 = (typeof ui !== "undefined" && ui && ui.role) ? String(ui.role) : "";
+    const _isStaff11 = ["Admin", "Super Admin", "Doctor"].indexOf(_role11) !== -1;
+    if (!_isStaff11) {
       // With no linked رقم القيد yet there is nothing to prove
       // with — return WITHOUT touching the 30 s throttle, or the
       // first real fetch after linking would be throttled away.
@@ -12918,6 +13104,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAnn84State.fetching = false;
       return timAnn84State.items;
     }
+    const code = timAnnSessionCode84();
+    if (!code) return timAnn84State.items;
     timAnn84State.fetching = true;
     timAnn84State.lastFetchAt = now;
     try {
@@ -16865,15 +17053,46 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return { projected: false, reason: String((e && e.message) || e) }; }
   }
 
+  // PHASE 2 FIX 11 (S1): scope id from an activity's targetGroup
+  // ("Practical Group 05" -> "prac-5", "Group B" -> "theo-B").
+  // null when the target cannot be parsed — the caller must refuse
+  // to publish, never fall back to "all".
+  function timFix11ScopeFromTargetGroup(tg) {
+    const t = String(tg || "");
+    const pm = t.match(/Practical Group\s*0*(\d{1,2})/);
+    if (pm) return "prac-" + parseInt(pm[1], 10);
+    const tm = t.match(/Group\s*([AB])/);
+    if (tm) return "theo-" + tm[1];
+    return null;
+  }
+  function timFix11ScopesFromItems(items) {
+    const out = [];
+    (items || []).forEach(a => {
+      const s = timFix11ScopeFromTargetGroup(a && a.targetGroup);
+      if (s && out.indexOf(s) === -1) out.push(s);
+    });
+    return out;
+  }
+  function timFix11ScopeLabels(scopes) {
+    try {
+      return (scopes || []).map(s => (typeof timFix3ScopeLabel === "function") ? timFix3ScopeLabel(s) : String(s)).join("، ");
+    } catch (e) { return (scopes || []).join("، "); }
+  }
+
   // Publish the current grids to the cloud and VERIFY by re-read
   // (timPublishAllToCloud throws unless the scopes verify). Returns
-  // {ok} — never toasts success itself; the caller owns the message.
-  async function timFix6PublishApproved() {
+  // {ok, scopes} — never toasts success itself; the caller owns the
+  // message. PHASE 2 FIX 11 (S1): the scopes are REQUIRED — the old
+  // hard-coded "all" published every group whenever a draft or a
+  // single lecture was approved.
+  async function timFix6PublishApproved(scopes) {
     const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
     const isRep = (typeof ui !== "undefined" && ui && ui.role === "Representative");
     if (!code && !isRep) throw new Error("انتهت الجلسة — سجّل دخولك من جديد ثم أعد المحاولة.");
-    await timPublishAllToCloud(code, "all");
-    return { ok: true };
+    const list = Array.isArray(scopes) ? scopes.filter(s => typeof s === "string" && !!s) : [];
+    if (!list.length) throw new Error("لا يمكن تحديد نطاق النشر — المحاضرات المعتمدة بلا مجموعة مستهدفة معروفة؛ حدّد المجموعة أولاً ثم أعد الاعتماد.");
+    await timPublishAllToCloud(code, list);
+    return { ok: true, scopes: list };
   }
 
   // Approve the whole smart-schedule draft AND publish it. The
@@ -16890,13 +17109,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       merged.forEach(item => { item.approved = true; });
       extState.activities = [...extState.activities.filter(a => pinnedIds.has(a.id)), ...merged];
       const notProjected = [];
+      const _projectedItems = [];
       merged.forEach(item => {
         const pr = timFix6ProjectActivityToGrids(item);
         if (!pr.projected) notProjected.push(item.subject + " (" + (pr.reason || "") + ")");
+        else _projectedItems.push(item);
       });
       saveExtState(); saveState();
+      let _pubScopes = [];
       try {
-        await timFix6PublishApproved();
+        // PHASE 2 FIX 11 (S1): publish ONLY the scopes of the
+        // approved items that actually landed in the grids.
+        const _pub = await timFix6PublishApproved(timFix11ScopesFromItems(_projectedItems));
+        _pubScopes = (_pub && _pub.scopes) || [];
       } catch (e) {
         showToast("اعتُمد الجدول محلياً وأُضيف للجدول، لكن النشر للسحابة تعذّر — " + ((e && e.message) || "خطأ غير معروف") + " — الجدول المقترح ما زال محفوظاً، أعد المحاولة من زر النشر.", "error");
         renderApp();
@@ -16904,10 +17129,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       extState.draftSchedule = [];
       extState.unscheduledReport = [];
-      logAudit("APPROVE_SMART_SCHEDULE", "اعتماد ونشر الجدول المقترح رسمياً (" + merged.length + " محاضرة)");
+      logAudit("APPROVE_SMART_SCHEDULE", "اعتماد ونشر الجدول المقترح رسمياً (" + merged.length + " محاضرة) — النطاق: " + timFix11ScopeLabels(_pubScopes));
       saveExtState();
       renderApp();
-      showToast("✅ تم اعتماد الجدول ونشره رسمياً للجميع — تأكدنا من السحابة أن الطلاب يرونه." + (notProjected.length ? " (ملاحظة: " + notProjected.length + " محاضرة لم تُدرج في شبكة النشر: " + notProjected.slice(0, 3).join("، ") + ")" : ""), "success");
+      showToast("✅ تم اعتماد الجدول ونشره رسمياً لـ: " + timFix11ScopeLabels(_pubScopes) + " — تأكدنا من السحابة أن الطلاب يرونه." + (notProjected.length ? " (ملاحظة: " + notProjected.length + " محاضرة لم تُدرج في شبكة النشر: " + notProjected.slice(0, 3).join("، ") + ")" : ""), "success");
     } catch (e) { showToast("تعذّر اعتماد الجدول — " + String((e && e.message) || e), "error"); }
   }
 
@@ -16927,8 +17152,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         return;
       }
       saveExtState(); saveState();
+      let _lecScope = null;
       try {
-        await timFix6PublishApproved();
+        // PHASE 2 FIX 11 (S1): publish ONLY this lecture's own
+        // scope — never "all". An unparseable target refuses the
+        // publish (the catch below keeps the local approval and
+        // says so honestly).
+        const _pub = await timFix6PublishApproved([timFix11ScopeFromTargetGroup(a.targetGroup)].filter(Boolean));
+        _lecScope = (_pub && _pub.scopes && _pub.scopes[0]) || null;
       } catch (e) {
         a.publishFailed = true;
         saveExtState(); renderApp();
@@ -16936,9 +17167,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         return;
       }
       a.publishFailed = false;
-      logAudit("APPROVE_LECTURE", "اعتماد محاضرة " + a.subject + " ونشرها");
+      logAudit("APPROVE_LECTURE", "اعتماد محاضرة " + a.subject + " ونشرها — النطاق: " + (_lecScope ? timFix11ScopeLabels([_lecScope]) : "—"));
       saveExtState(); renderApp();
-      showToast("✅ تم اعتماد المحاضرة رسمياً ونشرها — تأكدنا من السحابة أنها تظهر للطلاب.", "success");
+      showToast("✅ تم اعتماد المحاضرة رسمياً ونشرها لـ: " + (_lecScope ? timFix11ScopeLabels([_lecScope]) : "—") + " — تأكدنا من السحابة أنها تظهر للطلاب.", "success");
     } catch (e) { showToast("تعذّر اعتماد المحاضرة — " + String((e && e.message) || e), "error"); }
   }
 
@@ -26286,7 +26517,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                   <div>👥 <strong>المستهدف:</strong> ${(typeof timMultiGroupDisplay === "function") ? escapeHtml(timMultiGroupDisplay(f.targetGroup || "All")) : escapeHtml(f.targetGroup || "All")} • ${f.published ? '<span class="text-emerald-700 font-bold">منشور</span>' : '<span class="text-amber-700 font-bold">خاص بالإدارة</span>'}</div>
                   <div>📅 <strong>تاريخ الرفع:</strong> ${escapeHtml((f.uploadedAt || "").slice(0, 10))}</div>
                   ${(f.uploadedByName || f.uploadedByRole) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ""}
-                  ${f.cloudStatus === "too-big" ? `<div class="text-rose-700 font-bold">⛔ أكبر من حد السحابة (6 MB) — لن يُرفع أبداً؛ ارفع نسخة أصغر أو قسّم الملف</div>` : (f.cloudStatus === "local-only" ? `<div class="text-amber-700 font-bold">⚠️ محفوظ على هذا الجهاز فقط — لم يصل إلى السحابة بعد</div>` : (f.cloudStatus === "pending" ? `<div class="text-slate-500">⏳ تتم مزامنة السحابة…</div>` : ""))}
+                  ${f.cloudStatus === "too-big" ? `<div class="text-rose-700 font-bold">⛔ أكبر من حد السحابة (6 MB) — لن يُرفع أبداً؛ ارفع نسخة أصغر أو قسّم الملف</div>` : (f.cloudStatus === "no-target" ? `<div class="text-rose-700 font-bold">⛔ بلا مجموعة مستهدفة — لن يُرفع أبداً حتى تحدد مجموعته؛ احذفه وأعد رفعه من المكتبة بمجموعة محددة</div>` : (f.cloudStatus === "local-only" ? `<div class="text-amber-700 font-bold">⚠️ محفوظ على هذا الجهاز فقط — لم يصل إلى السحابة بعد</div>` : (f.cloudStatus === "pending" ? `<div class="text-slate-500">⏳ تتم مزامنة السحابة…</div>` : "")))}
                 </div>
               </div>
               <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5">
@@ -26546,12 +26777,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
         ${extUi.coordTab === "announcements" ? `
           <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
-            <p class="text-[11px] text-slate-600 leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">الإعلانات هنا تُنشر للسحابة وتظهر لجميع الطلاب في بواباتهم لمدة أسبوع (قابلة للحذف من هنا في أي وقت). الإعلانات القديمة المحفوظة على هذا الجهاز فقط تظهر أسفل بعلامة «محلي فقط» — انشرها من جديد إن أردت أن يراها الطلاب.</p>
+            <p class="text-[11px] text-slate-600 leading-relaxed bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">الإعلانات هنا تُنشر للسحابة وتظهر للطلاب حسب النطاق الذي تحدده أدناه (كل المجموعات أو مجموعة واحدة) لمدة أسبوع (قابلة للحذف من هنا في أي وقت). الإعلانات القديمة المحفوظة على هذا الجهاز فقط تظهر أسفل بعلامة «محلي فقط» — انشرها من جديد إن أردت أن يراها الطلاب.</p>
             ${timAnnCanPost84() ? `
               <form id="coord-ann-form" class="flex flex-wrap gap-2">
                 <input id="ann-title" type="text" required placeholder="عنوان الإعلان الأكاديمي..." class="text-xs p-2 rounded-xl border border-slate-300 flex-1 min-w-[200px]" />
                 <input id="ann-body" type="text" required placeholder="تفاصيل الإعلان للدفعة..." class="text-xs p-2 rounded-xl border border-slate-300 flex-[2] min-w-[240px]" />
-                <button type="submit" class="bg-[#5B63F6] text-white text-xs font-bold px-4 py-2 rounded-xl">نشر إعلان للجميع</button>
+                <select id="ann-scope" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold" title="من يصله الإعلان؟">${timFix3AnnScopeOptionsHtml("ALL")}</select>
+                <button type="submit" class="bg-[#5B63F6] text-white text-xs font-bold px-4 py-2 rounded-xl">📢 نشر الإعلان</button>
               </form>
             ` : '<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">نشر الإعلانات للسوبر أدمن والأدمن والمندوب — الدكتور والطالب يقرؤون الإعلانات ولا ينشرونها.</p>'}
             <div class="space-y-2">
@@ -26566,7 +26798,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 <div class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-xs">
                   <div class="flex justify-between gap-2"><strong class="text-slate-600">📢 ${escapeHtml(an.title)}</strong><span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">محلي فقط — لا يراه الطلاب</span></div>
                   <p class="text-slate-700 mt-1">${escapeHtml(an.body)}</p>
-                  ${timAnnCanPost84() ? `<button data-coord-ann-republish="${escapeHtml(an.id)}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold">انشر للجميع</button>` : ''}
+                  ${timAnnCanPost84() ? `<button data-coord-ann-republish="${escapeHtml(an.id)}" type="button" class="mt-2 px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold">📢 انشر</button>` : ''}
                 </div>
               `).join("") : ''}
             </div>
@@ -27354,6 +27586,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // file, and never retry an unpublished one (local-only by
       // the uploader's own choice).
       if (f.cloudStatus === "too-big" || Number(f.sizeBytes || 0) > TIM_LF_MAX_BYTES) { showToast("هذا الملف أكبر من 6 MB (حد السحابة) — لن يُرفع أبداً. ارفع نسخة أصغر.", "error"); return; }
+      // PHASE 2 FIX 11 (L2): a target-less file is never re-uploaded.
+      if (f.cloudStatus === "no-target") { showToast("هذا الملف بلا مجموعة مستهدفة — لن يُرفع أبداً حتى تحدد مجموعته. احذفه وأعد رفعه من المكتبة بمجموعة محددة.", "error"); return; }
       if (f.published === false) { showToast("الملف غير منشور للطلاب — فعّل «منشور للطلاب» أولاً ثم أعد الرفع.", "warning"); return; }
       const blob = await idbGetBlob(id);
       if (!blob) { showToast("تعذّر العثور على الملف محلياً لإعادة رفعه.", "error"); return; }
@@ -27579,11 +27813,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // PHASE 2 FIX 6: Coordination announcements are the cloud §84
       // announcements — timAnnPost84 toasts only after the new id is
       // seen back from the cloud. The local-only duplicate is gone.
+      // PHASE 2 FIX 11 (A1): the form now carries a scope picker —
+      // the old call passed no scope, so every Coordination
+      // announcement defaulted to ALL and reached every student.
       const title = document.getElementById("ann-title").value.trim();
       const body = document.getElementById("ann-body").value.trim();
+      const scopeEl = document.getElementById("ann-scope");
+      const scope = scopeEl ? String(scopeEl.value || "ALL") : "ALL";
       if (!title || !body) { showToast("اكتب عنوان الإعلان وتفاصيله.", "error"); return; }
-      await timAnnPost84(title, body);
-      logAudit("POST_ANNOUNCEMENT", "نشر إعلان: " + title);
+      await timAnnPost84(title, body, 168, scope);
+      logAudit("POST_ANNOUNCEMENT", "نشر إعلان: " + title + " — النطاق: " + (typeof timFix3ScopeLabel === "function" ? timFix3ScopeLabel(scope) : scope));
     });
     // PHASE 2 FIX 6: cloud announcement delete (verified-gone) and
     // one-click republication of a local-only announcement.
@@ -27594,7 +27833,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     document.querySelectorAll("[data-coord-ann-republish]").forEach(b => b.addEventListener("click", async () => {
       const an = extState.announcements.find(x => x.id === b.getAttribute("data-coord-ann-republish"));
       if (!an) return;
-      await timAnnPost84(an.title, an.body);
+      // PHASE 2 FIX 11 (A1): republication uses the same scope
+      // picker as the form above — a local-only announcement has
+      // no stored scope, and republishing it as ALL would leak it
+      // to every student. Refuse when the picker is missing.
+      const scopeEl = document.getElementById("ann-scope");
+      if (!scopeEl) { showToast("حدّد نطاق الإعلان من قائمة «من يصله الإعلان؟» أولاً.", "error"); return; }
+      await timAnnPost84(an.title, an.body, 168, String(scopeEl.value || "ALL"));
       // timAnnPost84 toasts itself; drop the local copy only when
       // the cloud list now shows the same announcement.
       try {
@@ -32257,6 +32502,8 @@ function timGetAnySessionCode() {
       if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) return;
       const list = (typeof extState !== "undefined" && extState && extState.libraryFiles) ? extState.libraryFiles : [];
       const pending = list.filter(f => f && (f.cloudStatus === "local-only" || f.cloudStatus === "pending"));
+      // PHASE 2 FIX 11 (L2): target-less metas dropped this run.
+      let _droppedNoTarget = 0;
       for (const f of pending) {
         try {
           // PHASE 2 FIX 2 (row 16): an oversize file can NEVER
@@ -32274,10 +32521,25 @@ function timGetAnySessionCode() {
           if (!blob) continue;
           const file = (typeof File !== "undefined") ? new File([blob], f.fileName || "lecture.pdf", { type: f.mimeType || "application/pdf" }) : blob;
           const meta = f._timLfCloudMeta || { subject: f.subject || "", title: f.title || f.fileName || "", doctor: f.doctor || "", targetGroup: f.targetGroup || "", fileName: f.fileName || "", mime: f.mimeType || "application/pdf" };
+          // PHASE 2 FIX 11 (L2): a stored meta with no target must
+          // NEVER be re-uploaded — the server now refuses
+          // target-less uploads, and the old retry turned them into
+          // everyone-visible rows. Mark it terminal ("no-target")
+          // so it is never retried again; the Library shows it as
+          // needing a target.
+          const _tgRetry = (meta.targetGroups && meta.targetGroups.length) ? meta.targetGroups : meta.targetGroup;
+          const _hasTargetRetry = (typeof timMultiGroupParse === "function" ? timMultiGroupParse(_tgRetry) : []).length > 0;
+          if (!_hasTargetRetry) {
+            if (f.cloudStatus !== "no-target") { f.cloudStatus = "no-target"; if (typeof saveExtState === "function") saveExtState(); _droppedNoTarget++; }
+            continue;
+          }
           // PHASE 2 FIX 1: role-aware retry (Rep -> JWT Rep RPC).
           const res = await timLfUploadForRole(file, Object.assign({}, meta, { localId: f.id }));
           if (res && res.ok) { if (typeof renderApp === "function") renderApp(); }
         } catch (e2) {}
+      }
+      if (_droppedNoTarget > 0) {
+        try { showToast("تخطّينا " + _droppedNoTarget + " ملزمة بلا مجموعة مستهدفة — لن تُرفع حتى تحدد مجموعتها؛ أعد رفعها من المكتبة بمجموعة محددة.", "warning"); } catch (e3) {}
       }
     } catch (e) {} finally { _timLfOutboxRunning = false; }
   }
@@ -34919,7 +35181,10 @@ async function timCodesPollCheck() {
         return true;
       }
       let p;
-      try { p = timPublishAllToCloud(code); } catch (e) { p = Promise.reject(e); }
+      // PHASE 2 FIX 11 (S2): a catalog save publishes the REPORT
+      // (which carries the catalogs) only — it must never silently
+      // re-publish schedule scopes.
+      try { p = timPublishAllToCloud(code, "report-only"); } catch (e) { p = Promise.reject(e); }
       Promise.resolve(p).catch(() => { /* silent by design */ });
       return true;
     } catch (e) { return false; }
