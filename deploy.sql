@@ -213,6 +213,14 @@
 --      this file's header — merge it into Fix 11's version, do not
 --      redefine the function here.
 --
+--  21. tim_fix12.sql                       (FIX 12, 2026-12-10 — NEW,
+--      run once, AFTER #20 tim_role_publish_fix12.sql (and #19
+--      tim_exam_dates.sql). Adds tim_quizzes + tim_quiz_attempts +
+--      tim_messages; RPCs for quizzes, scoped messaging, admin
+--      results aggregates. RLS, no policies, RPC-only. Until #21
+--      runs, every Fix 12 card that needs it says so honestly
+--      ("غير مفعّل بعد على الخادم — شغّل ملف tim_fix12.sql").
+--
 --  OWNER SQL STILL TO RUN (from the student audit — the client now
 --  names each file honestly instead of failing silently):
 --   * tim_rate_limit.sql (#7) — online code-guessing lockout; until

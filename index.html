@@ -254,6 +254,7 @@
     body.theme-dark #sidebar {
       background: rgba(30, 41, 59, 0.96);
     }
+    body.tim-large-text { font-size: 112.5%; }
     .tim-gloss-card {
       background: rgba(255, 255, 255, 0.96);
       backdrop-filter: blur(8px);
@@ -23396,7 +23397,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <table class="w-full text-sm"><tbody>
           ${g.items.map(it => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${escapeHtml(it.subject || "النتيجة")}</td><td class="p-2 text-left font-extrabold text-[#5B63F6]">${escapeHtml(it.result)}${it.score != null ? ` <span class="text-xs text-slate-500 font-en" dir="ltr">(${escapeHtml(String(it.score))})</span>` : ""}</td></tr>`).join("")}
         </tbody></table>
-      </div>`).join("") + `</div>` + cloudNote;
+      </div>`).join("") + `</div>` + timFix12ResultsTrendHtml(rows) + cloudNote;
   }
 
   async function pushToSupabase(silent) {
@@ -25553,6 +25554,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     // Theme Background (Bright Glossy Light Red default, Classic, or Dark Mode)
     document.body.classList.toggle("theme-dark", Boolean(app.darkMode));
+    document.body.classList.toggle("tim-large-text", Boolean(app.largeText));
     document.body.classList.toggle("theme-classic", !app.darkMode && app.themeBg === "classic");
     document.body.classList.toggle("sidebar-compact", Boolean(app.sidebarCompact));
 
@@ -27032,6 +27034,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <form id="gs-pers-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div><label class="font-bold block mb-1">لغتي المفضلة</label><select id="gs-p-lang" class="w-full p-2 rounded-xl border border-slate-300 bg-white"><option value="ar" ${s.general.language === "ar" ? "selected" : ""}>العربية</option><option value="en" ${s.general.language === "en" ? "selected" : ""}>English</option></select></div>
           <div><label class="font-bold block mb-1">المظهر المفضل</label><select id="gs-p-dark" class="w-full p-2 rounded-xl border border-slate-300 bg-white"><option value="light" ${!s.appearance.darkMode ? "selected" : ""}>فاتح (أحمر فاتح لامع)</option><option value="dark" ${s.appearance.darkMode ? "selected" : ""}>داكن (Dark Mode)</option></select></div>
+          <div><label class="font-bold block mb-1">حجم الخط</label><select id="gs-p-textsize" class="w-full p-2 rounded-xl border border-slate-300 bg-white"><option value="normal" ${!s.appearance.largeText ? "selected" : ""}>عادي</option><option value="large" ${s.appearance.largeText ? "selected" : ""}>كبير</option></select></div>
           <div class="flex items-end"><button type="submit" class="bg-[#5B63F6] text-white font-bold px-5 py-2 rounded-xl w-full">حفظ تفضيلاتي</button></div>
         </form>
       `;
@@ -27846,6 +27849,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       e.preventDefault();
       extState.settings.general.language = document.getElementById("gs-p-lang").value;
       extState.settings.appearance.darkMode = document.getElementById("gs-p-dark").value === "dark";
+      extState.settings.appearance.largeText = document.getElementById("gs-p-textsize").value === "large";
       saveExtState(); renderApp(); showToast("تم حفظ تفضيلاتك الشخصية.", "success");
     });
   }
@@ -28845,10 +28849,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // B1+B3 lecture search + filters, C1 attendance % + 75%
   // warning, E1/E2 confirm dialogs, G1 online/offline header
   // pill. All in-app only, cloud-first, scoped per group/type.
-  // Deliberately NOT added: push/SMS, in-app chat, dark mode,
-  // English UI, calendar sync, video streaming, GPA, guardian
-  // alerts (gap analysis §H — paid service / new account /
-  // invented rules / another worker's scope).
+  // Deliberately NOT added: push/SMS, English UI, video streaming, GPA,
+  // guardian alerts (gap analysis §H — paid service / new account /
+  // invented rules). Fix 12 added in-app messaging, calendar .ics and
+  // larger-text; dark mode already existed.
   // =====================================================================
 
   // ---- A5: exam dates — cloud state ------------------------------------
@@ -29256,6 +29260,941 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
   }
 
+  // =====================================================================
+  // PHASE 2 Fix 12 — world-class features (gap analysis 2026-12-10):
+  // (a) question bank / short quizzes from the app's OWN lectures —
+  //     answers are NEVER sent to the client; grading is server-side
+  //     (tim_submit_quiz) and the attempt is stored in the cloud.
+  //     NEVER the licensed question-bank service: no official API,
+  // (b) Admin analytics dashboard: at-risk students (<75%), per-
+  //     subject rates, per-group trends — computed client-side from
+  //     the same code-gated tim_get_attendance sheets Admin already
+  //     reads. No new SQL.
+  // (c) Exam results analytics: per-student trend across exams +
+  //     per-subject averages from the student's OWN rows only
+  //     (inside «نتيجتي»); Admin sees AGGREGATES only via the new
+  //     tim_admin_results_summary RPC — never another student's
+  //     individual results.
+  // (d) In-app messaging student ↔ own-group doctor / Rep only.
+  //     Server-enforced in tim_fix12.sql: a student reaches only
+  //     doctors assigned to his prac group / theo letter, or the
+  //     Rep. No student-to-student messaging exists. Doctor inbox
+  //     needs his §67 private code; the shared Doctor code reads
+  //     nothing. Admin sees rep threads only — never private
+  //     doctor↔student threads.
+  // (e) Larger-text accessibility option next to the dark mode that
+  //     already exists (theme-dark + settings toggle). Both are
+  //     per-device preferences in extState (localStorage-only) —
+  //     display only, never data, so device-local is honest here.
+  // (f) Schedule → phone calendar as an .ics download of the
+  //     student's OWN scoped schedule. No new account, no service.
+  // (g) Books library: NOT built — verified first: Dropbox root
+  //     is empty and read-only, no books table, no readable books
+  //     source anywhere. Lecture PDFs are already readable in the
+  //     Library view. A library UI over nothing would be a lie.
+  // (h) PDF export of attendance/results reports for Admin:
+  //     client-side only through the ALREADY-BUNDLED jsPDF +
+  //     html2canvas path (exportCustomHtmlToPdf), with the
+  //     window.print fallback the app already has. No new service.
+  // Deliberately NOT added: push/FCM (needs Firebase Blaze —
+  // billing failed twice; the what's-new inbox stays the honest
+  // substitute), licensed-app merge, English UI, video streaming, GPA,
+  // guardian alerts, books library (see (g)).
+  // New SQL: tim_fix12.sql — run ONCE as #21 in deploy.sql, AFTER
+  // #20 tim_role_publish_fix12.sql. Until it runs, every Fix 12 card that
+  // needs it says so honestly instead of inventing data.
+  // =====================================================================
+
+  // ---- (a)/(c)/(d): pure helpers (harness-tested) --------------------
+  function timFix12NormName(s) {
+    return String(s || "").replace(/\s+/g, " ").trim();
+  }
+  function timFix12TheoLetterOf(profile) {
+    const t = String((profile && (profile.theoGroup || profile.theo_group)) || "");
+    const m = t.match(/[AB]/);
+    if (m) return m[0];
+    // Delegate to the Fix 8 gender normalizer — the single source of
+    // truth for A/B (it handles the انثى/أنثى spellings). Never compare
+    // raw gender strings here: a strict comparison would re-introduce
+    // the Fix 8 bug and fail the Fix 8 harness.
+    const g = (profile && (profile.gender || profile.studentGender)) || "";
+    const p = (profile && (profile.pracGroup || profile.prac_group || profile.group)) || "";
+    if (typeof timTheoLetterFor === "function") return timTheoLetterFor(g, p);
+    return "";
+  }
+  // Client-side second belt only — the SERVER (tim_list_quizzes)
+  // is the enforcer. Unknown scope on this device => show what the
+  // server sent (it already filtered); never hide server data here.
+  function timFix12QuizScopeMatch(quiz, pracGroup, theoLetter) {
+    if (!quiz) return false;
+    if (quiz.scope_kind === "all") return true;
+    if (quiz.scope_kind === "prac") {
+      if (pracGroup == null || String(pracGroup) === "") return true;
+      return String(quiz.scope_value) === String(pracGroup);
+    }
+    if (quiz.scope_kind === "theo") {
+      if (!theoLetter) return true;
+      return String(quiz.scope_value || "").toUpperCase() === String(theoLetter).toUpperCase();
+    }
+    return false;
+  }
+  // Grade locally ONLY for the harness / preview path — the live
+  // app grades server-side (tim_submit_quiz) and never trusts this.
+  function timFix12GradeQuiz(quiz, answers) {
+    const qs = (quiz && Array.isArray(quiz.questions)) ? quiz.questions : [];
+    let score = 0;
+    const feedback = qs.map((q, i) => {
+      const given = Array.isArray(answers) ? answers[i] : undefined;
+      const ok = Number(given) === Number(q.answer);
+      if (ok) score++;
+      return { correct: ok, explain: q.explain || "", answer: Number(q.answer) };
+    });
+    return { score: score, total: qs.length, feedback: feedback };
+  }
+  function timFix12QuizScopeLabel(quiz) {
+    if (!quiz) return "";
+    if (quiz.scope_kind === "all") return "كل الدفعة";
+    if (quiz.scope_kind === "prac") return "عملي — المجموعة " + String(quiz.scope_value);
+    if (quiz.scope_kind === "theo") return "نظري — Group " + String(quiz.scope_value || "").toUpperCase();
+    return "";
+  }
+  // (c) per-student trend: numeric scores only; result text without
+  // a score counts as "taken" but cannot move an average.
+  function timFix12ResultsTrend(rows) {
+    const exams = {};
+    const subjects = {};
+    let tot = 0, n = 0;
+    (rows || []).forEach(r => {
+      if (!r) return;
+      const sc = (r.score == null || r.score === "") ? null : Number(r.score);
+      const ex = String(r.exam_name || "اختبار");
+      const sb = String(r.subject || "النتيجة");
+      if (!exams[ex]) exams[ex] = { exam: ex, n: 0, scored: 0, sum: 0 };
+      if (!subjects[sb]) subjects[sb] = { subject: sb, n: 0, scored: 0, sum: 0 };
+      exams[ex].n++; subjects[sb].n++;
+      if (sc != null && !isNaN(sc)) { exams[ex].scored++; exams[ex].sum += sc; subjects[sb].scored++; subjects[sb].sum += sc; tot += sc; n++; }
+    });
+    const avg = x => (x.scored ? Math.round((x.sum / x.scored) * 100) / 100 : null);
+    return {
+      exams: Object.keys(exams).map(k => ({ exam: k, n: exams[k].n, scored: exams[k].scored, avg: avg(exams[k]) })).sort((a, b) => String(a.exam).localeCompare(String(b.exam))),
+      subjects: Object.keys(subjects).map(k => ({ subject: k, n: subjects[k].n, scored: subjects[k].scored, avg: avg(subjects[k]) })).sort((a, b) => (b.avg == null ? -1 : a.avg == null ? 1 : b.avg - a.avg)),
+      overall: n ? Math.round((tot / n) * 100) / 100 : null, scored: n
+    };
+  }
+  function timFix12ResultsTrendHtml(rows) {
+    const t = timFix12ResultsTrend(rows || []);
+    if (!t.exams.length) return "";
+    const avgTxt = v => (v == null ? "—" : String(v));
+    return `<div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2">
+      <div class="font-extrabold text-[#5B63F6] text-xs">📈 تطوّر نتائجك عبر الاختبارات ${t.overall != null ? `— متوسطك العام: <span class="font-en" dir="ltr">${t.overall}</span>` : ""}</div>
+      <div class="space-y-1">${t.exams.map(e => `<div class="flex items-center justify-between text-[11px]"><span class="font-bold text-slate-700">${escapeHtml(e.exam)} <span class="text-slate-400">(${e.n} مادة)</span></span><span class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${avgTxt(e.avg)}</span></div>`).join("")}</div>
+      <div class="border-t border-indigo-200 pt-2 space-y-1"><div class="text-[11px] font-extrabold text-slate-600">متوسطك في كل مادة:</div>${t.subjects.map(s => `<div class="flex items-center justify-between text-[11px]"><span class="font-bold text-slate-700">${escapeHtml(s.subject)}</span><span class="font-extrabold text-emerald-700 font-en" dir="ltr">${avgTxt(s.avg)}</span></div>`).join("")}</div>
+      <div class="text-[10px] text-slate-500">المتوسطات من الدرجات الرقمية فقط — نتائج بلا درجة رقمية تُحسب كاختبار منجز دون أن تدخل المتوسط.</div>
+    </div>`;
+  }
+  // (b) analytics over tim_get_attendance sheets. Sheet payload
+  // keys are 'g<group>|<name>'. Roster rows are accepted in either
+  // shape (local {name, studentCode, pracGroup, theoGroup, gender}
+  // or cloud {name, reg_id, group_name, theo_group, prac_group}).
+  function timFix12AttAnalytics(sheets, students) {
+    const norm = timFix12NormName;
+    const bySubject = {}, byGroup = {};
+    const perStudent = {};
+    (sheets || []).forEach(sh => {
+      if (!sh) return;
+      const subj = String(sh.subject || "");
+      const kind = String(sh.kind || "");
+      const grp = String(sh.grp || "");
+      const pay = (sh.payload && typeof sh.payload === "object") ? sh.payload : {};
+      const pres = Array.isArray(pay.present) ? pay.present : [];
+      const abs = Array.isArray(pay.absent) ? pay.absent : [];
+      if (!bySubject[subj]) bySubject[subj] = { subject: subj, held: 0, present: 0, marks: 0 };
+      bySubject[subj].held++;
+      bySubject[subj].present += pres.length;
+      bySubject[subj].marks += pres.length + abs.length;
+      const gk = kind === "theo" ? ("theo-" + grp) : ("prac-" + grp);
+      if (!byGroup[gk]) byGroup[gk] = { key: gk, kind: kind, grp: grp, held: 0, present: 0, marks: 0 };
+      byGroup[gk].held++;
+      byGroup[gk].present += pres.length;
+      byGroup[gk].marks += pres.length + abs.length;
+      pres.forEach(k => { const key = norm(k); if (!perStudent[key]) perStudent[key] = { key: key, present: 0, held: 0 }; perStudent[key].present++; perStudent[key].held++; });
+      abs.forEach(k => { const key = norm(k); if (!perStudent[key]) perStudent[key] = { key: key, present: 0, held: 0 }; perStudent[key].held++; });
+    });
+    const rate = x => (x.marks ? Math.round((x.present / x.marks) * 100) : null);
+    const subjects = Object.keys(bySubject).map(k => ({ subject: k, held: bySubject[k].held, present: bySubject[k].present, marks: bySubject[k].marks, rate: rate(bySubject[k]) })).sort((a, b) => (a.rate == null ? 1 : b.rate == null ? -1 : a.rate - b.rate));
+    const groups = Object.keys(byGroup).map(k => ({ key: k, kind: byGroup[k].kind, grp: byGroup[k].grp, held: byGroup[k].held, present: byGroup[k].present, marks: byGroup[k].marks, rate: rate(byGroup[k]) })).sort((a, b) => (a.rate == null ? 1 : b.rate == null ? -1 : a.rate - b.rate));
+    // Per-student: match roster names to sheet keys. A roster row
+    // without a prac group cannot be keyed, so it is skipped
+    // honestly (counted as unmatched, never guessed).
+    let unmatched = 0;
+    const studentsOut = [];
+    (students || []).forEach(s => {
+      if (!s || !s.name) return;
+      const prac = (s.pracGroup != null && String(s.pracGroup) !== "") ? String(s.pracGroup)
+        : (s.prac_group != null && String(s.prac_group) !== "") ? String(s.prac_group)
+        : (s.group_name != null && String(s.group_name) !== "") ? String(s.group_name).replace(/\D/g, "") : "";
+      if (!prac) { unmatched++; return; }
+      const key = norm("g" + prac + "|" + s.name);
+      const rec = perStudent[key];
+      if (!rec) { studentsOut.push({ name: String(s.name), group: prac, present: 0, held: 0, pct: null }); return; }
+      studentsOut.push({ name: String(s.name), group: prac, present: rec.present, held: rec.held, pct: rec.held ? Math.round((rec.present / rec.held) * 100) : null });
+    });
+    const atRisk = studentsOut.filter(x => x.pct != null && x.pct < 75).sort((a, b) => a.pct - b.pct);
+    const withMarks = studentsOut.filter(x => x.pct != null);
+    return { subjects: subjects, groups: groups, atRisk: atRisk, studentsCounted: withMarks.length, studentsTotal: studentsOut.length, unmatched: unmatched, sheetsCount: (sheets || []).length };
+  }
+  // (f) .ics helpers ------------------------------------------------------
+  function timFix12ParseTime(str) {
+    const m = /(\d{1,2}):(\d{2})\s*([AP]M)?/i.exec(String(str || ""));
+    if (!m) return null;
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    if (m[3]) { const pm = /pm/i.test(m[3]); if (pm && h < 12) h += 12; if (!pm && h === 12) h = 0; }
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return { h: h, m: min };
+  }
+  function timFix12NextWeekdayDate(dayName, fromDate) {
+    const idx = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].indexOf(String(dayName || ""));
+    if (idx === -1) return null;
+    const d = new Date(fromDate.getTime());
+    for (let i = 0; i < 8; i++) {
+      if (d.getDay() === idx) return new Date(d.getTime());
+      d.setDate(d.getDate() + 1);
+    }
+    return null;
+  }
+  function timFix12IcsEscape(s) {
+    return String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  }
+  function timFix12IcsDateTime(date, hm) {
+    const p = n => String(n).padStart(2, "0");
+    return date.getFullYear() + p(date.getMonth() + 1) + p(date.getDate()) + "T" + p(hm.h) + p(hm.m) + "00";
+  }
+  // items: collectStudentLectures rows ({day, startTime, endTime,
+  // subject, doctor, location, topic}). Only the next 7 days, so a
+  // stale local schedule can never flood the phone calendar.
+  function timFix12BuildIcs(items, fromDate) {
+    const base = fromDate instanceof Date ? fromDate : new Date();
+    const stamp = timFix12IcsDateTime(base, { h: base.getHours(), m: base.getMinutes() });
+    const seen = {};
+    const events = [];
+    (items || []).forEach(it => {
+      if (!it || !it.day) return;
+      const d = timFix12NextWeekdayDate(it.day, base);
+      if (!d) return;
+      const st = timFix12ParseTime(it.startTime) || { h: 8, m: 0 };
+      const en = timFix12ParseTime(it.endTime) || { h: st.h + 1, m: st.m };
+      const key = String(it.day) + "|" + String(it.subject) + "|" + st.h + ":" + st.m;
+      if (seen[key]) return;
+      seen[key] = 1;
+      const uid = "tim-" + d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0") + "-" + st.h + String(st.m).padStart(2, "0") + "-" + events.length + "@trust-in-med";
+      events.push([
+        "BEGIN:VEVENT",
+        "UID:" + uid,
+        "DTSTAMP:" + stamp,
+        "DTSTART:" + timFix12IcsDateTime(d, st),
+        "DTEND:" + timFix12IcsDateTime(d, en),
+        "SUMMARY:" + timFix12IcsEscape(String(it.subject || "محاضرة") + (it.topic ? " — " + it.topic : "")),
+        "DESCRIPTION:" + timFix12IcsEscape("Trust in Med — " + String(it.doctor || "") + (it.activityType ? " — " + it.activityType : "")),
+        "LOCATION:" + timFix12IcsEscape(String(it.location || "")),
+        "END:VEVENT"
+      ].join("\r\n"));
+    });
+    return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Trust in Med//Schedule//AR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"].concat(events).concat(["END:VCALENDAR"]).join("\r\n") + "\r\n";
+  }
+  // (d) thread grouping (pure): one thread per other party + subject.
+  function timFix12GroupThreads(msgs, meKind, meRef) {
+    const byKey = {};
+    const order = [];
+    (msgs || []).forEach(m => {
+      if (!m) return;
+      const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
+      const otherKind = mine ? m.recipient_kind : m.sender_kind;
+      const otherRef = mine ? m.recipient_ref : m.sender_ref;
+      const otherName = mine ? (otherKind === "rep" ? "المندوب" : String(m.recipient_ref)) : String(m.sender_name || m.sender_ref);
+      const key = otherKind + "|" + String(otherRef) + "|" + String(m.subject || "");
+      if (!byKey[key]) { byKey[key] = { key: key, otherKind: otherKind, otherRef: String(otherRef), otherName: otherName, subject: String(m.subject || ""), items: [], unread: 0, lastAt: "" }; order.push(byKey[key]); }
+      byKey[key].items.push(m);
+      if (!mine && !m.read_at) byKey[key].unread++;
+      if (!byKey[key].lastAt || String(m.created_at || "") > byKey[key].lastAt) byKey[key].lastAt = String(m.created_at || "");
+    });
+    order.forEach(t => t.items.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || ""))));
+    order.sort((a, b) => String(b.lastAt || "").localeCompare(String(a.lastAt || "")));
+    return order;
+  }
+  function timFix12StudentCode() {
+    try { return (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : ""; } catch (e) { return ""; }
+  }
+  // In-place refresh (Fix 9 §86 pattern): replace one card's HTML
+  // and re-bind its buttons — never a full renderApp here, so a
+  // half-typed message or quiz question is never wiped by an
+  // async load landing.
+  function timFix12RefreshDom(wrapId, htmlFn) {
+    try {
+      const w = (typeof document !== "undefined") ? document.getElementById(wrapId) : null;
+      if (!w) return;
+      w.outerHTML = htmlFn();
+      if (typeof bindTimFix12Events === "function") bindTimFix12Events();
+    } catch (e) {}
+  }
+
+  // ---- (a) quiz state + loaders -----------------------------------------
+  const timFix12QuizState = { list: null, scores: null, kind: "", loading: false, openId: null, result: null, created: null, createdKind: "" };
+  async function timFix12QuizLoad(force) {
+    if (timFix12QuizState.loading) return;
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    if (!prof.studentId) { timFix12QuizState.kind = "nolink"; return; }
+    if (!force && timFix12QuizState.list) return;
+    timFix12QuizState.loading = true;
+    try {
+      const code = timFix12StudentCode();
+      const r = await timLfRpc("tim_list_quizzes", { p_reg_id: String(prof.studentId), p_code: code || "" }, 10000);
+      if (r && r.ok && Array.isArray(r.data)) {
+        timFix12QuizState.list = r.data;
+        timFix12QuizState.kind = "ok";
+        const s = await timLfRpc("tim_my_quiz_scores", { p_reg_id: String(prof.studentId), p_code: code || "" }, 8000);
+        if (s && s.ok && Array.isArray(s.data)) timFix12QuizState.scores = s.data;
+      } else if (r && r.kind === "missing") { timFix12QuizState.kind = "missing"; }
+      else if (r && r.data && r.data.ok === false) { timFix12QuizState.kind = (r.data.error === "auth_required") ? "auth" : "error"; }
+      else { timFix12QuizState.kind = "error"; }
+    } catch (e) { timFix12QuizState.kind = "error"; }
+    timFix12QuizState.loading = false;
+    timFix12RefreshDom("tim-fix12-quiz-wrap", () => '<div id="tim-fix12-quiz-wrap">' + timFix12QuizCardHtml() + "</div>");
+  }
+  async function timFix12QuizSubmit(quizId) {
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    const quiz = (timFix12QuizState.list || []).find(q => String(q.id) === String(quizId));
+    if (!quiz) return { ok: false, error: "quiz_not_found" };
+    const answers = (quiz.questions || []).map((q, i) => {
+      const el = document.querySelector('input[name="tim-fix12-q-' + i + '"]:checked');
+      return el ? Number(el.value) : -1;
+    });
+    if (answers.indexOf(-1) !== -1) { showToast("أجب عن كل الأسئلة أولاً.", "warning"); return { ok: false, error: "incomplete" }; }
+    const r = await timLfRpc("tim_submit_quiz", { p_reg_id: String(prof.studentId), p_code: timFix12StudentCode() || "", p_quiz_id: String(quizId), p_answers: answers }, 10000);
+    if (r && r.kind === "missing") { showToast("ميزة الكويزات غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql.", "error"); return { ok: false, error: "missing" }; }
+    if (!r || !r.ok || !r.data || r.data.ok === false) { showToast("تعذّر حفظ إجابتك في السحابة — لم يُحفظ شيء، أعد المحاولة.", "error"); return { ok: false, error: (r && r.data && r.data.error) || "error" }; }
+    timFix12QuizState.result = { quizId: String(quizId), score: r.data.score, total: r.data.total, feedback: r.data.feedback || [] };
+    try { await timFix12QuizLoad(true); } catch (e) {}
+    return { ok: true };
+  }
+  function timFix12QuizBest(quizId) {
+    const row = (timFix12QuizState.scores || []).find(s => String(s.quiz_id) === String(quizId));
+    return row || null;
+  }
+  function timFix12QuizCardHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Student") return "";
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    if (!prof.studentId) return "";
+    if (timFix12QuizState.list === null && !timFix12QuizState.loading) { try { timFix12QuizLoad(false); } catch (e) {} }
+    const st = timFix12QuizState;
+    let body = "";
+    if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ بنك الأسئلة غير مفعّل بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql في Supabase.</p>`;
+    else if (st.kind === "auth") body = `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك برمزك الشخصي أولاً لعرض الكويزات.</p>`;
+    else if (st.kind === "nolink") body = `<p class="text-[11px] text-slate-500">اربط رقم القيد أولاً لعرض كويزات مجموعتك.</p>`;
+    else if (!st.list) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب كويزات مجموعتك من السحابة…</p>`;
+    else if (!st.list.length) body = `<p class="text-[11px] text-slate-500">لا توجد كويزات منشورة لمجموعتك بعد — اسأل دكتور المادة أو المندوب.</p>`;
+    else {
+      const prac = prof.pracGroup;
+      const theo = timFix12TheoLetterOf(prof);
+      body = `<div class="space-y-2">` + st.list.filter(q => timFix12QuizScopeMatch(q, prac, theo)).map(q => {
+        const best = timFix12QuizBest(q.id);
+        const open = st.openId === String(q.id);
+        const res = (st.result && st.result.quizId === String(q.id)) ? st.result : null;
+        return `<div class="p-3 rounded-xl bg-white border border-slate-200">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div><div class="font-extrabold text-slate-800 text-xs">📝 ${escapeHtml(q.title)}</div>
+            <div class="text-[11px] text-slate-500">${escapeHtml(q.subject)} • ${escapeHtml(timFix12QuizScopeLabel(q))}${q.lecture_title ? " • " + escapeHtml(q.lecture_title) : ""} • ${(q.questions || []).length} أسئلة • من: ${escapeHtml(q.created_by || "")}</div></div>
+            <div class="flex items-center gap-2">${best ? `<span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">أفضل نتيجة: <span class="font-en" dir="ltr">${best.best}/${best.total}</span></span>` : ""}
+            <button data-fix12-quiz-open="${escapeHtml(String(q.id))}" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl">${open ? "إغلاق" : "ابدأ الكويز"}</button></div>
+          </div>
+          ${open ? `<div class="mt-3 space-y-3 border-t border-slate-100 pt-3">
+            ${(q.questions || []).map((qq, i) => {
+              const fb = res ? res.feedback[i] : null;
+              return `<div class="text-xs"><div class="font-extrabold text-slate-800 mb-1">${i + 1}. ${escapeHtml(qq.q)}</div>
+              <div class="space-y-1">${(qq.choices || []).map((c, ci) => {
+                let cls = "bg-slate-50 border-slate-200";
+                if (fb && ci === fb.answer) cls = "bg-emerald-50 border-emerald-300 text-emerald-800 font-extrabold";
+                return `<label class="flex items-center gap-2 p-2 rounded-xl border ${cls} cursor-pointer"><input type="radio" name="tim-fix12-q-${i}" value="${ci}" ${res ? "disabled" : ""} /><span>${escapeHtml(c)}</span></label>`;
+              }).join("")}</div>
+              ${fb ? `<div class="mt-1 text-[11px] font-bold ${fb.correct ? "text-emerald-700" : "text-rose-700"}">${fb.correct ? "✓ إجابة صحيحة" : "✗ إجابة خاطئة — الصحيحة مظللة بالأخضر"}${fb.explain ? " — " + escapeHtml(fb.explain) : ""}</div>` : ""}</div>`;
+            }).join("")}
+            ${res
+              ? `<div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-[#5B63F6]">نتيجتك: <span class="font-en" dir="ltr">${res.score}/${res.total}</span> — حُفظت في السحابة.</div>`
+              : `<div class="flex justify-end"><button data-fix12-quiz-submit="${escapeHtml(String(q.id))}" type="button" class="text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-xl">✅ تصحيح وإظهار النتيجة</button></div>`}
+          </div>` : ""}
+        </div>`;
+      }).join("") + `</div>`;
+    }
+    return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">📝 بنك الأسئلة — كويزات قصيرة</h3>
+        <button id="tim-fix12-quiz-refresh" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تحديث</button>
+      </div>
+      <p class="text-[11px] text-slate-500">أسئلة من محاضرات موادك أنت فقط — الإجابة الصحيحة لا تظهر إلا بعد التصحيح، ونتيجتك تُحفظ في السحابة.</p>
+      <div id="tim-fix12-quiz-box">${body}</div>
+    </div>`;
+  }
+
+  // ---- (d) messaging state + loaders --------------------------------------
+  const timFix12MsgState = { contacts: null, msgs: null, kind: "", loading: false, openThread: null, role: "" };
+  async function timFix12MsgLoad(role, force) {
+    if (timFix12MsgState.loading) return;
+    timFix12MsgState.role = role;
+    if (!force && timFix12MsgState.msgs) return;
+    timFix12MsgState.loading = true;
+    try {
+      if (role === "student") {
+        const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+        if (!prof.studentId) { timFix12MsgState.kind = "nolink"; timFix12MsgState.loading = false; return; }
+        const c = await timLfRpc("tim_list_my_contacts", { p_reg_id: String(prof.studentId), p_code: timFix12StudentCode() || "" }, 10000);
+        if (c && c.ok && Array.isArray(c.data)) timFix12MsgState.contacts = c.data;
+        else if (c && c.kind === "missing") { timFix12MsgState.kind = "missing"; timFix12MsgState.loading = false; return; }
+        const m = await timLfRpc("tim_list_my_messages", { p_kind: "student", p_ref: String(prof.studentId), p_code: timFix12StudentCode() || "", p_reg_id: String(prof.studentId) }, 10000);
+        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
+        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = "auth";
+        else timFix12MsgState.kind = "error";
+      } else if (role === "doctor") {
+        const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        if (!b || !b.name) { timFix12MsgState.kind = "nobind"; timFix12MsgState.loading = false; return; }
+        const code = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "";
+        const m = await timLfRpc("tim_list_my_messages", { p_kind: "doctor", p_ref: String(b.name), p_code: code || "", p_reg_id: "" }, 10000);
+        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
+        else if (m && m.kind === "missing") timFix12MsgState.kind = "missing";
+        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = (String(m.data.error || "").indexOf("private_code") !== -1) ? "privatecode" : "auth";
+        else timFix12MsgState.kind = "error";
+      } else if (role === "rep") {
+        const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
+        if (!code) { timFix12MsgState.kind = "nocode"; timFix12MsgState.loading = false; return; }
+        const m = await timLfRpc("tim_list_my_messages", { p_kind: "rep", p_ref: "rep", p_code: code, p_reg_id: "" }, 10000);
+        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
+        else if (m && m.kind === "missing") timFix12MsgState.kind = "missing";
+        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = "auth";
+        else timFix12MsgState.kind = "error";
+      }
+    } catch (e) { timFix12MsgState.kind = "error"; }
+    timFix12MsgState.loading = false;
+    timFix12RefreshDom("tim-fix12-msg-wrap-" + role, () => '<div id="tim-fix12-msg-wrap-' + role + '">' + timFix12MsgCardHtml(role) + "</div>");
+  }
+  async function timFix12MsgSend(role, recipientKind, recipientRef, subject, body) {
+    const code = role === "student" ? timFix12StudentCode()
+      : role === "doctor" ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
+      : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+    let senderKind = role, senderRef = "";
+    if (role === "student") senderRef = String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "");
+    else if (role === "doctor") { const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null; senderRef = b ? String(b.name) : ""; }
+    else senderRef = "rep";
+    if (!senderRef) { showToast("تعذّر تحديد هويتك — سجّل دخولك من جديد.", "error"); return false; }
+    const r = await timLfRpc("tim_send_message", { p_sender_kind: senderKind, p_sender_ref: senderRef, p_code: code || "", p_recipient_kind: recipientKind, p_recipient_ref: recipientRef, p_subject: subject || "", p_body: body }, 10000);
+    if (r && r.kind === "missing") { showToast("المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql.", "error"); return false; }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      const err = (r && r.data && r.data.error) || "error";
+      const msg = err === "recipient_not_in_scope" ? "هذا الدكتور ليس دكتور مجموعتك — اختر دكتوراً من مجموعتك فقط."
+        : err === "doctor_private_code_required" ? "المراسلة للدكتور تحتاج رمزه الخاص — ادخل برمزك الخاص أولاً."
+        : err === "auth_required" ? "انتهت الجلسة — سجّل دخولك من جديد."
+        : "تعذّر إرسال الرسالة — لم يُحفظ شيء، أعد المحاولة.";
+      showToast(msg, "error");
+      return false;
+    }
+    showToast("تم إرسال رسالتك وحفظها في السحابة.", "success");
+    timFix12MsgState.msgs = null;
+    try { await timFix12MsgLoad(role, true); } catch (e) {}
+    return true;
+  }
+  function timFix12MsgCardHtml(role) {
+    const st = timFix12MsgState;
+    if (st.role && st.role !== role) { st.msgs = null; st.contacts = null; st.openThread = null; st.kind = ""; }
+    if (st.msgs === null && !st.loading) { try { timFix12MsgLoad(role, false); } catch (e) {} }
+    const title = role === "student" ? "💬 راسل دكتورك / المندوب" : role === "doctor" ? "💬 رسائل طلابك" : "💬 رسائل الطلاب إلى المندوب";
+    const hint = role === "student"
+      ? "تراسل دكتور مجموعتك فقط (حسب مادته ومجموعتك) أو المندوب — لا مراسلة بين الطلاب، ولا يرى رسالتك إلا من راسلته."
+      : role === "doctor"
+      ? "رسائل طلاب مجموعتك فقط — كل رسالة من طالب في نطاقك. الرد يصل الطالب نفسه فقط."
+      : "رسائل الطلاب الموجّهة إلى المندوب فقط — رسائل الدكاترة الخاصة لا تظهر هنا.";
+    let body = "";
+    if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql في Supabase.</p>`;
+    else if (st.kind === "nolink") body = `<p class="text-[11px] text-slate-500">اربط رقم القيد أولاً للمراسلة.</p>`;
+    else if (st.kind === "nobind") body = `<p class="text-[11px] text-slate-500">اختر بطاقتك أولاً لعرض رسائل طلابك.</p>`;
+    else if (st.kind === "privatecode") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">صندوق رسائلك يحتاج رمزك الخاص — دخلت بالرمز الموحّد للدكاترة، وهو لا يثبت هويتك. ادخل برمزك الخاص من صفحة الدخول.</p>`;
+    else if (st.kind === "auth" || st.kind === "nocode") body = `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك أولاً لعرض الرسائل.</p>`;
+    else if (!st.msgs) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب الرسائل من السحابة…</p>`;
+    else {
+      const meKind = role === "rep" ? "rep" : role;
+      const meRef = role === "student" ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "")
+        : role === "doctor" ? String((((typeof timBoundDoctor === "function") ? timBoundDoctor() : null) || {}).name || "")
+        : "rep";
+      const threads = timFix12GroupThreads(st.msgs, meKind, meRef);
+      const open = threads.find(t => t.key === st.openThread) || null;
+      let listHtml = "";
+      if (!threads.length) listHtml = `<p class="text-[11px] text-slate-500">لا توجد رسائل بعد.</p>`;
+      else listHtml = `<div class="space-y-1.5">` + threads.map(t => `<button data-fix12-thread="${escapeHtml(t.key)}" data-fix12-role="${role}" type="button" class="w-full text-right p-2.5 rounded-xl border ${open && open.key === t.key ? "border-[#5B63F6] bg-indigo-50" : "border-slate-200 bg-white"} hover:border-[#5B63F6]/60">
+        <span class="flex items-center justify-between gap-2"><span class="font-extrabold text-xs text-slate-800">${escapeHtml(t.otherName)}${t.subject ? " — " + escapeHtml(t.subject) : ""}</span>${t.unread ? `<span class="text-[10px] font-extrabold text-white bg-rose-600 px-2 py-0.5 rounded-full">${t.unread} جديدة</span>` : ""}</span>
+        <span class="block text-[11px] text-slate-500 truncate">${escapeHtml((t.items[t.items.length - 1] || {}).body || "")}</span>
+      </button>`).join("") + `</div>`;
+      let threadHtml = "";
+      if (open) {
+        threadHtml = `<div class="border-t border-slate-200 pt-3 space-y-2">
+          <div class="flex items-center justify-between"><div class="font-extrabold text-xs text-[#5B63F6]">محادثة: ${escapeHtml(open.otherName)}${open.subject ? " — " + escapeHtml(open.subject) : ""}</div>
+          <button data-fix12-thread-close type="button" class="text-[11px] font-bold text-slate-500 underline">إغلاق</button></div>
+          <div class="space-y-1.5 max-h-64 overflow-y-auto">${open.items.map(m => {
+            const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
+            return `<div class="p-2.5 rounded-xl text-xs ${mine ? "bg-indigo-50 border border-indigo-200 mr-6" : "bg-slate-50 border border-slate-200 ml-6"}"><div class="font-extrabold text-slate-700">${escapeHtml(mine ? "أنت" : (m.sender_name || m.sender_ref))} <span class="text-[10px] text-slate-400 font-normal">${escapeHtml(String(m.created_at || "").slice(0, 16).replace("T", " "))}</span></div><div class="text-slate-700 leading-relaxed">${escapeHtml(m.body)}</div></div>`;
+          }).join("")}</div>
+          <form id="tim-fix12-msg-reply-form" class="flex gap-2">
+            <input id="tim-fix12-msg-reply-body" type="text" placeholder="اكتب ردك…" class="flex-1 p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+            <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold px-4 py-2 rounded-xl">إرسال</button>
+          </form>
+        </div>`;
+      }
+      let composeHtml = "";
+      if (role === "student") {
+        const contacts = st.contacts || [];
+        composeHtml = `<form id="tim-fix12-msg-form" class="border-t border-slate-200 pt-3 space-y-2">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <select id="tim-fix12-msg-to" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              ${contacts.length ? contacts.map(c => `<option value="${c.kind}|${escapeHtml(c.name)}|${escapeHtml(c.subject || "")}">${c.kind === "rep" ? "👤 المندوب" : "🩺 د. " + escapeHtml(c.name) + (c.subject ? " — " + escapeHtml(c.subject) : "")}</option>`).join("") : `<option value="">لا يوجد دكاترة لمجموعتك بعد</option>`}
+            </select>
+            <input id="tim-fix12-msg-topic" type="text" placeholder="موضوع الرسالة (اختياري)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+          </div>
+          <div class="flex gap-2"><input id="tim-fix12-msg-body" type="text" placeholder="اكتب رسالتك…" class="flex-1 p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+          <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold px-4 py-2 rounded-xl">إرسال</button></div>
+        </form>`;
+      }
+      body = listHtml + threadHtml + composeHtml;
+    }
+    return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">${title}</h3>
+        <button id="tim-fix12-msg-refresh" data-fix12-role="${role}" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تحديث</button>
+      </div>
+      <p class="text-[11px] text-slate-500">${hint}</p>
+      <div id="tim-fix12-msg-box">${body}</div>
+    </div>`;
+  }
+
+  // ---- (b) admin analytics ----------------------------------------------
+  const timFix12AnalyticsState = { sheets: null, kind: "", loading: false };
+  async function timFix12AnalyticsLoad(force) {
+    if (timFix12AnalyticsState.loading) return;
+    if (!force && timFix12AnalyticsState.sheets) return;
+    timFix12AnalyticsState.loading = true;
+    try {
+      let res;
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        res = await timAttRpc("tim_rep_list_attendance_sheets", {}, 12000);
+      } else {
+        const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
+        res = await timAttRpc("tim_get_attendance", { p_code: code || "", p_subject: null }, 15000);
+      }
+      if (res && res.ok && Array.isArray(res.data)) { timFix12AnalyticsState.sheets = timAttNormalizeSheets(res.data); timFix12AnalyticsState.kind = "ok"; }
+      else if (res && res.kind === "missing") timFix12AnalyticsState.kind = "missing";
+      else timFix12AnalyticsState.kind = "error";
+    } catch (e) { timFix12AnalyticsState.kind = "error"; }
+    timFix12AnalyticsState.loading = false;
+    timFix12RefreshDom("tim-fix12-analytics-wrap", () => '<div id="tim-fix12-analytics-wrap">' + timFix12AnalyticsHtml() + "</div>");
+  }
+  function timFix12AnalyticsHtml() {
+    if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
+    if (ui.activeView !== "dashboard") return "";
+    if (timFix12AnalyticsState.sheets === null && !timFix12AnalyticsState.loading) { try { timFix12AnalyticsLoad(false); } catch (e) {} }
+    const st = timFix12AnalyticsState;
+    let body = "";
+    if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ التحضير السحابي غير مفعّل بعد على الخادم — شغّل ملفات التحضير في Supabase أولاً.</p>`;
+    else if (st.kind === "error") body = `<p class="text-[11px] text-amber-700 font-bold">تعذّر جلب كشوف الحضور — تحقق من الاتصال ثم حدّث.</p>`;
+    else if (!st.sheets) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ حساب التحليلات من كشوف الحضور…</p>`;
+    else if (!st.sheets.length) body = `<p class="text-[11px] text-slate-500">لا توجد كشوف حضور محفوظة بعد — التحليلات تظهر بعد أول تحضير.</p>`;
+    else {
+      const roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+      const a = timFix12AttAnalytics(st.sheets, roster);
+      const rateBadge = r => (r == null ? `<span class="text-slate-400">—</span>` : `<span class="font-en font-extrabold ${r < 75 ? "text-rose-700" : r < 90 ? "text-amber-700" : "text-emerald-700"}" dir="ltr">${r}%</span>`);
+      body = `<div id="tim-fix12-analytics-body" class="space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          <div class="p-3 rounded-xl bg-white border border-slate-200"><div class="text-slate-500">كشوف محفوظة</div><div class="text-lg font-extrabold text-[#5B63F6] font-en" dir="ltr">${a.sheetsCount}</div></div>
+          <div class="p-3 rounded-xl bg-white border border-slate-200"><div class="text-slate-500">طلاب عندهم تحضير</div><div class="text-lg font-extrabold text-[#5B63F6] font-en" dir="ltr">${a.studentsCounted} / ${a.studentsTotal}</div></div>
+          <div class="p-3 rounded-xl ${a.atRisk.length ? "bg-rose-50 border border-rose-200" : "bg-emerald-50 border border-emerald-200"}"><div class="text-slate-500">معرّضون للخطر (&lt;75%)</div><div class="text-lg font-extrabold ${a.atRisk.length ? "text-rose-700" : "text-emerald-700"} font-en" dir="ltr">${a.atRisk.length}</div></div>
+        </div>
+        <div>
+          <div class="font-extrabold text-xs text-slate-700 mb-1">⚠️ الطلاب المعرضون للخطر (حضور أقل من 75%)</div>
+          ${a.atRisk.length ? `<div class="space-y-1 max-h-56 overflow-y-auto">${a.atRisk.slice(0, 20).map(s => `<div class="flex items-center justify-between p-2 rounded-xl bg-rose-50 border border-rose-100 text-xs"><span class="font-bold text-slate-800">${escapeHtml(s.name)} <span class="text-slate-400">— عملي ${escapeHtml(s.group)}</span></span><span class="font-extrabold text-rose-700"><span class="font-en" dir="ltr">${s.pct}%</span> <span class="text-slate-500 font-normal">(${s.present}/${s.held})</span></span></div>`).join("")}</div>${a.atRisk.length > 20 ? `<div class="text-[11px] text-slate-500 mt-1">…و ${a.atRisk.length - 20} آخرون — صدّر التقرير الكامل PDF أدناه.</div>` : ""}` : `<p class="text-[11px] text-emerald-700 font-bold">✓ لا يوجد طالب تحت 75% حتى الآن.</p>`}
+        </div>
+        <div>
+          <div class="font-extrabold text-xs text-slate-700 mb-1">📚 نسبة الحضور لكل مادة</div>
+          <div class="space-y-1">${a.subjects.map(s => `<div class="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200 text-xs"><span class="font-bold text-slate-800">${escapeHtml(s.subject)} <span class="text-slate-400">(${s.held} كشف)</span></span>${rateBadge(s.rate)}</div>`).join("")}</div>
+        </div>
+        <div>
+          <div class="font-extrabold text-xs text-slate-700 mb-1">👥 نسبة الحضور لكل مجموعة</div>
+          <div class="space-y-1">${a.groups.map(g => `<div class="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200 text-xs"><span class="font-bold text-slate-800">${g.kind === "theo" ? "نظري Group " + escapeHtml(g.grp) : "عملي — المجموعة " + escapeHtml(g.grp)} <span class="text-slate-400">(${g.held} كشف)</span></span>${rateBadge(g.rate)}</div>`).join("")}</div>
+        </div>
+        ${a.unmatched ? `<p class="text-[10px] text-slate-400">${a.unmatched} طالب في القائمة بلا مجموعة عملية مسجلة — لم يُحسبوا في «المعرضون للخطر».</p>` : ""}
+      </div>`;
+    }
+    return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3 mt-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 لوحة تحليلات الحضور</h3>
+        <div class="flex gap-2">
+          <button id="tim-fix12-analytics-pdf" type="button" class="text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-700 px-3 py-1.5 rounded-xl">تصدير PDF</button>
+          <button id="tim-fix12-analytics-refresh" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تحديث</button>
+        </div>
+      </div>
+      <p class="text-[11px] text-slate-500">من كشوف الحضور المحفوظة في السحابة — لا بيانات جديدة تُجمع هنا، ولا يظهر إلا لمن يملك صلاحية الحضور أصلاً.</p>
+      <div id="tim-fix12-analytics-box">${body}</div>
+    </div>`;
+  }
+  async function timFix12AnalyticsExportPdf() {
+    const st = timFix12AnalyticsState;
+    if (!st.sheets || !st.sheets.length) { showToast("لا توجد بيانات لتصديرها بعد.", "warning"); return; }
+    const roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+    const a = timFix12AttAnalytics(st.sheets, roster);
+    const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const rows = [["الطالب", "المجموعة", "حضر", "من", "النسبة %"]];
+    a.atRisk.forEach(s => rows.push([s.name, s.group, String(s.present), String(s.held), String(s.pct)]));
+    const html = `<div style="font-family:sans-serif;direction:rtl;text-align:right;color:#111;">
+      <h2 style="font-size:17px;margin:0;">تقرير تحليلات الحضور — TRUST IN MED</h2>
+      <p style="font-size:11px;margin:4px 0;">الدفعة 11 — التاريخ: ${new Date().toISOString().slice(0, 10)} — كشوف: ${a.sheetsCount} — طلاب معرّضون للخطر (&lt;75%): ${a.atRisk.length}</p>
+      <h3 style="font-size:14px;margin:14px 0 6px;">الطلاب المعرضون للخطر</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr>${rows[0].map(h => `<th style="background:#5B63F6;color:#fff;padding:5px;border:1px solid #94A3B8;">${esc(h)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.slice(1).map(r => `<tr>${r.map(c => `<td style="padding:4px 6px;border:1px solid #CBD5E1;">${esc(c)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="5" style="text-align:center;padding:14px;color:#64748B;">لا يوجد طالب تحت 75%.</td></tr>`}</tbody></table>
+      <h3 style="font-size:14px;margin:14px 0 6px;">نسبة الحضور لكل مادة</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:11px;"><tbody>${a.subjects.map(s => `<tr><td style="padding:4px 6px;border:1px solid #CBD5E1;">${esc(s.subject)} (${s.held} كشف)</td><td style="padding:4px 6px;border:1px solid #CBD5E1;">${s.rate == null ? "—" : s.rate + "%"}</td></tr>`).join("")}</tbody></table>
+      <h3 style="font-size:14px;margin:14px 0 6px;">نسبة الحضور لكل مجموعة</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:11px;"><tbody>${a.groups.map(g => `<tr><td style="padding:4px 6px;border:1px solid #CBD5E1;">${g.kind === "theo" ? "نظري Group " + esc(g.grp) : "عملي — المجموعة " + esc(g.grp)} (${g.held} كشف)</td><td style="padding:4px 6px;border:1px solid #CBD5E1;">${g.rate == null ? "—" : g.rate + "%"}</td></tr>`).join("")}</tbody></table>
+    </div>`;
+    try { await exportCustomHtmlToPdf(html, "TRUST_IN_MED_Attendance_Analytics.pdf"); }
+    catch (e) { showToast("تعذّر تصدير PDF — جرّب الطباعة من المتصفح.", "error"); }
+  }
+
+  // ---- (c) admin results aggregates ---------------------------------------
+  const timFix12ResSummaryState = { rows: null, kind: "", loading: false };
+  async function timFix12ResSummaryLoad(force) {
+    if (timFix12ResSummaryState.loading) return;
+    if (!force && timFix12ResSummaryState.rows) return;
+    timFix12ResSummaryState.loading = true;
+    try {
+      const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
+      const r = await timLfRpc("tim_admin_results_summary", { p_code: code || "" }, 10000);
+      if (r && r.ok && Array.isArray(r.data)) { timFix12ResSummaryState.rows = r.data; timFix12ResSummaryState.kind = "ok"; }
+      else if (r && r.kind === "missing") timFix12ResSummaryState.kind = "missing";
+      else if (r && r.data && r.data.ok === false) timFix12ResSummaryState.kind = "auth";
+      else timFix12ResSummaryState.kind = "error";
+    } catch (e) { timFix12ResSummaryState.kind = "error"; }
+    timFix12ResSummaryState.loading = false;
+    timFix12RefreshDom("tim-fix12-res-wrap", () => '<div id="tim-fix12-res-wrap">' + timFix12ResultsSummaryHtml() + "</div>");
+  }
+  function timFix12ResultsSummaryHtml() {
+    if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin"].indexOf(ui.role) === -1) return "";
+    if (ui.activeView !== "reports") return "";
+    if (timFix12ResSummaryState.rows === null && !timFix12ResSummaryState.loading) { try { timFix12ResSummaryLoad(false); } catch (e) {} }
+    const st = timFix12ResSummaryState;
+    let body = "";
+    if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ ملخص النتائج غير مفعّل بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql في Supabase.</p>`;
+    else if (st.kind === "auth") body = `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك برمز الأدمن أولاً لعرض ملخص النتائج.</p>`;
+    else if (st.kind === "error") body = `<p class="text-[11px] text-amber-700 font-bold">تعذّر جلب ملخص النتائج — تحقق من الاتصال ثم حدّث.</p>`;
+    else if (!st.rows) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب ملخص النتائج من السحابة…</p>`;
+    else if (!st.rows.length) body = `<p class="text-[11px] text-slate-500">لا توجد نتائج منشورة بعد.</p>`;
+    else {
+      body = `<div class="space-y-1 max-h-72 overflow-y-auto">${st.rows.map(r => `<div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-white border border-slate-200 text-xs">
+        <span class="font-bold text-slate-800">${escapeHtml(r.exam_name)} — ${escapeHtml(r.subject)}</span>
+        <span class="text-slate-600">عدد الطلاب: <b class="font-en" dir="ltr">${r.n}</b> • المتوسط: <b class="font-en text-[#5B63F6]" dir="ltr">${r.avg_score == null ? "—" : r.avg_score}</b> • الأدنى: <b class="font-en" dir="ltr">${r.min_score == null ? "—" : r.min_score}</b> • الأعلى: <b class="font-en" dir="ltr">${r.max_score == null ? "—" : r.max_score}</b></span>
+      </div>`).join("")}</div>
+      <p class="text-[10px] text-slate-400">مجاميع فقط — لا أسماء ولا أرقام قيد ولا نتائج فردية تظهر هنا أبداً.</p>`;
+    }
+    return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3 mt-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 ملخص نتائج الاختبارات (مجاميع فقط)</h3>
+        <div class="flex gap-2">
+          <button id="tim-fix12-res-summary-pdf" type="button" class="text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-700 px-3 py-1.5 rounded-xl">تصدير PDF</button>
+          <button id="tim-fix12-res-summary-refresh" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تحديث</button>
+        </div>
+      </div>
+      <p class="text-[11px] text-slate-500">متوسط كل اختبار في كل مادة — للإدارة فقط، وبدون أي نتيجة فردية.</p>
+      <div id="tim-fix12-res-summary-box">${body}</div>
+    </div>`;
+  }
+  async function timFix12ResSummaryExportPdf() {
+    const st = timFix12ResSummaryState;
+    if (!st.rows || !st.rows.length) { showToast("لا توجد بيانات لتصديرها بعد.", "warning"); return; }
+    const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const html = `<div style="font-family:sans-serif;direction:rtl;text-align:right;color:#111;">
+      <h2 style="font-size:17px;margin:0;">تقرير ملخص نتائج الاختبارات — TRUST IN MED</h2>
+      <p style="font-size:11px;margin:4px 0;">الدفعة 11 — التاريخ: ${new Date().toISOString().slice(0, 10)} — مجاميع فقط، بلا نتائج فردية.</p>
+      <table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr>${["الاختبار", "المادة", "عدد الطلاب", "المتوسط", "الأدنى", "الأعلى"].map(h => `<th style="background:#5B63F6;color:#fff;padding:5px;border:1px solid #94A3B8;">${esc(h)}</th>`).join("")}</tr></thead>
+      <tbody>${st.rows.map(r => `<tr>${[r.exam_name, r.subject, r.n, r.avg_score == null ? "—" : r.avg_score, r.min_score == null ? "—" : r.min_score, r.max_score == null ? "—" : r.max_score].map(c => `<td style="padding:4px 6px;border:1px solid #CBD5E1;">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>
+    </div>`;
+    try { await exportCustomHtmlToPdf(html, "TRUST_IN_MED_Results_Summary.pdf"); }
+    catch (e) { showToast("تعذّر تصدير PDF — جرّب الطباعة من المتصفح.", "error"); }
+  }
+
+  // ---- (f) ICS download + (e) appearance card ------------------------------
+  function timFix12DownloadIcs() {
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    if (!prof.studentId) { showToast("اربط رقم القيد أولاً لتنزيل جدولك.", "warning"); return; }
+    let items = [];
+    try { items = collectStudentLectures(prof, null) || []; } catch (e) { items = []; }
+    if (!items.length) { showToast("لا توجد محاضرات منشورة لمجموعتك في الأسبوع القادم.", "warning"); return; }
+    const ics = timFix12BuildIcs(items, new Date());
+    const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "TrustInMed-Schedule.ics";
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { try { URL.revokeObjectURL(url); a.remove(); } catch (e) {} }, 1000);
+    showToast("تم تنزيل ملف التقويم (" + ics.split("BEGIN:VEVENT").length - 1 + " محاضرة) — افتحه في هاتفك ليُضاف إلى تقويمك.", "success");
+  }
+  function timFix12AppearanceCardHtml() {
+    const app = (typeof extState !== "undefined" && extState.settings && extState.settings.appearance) || {};
+    return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+      <h3 class="text-sm font-extrabold text-[#5B63F6]">👁️ المظهر وسهولة القراءة</h3>
+      <p class="text-[11px] text-slate-500">تفضيلات هذا الجهاز فقط — لا تُرسل إلى السحابة ولا يراها أحد.</p>
+      <div class="flex flex-wrap gap-4 text-xs font-bold">
+        <label class="inline-flex items-center gap-1.5 cursor-pointer"><input id="tim-fix12-dark" type="checkbox" ${app.darkMode ? "checked" : ""} /><span>الوضع الداكن (Dark Mode)</span></label>
+        <label class="inline-flex items-center gap-1.5 cursor-pointer"><input id="tim-fix12-large" type="checkbox" ${app.largeText ? "checked" : ""} /><span>خط أكبر (تكبير النص)</span></label>
+      </div>
+    </div>`;
+  }
+  function timFix12ApplyAppearance() {
+    try {
+      if (typeof extState !== "undefined" && extState.settings) {
+        extState.settings.appearance = extState.settings.appearance || {};
+        const d = document.getElementById("tim-fix12-dark");
+        const l = document.getElementById("tim-fix12-large");
+        if (d) extState.settings.appearance.darkMode = d.checked;
+        if (l) extState.settings.appearance.largeText = l.checked;
+        saveExtState();
+      }
+      if (typeof applyGlobalSettingsToDom === "function") applyGlobalSettingsToDom();
+    } catch (e) {}
+  }
+
+  // ---- (a) create-quiz form (doctor portal + add-hub) ---------------------
+  function timFix12QuizSubjectsFor(who) {
+    if (who === "doctor") {
+      const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      return (b && Array.isArray(b.subjects)) ? b.subjects.slice() : [];
+    }
+    const out = [];
+    try { (state.doctors || []).forEach(d => (Array.isArray(d.subjects) ? d.subjects : []).forEach(s => { if (s && out.indexOf(s) === -1) out.push(s); })); } catch (e) {}
+    return out;
+  }
+  function timFix12CreateQuizHtml(who) {
+    if (who === "doctor") {
+      if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return "";
+      const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (!b || !b.name) return "";
+    } else {
+      if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
+    }
+    if (timFix12QuizState.created === null && !timFix12QuizState.loading) { try { timFix12QuizLoadCreated(who); } catch (e) {} }
+    const subjects = timFix12QuizSubjectsFor(who);
+    const subjInput = who === "doctor"
+      ? `<select id="tim-fix12-cq-subject" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">${subjects.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("") || `<option value="">لا مواد مرتبطة — راجع المندوب</option>`}</select>`
+      : `<input id="tim-fix12-cq-subject" list="tim-fix12-cq-subjects" type="text" placeholder="اسم المادة" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" /><datalist id="tim-fix12-cq-subjects">${subjects.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>`;
+    const scopeOpts = [];
+    for (let g = 1; g <= 19; g++) scopeOpts.push(`<option value="prac|${g}">عملي — المجموعة ${g}</option>`);
+    scopeOpts.push(`<option value="theo|A">نظري — Group A (البنات)</option>`);
+    scopeOpts.push(`<option value="theo|B">نظري — Group B (العيال)</option>`);
+    if (who !== "doctor") scopeOpts.push(`<option value="all|">كل الدفعة</option>`);
+    const created = timFix12QuizState.created || [];
+    return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+      <h3 class="text-sm font-extrabold text-[#5B63F6]">📝 إنشاء كويز قصير من محاضراتك</h3>
+      <p class="text-[11px] text-slate-500">الكويز من محتوى محاضراتك أنت فقط — يُنشر في السحابة ويظهر لطلاب مجموعتك فقط. الإجابات الصحيحة لا تظهر للطالب إلا بعد تصحيحه.</p>
+      <form id="tim-fix12-cq-form" class="space-y-2 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input id="tim-fix12-cq-title" type="text" placeholder="عنوان الكويز (مثال: كويز الباثولوجي — المحاضرة 1)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />
+          ${subjInput}
+          <input id="tim-fix12-cq-lecture" type="text" placeholder="اسم المحاضرة (اختياري)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <select id="tim-fix12-cq-scope" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold">${scopeOpts.join("")}</select>
+        </div>
+        <div id="tim-fix12-cq-questions" class="space-y-2">
+          ${[0, 1].map(i => timFix12CqQuestionHtml(i)).join("")}
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="tim-fix12-cq-add" type="button" class="text-[11px] font-bold text-[#5B63F6] bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-xl">+ إضافة سؤال (حتى 10)</button>
+          <button type="submit" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-1.5 rounded-xl">☁️ نشر الكويز في السحابة</button>
+        </div>
+        <p id="tim-fix12-cq-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
+      </form>
+      ${created.length ? `<div class="border-t border-slate-200 pt-2 space-y-1">
+        <div class="font-extrabold text-xs text-slate-700">كويزاتك المنشورة</div>
+        ${created.map(q => `<div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-slate-200 text-xs"><span class="font-bold text-slate-800">${escapeHtml(q.title)} <span class="text-slate-400">— ${escapeHtml(q.subject)} • ${escapeHtml(timFix12QuizScopeLabel(q))}</span></span><button data-fix12-quiz-del="${escapeHtml(String(q.id))}" data-fix12-who="${who}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></div>`).join("")}
+      </div>` : ""}
+    </div>`;
+  }
+  function timFix12CqQuestionHtml(i) {
+    return `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5" data-fix12-cq-q="${i}">
+      <input data-fix12-cq-qtext type="text" placeholder="السؤال ${i + 1}" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold" />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        ${[0, 1, 2, 3].map(ci => `<label class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1.5"><input data-fix12-cq-correct type="radio" name="tim-fix12-cq-correct-${i}" value="${ci}" ${ci === 0 ? "checked" : ""} /><input data-fix12-cq-choice type="text" placeholder="الاختيار ${ci + 1}" class="flex-1 min-w-0 p-1 rounded-lg border border-slate-200 text-xs" /></label>`).join("")}
+      </div>
+      <input data-fix12-cq-explain type="text" placeholder="شرح الإجابة الصحيحة (يظهر بعد التصحيح — اختياري)" class="w-full p-2 rounded-xl border border-slate-300 bg-white" />
+    </div>`;
+  }
+  async function timFix12QuizLoadCreated(who) {
+    try {
+      const code = who === "doctor"
+        ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
+        : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+      const r = await timLfRpc("tim_list_created_quizzes", { p_code: code || "" }, 10000);
+      if (r && r.ok && Array.isArray(r.data)) { timFix12QuizState.created = r.data; timFix12QuizState.createdKind = "ok"; }
+      else if (r && r.kind === "missing") timFix12QuizState.createdKind = "missing";
+      else timFix12QuizState.createdKind = "error";
+    } catch (e) { timFix12QuizState.createdKind = "error"; }
+    // Do NOT refresh while the author is typing in the form — the
+    // created list appears on the next render instead.
+    try {
+      const f = (typeof document !== "undefined") ? document.getElementById("tim-fix12-cq-form") : null;
+      const typing = f && f.querySelector("input:focus, textarea:focus, select:focus");
+      if (!typing) timFix12RefreshDom("tim-fix12-cq-wrap", () => '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml(who) + "</div>");
+    } catch (e) {}
+  }
+  async function timFix12QuizPublish(who) {
+    const errEl = document.getElementById("tim-fix12-cq-err");
+    const fail = m => { if (errEl) { errEl.textContent = m; errEl.classList.remove("hidden"); } };
+    const title = (document.getElementById("tim-fix12-cq-title") || {}).value || "";
+    const subject = (document.getElementById("tim-fix12-cq-subject") || {}).value || "";
+    const lecture = (document.getElementById("tim-fix12-cq-lecture") || {}).value || "";
+    const scope = (document.getElementById("tim-fix12-cq-scope") || {}).value || "";
+    const parts = scope.split("|");
+    const questions = [];
+    document.querySelectorAll("[data-fix12-cq-q]").forEach(box => {
+      const q = (box.querySelector("[data-fix12-cq-qtext]") || {}).value || "";
+      const choices = Array.prototype.map.call(box.querySelectorAll("[data-fix12-cq-choice]"), el => el.value || "");
+      const correct = box.querySelector("[data-fix12-cq-correct]:checked");
+      const explain = (box.querySelector("[data-fix12-cq-explain]") || {}).value || "";
+      questions.push({ q: q, choices: choices, answer: correct ? Number(correct.value) : 0, explain: explain });
+    });
+    const quiz = { title: title.trim(), subject: subject.trim(), lecture_title: lecture.trim(), scope_kind: parts[0] || "prac", scope_value: parts[1] || "", questions: questions };
+    const code = who === "doctor"
+      ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
+      : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+    const r = await timLfRpc("tim_publish_quiz", { p_code: code || "", p_quiz: quiz }, 12000);
+    if (r && r.kind === "missing") { fail("ميزة الكويزات غير مفعّلة بعد على الخادم — شغّل ملف tim_fix12.sql في Supabase."); return false; }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      const err = (r && r.data && r.data.error) || "error";
+      const map = { title_required: "اكتب عنواناً للكويز.", subject_required: "اختر المادة.", scope_required: "اختر نطاق الكويز (المجموعة).", questions_1_to_10: "الكويز يحتاج سؤالاً واحداً على الأقل (حتى 10).", question_text_required: "كل سؤال يحتاج نصاً.", choices_4_required: "كل سؤال يحتاج 4 اختيارات.", choice_text_required: "كل اختيار يحتاج نصاً.", answer_0_to_3: "حدّد الإجابة الصحيحة لكل سؤال.", doctor_subject_not_allowed: "هذه المادة ليست من موادك — اختر مادة تدرّسها.", scope_not_assigned: "هذا النطاق ليس من مجموعاتك المعيّنة — اختر مجموعة تدرّسها.", doctor_private_code_required: "النشر للدكتور يحتاج رمزه الخاص — ادخل برمزك الخاص أولاً.", forbidden: "لا تملك صلاحية نشر كويز." };
+      fail(map[err] || "تعذّر النشر في السحابة — لم يُحفظ شيء، أعد المحاولة.");
+      return false;
+    }
+    showToast("تم نشر الكويز في السحابة — سيظهر لطلاب مجموعتك فقط.", "success");
+    timFix12QuizState.created = null;
+    try { await timFix12QuizLoadCreated(who); } catch (e) {}
+    renderApp();
+    return true;
+  }
+
+  // ---- assembly: student + doctor cards ----------------------------------
+  function timFix12StudentCardsHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Student") return "";
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    const icsCard = prof.studentId ? `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-2">
+      <h3 class="text-sm font-extrabold text-[#5B63F6]">📅 جدولي في تقويم الهاتف</h3>
+      <p class="text-[11px] text-slate-500">حمّل جدولك كملف تقويم (.ics) — افتحه في هاتفك ليُضاف إلى تقويم Google أو Apple. يشمل محاضرات مجموعتك فقط (عملي + نظري) للأسبوع القادم — بلا حساب جديد وبلا خدمة خارجية.</p>
+      <button id="tim-fix12-ics-btn" type="button" class="text-[11px] font-bold text-white bg-teal-600 hover:bg-teal-700 px-4 py-2 rounded-xl">⬇️ تنزيل جدولي (.ics)</button>
+    </div>` : "";
+    return '<div id="tim-fix12-quiz-wrap">' + timFix12QuizCardHtml() + '</div>'
+      + '<div id="tim-fix12-msg-wrap-student">' + timFix12MsgCardHtml("student") + '</div>'
+      + icsCard + timFix12AppearanceCardHtml();
+  }
+  function timFix12DoctorCardsHtml() {
+    if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return "";
+    return '<div id="tim-fix12-msg-wrap-doctor">' + timFix12MsgCardHtml("doctor") + '</div>'
+      + '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml("doctor") + '</div>'
+      + timFix12AppearanceCardHtml();
+  }
+
+  // ---- bindings ------------------------------------------------------------
+  function bindTimFix12Events() {
+    const qr = document.getElementById("tim-fix12-quiz-refresh");
+    if (qr) qr.addEventListener("click", async () => { timFix12QuizState.list = null; timFix12QuizState.scores = null; await timFix12QuizLoad(true); renderApp(); });
+    document.querySelectorAll("[data-fix12-quiz-open]").forEach(b => b.addEventListener("click", () => {
+      const id = b.getAttribute("data-fix12-quiz-open");
+      timFix12QuizState.openId = (timFix12QuizState.openId === id) ? null : id;
+      if (timFix12QuizState.openId !== id) timFix12QuizState.result = null;
+      renderApp();
+    }));
+    document.querySelectorAll("[data-fix12-quiz-submit]").forEach(b => b.addEventListener("click", async () => {
+      b.disabled = true;
+      const r = await timFix12QuizSubmit(b.getAttribute("data-fix12-quiz-submit"));
+      if (r && r.ok) renderApp();
+      else b.disabled = false;
+    }));
+    document.querySelectorAll("[data-fix12-quiz-del]").forEach(b => b.addEventListener("click", async () => {
+      const id = b.getAttribute("data-fix12-quiz-del");
+      const who = b.getAttribute("data-fix12-who") || "admin";
+      if (typeof openModal === "function") {
+        openModal("حذف الكويز؟", `<p class="text-xs font-bold text-rose-700 leading-relaxed">سيُحذف الكويز نهائياً من السحابة — كل طالب سيفقده، ونتائج المحاولات السابقة تُحذف معه. لا يمكن التراجع.</p>`, async () => { await timFix12QuizDelete(who, id); }, "حذف نهائياً");
+      } else if (confirm("حذف هذا الكويز نهائياً من السحابة؟")) { await timFix12QuizDelete(who, id); }
+    }));
+    const cqAdd = document.getElementById("tim-fix12-cq-add");
+    if (cqAdd) cqAdd.addEventListener("click", () => {
+      const box = document.getElementById("tim-fix12-cq-questions");
+      if (!box) return;
+      const n = box.querySelectorAll("[data-fix12-cq-q]").length;
+      if (n >= 10) { showToast("الكويز يقبل حتى 10 أسئلة فقط.", "warning"); return; }
+      box.insertAdjacentHTML("beforeend", timFix12CqQuestionHtml(n));
+    });
+    const cqForm = document.getElementById("tim-fix12-cq-form");
+    if (cqForm) cqForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      const who = (typeof ui !== "undefined" && ui && ui.role === "Doctor") ? "doctor" : "admin";
+      await timFix12QuizPublish(who);
+    });
+    const mr = document.getElementById("tim-fix12-msg-refresh");
+    if (mr) mr.addEventListener("click", async () => { timFix12MsgState.msgs = null; timFix12MsgState.contacts = null; await timFix12MsgLoad(mr.getAttribute("data-fix12-role") || "student", true); renderApp(); });
+    document.querySelectorAll("[data-fix12-thread]").forEach(b => b.addEventListener("click", () => {
+      timFix12MsgState.openThread = b.getAttribute("data-fix12-thread");
+      renderApp();
+    }));
+    document.querySelectorAll("[data-fix12-thread-close]").forEach(b => b.addEventListener("click", () => { timFix12MsgState.openThread = null; renderApp(); }));
+    const mf = document.getElementById("tim-fix12-msg-form");
+    if (mf) mf.addEventListener("submit", async e => {
+      e.preventDefault();
+      const to = (document.getElementById("tim-fix12-msg-to") || {}).value || "";
+      const topic = (document.getElementById("tim-fix12-msg-topic") || {}).value || "";
+      const bodyEl = document.getElementById("tim-fix12-msg-body");
+      const body = bodyEl ? bodyEl.value : "";
+      if (!to || !String(body).trim()) { showToast("اختر المستلم واكتب رسالتك.", "warning"); return; }
+      const parts = to.split("|");
+      const ok = await timFix12MsgSend("student", parts[0], parts[1], parts[0] === "doctor" ? (parts[2] || topic) : topic, String(body).trim());
+      if (ok) renderApp();
+    });
+    const rf = document.getElementById("tim-fix12-msg-reply-form");
+    if (rf) rf.addEventListener("submit", async e => {
+      e.preventDefault();
+      const role = timFix12MsgState.role || "student";
+      const open = (timFix12GroupThreads(timFix12MsgState.msgs || [], role === "rep" ? "rep" : role, role === "student" ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "") : role === "doctor" ? String((((typeof timBoundDoctor === "function") ? timBoundDoctor() : null) || {}).name || "") : "rep")).find(t => t.key === timFix12MsgState.openThread);
+      if (!open) return;
+      const bodyEl = document.getElementById("tim-fix12-msg-reply-body");
+      const body = bodyEl ? bodyEl.value : "";
+      if (!String(body).trim()) { showToast("اكتب ردك أولاً.", "warning"); return; }
+      const ok = await timFix12MsgSend(role, open.otherKind, open.otherRef, open.subject, String(body).trim());
+      if (ok) renderApp();
+    });
+    const icsBtn = document.getElementById("tim-fix12-ics-btn");
+    if (icsBtn) icsBtn.addEventListener("click", timFix12DownloadIcs);
+    const darkT = document.getElementById("tim-fix12-dark");
+    if (darkT) darkT.addEventListener("change", timFix12ApplyAppearance);
+    const largeT = document.getElementById("tim-fix12-large");
+    if (largeT) largeT.addEventListener("change", timFix12ApplyAppearance);
+    const ar = document.getElementById("tim-fix12-analytics-refresh");
+    if (ar) ar.addEventListener("click", async () => { timFix12AnalyticsState.sheets = null; await timFix12AnalyticsLoad(true); renderApp(); });
+    const ap = document.getElementById("tim-fix12-analytics-pdf");
+    if (ap) ap.addEventListener("click", timFix12AnalyticsExportPdf);
+    const rr = document.getElementById("tim-fix12-res-summary-refresh");
+    if (rr) rr.addEventListener("click", async () => { timFix12ResSummaryState.rows = null; await timFix12ResSummaryLoad(true); renderApp(); });
+    const rp = document.getElementById("tim-fix12-res-summary-pdf");
+    if (rp) rp.addEventListener("click", timFix12ResSummaryExportPdf);
+  }
+  async function timFix12QuizDelete(who, id) {
+    const code = who === "doctor"
+      ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
+      : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+    const r = await timLfRpc("tim_delete_quiz", { p_code: code || "", p_quiz_id: id }, 10000);
+    if (r && r.kind === "missing") { showToast("ميزة الكويزات غير مفعّلة بعد على الخادم — شغّل ملف tim_fix12.sql.", "error"); return; }
+    if (!r || !r.ok || !r.data || r.data.ok === false) { showToast("تعذّر حذف الكويز — لم يتغير شيء في السحابة.", "error"); return; }
+    showToast("تم حذف الكويز من السحابة.", "success");
+    timFix12QuizState.created = null;
+    try { await timFix12QuizLoadCreated(who); } catch (e) {}
+    renderApp();
+  }
   function timFix5StudentPortalHtml() {
     if (typeof timGoogleViewingGeneric !== "undefined" && timGoogleViewingGeneric) {
       return `
@@ -29366,6 +30305,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </div>`;
         })()}
         ${timFix9StudentHomeCardsHtml()}
+        ${timFix12StudentCardsHtml()}
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -41681,7 +42621,7 @@ async function timCodesPollCheck() {
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">القاعات والمواقع</div><div class="text-xl font-extrabold text-teal-700 font-en">${state.labs.length + extState.hallsAndSites.length}</div></div>
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">الإعلانات النشطة</div><div class="text-xl font-extrabold text-amber-600 font-en">${extState.announcements.length}</div></div>
         </div>`;
-      container.innerHTML = renderDashboard(conflicts) + extBar;
+      container.innerHTML = renderDashboard(conflicts) + extBar + timFix12AnalyticsHtml() + '<div id="tim-fix12-msg-wrap-rep">' + timFix12MsgCardHtml("rep") + '</div>';
     }
     else if (ui.activeView === "quick-entry") container.innerHTML = renderQuickEntry();
     else if (ui.activeView === "labs") container.innerHTML = renderLabsView();
@@ -41711,17 +42651,17 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "library") container.innerHTML = renderLibraryView();
     else if (ui.activeView === "students") container.innerHTML = renderStudentsView();
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
-    else if (ui.activeView === "reports") container.innerHTML = renderReportsView();
+    else if (ui.activeView === "reports") container.innerHTML = renderReportsView() + timFix12ResultsSummaryHtml();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
     else if (ui.activeView === "student-portal") container.innerHTML = timFix5StudentPortalHtml();
-    else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timAssistantPortalButtonHtml("doctor");
+    else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timFix12DoctorCardsHtml() + timAssistantPortalButtonHtml("doctor");
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
     else if (ui.activeView === "announcements") container.innerHTML = renderAnnouncementsView84();
     else if (ui.activeView === "google-users") container.innerHTML = timGoogleUsersPanelHtml();
     else if (ui.activeView === "sa-student-page") container.innerHTML = timSaStudentPageHtml(); // SA-STUDENT-PAGE 2026-12-08
     else if (ui.activeView === "attendance-sheets") container.innerHTML = timAttSheetsPortalHtml();
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
-    else if (ui.activeView === "add-hub") container.innerHTML = timAddHubViewHtml(); // ADD_HUB95
+    else if (ui.activeView === "add-hub") container.innerHTML = timAddHubViewHtml() + '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml("admin") + '</div>'; // ADD_HUB95
 
     bindViewEvents();
     bindProgressLedgerEvents();
@@ -41736,6 +42676,7 @@ async function timCodesPollCheck() {
     bindTimAttEvents();
     bindTimAttSheetsPortalEvents();
     bindTimAttControl66Events();
+    bindTimFix12Events();
     bindDoctorAccounts67Events();
     bindTimGenRep68Events();
     bindDoctorCards69Events();
