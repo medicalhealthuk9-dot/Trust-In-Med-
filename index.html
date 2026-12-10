@@ -15454,6 +15454,94 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) {}
     return kind;
   }
+  // =====================================================================
+  // FIX14 (2026-12-10, owner, verbatim: «أريدك أن تلغيها للأشخاص
+  // الذين حفظوا حساباتهم... وتصبح صفحة الرمز فقط بدون القيد»):
+  // a SAVED account must NEVER see a رقم القيد screen again —
+  // returning entry is CODE-ONLY. First-time linking (no saved
+  // marker at all) still enters رقم القيد once, unchanged.
+  //
+  // PROVEN ROOT CAUSES (live on the owner's phone 21:20–21:41 +03):
+  // (1) the cloud Rep row carries no student link, so the code-only
+  // verify resolves no link; (2) timGoogleRecordSignIn WIPED the
+  // device's stored link whenever the cloud row had none
+  // (linkedStudentId: ""), so every Google sign-in destroyed the
+  // saved link; (3) BOTH server link RPCs refuse non-Student roles
+  // (tim_google_link_by_code / tim_google_link_self return
+  // "forbidden" for a Representative row), so the code-proven
+  // self-heal could never re-establish the owner's link — and the
+  // client mislabelled "forbidden" as an internet error, so his two
+  // correct code attempts failed with «تعذّر إعادة الربط — تحقق من
+  // الإنترنت»; (4) the Google sign-in flows dropped the role to
+  // Student and showed the رقم القيد prompt whenever the cloud
+  // lookup did not answer from the cloud; (5) the code-only box
+  // always entered as hardcoded "Student", so even a successful
+  // code entry left the Rep in read-only Student mode with no
+  // Library upload form. This fix repairs (2), (4) and (5) in the
+  // client; (3) needs the companion server patch
+  // tim_fix14_rep_link.sql (handed back, NOT run here) — without
+  // it the heal still returns "forbidden" and the code-only entry
+  // fails honestly with "no-link" instead of looping to رقم القيد.
+  // =====================================================================
+  // Stored رقم القيد for this email, from EVERY device source: the
+  // returning-links cache, the local users row, and the device-trust
+  // record. The value is only ever a HEAL CANDIDATE — entry still
+  // needs the code proven server-side and the link re-persisted
+  // server-side, so a tampered or stale value can never open a page.
+  function timFix14SavedRegId(email) {
+    const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email) : String(email || "").trim().toLowerCase();
+    if (!em) return "";
+    try { const _r = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(em) : null; if (_r && String(_r.linkedStudentId || "").trim()) return String(_r.linkedStudentId).trim(); } catch (e) {}
+    try { const _list = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers() : []; const _u = _list.find(function (x) { return x && timGoogleNormEmail(x.email) === em; }); if (_u && String(_u.linkedStudentId || "").trim()) return String(_u.linkedStudentId).trim(); } catch (e) {}
+    try { const _raw = localStorage.getItem(TIM_DEVICE_TRUST_KEY); if (_raw) { const _t = JSON.parse(_raw); if (_t && timGoogleNormEmail(_t.email) === em && String(_t.linkedStudentId || "").trim()) return String(_t.linkedStudentId).trim(); } } catch (e) {}
+    return "";
+  }
+  // True when THIS device already holds this account: a stored
+  // رقم القيد, a local row with a personal-code hash, or a local
+  // staff row (Representative/Admin/Doctor/Super Admin — added by
+  // an admin, never asked for رقم القيد). The remembered Google
+  // session marker alone does NOT count: it exists before first
+  // linking too, so it cannot tell a saved account from a new one.
+  function timFix14SavedAccount(email) {
+    const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email) : String(email || "").trim().toLowerCase();
+    if (!em) return false;
+    if (timFix14SavedRegId(em)) return true;
+    try {
+      const _list = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers() : [];
+      const _u = _list.find(function (x) { return x && timGoogleNormEmail(x.email) === em; });
+      if (_u) {
+        if (_u.personalCodeHash || _u.hasPersonalCode) return true;
+        const _r = String(_u.role || "");
+        if (_r === "Representative" || _r === "Admin" || _r === "Doctor" || _r === "Super Admin") return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  // Route a saved account to its code page: the student code-only
+  // box, or the job-number screen for a saved doctor (his code
+  // page). Never shows رقم القيد.
+  function timFix14ToCodeOnly(email) {
+    try {
+      const em = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(email) : String(email || "").trim().toLowerCase();
+      try {
+        const _list = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers() : [];
+        const _u = _list.find(function (x) { return x && timGoogleNormEmail(x.email) === em; });
+        if (_u && String(_u.role || "") === "Doctor" && typeof timGooglePromptJobNumber === "function") { timGooglePromptJobNumber(em, "", _u); return true; }
+      } catch (e) {}
+      if (typeof timGoogleGoToPersonalCodeLogin === "function") { timGoogleGoToPersonalCodeLogin(em); return true; }
+    } catch (e) {}
+    return false;
+  }
+  // FIX14 guarded prompt: a saved account goes to the code-only
+  // page; a never-linked account gets the رقم القيد prompt
+  // (first-time linking, unchanged); when prompts are suppressed
+  // (plain reload / silent restore) nothing is shown at all.
+  function timFix14PromptOrCode(email, name, allowPrompt) {
+    if (!allowPrompt) return false;
+    if (timFix14SavedAccount(email)) { timFix14ToCodeOnly(email); return true; }
+    if (typeof timGooglePromptStudentId === "function") { timGooglePromptStudentId(email, name || ""); return true; }
+    return false;
+  }
   // Jump from the رقم القيد screen (or anywhere) straight to the
   // email + personal-code login: prefill the email, focus the code,
   // and refresh the hint for this email. Never asks for Google.
@@ -15641,10 +15729,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // cache is NOT consulted then). Only when the RPC is unavailable
     // (SQL not run yet) do we fall back to the local row / cache.
     let _rpcAnswered = false;
+    let _rpcRole = "";
     if (!cloudAnswered) {
       try {
         const _lr = await timGoogleLinkForCode(ok.email, code);
-        if (_lr) { _rpcAnswered = true; linked = _lr.linked; name = name || _lr.name; }
+        if (_lr) { _rpcAnswered = true; linked = _lr.linked; name = name || _lr.name; if (_lr.role) _rpcRole = String(_lr.role); }
       } catch (e) {}
     }
     // SECOND-ENTRY-FIX3 (owner — the loop): the RPC answered with a
@@ -15665,8 +15754,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // way. No cache link → no heal → the honest no-link error below.
     if (!linked && (_rpcAnswered || cloudAnswered)) {
       try {
+        // FIX14: heal from EVERY device source (returning-links
+        // cache, local users row, device-trust record) — the cache
+        // alone misses links that live only in the local row.
+        const _cached = (typeof timFix14SavedRegId === "function") ? timFix14SavedRegId(ok.email) : "";
         const _ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
-        const _cached = _ret && String(_ret.linkedStudentId || "").trim();
         if (_cached) {
           let _healed = false;
           // Google-proven re-link: a live GoTrue session for THIS
@@ -15691,14 +15783,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             const _heal = await timGoogleLinkByCodeRpc(ok.email, code, _cached);
             if (_heal && _heal.ok) _healed = true;
           }
-          if (_healed) { linked = _cached; name = name || _ret.name || ""; }
+          if (_healed) { linked = _cached; name = name || (_ret && _ret.name) || ""; }
         }
       } catch (e) {}
     }
     if (!linked && !cloudAnswered && !_rpcAnswered) {
       try {
-        const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
-        if (ret && ret.linkedStudentId) { linked = String(ret.linkedStudentId).trim(); name = name || ret.name || ""; }
+        // FIX14: same widened device sources as the heal above.
+        const _cached2 = (typeof timFix14SavedRegId === "function") ? timFix14SavedRegId(ok.email) : "";
+        if (_cached2) {
+          linked = _cached2;
+          const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
+          name = name || (ret && ret.name) || "";
+        }
       } catch (e) {}
     }
     if (!linked) return { ok: false, reason: "no-link", email: ok.email };
@@ -15709,7 +15806,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const info = (typeof timGoogleStudentInfoByRegId === "function") ? timGoogleStudentInfoByRegId(linked) : null;
     let _finalName = name || (info && info.name) || "";
     try { if (!_finalName) { const _rn = await timGoogleResolveStudentNameFast(ok.email, linked, ""); if (_rn && _rn.name) _finalName = _rn.name; } } catch (e) {}
-    return { ok: true, email: ok.email, linked: linked, name: _finalName };
+    // FIX14 (role auto-activation, owner 21:41 +03: «حافظي على
+    // صلاحيات الدخول، فإني لن أكتب الرمز مرة أخرى»): the role comes
+    // from the CLOUD row only (lookup, or the code-proven RPC) —
+    // never from the device. A cloud-verified Representative enters
+    // as Representative, so his Rep workspace (Library upload form)
+    // opens with no second code and no «تبديل الصلاحية» prompt. A
+    // local-only / fallback link keeps the safe default, Student.
+    // Super Admin is deliberately NOT in the allowlist: a Google row
+    // can never be Super Admin (clamped elsewhere), so a stray
+    // Super Admin value falls back to Student.
+    let _role = "Student";
+    if (cloudAnswered && entry && entry.role) _role = String(entry.role);
+    else if (_rpcRole) _role = _rpcRole;
+    if (_role !== "Student" && _role !== "Representative" && _role !== "Admin" && _role !== "Doctor") _role = "Student";
+    return { ok: true, email: ok.email, linked: linked, name: _finalName, role: _role };
   }
   // Top-level mirror of initProdGate's timGoogleApplyLinkedStudentCloud:
   // apply the link, then enrich groups from the live cloud roster.
@@ -16037,16 +16148,25 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (res && res.reason === "taken") break;
         }
         if (res && res.ok) {
+          // FIX14 (role auto-activation, owner 21:41 +03: «حافظي على
+          // صلاحيات الدخول، فإني لن أكتب الرمز مرة أخرى»): enter the
+          // CLOUD-verified role (Representative for the owner's Rep
+          // row) — not a hardcoded Student — so a Rep's workspace
+          // and Library upload form open with no second code and no
+          // «تبديل الصلاحية» prompt. The session marker inherits
+          // the same role, so the offline record saved on entry and
+          // a reload restore the same role without asking again.
+          const _enterRole = (res.role && (res.role === "Representative" || res.role === "Admin" || res.role === "Doctor")) ? res.role : "Student";
           try {
             await timSecondEntryApplyCloud(res.email, res.linked, res.name);
-            localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: res.email, role: "Student", name: res.name || "", at: new Date().toISOString(), generic: false }));
+            localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: res.email, role: _enterRole, name: res.name || "", at: new Date().toISOString(), generic: false }));
             try { if (typeof timDeviceTrustRecord === "function") await timDeviceTrustRecord(res.email, res.linked, code); } catch (e5) {}
             try { if (typeof timReturningLinksSave === "function") timReturningLinksSave(res.email, res.linked, res.name); } catch (e5) {}
           } catch (e4) {}
           if (typeof timGateSwitchPreEnter79 === "function") timGateSwitchPreEnter79(false);
-          timGateEnterSession("Student");
-          try { showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e5) {}
-          return { ok: true, mode: "online", email: res.email, linked: res.linked };
+          timGateEnterSession(_enterRole);
+          try { if (_enterRole === "Student") showToast("🎓 أهلاً بك في بوابة الطلاب", "success"); } catch (e5) {}
+          return { ok: true, mode: "online", email: res.email, linked: res.linked, role: _enterRole };
         }
         // The student flow failed. Two honest fallbacks through the
         // SAVED entry (which re-probes and re-verifies itself, so a
@@ -16079,7 +16199,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           // genuinely missing) — fall through to it.
         }
         if (!res) res = { ok: false, reason: "bad-code" };
-        if (res.reason === "no-link") showErr("تم التحقق من رمزك الشخصي، لكن رقم قيدك غير محفوظ على هذا الجهاز بعد — ادخل مرة واحدة بإيميل Google لربط حسابك، وبعدها يكفي رمزك الشخصي.");
+        // FIX14: the old message sent the user to Google sign-in to
+        // re-link — which routed straight back to the رقم القيد
+        // screen (the loop the owner reported). A proven code with
+        // no link is a cloud-link problem, not a Google problem:
+        // the Super Admin re-links it from the Users panel.
+        if (res.reason === "no-link") showErr("رمزك الشخصي صحيح، لكن ربط رقم قيدك غير موجود في السحابة ولا على هذا الجهاز — راجع المشرف العام لمراجعة الربط من لوحة المستخدمين.");
         else if (res.reason === "taken") showErr("رقم القيد هذا مرتبط بحساب آخر بالفعل — اطلب من المشرف العام مراجعة الربط.");
         else showErr("الرمز الشخصي غير صحيح — تأكد منه وحاول مرة أخرى.");
         if (codeEl) codeEl.value = "";
@@ -17481,6 +17606,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   //    record. It takes NO identity input — no email, no رقم القيد, no
   //    job number, and it ignores the URL entirely. A tampered record
   //    fails its integrity check and is refused (and deleted).
+  //  * FIX14 (2026-12-10): Representative is a real Google-verified
+  //    personal account too (cloud-verified Rep row) — it belongs in
+  //    TIM_OFFLINE_ROLES below, exactly like Admin. Without it a Rep
+  //    session could never be saved offline and reopening the app
+  //    would never restore it, breaking the owner's standing rule
+  //    that a session must persist once established (any role).
   //  * If the stored account has a personal code, offline entry still
   //    requires it, checked against the stored SHA-256 hash ("tim::" +
   //    code — the same hash the server computes). No hash is ever shown.
@@ -17494,9 +17625,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   //  * Data shown offline is the LAST SYNCED copy: lectures/results
   //    already live in localStorage (platform state / results cache);
   //    the attendance summary gets its own snapshot below.
+  //  * FIX14 (2026-12-10): Representative added to TIM_OFFLINE_ROLES
+  //    — a Rep is a Google-verified personal account (cloud row), the
+  //    same as Admin. The list previously excluded Representative, so
+  //    a Rep session could never save an offline record and could
+  //    never be restored on reopen — the session did not persist for
+  //    the Rep role, against the owner's standing rule.
   const TIM_OFFLINE_SESSION_KEY = "trust_in_med_offline_session_v1";
   const TIM_OFFLINE_ATT_KEY = "trust_in_med_offline_myatt_v1";
-  const TIM_OFFLINE_ROLES = ["Student", "Doctor", "Admin"];
+  const TIM_OFFLINE_ROLES = ["Student", "Doctor", "Admin", "Representative"];
   async function timOfflineSha256Hex(text) {
     try {
       if (!window.crypto || !window.crypto.subtle) return null;
@@ -17516,7 +17653,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const email = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(rec.email) : String(rec.email || "").trim().toLowerCase();
       const role = String(rec.role || "");
       if (!email || email.indexOf("@") === -1) return false;
-      if (TIM_OFFLINE_ROLES.indexOf(role) === -1) return false; // never Super Admin / Representative / unknown
+      if (TIM_OFFLINE_ROLES.indexOf(role) === -1) return false; // FIX14: never Super Admin / unknown (Representative IS saved — Google-verified personal account)
       const linked = String(rec.linkedStudentId || "").trim();
       const jobNumber = String(rec.jobNumber || "").trim();
       const subject = String(rec.subject || "").trim();
@@ -18126,9 +18263,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (prev && prev.linkedStudentId) {
       await timGoogleSaveUser({ email: em, name: (prev.name || displayName || ""), role: prev.role, subject: prev.subject, linkedStudentId: prev.linkedStudentId, active: prev.active, firstSeen: prev.firstSeen || now, lastSeen: now, jobNumber: prev.jobNumber || "", doctorType: prev.doctorType || "", pracGroup: prev.pracGroup || "" }, true);
     } else if (prev && (prev.firstSeen || prev.lastSeen || prev.name || (prev.role && prev.role !== "Student"))) {
-      // Known account, no link (e.g. wiped, or a doctor/admin row):
-      // refresh last-seen but keep it unlinked.
-      await timGoogleSaveUser({ email: em, name: (prev.name || displayName || ""), role: prev.role || "Student", subject: prev.subject || "", linkedStudentId: "", active: prev.active !== false, firstSeen: prev.firstSeen || now, lastSeen: now, jobNumber: prev.jobNumber || "", doctorType: prev.doctorType || "", pracGroup: prev.pracGroup || "" }, true);
+      // FIX14: Known account, no link in the cloud row (e.g. a staff
+      // row — a Rep/Admin/Doctor row never carries a student link).
+      // Refresh last-seen but NEVER wipe the device's stored link:
+      // the previous local link is preserved, so a saved account
+      // stays saved across Google sign-ins. Safe: the stored link
+      // alone grants nothing — entry still needs the code proven
+      // server-side, and the code-proven heal refuses server-side
+      // when an admin unlinked the account (unlinked_at).
+      let _keepLink = "";
+      try { const _pr = timGoogleLoadUsers().find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (_pr) _keepLink = String(_pr.linkedStudentId || "").trim(); } catch (e) {}
+      await timGoogleSaveUser({ email: em, name: (prev.name || displayName || ""), role: prev.role || "Student", subject: prev.subject || "", linkedStudentId: _keepLink, active: prev.active !== false, firstSeen: prev.firstSeen || now, lastSeen: now, jobNumber: prev.jobNumber || "", doctorType: prev.doctorType || "", pracGroup: prev.pracGroup || "" }, true);
     } else {
       await timGoogleSaveUser({ email: em, name: displayName || "", role: "Student", subject: "", linkedStudentId: "", active: true, firstSeen: now, lastSeen: now }, true);
     }
@@ -19819,12 +19964,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const linked = (entry && entry.linkedStudentId) ? String(entry.linkedStudentId).trim() : "";
       // SECURITY AUDIT 2026-12-07 (F6 — fail closed): a link from the
       // LOCAL list only (cloud lookup failed) never opens a page.
-      if (linked && entry && entry._fromLocal) { if (_allowPrompt) timGooglePromptStudentId(email, name); return role; }
+      // FIX14: a saved account goes to the code-only page instead of
+      // the رقم القيد prompt — the code proves identity and the
+      // server re-persists the link; only a never-linked account
+      // gets the prompt.
+      if (linked && entry && entry._fromLocal) { timFix14PromptOrCode(email, name, _allowPrompt); return role; }
       if (linked) { // repeat / pre-linked sign-in: skip the ID prompt, open his page
         await timGoogleEnterLinkedOrPrompt(email, linked, name, (entry && entry.group) || "", { allowPrompt: _allowPrompt });
         return role;
       }
-      if (_allowPrompt) timGooglePromptStudentId(email, name); // first time: ask for رقم القيد
+      // FIX14: first time only — a saved account is routed to the
+      // code-only page by timFix14PromptOrCode; a never-linked
+      // account still gets the رقم القيد prompt once.
+      timFix14PromptOrCode(email, name, _allowPrompt);
       return role;
     }
     timGateEnterSession(role);
@@ -20924,7 +21076,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       else if (_er === "bad_code") _showCodeErr("الرمز الشخصي غير صحيح — تأكد من الرمز وحاول مرة أخرى.");
       else if (_er === "taken" || _er === "code_protected") _showCodeErr("رقم القيد هذا مرتبط بحساب آخر — راجع المشرف العام.");
       else if (_er === "rpc_missing") _showCodeErr("ملف الربط غير مفعّل على الخادم بعد — اطلب من المشرف العام تشغيله ثم أعد المحاولة.");
-      else _showCodeErr("تعذّر إعادة الربط — تحقق من الإنترنت وحاول مرة أخرى.");
+      // FIX14 (owner 21:39 +03 — two correct codes failed with the
+      // internet message while online): "forbidden" is a SERVER
+      // refusal (the link RPCs refuse non-Student roles — the
+      // owner's Rep row), NOT a network failure. Never blame the
+      // internet for a server answer; only cloud_unavailable does.
+      else if (_er === "forbidden") _showCodeErr("تعذّر إعادة الربط من الخادم لهذا الحساب — راجع المشرف العام.");
+      else if (_er === "not_found") _showCodeErr("تعذّر إعادة الربط — الحساب غير موجود في السحابة. راجع المشرف العام.");
+      else if (_er === "cloud_unavailable") _showCodeErr("تعذّر إعادة الربط — تحقق من الإنترنت وحاول مرة أخرى.");
+      else { try { console.warn("[tim-fix14] relink refused by server:", _er); } catch (e3) {} _showCodeErr("تعذّر إعادة الربط — راجع المشرف العام."); }
       if (_ci) { _ci.value = ""; _ci.focus(); }
     }
     // Best-effort roster load (needs a session code; Google-only
@@ -21521,7 +21681,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // existing callers need no change.
   function timGoogleEnterGenericAfterGoogle(email) {
     try { timGoogleSessionApplied = true; } catch (e) {}
-    try { if (typeof timGooglePromptStudentId === "function") timGooglePromptStudentId(email || "", ""); else showToast("أكمل الدخول برقم القيد أو بالرمز المعروف.", "error"); } catch (e) {}
+    // FIX14: last-resort fallback after a failed role lookup — a
+    // saved account goes to the code-only page, never to رقم القيد.
+    try { if (typeof timFix14PromptOrCode === "function" && timFix14PromptOrCode(email || "", "", true)) return; if (typeof timGooglePromptStudentId === "function") timGooglePromptStudentId(email || "", ""); else showToast("أكمل الدخول برقم القيد أو بالرمز المعروف.", "error"); } catch (e) {}
   }
   function timGoogleUserDisplayName(sessUser) {
     try { return (sessUser && sessUser.user_metadata && (sessUser.user_metadata.full_name || sessUser.user_metadata.name)) || ""; } catch (e) { return ""; }
@@ -21560,7 +21722,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (!sess || timGoogleNormEmail(sess.email) !== timGoogleNormEmail(email)) return; // session moved on
         } catch (e2) { return; }
         try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e2) {}
-        try { if (typeof timGooglePromptStudentId === "function") timGooglePromptStudentId(email, ""); } catch (e2) {}
+        // FIX14: a saved account is routed to the code-only page,
+        // never to the رقم القيد prompt.
+        try { if (typeof timFix14PromptOrCode === "function") timFix14PromptOrCode(email, "", true); } catch (e2) {}
         try { if (typeof renderApp === "function") renderApp(); } catch (e2) {}
         return;
       }
@@ -21571,7 +21735,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!sess || timGoogleNormEmail(sess.email) !== timGoogleNormEmail(email)) return; // session moved on
       } catch (e2) { return; }
       try { if (typeof timGoogleClearStudentIdentity === "function") { timGoogleClearStudentIdentity(); if (typeof saveExtState === "function") saveExtState(); } } catch (e2) {}
-      try { if (typeof timGooglePromptStudentId === "function") timGooglePromptStudentId(email, ""); } catch (e2) {}
+      // FIX14: a saved account is routed to the code-only page,
+      // never to the رقم القيد prompt.
+      try { if (typeof timFix14PromptOrCode === "function") timFix14PromptOrCode(email, "", true); } catch (e2) {}
       try { if (typeof renderApp === "function") renderApp(); } catch (e2) {}
     } catch (e) {}
   }
@@ -21670,16 +21836,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 timGoogleCloudLinkedEmails[em] = true;
                 await timGoogleEnterLinkedOrPrompt(em, linked, name, (local && local.group) || "");
               } else {
-                timGooglePromptStudentId(em, name);
+                // FIX14: a saved account goes to the code-only page,
+                // never to the رقم القيد prompt.
+                timFix14PromptOrCode(em, name, true);
               }
-            }).catch(function () { try { timGooglePromptStudentId(em, name); } catch (e) {} });
+            }).catch(function () { try { timFix14PromptOrCode(em, name, true); } catch (e) {} });
             return true;
           }
           await timGoogleEnterLinkedOrPrompt(em, linked, name, (local && local.group) || "");
           return true;
         }
-        timGooglePromptStudentId(em, name); // shows the رقم القيد prompt synchronously
-        timGoogleDiag("تم الدخول — فُتحت شاشة رقم القيد");
+        // FIX14: a saved account goes to the code-only page; only a
+        // never-linked account sees the رقم القيد prompt.
+        timFix14PromptOrCode(em, name, true);
+        timGoogleDiag("تم الدخول — فُتحت شاشة الدخول بالرمز أو رقم القيد");
         return true;
       }
       if (role === "Admin") {
@@ -21692,8 +21862,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (v && String(v.role) === "Admin" && v.active !== false) {
             timGateEnterSession("Admin");
             showToast("أهلاً بك في لوحة الإدارة", "success");
-          } else { timGooglePromptStudentId(em, name); }
-        }).catch(function () { try { timGooglePromptStudentId(em, name); } catch (e3) {} });
+          } else { timFix14PromptOrCode(em, name, true); }
+        }).catch(function () { try { timFix14PromptOrCode(em, name, true); } catch (e3) {} });
         return true;
       }
       if (role === "Representative") {
@@ -21708,8 +21878,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (v && String(v.role) === "Representative" && v.active !== false) {
             timGateEnterSession("Representative");
             showToast("🤝 أهلاً بك في بوابة المندوب", "success");
-          } else { timGooglePromptStudentId(em, name); }
-        }).catch(function () { try { timGooglePromptStudentId(em, name); } catch (e3) {} });
+          } else { timFix14PromptOrCode(em, name, true); }
+        }).catch(function () { try { timFix14PromptOrCode(em, name, true); } catch (e3) {} });
         return true;
       }
       timGateEnterSession(role);
@@ -41603,16 +41773,23 @@ async function timCodesPollCheck() {
       // cache is NOT consulted then). Only when the RPC is unavailable
       // (SQL not run yet) do we fall back to the local row / cache.
       let _rpcAnswered = false;
+      let _rpcRole = "";
       if (!cloudAnswered) {
         try {
           const _lr = await timGoogleLinkForCode(ok.email, code);
-          if (_lr) { _rpcAnswered = true; linked = _lr.linked; name = name || _lr.name; }
+          if (_lr) { _rpcAnswered = true; linked = _lr.linked; name = name || _lr.name; if (_lr.role) _rpcRole = String(_lr.role); }
         } catch (e) {}
       }
       if (!linked && !cloudAnswered && !_rpcAnswered) {
         try {
-          const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
-          if (ret && ret.linkedStudentId) { linked = String(ret.linkedStudentId).trim(); name = name || ret.name || ""; }
+          // FIX14 (reference mirror): same widened device sources as
+          // the live timSecondEntryVerify.
+          const _cached2 = (typeof timFix14SavedRegId === "function") ? timFix14SavedRegId(ok.email) : "";
+          if (_cached2) {
+            linked = _cached2;
+            const ret = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(ok.email) : null;
+            name = name || (ret && ret.name) || "";
+          }
         } catch (e) {}
       }
       if (!linked) return { ok: false, reason: "no-link", email: ok.email };
@@ -41626,7 +41803,13 @@ async function timCodesPollCheck() {
       const info = timGoogleStudentInfoByRegId(linked);
       let _finalName = name || (info && info.name) || "";
       try { if (!_finalName) { const _rn = await timGoogleResolveStudentNameFast(ok.email, linked, ""); if (_rn && _rn.name) _finalName = _rn.name; } } catch (e) {}
-      return { ok: true, email: ok.email, linked: linked, name: _finalName };
+      // FIX14 (reference mirror of the live timSecondEntryVerify):
+      // the role comes from the CLOUD row only, never the device.
+      let _role = "Student";
+      if (cloudAnswered && entry && entry.role) _role = String(entry.role);
+      else if (_rpcRole) _role = _rpcRole;
+      if (_role !== "Student" && _role !== "Representative" && _role !== "Admin" && _role !== "Doctor") _role = "Student";
+      return { ok: true, email: ok.email, linked: linked, name: _finalName, role: _role };
     }
     // UNIFIED-ENTRY 2026-12-08: the old returning-form submit handler
     // lived here (candidate loop -> timGooglePersonalCodeLoginFlow).
