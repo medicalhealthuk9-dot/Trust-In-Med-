@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "f7b3194f0caa";
+  const TIM_BUILD_ID = "aa54dce6a0a2";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -5253,6 +5253,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // un-unpublished) every group.
       const _norm11 = timFix11NormalizePublishScope(scope, state.groups);
       const scopesToPublish = _norm11.scopes;
+      // FIX 19 (B-4): a Rep publishes the schedule only for her own
+      // gender — every scope in this publish must be in-scope, or
+      // the whole publish is refused before anything is written.
+      // The bundle RPC is the primary path (attempted first), and
+      // the server checks it again in tim_fix19_rep_scope_checks.sql
+      // (#28); this client check names the offending scope honestly.
+      // (typeof guards: a harness sandbox loads this function alone;
+      // in the real app the helpers are always present.)
+      if (_isRepPub && typeof timFix19RepScopeAllowsSched19 === "function" && typeof timFix19MyRepScope19 === "function") {
+        const _badScope19 = scopesToPublish.find(s => !timFix19RepScopeAllowsSched19(timFix19MyRepScope19(), "sched-" + s.kind + "-" + s.group));
+        if (_badScope19) throw new Error("هذا النطاق خارج نطاقك (" + ((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(timFix19MyRepScope19()) : "بلا نطاق") + ") — لا يمكن نشر جدول " + (_badScope19.kind === "theo" ? "نظري " + _badScope19.group : "المجموعة العملية " + _badScope19.group) + "؛ المندوب ينشر لجنسه فقط.");
+      }
       // Report + catalogs still ride the legacy 'official' row (unchanged).
       const report = timBuildReportPayload();
       const catsAdd64 = (typeof timBuildCatalogsAddition === "function") ? timBuildCatalogsAddition() : null;
@@ -8116,6 +8128,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "rejected", error: "target_group_required" });
       return { ok: false, kind: "rejected", error: "target_group_required" };
     }
+    // FIX 19 (B-3): the Rep's gender scope gates every upload —
+    // ["All"] is a ملزمة (everyone); any group list is a محاضرة
+    // (per group). Refused here, and again server-side (#27).
+    // (The gate lives in the Fix 19 block as timFix19RepUploadGate19
+    // so this function stays short; a sandbox without it skips the
+    // client check and the server still enforces.)
+    const _gate19 = (typeof timFix19RepUploadGate19 === "function") ? timFix19RepUploadGate19(groups) : { ok: true, kind: "lecture" };
+    if (!_gate19.ok) {
+      if (!quiet) showToast(_gate19.toast || "خارج نطاقك.", "error");
+      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "rejected", error: _gate19.error });
+      return { ok: false, kind: "rejected", error: _gate19.error };
+    }
+    const _kind19 = _gate19.kind || "lecture";
     const res = await timLfRpc("tim_rep_upload_lecture", {
       p_subject: m.subject || "",
       p_title: m.title || "",
@@ -8128,7 +8153,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       p_data_base64: b64,
       p_division: null, // the server derives the division per target group (a Rep may mix prac + theo targets in one upload)
       p_target_group: groups[0],
-      p_target_groups: groups.join(",")
+      p_target_groups: groups.join(","),
+      p_kind: _kind19
     }, 120000);
     // PHASE 2 FIX 1b: a missing Rep RPC must name the exact SQL
     // files, in run order — the generic "feature not enabled" line
@@ -8137,8 +8163,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!res.ok) { if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, res); return res; }
     const d = res.data;
     if (!d || d.ok !== true) {
-      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الرفع." });
-      return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الرفع." };
+      // FIX 19 (B-3): the server's scope refusals get their true
+      // Arabic reason (the raw code alone says nothing to the Rep).
+      const _e19 = (d && d.error) || "رفض الخادم الرفع.";
+      const _t19 = _e19 === "rep_scope_mismatch" ? "خارج نطاقك — هذه المجموعة من الجنس الآخر؛ المحاضرة تذهب لجنّسك فقط." : (_e19 === "rep_scope_required" ? "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك أولاً." : _e19);
+      if (typeof timLfFinishUploading === "function") timLfFinishUploading(file && file.name, file && file.size, { ok: false, kind: "rejected", error: _t19 });
+      return { ok: false, kind: "rejected", error: _t19 };
     }
     timLfMarkLocalCloud(m.localId, (d.ids && d.ids[0]) || "", m.fileName || file.name, file && file.size);
     timLfNoteUploaded(m.fileName || file.name, file && file.size, (d.ids && d.ids[0]) || "");
@@ -13556,19 +13586,35 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix16RepDashboardHtml16() {
     try {
       if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return "";
+      // FIX 19 (B-6): a scopeless Rep sees the honest banner, not
+      // batch counts; a scoped Rep sees HER gender's students only.
+      // The typeof guards are for the harness sandboxes, which load
+      // this function alone: in the real app the Fix 19 helpers are
+      // always present (same file), so a real scopeless Rep ("")
+      // always gets the banner — never the unfiltered dashboard.
+      const _hasScopeFn19 = (typeof timFix19MyRepScope19 === "function");
+      const _scope19 = _hasScopeFn19 ? timFix19MyRepScope19() : null;
+      if (_scope19 === "") return `
+    <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+      <h3 class="text-sm font-extrabold text-emerald-700">🤝 لوحة المندوب</h3>
+      ${timFix19RepScopeBanner19()}
+    </div>`;
       let items = [];
       try { items = timLfItems(); } catch (e) { items = []; }
-      const students = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+      const studentsAll = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+      const students = (_scope19 && typeof timFix19RepFilterStudents19 === "function") ? timFix19RepFilterStudents19(studentsAll) : studentsAll;
       const audit = (typeof extState !== "undefined" && Array.isArray(extState.auditLog)) ? extState.auditLog : [];
       const email = (typeof timSessionActorEmail === "function") ? (timSessionActorEmail() || "") : "";
       const st = timFix16RepStats16(items, students, audit, email);
       const groups = Object.keys(st.byGroup).sort();
+      const _scopeLabel19 = (_scope19 && typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(_scope19) : "";
       return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
       <h3 class="text-sm font-extrabold text-emerald-700">🤝 لوحة المندوب</h3>
+      ${_scopeLabel19 ? `<p class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">نطاقك: ${escapeHtml(_scopeLabel19)} — الأرقام أدناه لجنّسك فقط.</p>` : ""}
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <div class="rounded-xl border border-slate-200 bg-white p-2.5 text-center"><div class="text-[11px] text-slate-500">محاضرات نشرتها</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${st.myUploads}</div></div>
-        <div class="rounded-xl border border-slate-200 bg-white p-2.5 text-center"><div class="text-[11px] text-slate-500">طلاب الدفعة</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${students.length}</div></div>
+        <div class="rounded-xl border border-slate-200 bg-white p-2.5 text-center"><div class="text-[11px] text-slate-500">طلاب جنّسك</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${students.length}</div></div>
         <div class="rounded-xl border border-slate-200 bg-white p-2.5 text-center"><div class="text-[11px] text-slate-500">مجموعات وصلتها ملفاتك</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${groups.length}</div></div>
       </div>
       ${groups.length ? `<div><div class="text-[11px] font-extrabold text-slate-600 mb-1">ملفاتك حسب المجموعة</div><div class="flex flex-wrap gap-1.5">${groups.map(g => `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">${escapeHtml(g)}: ${st.byGroup[g]}</span>`).join("")}</div></div>` : `<p class="text-[11px] text-slate-500">لم تنشر أي ملف بعد — ارفع أول محاضرة من المكتبة لتظهر هنا.</p>`}
@@ -17307,6 +17353,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (cloudAnswered && entry && entry.role) _role = String(entry.role);
     else if (_rpcRole) _role = _rpcRole;
     if (_role !== "Student" && _role !== "Representative" && _role !== "Admin" && _role !== "Doctor") _role = "Student";
+    // FIX 19 (Part B): resolve the Rep scope from the cloud row
+    // (lookup answered from the cloud) — in memory only. When the
+    // row came only from the device / the code-proven RPC, the scope
+    // stays empty (fail closed) until the next cloud-confirmed
+    // sign-in restores it.
+    if (_role === "Representative" && cloudAnswered && entry) { try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19(entry); } catch (e) {} }
     return { ok: true, email: ok.email, linked: linked, name: _finalName, role: _role };
   }
   // Top-level mirror of initProdGate's timGoogleApplyLinkedStudentCloud:
@@ -17963,7 +18015,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const cloudOnly = !!(opts && opts.cloudOnly);
     const mapRow = function (d) {
       if (!d) return null;
-      const row = { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "" };
+      const row = { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "", repScope: d.rep_scope || "" };
       if (row.linkedStudentId) { try { timGoogleCloudLinkedEmails[em] = row.linkedStudentId; } catch (e) {} }
       return row;
     };
@@ -17980,7 +18032,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         }
       } catch (e) {}
       try {
-        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,job_verified_at,doctor_type,prac_group,theo_groups").eq("email", em).maybeSingle(), 6000);
+        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,job_verified_at,doctor_type,prac_group,theo_groups,rep_scope").eq("email", em).maybeSingle(), 6000);
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(), 6000); // columns not added yet
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(), 6000); // column not added yet
         if (!res || res.__timTimeout) res = { error: { message: "timeout" }, data: null };
@@ -18011,7 +18063,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               const kept = lst.filter(u => timGoogleNormEmail(u.email) !== em);
               if (kept.length !== lst.length) timGoogleSaveUsersLocal(kept);
             } catch (e2) {}
-            return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", jobVerifiedAt: "", doctorType: "", pracGroup: "" };
+            return { email: em, role: "Student", subject: "", name: "", active: true, linkedStudentId: "", firstSeen: "", lastSeen: "", codeChangedAt: "", jobNumber: "", jobVerifiedAt: "", doctorType: "", pracGroup: "", repScope: "" };
           }
           /* No session — fall through to the local row below. */
         }
@@ -18053,7 +18105,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!em) return null;
     const mapRow2 = function (d) {
       if (!d) return null;
-      return { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "" };
+      return { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "", repScope: d.rep_scope || "" };
     };
     if (supabaseClient) {
       try {
@@ -18064,7 +18116,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         }
       } catch (e) {}
       try {
-        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,job_verified_at,doctor_type,prac_group,theo_groups").eq("email", em).maybeSingle(), 6000);
+        let res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id,first_seen,last_seen,code_changed_at,job_number,job_verified_at,doctor_type,prac_group,theo_groups,rep_scope").eq("email", em).maybeSingle(), 6000);
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,linked_student_id").eq("email", em).maybeSingle(), 6000);
         if (!res || res.__timTimeout || res.error) res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active").eq("email", em).maybeSingle(), 6000);
         if (!res || res.__timTimeout || res.error || !res.data) return null;
@@ -18081,7 +18133,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!em) return false;
     const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
     const pick = (k, fb) => (k in entry && entry[k] !== undefined && entry[k] !== null && entry[k] !== "") ? entry[k] : ((prev && prev[k]) || fb);
-    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), /* FIX 2026-12-07 (SA loop): a Google-users row can never be Super Admin — coerced to Student, so a poisoned row self-heals on the next save/sign-in. */ subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), hasPersonalCode: (("hasPersonalCode" in entry) ? !!entry.hasPersonalCode : !!((prev && prev.hasPersonalCode))), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), jobVerifiedAt: pick("jobVerifiedAt", ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), theoGroups: pick("theoGroups", ""), updated_at: new Date().toISOString() };
+    const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), /* FIX 2026-12-07 (SA loop): a Google-users row can never be Super Admin — coerced to Student, so a poisoned row self-heals on the next save/sign-in. */ subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: ("linkedStudentId" in entry) ? String(entry.linkedStudentId || "").trim() : ((prev && prev.linkedStudentId) || ""), group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: pick("firstSeen", new Date().toISOString()), lastSeen: pick("lastSeen", new Date().toISOString()), codeChangedAt: pick("codeChangedAt", ""), personalCodeHash: pick("personalCodeHash", ""), hasPersonalCode: (("hasPersonalCode" in entry) ? !!entry.hasPersonalCode : !!((prev && prev.hasPersonalCode))), jobNumber: timGoogleNormJobNum(pick("jobNumber", "")), jobVerifiedAt: pick("jobVerifiedAt", ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: pick("pracGroup", ""), theoGroups: pick("theoGroups", ""), repScope: ("repScope" in entry) ? String(entry.repScope || "") : ((prev && prev.repScope) || ""), updated_at: new Date().toISOString() };
+    // FIX 19: the scope lives on the Representative role only — any
+    // other role clears it (mirrors the server, tim_fix19_rep_scope.sql).
+    if (clean.role !== "Representative") clean.repScope = "";
     // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
     // if the owner CHANGES the doctor's job number, the old
     // first-time verification is void — the doctor must verify the
@@ -18176,6 +18231,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (err === "bad_hash") return "الرمز الجديد غير صالح — أعد كتابته.";
     if (err === "cloud_unavailable") return "تعذّر الوصول إلى السحابة — تحقق من الإنترنت وحاول مرة أخرى. لم يُحفظ شيء.";
     if (err === "verify_failed") return "وصل الحفظ إلى السحابة لكن تعذّر التأكد منه — أعد تحميل اللوحة وتأكد من ظهور الحساب قبل المتابعة.";
+    // FIX 19 (Part B): the Rep scope refusals — the server and the
+    // client both refuse out-of-scope Rep work with these codes.
+    if (err === "rep_scope_mismatch") return "خارج نطاقك — هذا الطالب / هذه المجموعة من الجنس الآخر. المندوب يعمل لجنسه فقط.";
+    if (err === "rep_scope_required") return "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) أولاً.";
+    if (err === "rep_scope_taken") return "هذا المقعد مشغول — يوجد مندوب لهذا الجنس بالفعل؛ مقعد واحد لكل جنس.";
+    if (err === "student_not_found") return "الطالب غير موجود في سجل الطلاب — تأكد من رقم القيد.";
     return "تعذّر الحفظ في السحابة — لم يُحفظ شيء. تحقق من الإنترنت وحاول مرة أخرى.";
   }
 
@@ -18185,7 +18246,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
       if (!code) return { ok: false, error: "code_required" };
-      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "", first_seen: clean.firstSeen || "", last_seen: clean.lastSeen || "", code_changed_at: clean.codeChangedAt || "", job_number: clean.jobNumber || "", job_verified_at: clean.jobVerifiedAt || "", doctor_type: clean.doctorType || "", prac_group: clean.pracGroup || "", theo_groups: clean.theoGroups || "" };
+      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "", first_seen: clean.firstSeen || "", last_seen: clean.lastSeen || "", code_changed_at: clean.codeChangedAt || "", job_number: clean.jobNumber || "", job_verified_at: clean.jobVerifiedAt || "", doctor_type: clean.doctorType || "", prac_group: clean.pracGroup || "", theo_groups: clean.theoGroups || "", rep_scope: clean.repScope || "" };
       const res = await timWithTimeout(supabaseClient.rpc("tim_google_admin_upsert", { p_code: code, p_row: row }), 8000);
       if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
       if (res.error) {
@@ -18207,6 +18268,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _normList = v => String(v || "").split(",").map(x => String(x).trim()).filter(Boolean).sort().join(",");
       if (_normList(saved.prac_group) !== _normList(clean.pracGroup)) return { ok: false, error: "verify_failed" };
       if (_normList(saved.theo_groups) !== _normList(clean.theoGroups)) return { ok: false, error: "verify_failed" };
+      // FIX 19 (D6): the saved row must carry the Rep scope that was
+      // sent. The check runs ONLY when the server returns the field
+      // — before tim_fix19_rep_scope.sql runs, the old RPC has no
+      // rep_scope column, and a strict check would fail every Rep
+      // promotion in that window (the local cache still keeps the
+      // scope, and the next save after the SQL run re-syncs it).
+      if (saved && ("rep_scope" in saved) && String(saved.rep_scope || "") !== String(clean.repScope || "")) return { ok: false, error: "verify_failed" };
       return { ok: true, row: saved };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
@@ -18231,7 +18299,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       const jobNum = timGoogleNormJobNum(("jobNumber" in entry && entry.jobNumber) ? entry.jobNumber : ((prev && prev.jobNumber) || ""));
       const jobChanged = jobNum !== timGoogleNormJobNum(prev && prev.jobNumber);
-      const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: newLink, group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: (prev && prev.firstSeen) || new Date().toISOString(), lastSeen: new Date().toISOString(), codeChangedAt: (prev && prev.codeChangedAt) || "", personalCodeHash: (prev && prev.personalCodeHash) || "", hasPersonalCode: !!((prev && prev.hasPersonalCode)), jobNumber: jobNum, jobVerifiedAt: jobChanged ? "" : ((prev && prev.jobVerifiedAt) || ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: ("pracGroup" in entry) ? String(entry.pracGroup || "") : ((prev && prev.pracGroup) || ""), theoGroups: ("theoGroups" in entry) ? String(entry.theoGroups || "") : ((prev && prev.theoGroups) || ""), updated_at: new Date().toISOString() };
+      const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: newLink, group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: (prev && prev.firstSeen) || new Date().toISOString(), lastSeen: new Date().toISOString(), codeChangedAt: (prev && prev.codeChangedAt) || "", personalCodeHash: (prev && prev.personalCodeHash) || "", hasPersonalCode: !!((prev && prev.hasPersonalCode)), jobNumber: jobNum, jobVerifiedAt: jobChanged ? "" : ((prev && prev.jobVerifiedAt) || ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: ("pracGroup" in entry) ? String(entry.pracGroup || "") : ((prev && prev.pracGroup) || ""), theoGroups: ("theoGroups" in entry) ? String(entry.theoGroups || "") : ((prev && prev.theoGroups) || ""), repScope: ("repScope" in entry) ? String(entry.repScope || "") : ((prev && prev.repScope) || ""), updated_at: new Date().toISOString() };
+      // FIX 19: the scope lives on the Representative role only — a
+      // demotion clears it (mirrors the server, tim_fix19_rep_scope.sql).
+      if (clean.role !== "Representative") clean.repScope = "";
       // FIX 2 (A3) + PHASE 2 FIX 1: a Representative never touches
       // the admin upsert — his writes go through the Rep RPC, which
       // enforces the student-rows-only matrix server-side. Fix 1
@@ -18305,6 +18376,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
         const _target = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
         if (_target && (_target.role || "Student") !== "Student") return { ok: false, error: "forbidden" };
+        // FIX 19 (B-9): a Rep deletes only Student rows of his own
+        // gender — an unlinked row, or a row whose gender cannot be
+        // resolved from the roster, is refused (fail closed). The
+        // server check lives in tim_fix19_rep_scope_checks.sql (#28).
+        const _tg = (typeof timFix19StudentGender19 === "function") ? timFix19StudentGender19(_target && _target.linkedStudentId ? _target.linkedStudentId : "") : "";
+        if (!_tg || (typeof timFix19RepCanSeeStudent19 === "function" && !timFix19RepCanSeeStudent19(timFix19MyRepScope19(), _tg))) return { ok: false, error: "rep_scope_mismatch" };
         const _rd = await timRepDeleteStudentRpc(em);
         if (!_rd.ok) return _rd;
         timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
@@ -18490,7 +18567,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const r = await timWithTimeout(supabaseClient.rpc("tim_google_lookup_by_code", { p_email: em, p_code: code }), 7000);
       if (!r || r.__timTimeout || r.error || !r.data || !r.data.ok || !r.data.row) return null;
       const d = r.data.row;
-      return { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "" };
+      return { email: d.email, role: d.role, subject: d.subject || "", name: d.name || "", active: d.active !== false, linkedStudentId: d.linked_student_id || "", firstSeen: d.first_seen || "", lastSeen: d.last_seen || "", codeChangedAt: d.code_changed_at || "", jobNumber: d.job_number || "", jobVerifiedAt: d.job_verified_at || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "", repScope: d.rep_scope || "" };
     } catch (e) { return null; }
   }
 
@@ -19899,9 +19976,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // future caller invoking timGoogleFullSignOut alone must never
     // leave an in-memory Admin/SA persona live until reload.
     try {
-      if (typeof ui !== "undefined" && ui) { ui.role = "Student"; ui.activeView = "master-schedule"; }
+      if (typeof ui !== "undefined" && ui) { ui.role = "Student"; ui.activeView = "master-schedule"; ui.repScope = ""; }
       if (typeof prodSession !== "undefined" && prodSession) { prodSession.unlocked = false; prodSession.sessionValidated = false; prodSession.saValidated = false; }
       if (typeof lockSession !== "undefined" && lockSession) lockSession.authenticated = false;
+      // FIX 19: sign-out wipes the in-memory Rep scope with the session.
+      try { if (typeof timFix19ClearRepScope19 === "function") timFix19ClearRepScope19(); } catch (e2) {}
     } catch (e) {}
     try { if (typeof timGoogleSaSelfCheck === "function") timGoogleSaSelfCheck(); } catch (e) {}
   }
@@ -21467,6 +21546,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return role;
     }
     timGateEnterSession(role);
+    // FIX 19 (Part B): resolve the Rep scope from the cloud row just
+    // confirmed above — in memory only, never stored. A Representative
+    // whose row carries no scope enters scopeless (fail closed) and
+    // sees the honest banner instead of data.
+    if (role === "Representative") { try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19(entry); } catch (e) {} }
     if (role === "Doctor") {
       showToast("👨‍⚕️ أهلاً " + (name || email) + (subject ? " — مادة " + subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
     }
@@ -23638,7 +23722,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // only — Admin / Super Admin / Doctor rows are hidden from him,
     // and every manage/delete handler below re-checks the same rule.
     const allUsers = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
-    const users = isRep ? allUsers.filter(u => (u.role || "Student") === "Student") : allUsers;
+    // FIX 19 (B-5): a Rep sees Student rows of HIS OWN gender only —
+    // the gender comes from the linked رقم القيد in the roster; an
+    // unlinked row, or a row whose gender cannot be resolved, is
+    // hidden from the Rep (fail closed). Admin/Super Admin see all.
+    const users = isRep ? allUsers.filter(u => (u.role || "Student") === "Student" && (typeof timFix19RepCanSeeStudent19 === "function") && timFix19RepCanSeeStudent19(timFix19MyRepScope19(), timFix19StudentGender19(u.linkedStudentId || ""))) : allUsers;
     const roleLabel = { "Student": "طالب", "Doctor": "دكتور", "Admin": "أدمن", "Representative": "مندوب", "Super Admin": "سوبر أدمن" };
     const now = Date.now();
     const isNew = u => { try { const t = new Date(u.firstSeen || u.lastSeen || "").getTime(); return t && (now - t) < 7 * 24 * 3600 * 1000; } catch (e) { return false; } };
@@ -23687,6 +23775,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 <option value="">— بدون تغيير —</option>
                 ${roleOptions.map(o => `<option value="${o[0]}">${o[1]}</option>`).join("")}
               </select>
+            </div>
+            <div id="tim-gu-repscope-wrap" class="hidden sm:col-span-2">
+              <label class="font-extrabold text-[#5B63F6] block mb-1">نطاق المندوب — لمن يخدم؟ (للمندوب فقط، إجباري)</label>
+              <div class="flex gap-2">
+                <button id="tim-gu-repscope-boys" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300">🤝 مندوب العيال (نظري B + عملي 10–19)</button>
+                <button id="tim-gu-repscope-girls" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300">🤝 مندوبة البنات (نظري A + عملي 1–9)</button>
+              </div>
+              <input id="tim-gu-repscope" type="hidden" value="" />
+              <p class="text-[11px] text-slate-400 mt-1">مقعدان فقط: مندوب للعيال ومندوبة للبنات. المندوب يرى ويدير جنسه فقط، وبلا نطاق لا يرى شيئاً.</p>
             </div>
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">المادة (للدكتور فقط)</label>
@@ -23797,7 +23894,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div class="min-w-0">
                 <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
-                <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
+                <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.role === "Representative" ? " • " + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(u.repScope || "") : (u.repScope || "بلا نطاق")) : ""}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
                 <div class="text-slate-600 mt-0.5">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(u.linkedStudentId || "—"))}</span> • المجموعة: ${escapeHtml(groupTxt)}</div>
                 <div class="text-slate-500 mt-0.5">أول دخول: ${escapeHtml(timGoogleFmtDate(u.firstSeen))} • آخر دخول: ${escapeHtml(timGoogleFmtDate(u.lastSeen))}</div>
                 ${u.codeChangedAt && isSA ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
@@ -24146,7 +24243,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (csvBtn) csvBtn.addEventListener("click", () => {
       try {
         const all = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
-        const visible = (ui.role === "Representative") ? all.filter(u => (u.role || "Student") === "Student") : all;
+        // FIX 19 (B-5): the CSV exports exactly the VISIBLE list — a
+        // Rep exports Students of his own gender only, never the
+        // other gender or other roles.
+        const visible = (ui.role === "Representative") ? all.filter(u => (u.role || "Student") === "Student" && (typeof timFix19RepCanSeeStudent19 === "function") && timFix19RepCanSeeStudent19(timFix19MyRepScope19(), timFix19StudentGender19(u.linkedStudentId || ""))) : all;
         const text = (typeof timFix18UsersCsv18 === "function") ? timFix18UsersCsv18(visible) : "";
         if (!text) { showToast("لا توجد بيانات للتصدير.", "warning"); return; }
         const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" });
@@ -24183,6 +24283,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const dtEl = document.getElementById("tim-gu-doctype");
       if (dtEl) dtEl.value = u.doctorType || "";
       if (typeof timGuSyncDoctorTypePanels === "function") timGuSyncDoctorTypePanels();
+      // FIX 19: fill the Rep-scope picker from the stored scope.
+      const rsEl = document.getElementById("tim-gu-repscope");
+      if (rsEl) rsEl.value = (u.repScope || "");
+      if (typeof timGuSyncRepScope === "function") timGuSyncRepScope();
       const unEl = document.getElementById("tim-gu-unlink");
       if (unEl) unEl.checked = false;
     };
@@ -24208,7 +24312,28 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (_guPa) _guPa.addEventListener("click", () => { document.querySelectorAll("[data-tim-gu-prac]").forEach(c => { c.checked = true; }); });
     const _guPn = document.getElementById("tim-gu-prac-none");
     if (_guPn) _guPn.addEventListener("click", () => { document.querySelectorAll("[data-tim-gu-prac]").forEach(c => { c.checked = false; }); });
+    // FIX 19 (Part B): the two Rep-scope buttons drive the hidden
+    // #tim-gu-repscope input the submit handler reads; the picker
+    // shows only when the chosen role is Representative.
+    function timGuSyncRepScope() {
+      const sc = ((document.getElementById("tim-gu-repscope") || {}).value || "");
+      const on = "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-[#5B63F6] text-white border-[#5B63F6]";
+      const off = "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300";
+      const bb = document.getElementById("tim-gu-repscope-boys"), gb = document.getElementById("tim-gu-repscope-girls");
+      if (bb) bb.className = sc === "boys" ? on : off;
+      if (gb) gb.className = sc === "girls" ? on : off;
+      const wrap = document.getElementById("tim-gu-repscope-wrap");
+      const roleEl = document.getElementById("tim-gu-role");
+      if (wrap) wrap.classList.toggle("hidden", !roleEl || roleEl.value !== "Representative");
+    }
+    const _guRb = document.getElementById("tim-gu-repscope-boys");
+    if (_guRb) _guRb.addEventListener("click", () => { const h = document.getElementById("tim-gu-repscope"); if (h) h.value = "boys"; timGuSyncRepScope(); });
+    const _guRg = document.getElementById("tim-gu-repscope-girls");
+    if (_guRg) _guRg.addEventListener("click", () => { const h = document.getElementById("tim-gu-repscope"); if (h) h.value = "girls"; timGuSyncRepScope(); });
+    const _guRoleEl = document.getElementById("tim-gu-role");
+    if (_guRoleEl) _guRoleEl.addEventListener("change", () => { timGuSyncRepScope(); });
     timGuSyncDoctorTypePanels();
+    timGuSyncRepScope();
     const emEl0 = document.getElementById("tim-gu-email");
     if (emEl0) emEl0.addEventListener("change", fillName);
     document.querySelectorAll("[data-gu-fill]").forEach(b => b.addEventListener("click", () => {
@@ -24262,15 +24387,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     document.querySelectorAll("[data-gu-quick-rep]").forEach(b => b.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") return; // FIX 2 (A16): the button renders for SA only — the handler must match.
       const em = b.getAttribute("data-gu-quick-rep");
-      const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(em));
-      const perm = timGoogleManagePermission(ui.role, prev);
-      if (!perm.ok) { showToast(perm.reason, "error"); return; }
-      const rc = timGoogleRoleChangeAllowed(ui.role, "Representative");
-      if (!rc.ok) { showToast(rc.reason, "error"); return; }
-      const _rep = await timGoogleAdminSaveUser({ email: em, name: (prev && prev.name) || "", role: "Representative", subject: "", linkedStudentId: (prev && prev.linkedStudentId) || "", active: true });
-      if (!_rep.ok) { showToast("تعذّر رفع الصلاحية في السحابة — " + timGoogleAdminRpcErrorText(_rep.error), "error"); return; }
-      renderApp();
-      showToast("✓ تم رفع صلاحية " + em + " إلى مندوب.", "success");
+      // FIX 19 (Part B): the quick button must never create a
+      // scopeless Rep — it now pre-fills the manage form (email +
+      // role Representative) and asks for the gender choice instead.
+      const emEl = document.getElementById("tim-gu-email");
+      if (emEl) { emEl.value = em; if (typeof fillName === "function") fillName(); }
+      const roleEl = document.getElementById("tim-gu-role");
+      if (roleEl) { roleEl.value = "Representative"; if (typeof timGuSyncRepScope === "function") timGuSyncRepScope(); }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      showToast("اختر نطاق المندوب (العيال أو البنات) ثم احفظ — لا يُرفع أحد إلى مندوب بلا نطاق.", "info");
     }));
     // SA-STUDENT-PAGE 2026-12-08 (owner): Super Admin ONLY may open a
     // student's personal page from this list. The button is rendered
@@ -24360,7 +24485,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _dtNew = (_dtVal === "theo" || _dtVal === "prac") ? _dtVal : null;
       const _finalDt = (finalRole === "Doctor") ? (_dtNew !== null ? _dtNew : ((prev && prev.doctorType) || "theo")) : "";
       const _dtChanged = (finalRole === "Doctor" && _dtNew !== null && _dtNew !== ((prev && prev.doctorType) || ""));
-      if (!newRole && !linkChanged && !unlink && !_pgChanged && !_dtChanged && !_tgChanged && name === ((prev && prev.name) || "")) { _promoteMsg("no_change", ""); showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد أو نوع الدكتور ثم احفظ.", "warning"); return; }
+      // FIX 19 (Part B): promoting TO Representative requires the
+      // gender scope — one of the two seats. Editing an existing Rep
+      // keeps his stored scope when the picker is untouched; leaving
+      // Representative clears it (timGoogleAdminSaveUser).
+      const _rsInput = ((document.getElementById("tim-gu-repscope") || {}).value || "");
+      const _repScope = (finalRole === "Representative") ? (_rsInput || ((prev && prev.repScope) || "")) : "";
+      if (finalRole === "Representative" && !_repScope) { showToast("اختر نطاق المندوب أولاً: مندوب العيال (نظري B + عملي 10–19) أو مندوبة البنات (نظري A + عملي 1–9).", "error"); return; }
+      const _rsChanged = (finalRole === "Representative" && _repScope !== ((prev && prev.repScope) || ""));
+      if (!newRole && !linkChanged && !unlink && !_pgChanged && !_dtChanged && !_tgChanged && !_rsChanged && name === ((prev && prev.name) || "")) { _promoteMsg("no_change", ""); showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد أو نوع الدكتور ثم احفظ.", "warning"); return; }
       let linkWarn = "";
       if (linkChanged && newLink) {
         try {
@@ -24372,6 +24505,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           // silently linking the first match.
           if (found.matches && found.matches.length > 1) { showToast("رقم القيد هذا مكرر في سجل الطلاب — أكثر من طالب يحمل نفس الرقم؛ حدّد الطالب الصحيح أولاً قبل الربط.", "error"); return; }
         } catch (e2) {}
+      }
+      // FIX 19 (B-9, client part): a Representative is linked only to
+      // a student of his own gender — refuse fail-closed when the
+      // roster row is missing, the gender cannot be resolved, or the
+      // cloud cannot be checked. (The server check lives in
+      // tim_fix19_rep_scope_checks.sql — SQL #28.)
+      if (finalRole === "Representative" && linkChanged && newLink) {
+        try {
+          const _fnd = await timGoogleFindStudentsByRegIdCloud(newLink);
+          const _g = (_fnd && _fnd.matches && _fnd.matches[0] && _fnd.matches[0].gender) || "";
+          if (!_g || (typeof timFix19RepCanSeeStudent19 === "function" && !timFix19RepCanSeeStudent19(_repScope, _g))) { showToast("رقم القيد هذا لطالب من الجنس الآخر — المندوب يُربط بطالب من جنسه فقط (" + (_repScope === "girls" ? "البنات" : "العيال") + ").", "error"); return; }
+        } catch (e2) { showToast("تعذّر التحقق من جنس الطالب المرتبط — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
       }
       // AUDIT2 2026-12-07 (F-03): never (re-)link a رقم القيد that
       // carries a personal code — that would hand the victim's page,
@@ -24409,7 +24554,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // (_newJobNum already falls back to the stored number, so this
       // only fires when the doctor has no number at all.)
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
-      const _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "" });
+      const _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "", repScope: _repScope });
       if (!_savedP.ok) { _promoteMsg("error", timGoogleAdminRpcErrorText(_savedP.error)); showToast("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(_savedP.error), "error"); return; }
       // FIX 2 (A9/A16): demoting a Doctor to any other role revokes
       // his §67 private doctor code — the old code left the account
@@ -24425,8 +24570,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (finalRole === "Doctor" && _dtChanged) { try { const _cat = (state.doctors || []).find(d => timGoogleNormEmail(d.googleEmail || "") === email); if (_cat) _cat.division = _dtNew; } catch (e) {} }
       renderApp();
       const roleAr = { "Representative": "مندوب", "Doctor": "دكتور", "Admin": "أدمن", "Student": "طالب", "Super Admin": "سوبر أدمن" }[finalRole] || finalRole;
-      _promoteMsg("ok", email + " — الدور: " + roleAr + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + " — " + new Date().toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" }));
-      showToast("✓ تم حفظ التعديلات على " + email + " — الدور: " + roleAr + (finalRole === "Doctor" && subject ? " لمادة " + subject : "") + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + "." + linkWarn, linkWarn ? "warning" : "success");
+      const _rsLabel = (finalRole === "Representative" && _repScope && typeof timFix19RepScopeLabel19 === "function") ? " (" + timFix19RepScopeLabel19(_repScope) + ")" : "";
+      _promoteMsg("ok", email + " — الدور: " + roleAr + _rsLabel + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + " — " + new Date().toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" }));
+      showToast("✓ تم حفظ التعديلات على " + email + " — الدور: " + roleAr + _rsLabel + (finalRole === "Doctor" && subject ? " لمادة " + subject : "") + (linkChanged ? (newLink ? "، رقم القيد: " + newLink : "، تم إلغاء ربط رقم القيد") : "") + "." + linkWarn, linkWarn ? "warning" : "success");
     });
     // FIX 2026-12-07: "إضافة طالب جديد" — pre-link a student by
     // Google email + رقم القيد, so his first Google sign-in opens his
@@ -24530,6 +24676,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </select>
           <span class="text-[11px] text-slate-400">للأدمن والمندوب تُخفى خطوات المادة ورقم الوظيفة ونوع التدريس — فهي للدكتور فقط.</span>
         </div>
+        <div id="tg-step-repscope" class="hidden">
+          <label class="font-extrabold text-[#5B63F6] block mb-1">نطاق المندوب — لمن يخدم؟ (للمندوب فقط، إجباري)</label>
+          <div class="flex gap-2">
+            <button id="tg-repscope-boys" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300">🤝 مندوب العيال (نظري B + عملي 10–19)</button>
+            <button id="tg-repscope-girls" type="button" class="flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300">🤝 مندوبة البنات (نظري A + عملي 1–9)</button>
+          </div>
+          <input id="tg-repscope" type="hidden" value="" />
+          <p class="text-[11px] text-slate-400 mt-1">مقعدان فقط: مندوب للعيال ومندوبة للبنات. المندوب يرى ويدير جنسه فقط، وبلا نطاق لا يرى شيئاً.</p>
+        </div>
         <div class="space-y-4">
           <div class="flex items-start gap-2.5">
             <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#5B63F6] text-white font-extrabold text-xs shrink-0 mt-2">1</span>
@@ -24602,7 +24757,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
               <div>
                 <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
-                <div class="text-slate-600 mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""}</div>
+                <div class="text-slate-600 mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.role === "Representative" ? " • " + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(u.repScope || "") : (u.repScope || "بلا نطاق")) : ""}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""}</div>
               </div>
               <div class="flex items-center gap-1.5">
                 <button data-google-toggle="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold">${u.active === false ? "تفعيل" : "إيقاف"}</button>
@@ -24646,7 +24801,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     function timTgSyncRoleSteps() {
       const isDoc = ((document.getElementById("tg-role") || {}).value || "Doctor") === "Doctor";
       ["tg-step-subject", "tg-step-jobnum", "tg-step-type"].forEach(id => { const el = document.getElementById(id); if (el) el.classList.toggle("hidden", !isDoc); });
+      // FIX 19 (Part B): the Rep-scope step shows only for Representative.
+      if (typeof timTgSyncRepScope === "function") timTgSyncRepScope();
     }
+    // FIX 19 (Part B): the two Rep-scope buttons drive the hidden
+    // #tg-repscope input the submit handler reads.
+    function timTgSyncRepScope() {
+      const sc = ((document.getElementById("tg-repscope") || {}).value || "");
+      const on = "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-[#5B63F6] text-white border-[#5B63F6]";
+      const off = "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold bg-white text-slate-700 border-slate-300";
+      const bb = document.getElementById("tg-repscope-boys"), gb = document.getElementById("tg-repscope-girls");
+      if (bb) bb.className = sc === "boys" ? on : off;
+      if (gb) gb.className = sc === "girls" ? on : off;
+      const step = document.getElementById("tg-step-repscope");
+      const role = ((document.getElementById("tg-role") || {}).value || "Doctor");
+      if (step) step.classList.toggle("hidden", role !== "Representative");
+    }
+    const _tgRb = document.getElementById("tg-repscope-boys");
+    if (_tgRb) _tgRb.addEventListener("click", () => { const h = document.getElementById("tg-repscope"); if (h) h.value = "boys"; timTgSyncRepScope(); });
+    const _tgRg = document.getElementById("tg-repscope-girls");
+    if (_tgRg) _tgRg.addEventListener("click", () => { const h = document.getElementById("tg-repscope"); if (h) h.value = "girls"; timTgSyncRepScope(); });
     const _tgRole = document.getElementById("tg-role");
     if (_tgRole) _tgRole.addEventListener("change", timTgSyncRoleSteps);
     timTgSyncRoleSteps();
@@ -24687,7 +24861,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // row must not keep that student's link). Passing
       // linkedStudentId: "" clears any previous link locally and in
       // the cloud.
-      const _addEntry = { email: email, name: name, role: role, subject: subject, jobNumber: role === "Doctor" ? jobNumber : "", doctorType: role === "Doctor" ? doctorType : "", pracGroup: (role === "Doctor" && doctorType === "prac") ? pracGroup : "", theoGroups: (role === "Doctor" && doctorType === "theo") ? theoGroups : "", active: true };
+      // FIX 19 (Part B): promoting TO Representative requires the
+      // gender scope — one of the two seats; a scopeless Rep sees
+      // nothing (fail closed).
+      const _tgScope = ((document.getElementById("tg-repscope") || {}).value || "");
+      if (role === "Representative" && !_tgScope) { showToast("اختر نطاق المندوب أولاً: مندوب العيال (نظري B + عملي 10–19) أو مندوبة البنات (نظري A + عملي 1–9).", "error"); return; }
+      const _addEntry = { email: email, name: name, role: role, subject: subject, jobNumber: role === "Doctor" ? jobNumber : "", doctorType: role === "Doctor" ? doctorType : "", pracGroup: (role === "Doctor" && doctorType === "prac") ? pracGroup : "", theoGroups: (role === "Doctor" && doctorType === "theo") ? theoGroups : "", repScope: role === "Representative" ? _tgScope : "", active: true };
       if (role === "Doctor") _addEntry.linkedStudentId = "";
       const _savedD = await timGoogleAdminSaveUser(_addEntry);
       if (!_savedD.ok) { showToast("تعذّر إضافة الحساب في السحابة — " + timGoogleAdminRpcErrorText(_savedD.error), "error"); return; }
@@ -28944,6 +29123,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         rows: extState.libraryFiles.filter(f => !f.deleted).map(f => [f.title, f.fileName, f.subject, f.category, f.doctor || "—", (f.sizeBytes / (1024 * 1024)).toFixed(2), f.published ? "منشور" : "خاص"])
       };
     }
+    if (type === "attendance") {
+      // FIX 19 (Part A): the university period report as a reports-
+      // center dataset — one row per student × subject, reusing the
+      // existing PDF/CSV/print buttons. The period follows the
+      // university block's picker (timFix19UnivUi19.period). A
+      // Student sees only their own row; a Rep sees her gender only
+      // (the builder's student list is already filtered for Rep).
+      // (typeof guard: a harness sandbox loads this function alone;
+      // without the Fix 19 builder the dataset is honestly empty.)
+      const rep = (typeof timFix19UnivReportData19 === "function") ? timFix19UnivReportData19() : { rows: [], range: { from: "", to: "" } };
+      let rows19 = rep.rows;
+      if (typeof ui !== "undefined" && ui && ui.role === "Student" && ui.studentRegId) {
+        rows19 = rows19.filter(r => String(r.student.id || "") === String(ui.studentRegId));
+      }
+      const periodLabel = timAttCtlPeriodLabel(timFix19UnivUi19.period) + (rep.range.from ? " (" + rep.range.from + " ← " + rep.range.to + ")" : "");
+      const rows = [];
+      rows19.forEach(r => {
+        r.cells.forEach(c => {
+          rows.push([r.student.name, r.student.id || "", (r.student.group || r.student.pracGroup || ""), c.subject, c.held ? c.attended : "لا بيانات", c.held ? c.held : "لا بيانات", c.pct === null ? "لا بيانات" : c.pct + "%"]);
+        });
+      });
+      return { title: "كشف التحضير للجامعة — " + periodLabel, headers: ["الطالب", "رقم القيد", "المجموعة العملية", "المادة", "حضر", "من أصل", "النسبة %"], rows: rows };
+    }
     // Students report
     return {
       title: "تقرير الطلاب والتوزيع على المجموعات",
@@ -28976,7 +29178,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               ["labs", "تقرير المعامل والقاعات"],
               ["conflicts", "تقرير التعارضات"],
               ["library", "تقرير ملفات المكتبة"],
-              ["students", "تقرير الطلاب"]
+              ["students", "تقرير الطلاب"],
+              ["attendance", "كشف التحضير للجامعة"]
             ].map(([id, lbl]) => `
               <button data-rep-type="${id}" type="button" class="text-xs font-bold px-3 py-1.5 rounded-xl border ${extUi.reportType === id ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">${lbl}</button>
             `).join("")}
@@ -30187,6 +30390,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix18ClearRoleCodes18() {
     try { if (typeof window !== "undefined") { window.__timSessionCode = null; window.__timDoctorCode = null; window.__timStudentCode = null; window.__timStudentPersonalCode = null; } } catch (e) {}
     try { if (typeof prodSession !== "undefined" && prodSession) prodSession.saValidated = false; } catch (e) {}
+    // FIX 19: a role downgrade also wipes the in-memory Rep scope, so
+    // a stale boys/girls scope can never survive a switch to another
+    // role (a switch back to Representative re-resolves it from the
+    // cloud row at sign-in).
+    try { if (typeof timFix19ClearRepScope19 === "function") timFix19ClearRepScope19(); } catch (e) {}
+    try { if (typeof ui !== "undefined" && ui) ui.repScope = ""; } catch (e) {}
   }
   // ---- GAP-18-5 helper: pure JSON-import shape validator ----------
   // A backup that replaces the WHOLE state must prove its shape
@@ -32332,6 +32541,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix12AnalyticsHtml() {
     if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
     if (ui.activeView !== "dashboard") return "";
+    // FIX 19 (B-7): a scopeless Rep gets the honest banner instead
+    // of analytics over the whole batch. (typeof guard: a harness
+    // sandbox loads this function alone; in the real app the helper
+    // is always present.)
+    if (ui.role === "Representative" && typeof timFix19MyRepScope19 === "function" && !timFix19MyRepScope19()) {
+      return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3 mt-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 لوحة تحليلات الحضور</h3>
+      </div>
+      <div id="tim-fix12-analytics-box">${timFix19RepScopeBanner19()}</div>
+    </div>`;
+    }
     if (timFix12AnalyticsState.sheets === null && !timFix12AnalyticsState.loading) { try { timFix12AnalyticsLoad(false); } catch (e) {} }
     const st = timFix12AnalyticsState;
     let body = "";
@@ -32340,7 +32561,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     else if (!st.sheets) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ حساب التحليلات من كشوف الحضور…</p>`;
     else if (!st.sheets.length) body = `<p class="text-[11px] text-slate-500">لا توجد كشوف حضور محفوظة بعد — التحليلات تظهر بعد أول تحضير.</p>`;
     else {
-      const roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+      // FIX 19 (B-7): a Rep's analytics run over HER gender's
+      // roster only (the sheets she reads are already server-scoped
+      // by tim_fix19_rep_scope.sql #27). Do not change the pure
+      // timFix12AttAnalytics function itself.
+      let roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+      if (ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function") roster = timFix19RepFilterStudents19(roster);
       const a = timFix12AttAnalytics(st.sheets, roster);
       const rateBadge = r => (r == null ? `<span class="text-slate-400">—</span>` : `<span class="font-en font-extrabold ${r < 75 ? "text-rose-700" : r < 90 ? "text-amber-700" : "text-emerald-700"}" dir="ltr">${r}%</span>`);
       body = `<div id="tim-fix12-analytics-body" class="space-y-3">
@@ -32373,13 +32599,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         </div>
       </div>
       <p class="text-[11px] text-slate-500">من كشوف الحضور المحفوظة في السحابة — لا بيانات جديدة تُجمع هنا، ولا يظهر إلا لمن يملك صلاحية الحضور أصلاً.</p>
+      ${(typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function" && typeof timFix19RepScopeLabel19 === "function" && timFix19MyRepScope19()) ? `<p class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">نطاقك: ${escapeHtml(timFix19RepScopeLabel19(timFix19MyRepScope19()))} — التحليلات لجنّسك فقط.</p>` : ""}
       <div id="tim-fix12-analytics-box">${body}</div>
     </div>`;
   }
   async function timFix12AnalyticsExportPdf() {
     const st = timFix12AnalyticsState;
     if (!st.sheets || !st.sheets.length) { showToast("لا توجد بيانات لتصديرها بعد.", "warning"); return; }
-    const roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+    // FIX 19 (B-7): same scope rule as the on-screen analytics.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function" && !timFix19MyRepScope19()) { showToast("حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) أولاً.", "error"); return; }
+    let roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function") roster = timFix19RepFilterStudents19(roster);
     const a = timFix12AttAnalytics(st.sheets, roster);
     const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const rows = [["الطالب", "المجموعة", "حضر", "من", "النسبة %"]];
@@ -35787,6 +36017,10 @@ async function timCodesPollCheck() {
     // the Rep, unlike the old shared-Admin-code path, where the flag
     // was UI-only). A revoked Rep gets 'rep_marking_revoked'.
     if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      // FIX 19 (B-2): a Rep saves attendance only for her own gender
+      // — refused here before the RPC, and again server-side by
+      // tim_fix19_rep_scope.sql (#27). A scopeless Rep saves nothing.
+      if (typeof timFix19RepScopeAllowsSheet19 === "function" && !timFix19RepScopeAllowsSheet19(timFix19MyRepScope19(), sheet.kind, sheet.grp)) return { ok: false, kind: "rejected", error: "هذا الكشف خارج نطاقك — المندوب يحضّر لجنسه فقط." };
       const rres = await timAttRpc("tim_rep_save_attendance", {
         p_subject: sheet.subject,
         p_kind: sheet.kind,
@@ -35799,7 +36033,11 @@ async function timCodesPollCheck() {
       if (!dd || dd.ok !== true) {
         const errRep = (dd && dd.error === "rep_marking_revoked")
           ? "أوقف الأدمن صلاحية التحضير للمندوب/المندوبة مؤقتاً — أنت للطباعة فقط حالياً"
-          : ((dd && dd.error) || "رفض الخادم الحفظ.");
+          : ((dd && dd.error === "rep_scope_mismatch")
+            ? "هذا الكشف خارج نطاقك — المندوب يحضّر لجنسه فقط."
+            : ((dd && dd.error === "rep_scope_required")
+              ? "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) أولاً."
+              : ((dd && dd.error) || "رفض الخادم الحفظ.")));
         return { ok: false, kind: "rejected", error: errRep };
       }
       return { ok: true, data: dd };
@@ -36509,6 +36747,7 @@ async function timCodesPollCheck() {
         </div>
         <div id="timatt-report-box">${timAttUi.repHtml || `<p class="text-[11px] text-slate-400">اختر مادة واضغط «عرض تقرير المادة»${(typeof timGenRepCanView === "function" && timGenRepCanView()) ? "، أو «التقرير العام» لكل المواد" : ""}.</p>`}</div>
         ${typeof timGenRep68SectionHtml === "function" ? timGenRep68SectionHtml() : ""}
+        ${typeof timFix19UnivReportHtml19 === "function" ? timFix19UnivReportHtml19() : ""}
       </div>
 
       ${timAttCanManageRoster() ? `
@@ -36797,7 +37036,7 @@ async function timCodesPollCheck() {
   // client never receives another student's keys. Memory only —
   // never written to localStorage. Until the SQL is run the RPC
   // feature-detects as "missing" and the card says so calmly.
-  const timMyAttState = { data: null, kind: "", error: "", loading: false, regId: "" };
+  const timMyAttState = { data: null, kind: "", error: "", loading: false, regId: "", period19: "month" };
 
   async function timMyAttLoad(regId, force) {
     if (!regId) return { ok: false, kind: "empty" };
@@ -36949,7 +37188,73 @@ async function timCodesPollCheck() {
             </div>
           </div>`).join("")}
       </div>` : `<p class="text-[11px] text-slate-400">لا يوجد سجل حضور محفوظ لك بعد — سيظهر هنا فور حفظ أول كشف يشملك.</p>`}
+      ${(typeof timFix19MyAttPeriodHtml19 === "function") ? timFix19MyAttPeriodHtml19(d, entries) : ""}
     </div>`;
+  }
+
+  // FIX 19 (D8): the student's own attendance by period — appended
+  // below the all-time summary, never rewriting it. Attended counts
+  // are exact from the student's own entries (session_date +
+  // status). The % needs held_by_date from the RPC (SQL #28); until
+  // then it honestly says «لا بيانات» — never a fake percentage.
+  function timFix19MyAttPeriodHtml19(d, entries) {
+    const esc = escapeHtml;
+    const period = timMyAttState.period19 || "month";
+    const today = (typeof timAttToday === "function") ? timAttToday() : new Date().toISOString().slice(0, 10);
+    const range = timAttCtlPeriodRange(period, today);
+    const inRange = dt => (!range.from || dt >= range.from) && (!range.to || dt <= range.to);
+    const hbd = (d && d.held_by_date && typeof d.held_by_date === "object") ? d.held_by_date : null;
+    const bySubj = {};
+    (Array.isArray(entries) ? entries : []).forEach(e => {
+      if (!e || !e.session_date || !inRange(e.session_date)) return;
+      const s = String(e.subject || "");
+      if (!s) return;
+      const row = bySubj[s] = bySubj[s] || { attended: 0, marks: 0 };
+      row.marks++;
+      if (e.status === "P") row.attended++;
+    });
+    const subjSet = {};
+    Object.keys(bySubj).forEach(s => { subjSet[s] = true; });
+    if (hbd) Object.keys(hbd).forEach(s => {
+      const dates = hbd[s] || {};
+      if (Object.keys(dates).some(dt => inRange(dt) && (dates[dt] || 0) > 0)) subjSet[s] = true;
+    });
+    const subjList = Object.keys(subjSet);
+    const opts = [["all", "الكل"], ["week", "هذا الأسبوع"], ["month", "هذا الشهر"], ["quarter", "آخر 3 أشهر"], ["half", "نصف الترم"], ["year", "السنوي"]].map(o => `<option value="${o[0]}" ${period === o[0] ? "selected" : ""}>${o[1]}</option>`).join("");
+    const rows = subjList.map(s => {
+      const att = (bySubj[s] || {}).attended || 0;
+      let held = null;
+      if (hbd && hbd[s]) {
+        held = 0;
+        Object.keys(hbd[s]).forEach(dt => { if (inRange(dt)) held += (hbd[s][dt] || 0); });
+      }
+      const pct = (held === null || held === 0) ? null : Math.round((att / held) * 100);
+      const countTxt = held === null ? "حضرت " + att : "حضرت " + att + " من " + held;
+      const pctTxt = pct === null ? "لا بيانات" : pct + "%";
+      return `<div class="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 bg-white text-xs"><span class="font-bold text-slate-700">${esc(s)}</span><span class="font-bold text-slate-600">${countTxt} — النسبة: ${pctTxt}</span></div>`;
+    }).join("");
+    return `
+      <div class="space-y-2 pt-3 border-t border-slate-100">
+        <h4 class="text-xs font-extrabold text-slate-700">حضوري حسب الفترة</h4>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="text-[11px] font-bold text-slate-600">الفترة</label>
+          <select id="tim-myatt-period19" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${opts}</select>
+          <span class="text-[11px] text-slate-500">${range.from ? `من <span class="font-en">${esc(range.from)}</span> إلى <span class="font-en">${esc(range.to)}</span>` : "كل الفترات"}</span>
+        </div>
+        ${subjList.length ? `<div class="space-y-1.5">${rows}</div>` : `<p class="text-[11px] text-slate-400">لا توجد محاضرات لك في هذه الفترة بعد.</p>`}
+        ${hbd ? "" : `<p class="text-[10px] text-slate-400">النسبة % تظهر بعد تحديث ملف الحضور على الخادم — عدد المحاضرات التي حضرتها أعلاه دقيق من سجلاتك.</p>`}
+      </div>`;
+  }
+
+  function bindTimMyAttPeriod19() {
+    try {
+      const ps = document.getElementById("tim-myatt-period19");
+      if (ps) ps.addEventListener("change", function () {
+        timMyAttState.period19 = ps.value;
+        const b = document.getElementById("tim-myatt-box");
+        if (b) { b.innerHTML = timMyAttSummaryHtml(); bindTimMyAttPeriod19(); }
+      });
+    } catch (e) {}
   }
 
   async function timMyAttRefresh(force) {
@@ -36974,6 +37279,8 @@ async function timCodesPollCheck() {
         const rb = document.getElementById("tim-myatt-retry");
         if (rb) rb.addEventListener("click", function () { timMyAttRefresh(true); });
       } catch (e) {}
+      // FIX 19 (D8): the period picker lives inside the box too.
+      try { if (typeof bindTimMyAttPeriod19 === "function") bindTimMyAttPeriod19(); } catch (e) {}
     }
     // AUTO-LOAD 2026-12-07: one automatic retry after a transient
     // failure (timeout / offline), so the card never sits dead after
@@ -38645,6 +38952,13 @@ async function timCodesPollCheck() {
   function timAttCtlPeriodLabel(period) {
     if (period === "week") return "هذا الأسبوع (من السبت)";
     if (period === "month") return "هذا الشهر";
+    // FIX 19 (Part A): the university report needs longer periods —
+    // quarter = آخر 3 أشهر, half = نصف الترم (شهران, exact dates
+    // printed in the header — the app stores no term start/end),
+    // year = السنوي (rolling 12 months).
+    if (period === "quarter") return "آخر 3 أشهر";
+    if (period === "half") return "نصف الترم (شهران)";
+    if (period === "year") return "السنوي (آخر 12 شهراً)";
     return "كل الفترات";
   }
 
@@ -38652,6 +38966,13 @@ async function timCodesPollCheck() {
   // The week runs Saturday → today (Asia/Aden "today" is passed in,
   // so this stays deterministic under test). 'all' is unbounded;
   // 'month' is the calendar month of today, up to today.
+  // FIX 19 (Part A): 'quarter' = the 1st of the month 2 months ago
+  // → today (آخر 3 أشهر); 'half' = the 1st of last month → today
+  // (نصف الترم = شهران — the app stores no term start/end dates, so
+  // the report header always prints the exact from/to dates);
+  // 'year' = the same date 12 months ago → today (السنوي). An
+  // unknown period stays unbounded (fail safe, never a guessed
+  // window).
   function timAttCtlPeriodRange(period, todayIso) {
     const t = String(todayIso || "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(t) || period === "all") return { from: "", to: "" };
@@ -38662,7 +38983,376 @@ async function timCodesPollCheck() {
       const from = new Date(d.getTime() - sinceSat * 86400000);
       return { from: from.toISOString().slice(0, 10), to: t };
     }
+    if (period === "quarter" || period === "half") {
+      const y = parseInt(t.slice(0, 4), 10), m = parseInt(t.slice(5, 7), 10);
+      const back = (period === "quarter") ? 2 : 1;
+      let tm = m - back, ty = y;
+      while (tm < 1) { tm += 12; ty -= 1; }
+      const mm = String(tm).padStart(2, "0");
+      return { from: ty + "-" + mm + "-01", to: t };
+    }
+    if (period === "year") {
+      const d = new Date(t + "T12:00:00Z");
+      d.setUTCFullYear(d.getUTCFullYear() - 1);
+      return { from: d.toISOString().slice(0, 10), to: t };
+    }
     return { from: "", to: "" };
+  }
+
+  // =====================================================================
+  // FIX 19 — PERIOD ATTENDANCE REPORTS + GENDER-SCOPED REPS
+  // (2026-12-10, owner mandate 23:26 +03)
+  //
+  // The pure helpers in this block (§B builder + §C scope helpers)
+  // are SELF-CONTAINED by design: the harness extracts each one
+  // alone into a bare VM sandbox, so they inline the small gender
+  // fold (mirroring timGenderNorm exactly — hamza/alef variants,
+  // 'F'/'female', 'ذكر'/'M'/'male', anything else unknown) and the
+  // period-range math (mirroring timAttCtlPeriodRange) instead of
+  // calling app functions. The harness pins both sides to agree
+  // (rep-fix19 §A vs §B). Never compare a gender string directly
+  // here — the cloud stores 'انثى' (bare alif) and a strict 'أنثى'
+  // test misgenders every girl (Fix 8 lesson, re-learned Fix 18).
+  // =====================================================================
+
+  // ---- §C: Rep scope — resolution from the cloud row only --------
+  // timFix19RepScope19(entry): "boys" | "girls" | "" (fail closed).
+  // Only a Representative row counts, only from a cloud-confirmed
+  // row (_fromLocal → ""), only the two known values. Accepts both
+  // repScope (client map) and rep_scope (RPC snake_case).
+  function timFix19RepScope19(entry) {
+    if (!entry || typeof entry !== "object") return "";
+    if (String(entry.role || "") !== "Representative") return "";
+    if (entry._fromLocal) return "";
+    var s = String((entry.repScope != null ? entry.repScope : entry.rep_scope) || "").trim().toLowerCase();
+    if (s === "boys" || s === "girls") return s;
+    return "";
+  }
+  function timFix19RepScopeLabel19(scope) {
+    if (scope === "boys") return "🤝 مندوب العيال (نظري B + عملي 10–19)";
+    if (scope === "girls") return "🤝 مندوبة البنات (نظري A + عملي 1–9)";
+    return "بلا نطاق — لم يُحدَّد جنس المندوب بعد";
+  }
+  function timFix19RepGenderGroups19(scope) {
+    if (scope === "boys") return { theo: "B", prac: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19] };
+    if (scope === "girls") return { theo: "A", prac: [1, 2, 3, 4, 5, 6, 7, 8, 9] };
+    return null;
+  }
+  // Gender fold inline (mirrors timGenderNorm): a raw gender string
+  // → "F" / "M" / "". The fold runs FIRST, so 'أنثى'/'انثى'/'أنثي'
+  // all land on 'انثي' — never a direct === against 'أنثى' or
+  // 'ذكر' (the rep-fix8 guard forbids those outside the normalizer,
+  // and this helper must stay self-contained for the rep-fix19
+  // sandbox, so the membership test below is the same fold, not a
+  // new comparison).
+  function timFix19RepCanSeeStudent19(scope, gender) {
+    if (scope !== "boys" && scope !== "girls") return false;
+    var t = String(gender == null ? "" : gender).trim().toLowerCase();
+    if (!t) return false;
+    t = t.replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+    var isGirl = (["انثي", "f", "female"].indexOf(t) !== -1);
+    var isBoy = (["ذكر", "m", "male"].indexOf(t) !== -1);
+    if (scope === "girls") return isGirl;
+    return isBoy;
+  }
+  function timFix19RepScopeAllowsSheet19(scope, kind, grp) {
+    if (scope !== "boys" && scope !== "girls") return false;
+    var k = String(kind || "");
+    var g = String(grp == null ? "" : grp).trim();
+    if (k === "theo") {
+      if (g === "A") return scope === "girls";
+      if (g === "B") return scope === "boys";
+      return false;
+    }
+    if (k === "prac") {
+      var n = parseInt(g, 10);
+      if (isNaN(n)) return false;
+      if (scope === "girls") return n >= 1 && n <= 9;
+      return n >= 10 && n <= 19;
+    }
+    return false;
+  }
+  function timFix19RepScopeAllowsSched19(scope, fragmentId) {
+    if (scope !== "boys" && scope !== "girls") return false;
+    var parts = String(fragmentId || "").split("-");
+    if (parts.length !== 3 || parts[0] !== "sched") return false;
+    // Inlined (not a call to timFix19RepScopeAllowsSheet19): the
+    // harness extracts this helper alone, so it must stand on its
+    // own — same rule, duplicated, pinned by §C C5.
+    var k = parts[1], g = String(parts[2] || "").trim();
+    if (k === "theo") {
+      if (g === "A") return scope === "girls";
+      if (g === "B") return scope === "boys";
+      return false;
+    }
+    if (k === "prac") {
+      var n = parseInt(g, 10);
+      if (isNaN(n)) return false;
+      if (scope === "girls") return n >= 1 && n <= 9;
+      return n >= 10 && n <= 19;
+    }
+    return false;
+  }
+  // Upload targets for a Rep: the exact labels the server accepts.
+  // A lecture stays inside her own gender groups (never "All");
+  // a ملزمة (handout) goes to everyone, so "All" is allowed — and
+  // only for a ملزمة. A scopeless Rep gets no targets at all.
+  function timFix19RepTargetGroups19(scope, kind) {
+    if (scope !== "boys" && scope !== "girls") return [];
+    var out = [];
+    if (scope === "girls") {
+      out.push("Group A – البنات");
+      for (var i = 1; i <= 9; i++) out.push("Practical Group " + String(i).padStart(2, "0"));
+    } else {
+      out.push("Group B – العيال");
+      for (var j = 10; j <= 19; j++) out.push("Practical Group " + String(j).padStart(2, "0"));
+    }
+    if (String(kind || "") === "malzama") out.push("All");
+    return out;
+  }
+  // Upload gate for a Rep (B-3): {ok:true, kind} or
+  // {ok:false, error, toast}. ["All"] is a ملزمة (everyone); any
+  // group list is a محاضرة (per group). A scopeless Rep uploads
+  // nothing; a lecture target outside her gender is refused; an
+  // unknown target label is refused (fail closed). When the scope
+  // helper is absent (a harness sandbox only) the gate passes and
+  // the server re-checks — in the real app the helper is always
+  // present, so the client check always runs there.
+  function timFix19RepUploadGate19(groups) {
+    var list = Array.isArray(groups) ? groups : [];
+    var kind = (list.length === 1 && list[0] === "All") ? "malzama" : "lecture";
+    var scope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : null;
+    if (scope === null) return { ok: true, kind: kind };
+    if (!scope) return { ok: false, error: "rep_scope_required", toast: "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) قبل الرفع." };
+    if (kind === "lecture") {
+      var bad = null;
+      for (var i = 0; i < list.length; i++) {
+        var t = String(list[i] || "").trim(), k = "", g = "";
+        if (t.indexOf("Group A") === 0) { k = "theo"; g = "A"; }
+        else if (t.indexOf("Group B") === 0) { k = "theo"; g = "B"; }
+        else { var pm = /^Practical Group (\d+)/.exec(t); if (pm) { k = "prac"; g = String(parseInt(pm[1], 10)); } }
+        if (!k || !timFix19RepScopeAllowsSheet19(scope, k, g)) { bad = list[i]; break; }
+      }
+      if (bad) return { ok: false, error: "rep_scope_mismatch", toast: "المجموعة «" + bad + "» خارج نطاقك (" + timFix19RepScopeLabel19(scope) + ") — المحاضرة تذهب لجنّسك فقط؛ والملزمة للجميع تُرفع باختيار «الكل»." };
+    }
+    return { ok: true, kind: kind };
+  }
+
+  // ---- §B: period report builder (PURE) ---------------------------
+  // timFix19PeriodReport19(sheets, students, period, todayIso).
+  // sheets: [{subject, kind, grp, lecture_key, session_date,
+  //   payload:{present:[keys], absent:[keys]}}] — the caller passes
+  //   VIEWER-SCOPED sheets (in the app the attendance RPCs already
+  //   return only the viewer's sheets; a Rep's RPC is gender-scoped
+  //   server-side by tim_fix19_rep_scope.sql).
+  // students: [{name, pracGroup|group, gender, id, key}] — the rows
+  //   of the report, in input order, never filtered here (the caller
+  //   scopes the list: SA/Admin whole batch, Rep their gender,
+  //   student self only).
+  // Returns {subjects, range, dateless, sheetCount, rows:[{student,
+  //   cells:[{subject, attended, held, pct}], totalAttended,
+  //   totalHeld, pct}]}.
+  //   subjects — first-seen order, ONLY subjects with ≥1 DATED sheet
+  //     in the period in scope of ≥1 passed student. A dateless
+  //     sheet has no period, so it never creates a subject.
+  //   dateless — in-scope sheets with no session_date, counted
+  //     separately in the header, never silently dropped.
+  //   sheetCount — dated in-period sheets + dateless sheets over the
+  //     INPUT sheets (the report's period coverage).
+  //   per (student, subject): a student with NO marks at all in
+  //     that subject in the period gets held 0 / pct null
+  //     («لا بيانات», never 0% or fake — the mandate); otherwise
+  //     held = in-period in-scope sheets for that subject (whether
+  //     or not marked — the §66 statement convention), attended =
+  //     present marks, pct = round(attended/held*100) FOR THAT
+  //     PERIOD, never a total %.
+  function timFix19PeriodReport19(sheets, students, period, todayIso) {
+    function fold19(g) {
+      var t = String(g == null ? "" : g).trim().toLowerCase();
+      if (!t) return "";
+      t = t.replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+      if (["انثي", "f", "female"].indexOf(t) !== -1) return "F";
+      if (["ذكر", "m", "male"].indexOf(t) !== -1) return "M";
+      return "";
+    }
+    function theo19(gender, pracGroup) {
+      var gn = fold19(gender);
+      if (gn === "F") return "A";
+      if (gn === "M") return "B";
+      var n = parseInt(String(pracGroup == null ? "" : pracGroup), 10);
+      if (!isNaN(n)) { if (n >= 1 && n <= 9) return "A"; if (n >= 10 && n <= 19) return "B"; }
+      return "";
+    }
+    function range19(p, t) {
+      var tt = String(t || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(tt) || p === "all") return { from: "", to: "" };
+      if (p === "month") return { from: tt.slice(0, 8) + "01", to: tt };
+      if (p === "week") {
+        var d = new Date(tt + "T12:00:00Z");
+        var sinceSat = (d.getUTCDay() + 1) % 7;
+        var from = new Date(d.getTime() - sinceSat * 86400000);
+        return { from: from.toISOString().slice(0, 10), to: tt };
+      }
+      if (p === "quarter" || p === "half") {
+        var y = parseInt(tt.slice(0, 4), 10), m = parseInt(tt.slice(5, 7), 10);
+        var back = (p === "quarter") ? 2 : 1;
+        var tm = m - back, ty = y;
+        while (tm < 1) { tm += 12; ty -= 1; }
+        return { from: ty + "-" + String(tm).padStart(2, "0") + "-01", to: tt };
+      }
+      if (p === "year") {
+        var dy = new Date(tt + "T12:00:00Z");
+        dy.setUTCFullYear(dy.getUTCFullYear() - 1);
+        return { from: dy.toISOString().slice(0, 10), to: tt };
+      }
+      return { from: "", to: "" };
+    }
+    var list = Array.isArray(sheets) ? sheets : [];
+    var studs = Array.isArray(students) ? students : [];
+    var range = range19(period, todayIso);
+    var inRange = function (d) { return (!range.from || d >= range.from) && (!range.to || d <= range.to); };
+    function pracOf(st) { var v = (st && (st.pracGroup != null ? st.pracGroup : st.group)); return String(v == null ? "" : v); }
+    function keyOf(st) {
+      if (st && st.key) return String(st.key);
+      return "g" + pracOf(st) + "|" + String((st && st.name) || "").replace(/\s+/g, " ").trim();
+    }
+    function inScope(st, sh) {
+      var kind = String((sh && sh.kind) || "");
+      var grp = String((sh && sh.grp) || "");
+      if (kind === "prac") {
+        var gn = parseInt(grp, 10), pn = parseInt(pracOf(st), 10);
+        return !isNaN(gn) && !isNaN(pn) && gn === pn;
+      }
+      if (kind === "theo") return grp === theo19(st.gender, pracOf(st));
+      return false;
+    }
+    var subjects = [];
+    var seenSubj = {};
+    var dateless = 0;
+    var sheetCount = 0;
+    list.forEach(function (sh) {
+      if (!sh || !sh.subject) return;
+      var dt = String((sh && sh.session_date) || "");
+      if (!dt) {
+        if (studs.some(function (st) { return inScope(st, sh); })) dateless++;
+        sheetCount++;
+        return;
+      }
+      if (!inRange(dt)) return;
+      sheetCount++;
+      if (!seenSubj[sh.subject] && studs.some(function (st) { return inScope(st, sh); })) {
+        seenSubj[sh.subject] = true;
+        subjects.push(String(sh.subject));
+      }
+    });
+    var rows = studs.map(function (st) {
+      var k = keyOf(st);
+      var cells = subjects.map(function (subj) {
+        var held = 0, attended = 0, hasMarks = false;
+        list.forEach(function (sh) {
+          if (!sh || String(sh.subject) !== subj) return;
+          var dt = String((sh && sh.session_date) || "");
+          if (!dt || !inRange(dt)) return;
+          if (!inScope(st, sh)) return;
+          var pay = (sh.payload && typeof sh.payload === "object") ? sh.payload : {};
+          var pres = Array.isArray(pay.present) ? pay.present : [];
+          var abs = Array.isArray(pay.absent) ? pay.absent : [];
+          var isP = pres.some(function (x) { return String(x) === k; });
+          var isA = !isP && abs.some(function (x) { return String(x) === k; });
+          if (isP || isA) hasMarks = true;
+          held++;
+          if (isP) attended++;
+        });
+        if (!hasMarks) return { subject: subj, attended: 0, held: 0, pct: null };
+        return { subject: subj, attended: attended, held: held, pct: held ? Math.round((attended / held) * 100) : null };
+      });
+      var tA = 0, tH = 0;
+      cells.forEach(function (c) { tA += c.attended; tH += c.held; });
+      return { student: st, cells: cells, totalAttended: tA, totalHeld: tH, pct: tH ? Math.round((tA / tH) * 100) : null };
+    });
+    return { subjects: subjects, range: range, dateless: dateless, sheetCount: sheetCount, rows: rows };
+  }
+
+  // ---- §C (session): the Rep scope lives IN MEMORY ONLY ----------
+  // Resolved at sign-in from a cloud-confirmed row (timGoogleApplyRole
+  // / timSecondEntryVerify) and wiped on sign-out / role downgrade
+  // like the session codes. Never written to localStorage — a stored
+  // scope would outlive an admin's change of seat.
+  function timFix19MyRepScope19() {
+    try { if (typeof window !== "undefined" && window.__timRepScope19) return String(window.__timRepScope19); } catch (e) {}
+    try { if (typeof ui !== "undefined" && ui && ui.repScope) return String(ui.repScope); } catch (e) {}
+    return "";
+  }
+  function timFix19SetRepScope19(entry) {
+    var s = timFix19RepScope19(entry);
+    try { if (typeof window !== "undefined") window.__timRepScope19 = s; } catch (e) {}
+    try { if (typeof ui !== "undefined" && ui) ui.repScope = s; } catch (e) {}
+    return s;
+  }
+  function timFix19ClearRepScope19() {
+    try { if (typeof window !== "undefined") window.__timRepScope19 = ""; } catch (e) {}
+    try { if (typeof ui !== "undefined" && ui) ui.repScope = ""; } catch (e) {}
+  }
+  // Honest no-scope banner for a scopeless Rep ("" for anyone else
+  // or when the scope is set). Rendered instead of data, never
+  // instead of the explanation of how to fix it.
+  function timFix19RepScopeBanner19() {
+    try { if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return ""; } catch (e) { return ""; }
+    if (timFix19MyRepScope19()) return "";
+    return '<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ حساب المندوب هذا بلا نطاق محدد — لم يُعيَّن بعد مندوب عيال أو مندوبة بنات لهذا الحساب، أو لم يُستعد نطاقه على هذا الجهاز. لا تظهر أي بيانات هنا حتى يُحدَّد النطاق. إن كان نطاقك محدداً من قبل، سجّل دخولك بـ Google لاستعادته؛ وإن لم يكن، اطلب من السوبر أدمن تعيينك من «المستخدمون (Google)».</p>';
+  }
+  // One student's gender string, from the attendance roster first
+  // (normalized) then the app student list. "" when unresolvable —
+  // the caller then fails closed (hides / refuses), never guesses.
+  function timFix19StudentGender19(regId) {
+    var id = String(regId == null ? "" : regId).trim();
+    if (!id) return "";
+    try {
+      if (typeof timAttRoster === "function") {
+        var rs = timAttRoster().students || [];
+        for (var i = 0; i < rs.length; i++) if (String(rs[i].id || "").trim() === id) return String(rs[i].gender || "");
+      }
+    } catch (e) {}
+    try {
+      if (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) {
+        var xs = extState.students;
+        for (var j = 0; j < xs.length; j++) {
+          var x = xs[j] || {};
+          if (String(x.studentCode || x.id || "").trim() === id) return String(x.gender || "");
+        }
+      }
+    } catch (e2) {}
+    return "";
+  }
+  // Filter a student list to the current Rep scope. Non-Rep roles
+  // get the list unchanged. A scopeless Rep gets [] (fail closed).
+  // Gender resolves per row: the row's own gender, else the roster
+  // by رقم القيد, else the roster by name + practical group. A row
+  // whose gender cannot be resolved is hidden from the Rep.
+  function timFix19RepFilterStudents19(list) {
+    var arr = Array.isArray(list) ? list : [];
+    try { if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return arr; } catch (e) { return arr; }
+    var scope = timFix19MyRepScope19();
+    if (!scope) return [];
+    return arr.filter(function (s) {
+      if (!s) return false;
+      var g = String((s && s.gender) || "");
+      if (!g) {
+        var rid = String((s && (s.studentCode || s.id)) || "").trim();
+        if (rid) g = timFix19StudentGender19(rid);
+      }
+      if (!g && s.name) {
+        try {
+          var rs = timAttRoster().students || [];
+          var pg = String((s && (s.pracGroup || s.prac_group || s.group)) || "");
+          var pn = parseInt(pg, 10);
+          for (var i = 0; i < rs.length; i++) {
+            if (String(rs[i].name || "").replace(/\s+/g, " ").trim() === String(s.name).replace(/\s+/g, " ").trim() && String(rs[i].group) === String(isNaN(pn) ? pg : pn)) { g = String(rs[i].gender || ""); break; }
+          }
+        } catch (e2) {}
+      }
+      return timFix19RepCanSeeStudent19(scope, g);
+    });
   }
 
   // PURE (smoke-tested): one student's statement inside ONE division
@@ -39732,12 +40422,31 @@ async function timCodesPollCheck() {
   function timGenRep68SectionHtml() {
     if (!timGenRepCanView()) return "";
     const esc = escapeHtml;
-    const groups = timAttGroups();
+    let groups = timAttGroups();
+    // FIX 19 (Part B): a Rep sees only her own gender here — the
+    // prac list is her 9 groups, the theo button her letter only,
+    // and a scopeless Rep gets the honest banner, not the matrix.
+    // (typeof guards: the harness sandboxes load this function
+    // alone; in the real app the Fix 19 helpers are always present.)
+    const _hasScopeFn19 = (typeof timFix19MyRepScope19 === "function");
+    const _repScope19 = (typeof ui !== "undefined" && ui && ui.role === "Representative" && _hasScopeFn19) ? timFix19MyRepScope19() : null;
+    if (_repScope19 === "") return `<div class="pt-3 border-t border-slate-100 space-y-3">${timFix19RepScopeBanner19()}</div>`;
+    if (_repScope19 && typeof timFix19RepGenderGroups19 === "function") {
+      const _gg = timFix19RepGenderGroups19(_repScope19);
+      if (_gg) {
+        groups = _gg.prac.map(n => String(n));
+        if (timGenRepUi.theo !== _gg.theo) timGenRepUi.theo = _gg.theo;
+        if (timGenRepUi.scope === "prac" && timGenRepUi.grp && _gg.prac.indexOf(parseInt(timGenRepUi.grp, 10)) === -1) timGenRepUi.grp = "";
+      }
+    }
     if (timGenRepUi.scope === "prac" && !timGenRepUi.grp && groups.length) timGenRepUi.grp = String(groups[0]);
+    const _theoA = (!_repScope19 || (typeof timFix19RepGenderGroups19 === "function" && timFix19RepGenderGroups19(_repScope19).theo === "A"));
+    const _theoB = (!_repScope19 || (typeof timFix19RepGenderGroups19 === "function" && timFix19RepGenderGroups19(_repScope19).theo === "B"));
     return `
       <div class="pt-3 border-t border-slate-100 space-y-3">
         <h4 class="text-xs font-extrabold text-slate-700">📋 التقرير العام — الحضور في كل المواد</h4>
-        <p class="text-[11px] text-slate-500">للمندوب والإدارة فقط: كل طالب في النطاق المختار وكم حضر في <strong>كل مادة</strong> (حضر/من أصل الكشوفات المحفوظة) — للطباعة الرسمية نهاية الأسبوع أو الشهر. يختلف عن «التقرير العام» المختصر أعلاه الذي يجمع حضور الطالب في رقم واحد عبر نطاقيه.</p>
+        <p class="text-[11px] text-slate-500">للمندوب والإدارة فقط: كل طالب في النطاق المختار وكم حضر في <strong>كل مادة</strong> (حضر/من أصل الكشوفات المحفوظة + النسبة %) — للطباعة الرسمية نهاية الأسبوع أو الشهر أو الترم. يختلف عن «التقرير العام» المختصر أعلاه الذي يجمع حضور الطالب في رقم واحد عبر نطاقيه.</p>
+        ${(_repScope19 && typeof timFix19RepScopeLabel19 === "function") ? `<p class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">نطاقك: ${esc(timFix19RepScopeLabel19(_repScope19))} — ترى جنسك فقط.</p>` : ""}
         <div class="flex flex-wrap gap-1.5">
           <button data-timgenrep-scope="prac" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi.scope === 'prac' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">عملي — مجموعة</button>
           <button data-timgenrep-scope="theo" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi.scope === 'theo' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">نظري — A / B</button>
@@ -39751,8 +40460,8 @@ async function timCodesPollCheck() {
             </select>
           </div>` : `
           <div class="flex gap-1.5">
-            <button data-timgenrep-theo="A" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi.theo === 'A' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-700 border-slate-200'}">A — البنات</button>
-            <button data-timgenrep-theo="B" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi.theo === 'B' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-700 border-slate-200'}">B — العيال</button>
+            ${_theoA ? `<button data-timgenrep-theo="A" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi.theo === 'A' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-700 border-slate-200'}">A — البنات</button>` : ""}
+            ${_theoB ? `<button data-timgenrep-theo="B" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi.theo === 'B' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-700 border-slate-200'}">B — العيال</button>` : ""}
           </div>`}
           <div>
             <label class="block text-[11px] font-bold text-slate-600 mb-1">الفترة</label>
@@ -39760,6 +40469,9 @@ async function timCodesPollCheck() {
               <option value="all" ${timGenRepUi.period === 'all' ? "selected" : ""}>الكل</option>
               <option value="week" ${timGenRepUi.period === 'week' ? "selected" : ""}>هذا الأسبوع</option>
               <option value="month" ${timGenRepUi.period === 'month' ? "selected" : ""}>هذا الشهر</option>
+              <option value="quarter" ${timGenRepUi.period === 'quarter' ? "selected" : ""}>آخر 3 أشهر</option>
+              <option value="half" ${timGenRepUi.period === 'half' ? "selected" : ""}>نصف الترم</option>
+              <option value="year" ${timGenRepUi.period === 'year' ? "selected" : ""}>السنوي</option>
             </select>
           </div>
           <button id="timgenrep-print" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🖨️ طباعة التقرير العام</button>
@@ -39774,11 +40486,15 @@ async function timCodesPollCheck() {
 
   function timGenRepMatrixHtml() {
     if (!timGenRepCanView()) return "";
+    // FIX 19 (Part B): a Rep may never render an out-of-scope matrix
+    // — a stale UI state (or a forged click) is refused with an
+    // honest message instead of the other gender's data.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19RepScopeAllowsSheet19 === "function" && !timFix19RepScopeAllowsSheet19(timFix19MyRepScope19(), timGenRepUi.scope, timGenRepScopeGrp())) return `<p class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">هذا النطاق خارج نطاقك — المندوب يرى جنسه فقط.</p>`;
     const esc = escapeHtml;
     const m = timGenRepMatrix(timGenRepUi.scope, timGenRepScopeGrp(), timGenRepUi.period);
     const rows = timGenRepFilterRows(m.rows, timGenRepUi.query);
     const head = `
-      <p class="text-[11px] text-slate-500">النطاق: <strong>${esc(timGenRepScopeLabel())}</strong> • الفترة: <strong>${esc(timAttCtlPeriodLabel(timGenRepUi.period))}</strong>${m.range.from ? ` (<span class="font-en">${esc(m.range.from)}</span> ← <span class="font-en">${esc(m.range.to)}</span>)` : ""} • كشوفات محفوظة في هذا النطاق والفترة: <strong>${m.sheetCount}</strong> • الطلاب: <strong>${m.rows.length}</strong>${timGenRepUi.query ? ` • المعروض بالبحث: <strong>${rows.length}</strong>` : ""} • كل خلية: حضر/من أصل.</p>`;
+      <p class="text-[11px] text-slate-500">النطاق: <strong>${esc(timGenRepScopeLabel())}</strong> • الفترة: <strong>${esc(timAttCtlPeriodLabel(timGenRepUi.period))}</strong>${m.range.from ? ` (<span class="font-en">${esc(m.range.from)}</span> ← <span class="font-en">${esc(m.range.to)}</span>)` : ""} • كشوفات محفوظة في هذا النطاق والفترة: <strong>${m.sheetCount}</strong> • الطلاب: <strong>${m.rows.length}</strong>${timGenRepUi.query ? ` • المعروض بالبحث: <strong>${rows.length}</strong>` : ""} • كل خلية: حضر/من أصل + النسبة % لهذه الفترة.</p>`;
     if (!m.rows.length) return head + `<p class="text-[11px] text-slate-400">لا طلاب في هذا النطاق.</p>`;
     if (timGenRepUi.query && !rows.length) {
       return head + `<p class="text-[11px] text-rose-600 font-bold">لا يوجد اسم مطابق للبحث في هذا النطاق.</p>`;
@@ -39788,7 +40504,7 @@ async function timCodesPollCheck() {
         <table class="w-full text-[11px]">
           <thead><tr class="bg-slate-50 text-slate-600"><th class="p-2 text-right font-bold">الطالب</th><th class="p-2 font-bold">رقم القيد</th>${m.subjects.map(s => `<th class="p-2 font-bold">${esc(s)}</th>`).join("")}<th class="p-2 font-bold">الإجمالي</th><th class="p-2 font-bold">النسبة</th></tr></thead>
           <tbody>
-            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center text-slate-500 font-en">${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td class="p-2 text-center ${c.held ? "text-slate-700 font-bold" : "text-slate-300"}">${c.held ? c.attended + "/" + c.held : "—"}</td>`).join("")}<td class="p-2 text-center font-extrabold text-slate-700">${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td class="p-2 text-center text-slate-600 font-bold">${r.pct === null ? "—" : r.pct + "%"}</td></tr>`).join("")}
+            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center text-slate-500 font-en">${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td class="p-2 text-center ${c.held ? "text-slate-700 font-bold" : "text-slate-300"}">${c.held ? c.attended + "/" + c.held + "<br><span class=\"text-[10px] text-slate-400\">" + Math.round((c.attended / c.held) * 100) + "%</span>" : "—"}</td>`).join("")}<td class="p-2 text-center font-extrabold text-slate-700">${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td class="p-2 text-center text-slate-600 font-bold">${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
           </tbody>
         </table>
       </div>`;
@@ -39811,6 +40527,8 @@ async function timCodesPollCheck() {
   // 200+ row × all-subjects table stays readable on paper.
   function timGenRepPrint() {
     if (!timGenRepCanView()) return;
+    // FIX 19 (Part B): refuse an out-of-scope print, like the matrix.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19RepScopeAllowsSheet19 === "function" && !timFix19RepScopeAllowsSheet19(timFix19MyRepScope19(), timGenRepUi.scope, timGenRepScopeGrp())) { showToast("هذا النطاق خارج نطاقك — المندوب يطبع جنسه فقط.", "error"); return; }
     const esc = escapeHtml;
     const kind = timGenRepUi.scope, grp = timGenRepScopeGrp();
     const m = timGenRepMatrix(kind, grp, timGenRepUi.period);
@@ -39820,12 +40538,12 @@ async function timCodesPollCheck() {
       <div dir="rtl">
         <style>@page { size: A4 landscape; margin: 8mm; } .print-table.tim-genrep-ptable { font-size: 8.5px; } .print-table.tim-genrep-ptable th, .print-table.tim-genrep-ptable td { padding: 2px 3px; text-align: center; } .print-table.tim-genrep-ptable td.tim-genrep-name, .print-table.tim-genrep-ptable th.tim-genrep-name { text-align: right; }</style>
         ${timAttPrintHead("التقرير العام للحضور — كل المواد — " + scopeLabel + " — " + periodLabel)}
-        <p style="font-size:11px;margin:6px 0;"><strong>النطاق:</strong> ${esc(scopeLabel)} — <strong>الفترة:</strong> ${esc(periodLabel)}${m.range.from ? ` (<span class="font-en">${esc(m.range.from)}</span> ← <span class="font-en">${esc(m.range.to)}</span>)` : ""} — <strong>عدد الطلاب:</strong> ${m.rows.length} — <strong>كشوفات محفوظة في النطاق والفترة:</strong> ${m.sheetCount} — كل خلية: حضر/من أصل الكشوفات المحفوظة لتلك المادة في هذا النطاق.</p>
+        <p style="font-size:11px;margin:6px 0;"><strong>النطاق:</strong> ${esc(scopeLabel)} — <strong>الفترة:</strong> ${esc(periodLabel)}${m.range.from ? ` (<span class="font-en">${esc(m.range.from)}</span> ← <span class="font-en">${esc(m.range.to)}</span>)` : ""} — <strong>عدد الطلاب:</strong> ${m.rows.length} — <strong>كشوفات محفوظة في النطاق والفترة:</strong> ${m.sheetCount} — كل خلية: حضر/من أصل الكشوفات المحفوظة لتلك المادة في هذا النطاق + النسبة % لهذه الفترة.</p>
         ${m.sheetCount ? "" : `<p style="font-size:11px;">لا توجد كشوفات محفوظة في هذا النطاق ضمن الفترة المختارة بعد — الكشف كاملاً بخانات فارغة.</p>`}
         <table class="print-table tim-genrep-ptable">
           <thead><tr><th class="tim-genrep-name">الطالب</th><th>رقم القيد</th>${m.subjects.map(s => `<th>${esc(s)}</th>`).join("")}<th>الإجمالي</th><th>النسبة</th></tr></thead>
           <tbody>
-            ${m.rows.map(r => `<tr><td class="tim-genrep-name">${esc(r.student.name)}</td><td>${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td>${c.held ? c.attended + "/" + c.held : "—"}</td>`).join("")}<td>${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td>${r.pct === null ? "—" : r.pct + "%"}</td></tr>`).join("")}
+            ${m.rows.map(r => `<tr><td class="tim-genrep-name">${esc(r.student.name)}</td><td>${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td>${c.held ? c.attended + "/" + c.held + " (" + Math.round((c.attended / c.held) * 100) + "%)" : "—"}</td>`).join("")}<td>${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td>${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
           </tbody>
         </table>
         ${timAttPrintFoot()}
@@ -39862,6 +40580,132 @@ async function timCodesPollCheck() {
     });
     const prBtn = document.getElementById("timgenrep-print");
     if (prBtn) prBtn.addEventListener("click", timGenRepPrint);
+  }
+
+  // =====================================================================
+  // FIX 19 — Part A: كشف التحضير للجامعة (university period report).
+  // A block under the §68 matrix in the attendance-sheets view, and an
+  // "attendance" type in the reports center (getReportDataset).
+  // Per student: name + per subject (only subjects with ≥1 sheet in
+  // the period): lectures attended + attendance % FOR THAT PERIOD.
+  // No data → «لا بيانات», never 0% and never a fake number.
+  // Scope: SA/Admin see the whole batch; a Rep sees her gender only
+  // (the sheets she reads are already server-scoped, and the student
+  // list is filtered here); a scopeless Rep gets the honest banner.
+  // The pure math lives in timFix19PeriodReport19 (harness-pinned);
+  // this block is only rendering + print/CSV around it.
+  // =====================================================================
+  const timFix19UnivUi19 = { period: "month" };
+
+  function timFix19UnivReportData19() {
+    const sheets = (typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [];
+    let students = [];
+    try { students = ((typeof timAttRoster === "function" ? timAttRoster() : {}) || {}).students || []; } catch (e) {}
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      students = timFix19RepFilterStudents19(students);
+    }
+    const today = (typeof timAttToday === "function") ? timAttToday() : new Date().toISOString().slice(0, 10);
+    return timFix19PeriodReport19(sheets, students, timFix19UnivUi19.period, today);
+  }
+
+  function timFix19UnivReportHtml19() {
+    if (typeof timGenRepCanView !== "function" || !timGenRepCanView()) return "";
+    const esc = escapeHtml;
+    const isRep = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+    if (isRep && !timFix19MyRepScope19()) return `<div class="pt-3 border-t border-slate-100 space-y-3">${timFix19RepScopeBanner19()}</div>`;
+    const rep = timFix19UnivReportData19();
+    const period = timFix19UnivUi19.period;
+    const opts = [["all", "الكل"], ["week", "هذا الأسبوع"], ["month", "هذا الشهر"], ["quarter", "آخر 3 أشهر"], ["half", "نصف الترم"], ["year", "السنوي"]].map(o => `<option value="${o[0]}" ${period === o[0] ? "selected" : ""}>${o[1]}</option>`).join("");
+    const head = `<p class="text-[11px] text-slate-500">الفترة: <strong>${esc(timAttCtlPeriodLabel(period))}</strong>${rep.range.from ? ` (<span class="font-en">${esc(rep.range.from)}</span> ← <span class="font-en">${esc(rep.range.to)}</span>)` : ""} • كشوفات في الفترة: <strong>${rep.sheetCount}</strong>${rep.dateless ? ` • كشوفات بلا تاريخ (لا تنتمي لأي فترة، فلم تُحسب): <strong>${rep.dateless}</strong>` : ""} • الطلاب: <strong>${rep.rows.length}</strong> • كل نسبة % من محاضرات هذه الفترة فقط — ليست نسبة إجمالية.</p>`;
+    const table = rep.rows.length ? `
+      <div class="overflow-x-auto rounded-xl border border-slate-200">
+        <table class="w-full text-[11px]">
+          <thead><tr class="bg-slate-50 text-slate-600"><th class="p-2 text-right font-bold">الطالب</th><th class="p-2 font-bold">رقم القيد</th>${rep.subjects.map(s => `<th class="p-2 font-bold">${esc(s)}</th>`).join("")}<th class="p-2 font-bold">الإجمالي</th><th class="p-2 font-bold">النسبة</th></tr></thead>
+          <tbody>
+            ${rep.rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center text-slate-500 font-en">${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td class="p-2 text-center ${c.held ? "text-slate-700 font-bold" : "text-slate-300"}">${c.held ? c.attended + "/" + c.held + "<br><span class=\"text-[10px] text-slate-400\">" + c.pct + "%</span>" : "لا بيانات"}</td>`).join("")}<td class="p-2 text-center font-extrabold text-slate-700">${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td class="p-2 text-center text-slate-600 font-bold">${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
+          </tbody>
+        </table>
+      </div>` : `<p class="text-[11px] text-slate-400">لا طلاب في هذا النطاق.</p>`;
+    return `
+      <div class="pt-3 border-t border-slate-100 space-y-3">
+        <h4 class="text-xs font-extrabold text-slate-700">📋 كشف التحضير للجامعة</h4>
+        <p class="text-[11px] text-slate-500">كشف رسمي للجامعة: كل طالب ونسبة حضوره <strong>في كل مادة</strong> خلال الفترة المختارة فقط — المواد الظاهرة هي فقط المواد التي لها كشوفات في هذه الفترة. بلا بيانات تُكتب «لا بيانات»، ولا تُحسب نسبة من صفر أبداً.</p>
+        ${isRep ? `<p class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">نطاقك: ${esc(timFix19RepScopeLabel19(timFix19MyRepScope19()))} — الكشف يشمل جنسك فقط.</p>` : ""}
+        <div class="flex flex-wrap items-end gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">الفترة</label>
+            <select id="timfix19-univ-period" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${opts}</select>
+          </div>
+          <button id="timfix19-univ-print" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🖨️ طباعة الكشف</button>
+          <button id="timfix19-univ-csv" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700">⬇️ تصدير Excel (CSV)</button>
+        </div>
+        <div id="timfix19-univ-box">${head}${!rep.sheetCount ? `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">لا توجد كشوفات محفوظة في هذا النطاق ضمن الفترة المختارة بعد — الكشف أدناه بخانات «لا بيانات».</p>` : ""}${table}</div>
+      </div>`;
+  }
+
+  function timFix19UnivRerender19() {
+    const box = document.getElementById("timfix19-univ-box");
+    if (!box) return;
+    // Re-render the whole block (period + table) so the header dates
+    // always match the chosen period.
+    const wrap = box.closest("div.pt-3");
+    if (wrap && typeof timFix19UnivReportHtml19 === "function") {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = timFix19UnivReportHtml19();
+      const fresh = tmp.firstElementChild;
+      if (fresh) { wrap.replaceWith(fresh); bindTimFix19UnivEvents19(); }
+    }
+  }
+
+  // Official B/W print of the FULL university report (A4 landscape,
+  // same §62 mechanism as the §68 print).
+  function timFix19UnivPrint19() {
+    if (typeof timGenRepCanView !== "function" || !timGenRepCanView()) return;
+    const esc = escapeHtml;
+    const rep = timFix19UnivReportData19();
+    const periodLabel = timAttCtlPeriodLabel(timFix19UnivUi19.period);
+    const scopeLabel = (typeof ui !== "undefined" && ui && ui.role === "Representative") ? timFix19RepScopeLabel19(timFix19MyRepScope19()) : "الدفعة كاملة";
+    const body = `
+      <div dir="rtl">
+        <style>@page { size: A4 landscape; margin: 8mm; } .print-table.tim-univ-ptable { font-size: 8.5px; } .print-table.tim-univ-ptable th, .print-table.tim-univ-ptable td { padding: 2px 3px; text-align: center; } .print-table.tim-univ-ptable td.tim-univ-name, .print-table.tim-univ-ptable th.tim-univ-name { text-align: right; }</style>
+        ${timAttPrintHead("كشف التحضير للجامعة — " + scopeLabel + " — " + periodLabel)}
+        <p style="font-size:11px;margin:6px 0;"><strong>النطاق:</strong> ${esc(scopeLabel)} — <strong>الفترة:</strong> ${esc(periodLabel)}${rep.range.from ? ` (<span class="font-en">${esc(rep.range.from)}</span> ← <span class="font-en">${esc(rep.range.to)}</span>)` : ""} — <strong>عدد الطلاب:</strong> ${rep.rows.length} — <strong>كشوفات في الفترة:</strong> ${rep.sheetCount}${rep.dateless ? ` — <strong>كشوفات بلا تاريخ (لم تُحسب):</strong> ${rep.dateless}` : ""} — كل نسبة % من محاضرات هذه الفترة فقط.</p>
+        ${rep.sheetCount ? "" : `<p style="font-size:11px;">لا توجد كشوفات محفوظة في هذا النطاق ضمن الفترة المختارة بعد — الكشف بخانات «لا بيانات».</p>`}
+        <table class="print-table tim-univ-ptable">
+          <thead><tr><th class="tim-univ-name">الطالب</th><th>رقم القيد</th>${rep.subjects.map(s => `<th>${esc(s)}</th>`).join("")}<th>الإجمالي</th><th>النسبة</th></tr></thead>
+          <tbody>
+            ${rep.rows.map(r => `<tr><td class="tim-univ-name">${esc(r.student.name)}</td><td>${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td>${c.held ? c.attended + "/" + c.held + " (" + c.pct + "%)" : "لا بيانات"}</td>`).join("")}<td>${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td>${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
+          </tbody>
+        </table>
+        ${timAttPrintFoot()}
+      </div>`;
+    timAttOpenPrint("كشف التحضير للجامعة — " + scopeLabel, body, "trust-in-med-university-attendance-report.html");
+  }
+
+  function timFix19UnivCsv19() {
+    const rep = timFix19UnivReportData19();
+    const headers = ["الطالب", "رقم القيد", "المجموعة العملية", ...rep.subjects.map(s => s + " (حضر/من أصل)"), ...rep.subjects.map(s => s + " (%)"), "الإجمالي (حضر/من أصل)", "النسبة الإجمالية (%)", "الفترة"];
+    const periodLabel = timAttCtlPeriodLabel(timFix19UnivUi19.period) + (rep.range.from ? " (" + rep.range.from + " ← " + rep.range.to + ")" : "");
+    const rows = rep.rows.map(r => [
+      r.student.name, r.student.id || "",
+      (r.student.group || r.student.pracGroup || ""),
+      ...r.cells.map(c => c.held ? c.attended + "/" + c.held : "لا بيانات"),
+      ...r.cells.map(c => c.pct === null ? "لا بيانات" : c.pct + "%"),
+      r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—",
+      r.pct === null ? "لا بيانات" : r.pct + "%",
+      periodLabel
+    ]);
+    exportCsvRows(headers, rows, "TRUST_IN_MED_University_Attendance_" + timFix19UnivUi19.period + ".csv");
+  }
+
+  function bindTimFix19UnivEvents19() {
+    if (typeof timGenRepCanView !== "function" || !timGenRepCanView()) return;
+    const perSel = document.getElementById("timfix19-univ-period");
+    if (perSel) perSel.addEventListener("change", () => { timFix19UnivUi19.period = perSel.value; timFix19UnivRerender19(); });
+    const prBtn = document.getElementById("timfix19-univ-print");
+    if (prBtn) prBtn.addEventListener("click", timFix19UnivPrint19);
+    const csvBtn = document.getElementById("timfix19-univ-csv");
+    if (csvBtn) csvBtn.addEventListener("click", timFix19UnivCsv19);
   }
 
   // =====================================================================
@@ -45399,6 +46243,7 @@ async function timCodesPollCheck() {
     bindTimFix12Events();
     bindDoctorAccounts67Events();
     bindTimGenRep68Events();
+    bindTimFix19UnivEvents19();
     bindDoctorCards69Events();
     bindTimRoleSwitch76Events();
     bindTimGateSwitch79Events();
