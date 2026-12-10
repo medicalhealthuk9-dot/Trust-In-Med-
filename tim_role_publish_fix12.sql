@@ -328,6 +328,12 @@ begin
 end;
 $$;
 
+-- 42P13 fix (2026-12-10): the live database's 4-argument overload of
+-- tim_publish_doctor_plans carries a parameter default, and CREATE OR
+-- REPLACE cannot remove a parameter default — drop it first, then
+-- recreate it below without the default.
+drop function if exists public.tim_publish_doctor_plans(text, text, jsonb, text);
+
 -- 4-argument overload (actor email hint, like the upload RPC):
 -- the client's first call sends 4 keys. No default on the 4th
 -- parameter, so a 3-argument call still resolves to the canonical
