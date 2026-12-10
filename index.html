@@ -1362,10 +1362,48 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // claimed ONLY when a session code exists and the real cloud
   // publish has been kicked off; otherwise the toast says plainly
   // that the save is on this device until «نشر» is pressed.
+  // FIX 7a: the kick alone was never proof — it is fire-and-forget,
+  // so the old suffix claimed a publish that might have failed or
+  // was still pending. Save handlers now await
+  // timLedgerCloudPublishNow() and toast only what the cloud
+  // confirmed (timLedgerToastAfterPublish); this suffix is kept
+  // only as the no-code wording.
   function timLedgerPublishSuffix() {
     return timLedgerHasSessionCode()
       ? "نُشر التعديل تلقائياً للطلاب."
       : "تم الحفظ على هذا الجهاز — اضغط «نشر» ليصل لكل الأجهزة.";
+  }
+
+  // FIX 7a — awaitable cloud publish for the ledger save paths.
+  // Returns {ok:true} only when timPublishAllToCloud resolved;
+  // {ok:false, kind:"pending"} when another publish is running
+  // (the follow-up is queued via the kick); {ok:false, kind:
+  // "no-code"} with no session code; {ok:false, kind:"error",
+  // error} when the cloud write failed. Never claims success it
+  // has not seen.
+  async function timLedgerCloudPublishNow() {
+    if (!timLedgerHasSessionCode()) return { ok: false, kind: "no-code" };
+    if (timLedgerCloudPub.busy) { timLedgerCloudPub.pending = true; return { ok: false, kind: "pending" }; }
+    timLedgerCloudPub.busy = true;
+    try {
+      await timPublishAllToCloud(timGetSessionCode());
+      timLedgerCloudPub.busy = false;
+      if (timLedgerCloudPub.pending) { timLedgerCloudPub.pending = false; timLedgerCloudPublishKick(); }
+      return { ok: true };
+    } catch (e) {
+      timLedgerCloudPub.busy = false;
+      return { ok: false, kind: "error", error: (e && e.message) || String(e || "خطأ غير معروف") };
+    }
+  }
+
+  // FIX 7a — the toast for a ledger save, after the cloud answer:
+  // «نُشر» only on confirmation; queued / device-only / failed
+  // say so honestly, never a success claim.
+  function timLedgerToastAfterPublish(prefix, res) {
+    if (res && res.ok) { showToast(prefix + " — نُشر التعديل للطلاب.", "success"); return; }
+    if (res && res.kind === "pending") { showToast(prefix + " — النشر السحابي قيد الانتظار، وسيُرسل تلقائياً عند انتهاء النشر الجاري.", "info"); return; }
+    if (res && res.kind === "no-code") { showToast(prefix + " — تم الحفظ على هذا الجهاز — اضغط «نشر» ليصل لكل الأجهزة.", "info"); return; }
+    showToast(prefix + " — تعذّر النشر السحابي (" + ((res && res.error) || "خطأ غير معروف") + ") — تم الحفظ على هذا الجهاز فقط، اضغط «نشر» لإعادة المحاولة.", "error");
   }
 
   function timLedgerCloudPublishKick() {
@@ -1390,7 +1428,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // every save path (L.published AND state.publishedReportCache), and
   // for Admin/Super-Admin sessions the merged bundle is then pushed
   // to the cloud for real via timLedgerCloudPublishKick().
-  function timLedgerAutoPublish(L) {
+  // FIX 7a: opts.skipKick suppresses that fire-and-forget kick for
+  // the save handlers that await timLedgerCloudPublishNow() instead
+  // (one publish, confirmed, not two). Silent auto-count paths keep
+  // the kick.
+  function timLedgerAutoPublish(L, opts) {
     L = L || ensureProgressLedger();
     L.published = JSON.parse(JSON.stringify({
       subjectTotals: L.subjectTotals,
@@ -1404,7 +1446,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         state.publishedReportCache = { report: timBuildReportPayload(), reportPublishedAt: new Date().toISOString() };
       }
     } catch (e) { /* local cache sync is best-effort */ }
-    try { timLedgerCloudPublishKick(); } catch (e) { /* never break a save */ }
+    try { if (!(opts && opts.skipKick)) timLedgerCloudPublishKick(); } catch (e) { /* never break a save */ }
     return L.published;
   }
 
@@ -1801,24 +1843,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const tgSel = document.getElementById("pl-theo-group-select");
     if (tgSel) tgSel.addEventListener("change", e => { ledgerUi.settingsTheoGroup = e.target.value; renderApp(); });
     const saveBtn = document.getElementById("pl-save-btn");
-    if (saveBtn) saveBtn.addEventListener("click", () => {
+    if (saveBtn) saveBtn.addEventListener("click", async () => {
       if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("تعديل سجل التقدم للإدارة فقط.", "error"); return; }
       const L = timLedgerReadSettingsInputs();
       // LEDGER_REPORTS auto-publish: saving IS publishing — the
       // student snapshot (prac + theo) refreshes immediately.
-      timLedgerAutoPublish(L);
+      // FIX 7a: the toast waits for the cloud publish to CONFIRM.
+      timLedgerAutoPublish(L, { skipKick: true });
       saveState();
       renderApp();
-      showToast("💾 تم حفظ السجل — " + timLedgerPublishSuffix(), "success");
+      timLedgerToastAfterPublish("💾 تم حفظ السجل", await timLedgerCloudPublishNow());
     });
     const pubBtn = document.getElementById("pl-publish-btn");
-    if (pubBtn) pubBtn.addEventListener("click", () => {
+    if (pubBtn) pubBtn.addEventListener("click", async () => {
       if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("نشر التقدم للإدارة فقط.", "error"); return; }
       const L = timLedgerReadSettingsInputs();
-      timLedgerAutoPublish(L);
+      // FIX 7a: the toast waits for the cloud publish to CONFIRM.
+      timLedgerAutoPublish(L, { skipKick: true });
       saveState();
       renderApp();
-      showToast("📣 تم حفظ النشر — " + timLedgerPublishSuffix(), "success");
+      timLedgerToastAfterPublish("📣 تم حفظ النشر", await timLedgerCloudPublishNow());
     });
     const sSel = document.getElementById("pl-student-group");
     if (sSel) sSel.addEventListener("change", e => { ledgerUi.studentGroup = e.target.value; renderApp(); });
@@ -2155,7 +2199,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof timLedgerMaybeCountTheo === "function") timLedgerMaybeCountTheo(groupKey, dayValue, target);
       saveState();
       renderApp();
-      showToast("تم حفظ محاضرة النظري.", "success");
+      showToast("تم حفظ محاضرة النظري في المسودة على هذا الجهاز — لم تُنشر بعد، اضغط «نشر» لتصل للطلاب.", "success");
     }, "حفظ المحاضرة");
     const delBtn = document.getElementById("theo-del-btn");
     if (delBtn) delBtn.addEventListener("click", () => {
@@ -3850,7 +3894,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // Core mutation behind the inline cell editor (also used by tests):
   // sets one taken/total value in the draft ledger and AUTO-PUBLISHES.
-  function timLedgerSetCellValue(kind, groupId, subject, field, value) {
+  function timLedgerSetCellValue(kind, groupId, subject, field, value, opts) {
     const L = ensureProgressLedger();
     const v = Math.max(0, parseInt(value, 10) || 0);
     const gid = String(groupId);
@@ -3870,7 +3914,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // FIX 2 (A11): every manual ledger correction is audited
     // (who/what/when) — the old code wrote it with no trail.
     try { if (typeof logAudit === "function") logAudit("تعديل يدوي في سجل التقدم", (kind === "theo" ? "نظري " + gid : "عملي " + gid) + " — " + subject + " — " + field + " = " + v); } catch (e) {}
-    timLedgerAutoPublish(L);
+    timLedgerAutoPublish(L, opts);
     return v;
   }
 
@@ -3892,13 +3936,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     inp.focus();
     try { inp.select(); } catch (e) {}
     let done = false;
-    const commit = save => {
+    const commit = async save => {
       if (done) return;
       done = true;
       if (save) {
-        timLedgerSetCellValue(kind, gid, subj, field, inp.value);
+        // FIX 7a: the toast waits for the cloud publish to CONFIRM.
+        timLedgerSetCellValue(kind, gid, subj, field, inp.value, { skipKick: true });
         saveState();
-        showToast("تم تحديث الرقم — " + timLedgerPublishSuffix(), "success");
+        timLedgerToastAfterPublish("تم تحديث الرقم", await timLedgerCloudPublishNow());
       }
       renderApp();
     };
@@ -3977,7 +4022,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   //     and appends the detail record (dedupe-safe). A row whose
   //     lecture no longer exists in the schedule cannot be toggled up.
   // Either way the published snapshot refreshes (auto-publish).
-  function timLedgerToggleRowStatus(info) {
+  function timLedgerToggleRowStatus(info, opts) {
     const L = ensureProgressLedger();
     const kind = info.kind, gid = String(info.groupId), subject = info.subject;
     const live = timFindLiveLecture(kind, gid, info.lecId);
@@ -4001,7 +4046,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (g && typeof timLedgerMaybeCount === "function") timLedgerMaybeCount(g, live.lec);
       }
     }
-    timLedgerAutoPublish(L);
+    timLedgerAutoPublish(L, opts);
     return true;
   }
 
@@ -4073,16 +4118,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     inp.addEventListener("blur", () => commit(true));
   }
 
-  function timLedgerRowToggleClick(el) {
+  async function timLedgerRowToggleClick(el) {
     if (!timCanEditLedgerInline()) return;
     const info = timRowInfoFromEl(el);
-    if (!timLedgerToggleRowStatus(info)) {
+    if (!timLedgerToggleRowStatus(info, { skipKick: true })) {
       showToast("لا يمكن تعليم هذه المحاضرة كمأخوذة — لم تعد موجودة في الجدول.", "error");
       return;
     }
     saveState();
     renderApp();
-    showToast("تم تحديث حالة المحاضرة — " + timLedgerPublishSuffix(), "success");
+    // FIX 7a: the toast waits for the cloud publish to CONFIRM.
+    timLedgerToastAfterPublish("تم تحديث حالة المحاضرة", await timLedgerCloudPublishNow());
   }
 
   // ---------------- F) Delete the schedule (schedules ONLY) --------------
@@ -6989,7 +7035,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // ledger and auto-publishes, so remaining is computed from them
   // for the whole batch, every group and both sections — and the
   // assistant's remaining answers read the same ledger totals.
-  function timSetFinalTotals(map) {
+  function timSetFinalTotals(map, opts) {
     const L = ensureProgressLedger();
     let n = 0;
     Object.keys(map || {}).forEach(s => {
@@ -6998,20 +7044,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (e.theo !== undefined && e.theo !== null && e.theo !== "" && !isNaN(parseInt(e.theo, 10))) L.theoSubjectTotals[s] = Math.max(0, parseInt(e.theo, 10));
       n++;
     });
-    timLedgerAutoPublish(L);
+    timLedgerAutoPublish(L, opts);
     return n;
   }
 
-  function timSaveFinalTotalsFromCard() {
+  async function timSaveFinalTotalsFromCard() {
     const canManage = (typeof timCanManageCatalog === "function") ? timCanManageCatalog() : (ui.role === "Admin" || ui.role === "Super Admin");
     if (!canManage) { showToast("حفظ الإجماليات النهائية متاح للإدارة فقط.", "error"); return; }
     const map = {};
     document.querySelectorAll("[data-final-prac]").forEach(inp => { const s = inp.getAttribute("data-final-prac"); if (!s) return; map[s] = map[s] || {}; map[s].prac = inp.value; });
     document.querySelectorAll("[data-final-theo]").forEach(inp => { const s = inp.getAttribute("data-final-theo"); if (!s) return; map[s] = map[s] || {}; map[s].theo = inp.value; });
-    const n = timSetFinalTotals(map);
+    const n = timSetFinalTotals(map, { skipKick: true });
     saveState();
     renderApp();
-    showToast("تم حفظ الإجماليات النهائية لـ " + n + " مادة — تُحسب المتبقيات منها الآن لكل الدفعة. " + timLedgerPublishSuffix(), "success");
+    // FIX 7a: the toast waits for the cloud publish to CONFIRM.
+    timLedgerToastAfterPublish("تم حفظ الإجماليات النهائية لـ " + n + " مادة — تُحسب المتبقيات منها الآن لكل الدفعة", await timLedgerCloudPublishNow());
   }
 
   function bindAssistantV2Events() {
@@ -8132,7 +8179,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // PHASE 2 FIX 6: a Representative may delete ONLY results he
       // uploaded himself — the server enforces uploader-only via JWT.
       if (typeof ui !== "undefined" && ui && ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative") {
-        showToast("حذف النتائج للسوبر أدمن والأدمن، وللمندوب نتائجه التي رفعها فقط.", "error"); return;
+        showToast("غير مسموح: حذف النتائج للسوبر أدمن والأدمن، وللمندوب نتائجه التي رفعها فقط.", "error"); return;
       }
       const exEl = document.getElementById("tim-results-del-exam");
       const rgEl = document.getElementById("tim-results-del-reg");
@@ -27361,7 +27408,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       g.weekStart = document.getElementById("gs-weekstart").value;
       document.querySelectorAll("[data-gs-mod]").forEach(cb => { g.modules[cb.getAttribute("data-gs-mod")] = cb.checked; });
       logAudit("SETTINGS_GENERAL", "تحديث الإعدادات العامة واللغة (" + g.language + ")");
-      saveExtState(); renderApp(); showToast("تم حفظ وتطبيق الإعدادات العامة.", "success");
+      saveExtState(); renderApp(); showToast("تم حفظ وتطبيق الإعدادات العامة على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى.", "success");
     });
 
     const gsPrevApp = document.getElementById("gs-preview-app");
@@ -27393,7 +27440,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const tLogo = await readDataUrl("gs-logo-trust"); if (tLogo) a.customTrustLogo = tLogo;
       const uLogo = await readDataUrl("gs-logo-uni"); if (uLogo) a.customCollegeLogo = uLogo;
       logAudit("SETTINGS_APPEARANCE", "تحديث الهوية والمظهر");
-      saveExtState(); renderApp(); showToast("تم حفظ الهوية والمظهر بنجاح.", "success");
+      saveExtState(); renderApp(); showToast("تم حفظ الهوية والمظهر على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى.", "success");
     });
 
     const gsSched = document.getElementById("gs-sched-form");
@@ -27410,7 +27457,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       state.meta.defaultDurationMins = sc.defaultDurationMins;
       saveState();
       logAudit("SETTINGS_SCHEDULE", "تعديل مدة المحاضرة إلى " + sc.defaultDurationMins + " دقيقة");
-      saveExtState(); renderApp(); showToast("تم حفظ إعدادات الجداول وتطبيقها على المحرك.", "success");
+      saveExtState(); renderApp(); showToast("تم حفظ إعدادات الجداول وتطبيقها على المحرك على هذا الجهاز فقط.", "success");
     });
 
     document.querySelectorAll("[data-toggle-prac-grp]").forEach(b => b.addEventListener("click", () => {
@@ -33373,25 +33420,26 @@ async function timCodesPollCheck() {
       if (res.ok) {
         timDpState.available = true;
         try { window.__timFix5PlansMissing = false; } catch (e) {}
-        // FIX 5 (#20): a STUDENT never merges cloud plans with stale
-        // local entries — students author no plans, so a local-only
-        // entry on a student device is a deleted cloud plan, not a
-        // draft. The cloud list (filtered to his own groups) IS his
-        // list. Doctors/admins keep the merge (their unpublished
-        // drafts matter).
+        // FIX 7a: the Fix 5 (#20) wholesale replace dropped a
+        // never-synced local draft on re-sync (S5.7). Students
+        // author no plans, but a draft saved locally before its
+        // first cloud sync must survive re-sync — the same
+        // tombstone-aware merge doctors use. A synced-then-deleted
+        // plan still drops (its key is in the synced set).
         if (typeof ui !== "undefined" && ui && ui.role === "Student") {
           const _prof5 = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
-          const _own5 = (typeof timFix5PlansForStudent === "function") ? timFix5PlansForStudent(res.plans, _prof5) : res.plans;
+          const _synced5 = (typeof extState !== "undefined" && extState && Array.isArray(extState.timDpSyncedKeys)) ? extState.timDpSyncedKeys.slice() : [];
+          (res.plans || []).forEach(p => { const k = timDpPlanKey(p); if (k && _synced5.indexOf(k) === -1) _synced5.push(k); });
+          const _m5 = timDpMergePlanLists(timDpEnsurePlans(), res.plans, _synced5);
+          const _own5 = (typeof timFix5PlansForStudent === "function") ? timFix5PlansForStudent(_m5.merged, _prof5) : _m5.merged;
           const _prev5 = JSON.stringify(timDpEnsurePlans());
           const _next5 = JSON.stringify(_own5);
-          const _keys5 = [];
-          _own5.forEach(p => { const k = timDpPlanKey(p); if (k && _keys5.indexOf(k) === -1) _keys5.push(k); });
           if (_prev5 !== _next5) {
             extState.doctorTomorrowPlans = _own5;
             if (typeof saveExtState === "function") { try { saveExtState(); } catch (e) {} }
             if (ui && (ui.activeView === "student-portal" || ui.activeView === "doctor-portal")) { try { renderApp(); } catch (e) {} }
           }
-          try { if (typeof extState !== "undefined" && extState) { extState.timDpSyncedKeys = _keys5; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
+          try { if (typeof extState !== "undefined" && extState) { extState.timDpSyncedKeys = _synced5; if (typeof saveExtState === "function") saveExtState(); } } catch (e) {}
           try {
             const _meta = await timDpFetchPlansMeta();
             if (_meta) {
