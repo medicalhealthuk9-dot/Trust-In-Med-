@@ -229,8 +229,13 @@ section("5. Instant new-lecture alert — seen-ids diff");
 {
   const store = fakeStorage();
   const fns = loadFns(["timFix16SeenFileIdsLoad16", "timFix16SeenFileIdsSave16", "timFix16NewInboxItems16"], { localStorage: store });
-  const files = [{ id: "f1", title: "L1" }, { id: "f2", title: "L2" }];
-  check("D: first visit → every file is new", fns.timFix16NewInboxItems16(files, fns.timFix16SeenFileIdsLoad16()).length === 2);
+  // FIX 17 (GAP-13): a first visit on a new device must NOT shout
+  // about every file — only files published within the 48h reader
+  // window count as "new" (files with no timestamp count only after
+  // the first visit). The old check asserted the buggy behaviour.
+  const nowMs = Date.parse("2026-12-10T12:00:00");
+  const files = [{ id: "f1", title: "L1", created_at: "2026-12-10T11:00:00" }, { id: "f2", title: "L2", created_at: "2026-11-01T11:00:00" }];
+  check("D: first visit → only the file published within 48h is new", fns.timFix16NewInboxItems16(files, fns.timFix16SeenFileIdsLoad16(), nowMs).map(x => x.id).join(",") === "f1");
   fns.timFix16SeenFileIdsSave16({ f1: true, f2: true });
   check("D: second visit → nothing new", fns.timFix16NewInboxItems16(files, fns.timFix16SeenFileIdsLoad16()).length === 0);
   check("D: a newly published file is the only new item", fns.timFix16NewInboxItems16(files.concat([{ id: "f3", title: "L3" }]), fns.timFix16SeenFileIdsLoad16()).map(x => x.id).join(",") === "f3");
@@ -284,8 +289,11 @@ section("7. Rep dashboard stats + schedule preview");
   check("F: Rep stats group my uploads by target label", st.byGroup["All"] === 1 && st.byGroup["Practical Group 17"] === 1 && !st.byGroup["Group A – البنات"]);
   check("F: Rep stats count students per practical group", st.studentsPerGroup["Practical 17"] === 2 && st.studentsPerGroup["Practical 5"] === 1);
   check("F: Rep stats recent activity is Rep-only", st.recent.length === 1 && st.recent[0].action === "UPLOAD");
+  // FIX 17 (GAP-21): without an email, NO Rep upload counts as
+  // "mine" — the old check asserted the bug (all Reps' uploads
+  // counted for an email-less Rep).
   const stNoEmail = fns.timFix16RepStats16(items, students, audit, "");
-  check("F: without an email, all Rep uploads count", stNoEmail.myUploads === 3);
+  check("F: without an email, no Rep upload counts as mine", stNoEmail.myUploads === 0);
   const draft = [
     { subject: "Pathology", day: "Saturday", startTime: "08:00 AM", endTime: "09:30 AM", doctor: "د. أ", targetGroup: "Group B – العيال" },
     { subject: "Microbiology", day: "Saturday", startTime: "10:00 AM", endTime: "11:30 AM", doctor: "د. ب", targetGroup: "Practical Group 17" },
