@@ -2308,6 +2308,47 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return null;
   }
 
+  // ---- gender spelling: the single normalizer (PHASE 2 FIX 8) --------
+  // The cloud roster (tim_students, every roster SQL file) stores a
+  // girl's gender as 'انثى' — bare alif, NO hamza — while the code
+  // compared strictly against 'أنثى' (with hamza). A girl read from
+  // tim_students therefore failed EVERY 'أنثى' test and was treated
+  // as a boy (Group B – العيال) in the link flow, the AI scope and
+  // the roster sync; and a student whose gender was ever null fell
+  // into the old SQL `else 'A'` default and was assigned to the
+  // girls' group A. Every gender test in this file must go through
+  // timGenderNorm: hamza/alef variants, 'F'/'female' count as female;
+  // 'ذكر'/'M'/'male' as male; anything else is "" (unknown — the
+  // caller then falls back to the practical-group number, never
+  // guesses a gender).
+  function timGenderNorm(g) {
+    let t = String(g == null ? "" : g).trim().toLowerCase();
+    if (!t) return "";
+    t = t.replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+    if (t === "انثي" || t === "f" || t === "female") return "F";
+    if (t === "ذكر" || t === "m" || t === "male") return "M";
+    return "";
+  }
+  function timGenderIsFemale(g) { return timGenderNorm(g) === "F"; }
+  function timGenderIsMale(g) { return timGenderNorm(g) === "M"; }
+  // Theory letter from gender (+ practical group as fallback):
+  // "A" for a girl, "B" for a boy, "" when neither proves it.
+  function timTheoLetterFor(gender, pracGroup) {
+    const gn = timGenderNorm(gender);
+    if (gn === "F") return "A";
+    if (gn === "M") return "B";
+    const n = parseInt(String(pracGroup == null ? "" : pracGroup), 10);
+    if (!isNaN(n)) { if (n >= 1 && n <= 9) return "A"; if (n >= 10 && n <= 19) return "B"; }
+    return "";
+  }
+  // Long label for a theory letter: "Group A – البنات" / "Group B –
+  // العيال", "" when the letter is unknown (never guessed).
+  function timTheoLabelFor(letter) {
+    if (letter === "A") return "Group A – البنات";
+    if (letter === "B") return "Group B – العيال";
+    return "";
+  }
+
   // ---- theory letter: the single source of truth ----------------------
   // Explicit letter/label wins; then gender; then practical-group number
   // (roster convention: girls 1-9 -> A, boys 10-19 -> B). Unknown -> "".
@@ -2316,11 +2357,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const t = String(v == null ? "" : v).trim();
     if (t === "B" || /Group B/i.test(t) || /العيال/.test(t)) return "B";
     if (t === "A" || /Group A/i.test(t) || /البنات/.test(t)) return "A";
-    if (gender === "ذكر") return "B";
-    if (gender === "أنثى") return "A";
-    const n = parseInt(String(pracGroup == null ? "" : pracGroup), 10);
-    if (!isNaN(n)) { if (n >= 1 && n <= 9) return "A"; if (n >= 10 && n <= 19) return "B"; }
-    return "";
+    return timTheoLetterFor(gender, pracGroup);
   }
 
   // ---- resolve a student's own groups from a CLOUD roster record ------
@@ -14071,8 +14108,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // PHASE 2 FIX 4 (row 9/28): a loaded flag from a DEAD session
     // must not short-circuit the fetch — the code may have been
     // cleared mid-session (sign-out / reload), and the roster
-    // would then be served stale forever.
-    if (TIM_ROSTER94.loaded && !(typeof timGetAnySessionCode === "function" && timGetAnySessionCode())) {
+    // would then be served stale forever. (A Representative never
+    // holds a code at all — his roster comes from the JWT RPC
+    // below — so this wipe must not run for him.)
+    if (TIM_ROSTER94.loaded && !(typeof timGetAnySessionCode === "function" && timGetAnySessionCode()) && !(typeof ui !== "undefined" && ui && ui.role === "Representative")) {
       TIM_ROSTER94.loaded = false; TIM_ROSTER94.status = "";
       try { TIM_ROSTER_BASE = []; } catch (e) {}
       try { if (typeof timAttState !== "undefined" && timAttState) { timAttState.rosterCache = null; timAttState.rosterCacheSig = ""; } } catch (e) {}
@@ -14082,7 +14121,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const now = Date.now();
     if (!force && TIM_ROSTER94.lastAttemptAt && now - TIM_ROSTER94.lastAttemptAt < 30000) return false;
     let code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-    if (!code) {
+    // PHASE 2 FIX 8: a Google-only Representative holds NO code and
+    // never will — the doctor-only recovery below must not run for
+    // him (it would fail with "no-code" forever and his sheets
+    // would stay empty). His roster comes from the JWT Rep RPC in
+    // the try block below; `code` stays null for him on purpose.
+    const _isRep94 = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+    if (!code && !_isRep94) {
       // ROSTER-RECOVERY 2026-12-09 (owner: sheet stays empty after
       // refresh): the doctor portal can be open with NO session code
       // held — offline/saved boot entry never mints one, and a refused
@@ -14122,6 +14167,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         } else if (res && res.kind === "missing") {
           res = null; // Fix4 SQL not run yet: legacy RPC
         }
+      }
+      // PHASE 2 FIX 8: a Representative reads the SAME roster
+      // ([group, name, id, gender] F/M tuples) through the JWT Rep
+      // RPC (tim_rep_get_roster94) — the code-gated tim_get_roster94
+      // can never serve him, and without a roster his sheets, his
+      // per-student counts and his print report were all empty.
+      // `res` is always set here, so the legacy call below is
+      // skipped for him. A refusal / missing SQL falls through to
+      // the shared status handling (refused / missing / offline).
+      if (!res && _isRep94) {
+        res = await timRosterRpc94("tim_rep_get_roster94", {}, 15000);
       }
       if (!res) res = await timRosterRpc94("tim_get_roster94", { p_code: code }, 15000);
       if (res.ok && Array.isArray(res.data)) {
@@ -14238,7 +14294,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         : TIM_ROSTER94.status === "duplicate" ? "الكشف فارغ — رقم الوظيفة مكرر في السحابة؛ أخبر المشرف العام ليصحح التكرار."
         : TIM_ROSTER94.status === "unbound" ? "الكشف فارغ — هذه الجلسة غير مربوطة بدكتور (رمز الدكاترة الموحّد وحده لا يكفي)؛ ادخل برقم وظيفتك أو اختر بطاقتك."
         : TIM_ROSTER94.status === "no-groups" ? "الكشف فارغ — لم تُحدَّد مجموعاتك بعد؛ اطلب من المشرف العام تحديد مجموعاتك."
-        : TIM_ROSTER94.status === "missing" ? "الكشف فارغ — ملف tim_privacy94.sql غير مشغّل بعد على الخادم؛ أخبر المشرف العام بتشغيله."
+        : TIM_ROSTER94.status === "missing" ? ((typeof ui !== "undefined" && ui && ui.role === "Representative") ? "الكشف فارغ — ملف tim_rep_attendance_fix8.sql غير مشغّل بعد على الخادم؛ أخبر المشرف العام بتشغيله." : "الكشف فارغ — ملف tim_privacy94.sql غير مشغّل بعد على الخادم؛ أخبر المشرف العام بتشغيله.")
         : TIM_ROSTER94.status === "offline" ? "الكشف فارغ — تعذّر الاتصال بالسحابة؛ تحقق من الإنترنت وحاول مرة أخرى."
         : TIM_ROSTER94.status === "refused" ? "الكشف فارغ — رفض الخادم جلب الأسماء؛ تحقق من رمز الدخول وأعد المحاولة."
         : "الكشف فارغ — جارٍ جلب الأسماء من السحابة… إن بقي فارغاً تحقق من الإنترنت وملف tim_privacy94.sql.";
@@ -16704,7 +16760,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const prac = Array.isArray(bound.pracGroups) ? bound.pracGroups.map(x => String(x)) : [];
     const theo = Array.isArray(bound.theoGroups) ? bound.theoGroups.map(x => String(x).toUpperCase()) : [];
     const gNum = String((st && st.group != null) ? st.group : "");
-    const gTheo = (st && st.gender === "أنثى") ? "A" : "B";
+    const gTheo = timTheoLetterFor(st && st.gender, gNum);
     if ((gNum && prac.indexOf(gNum) !== -1) || theo.indexOf(gTheo) !== -1) return { ok: true };
     const scopeTxt = (prac.length ? "عملي " + prac.join("، ") : "") + (prac.length && theo.length ? " و" : "") + (theo.length ? "نظري " + theo.join(" و") : "");
     return { ok: false, reason: "هذا الطالب خارج نطاقك — أنت تدرّس " + (scopeTxt || "لا مجموعات محددة بعد") + " فقط، فلا أستطيع عرض سجله. اسألني عن طالب من مجموعاتك." };
@@ -17656,11 +17712,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const t = String(v == null ? "" : v).trim();
     if (t === "B" || /Group B/i.test(t) || /العيال/.test(t)) return "B";
     if (t === "A" || /Group A/i.test(t) || /البنات/.test(t)) return "A";
-    if (gender === "ذكر") return "B";
-    if (gender === "أنثى") return "A";
-    const n = parseInt(String(pracGroup == null ? "" : pracGroup), 10);
-    if (!isNaN(n)) { if (n >= 1 && n <= 9) return "A"; if (n >= 10 && n <= 19) return "B"; }
-    return "";
+    return timTheoLetterFor(gender, pracGroup);
   }
 
   // Student record for one رقم القيد, from the EXISTING records only
@@ -19352,7 +19404,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (r && Array.isArray(r.students)) r.students.forEach(s2 => {
           const id = timGoogleNormRegId(s2 && s2.id);
           if (!id || byId[id]) return;
-          byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.group || ""), theo_group: (s2.gender === "أنثى" ? "Group A – البنات" : (s2.gender ? "Group B – العيال" : "")), prac_group: String(s2.group || ""), batch: "", gender: String(s2.gender || "") || null, updated_at: new Date().toISOString() };
+          byId[id] = { reg_id: id, name: String(s2.name || ""), group_name: String(s2.group || ""), theo_group: (timTheoLabelFor(timTheoLetterFor(s2.gender, s2.group)) || ""), prac_group: String(s2.group || ""), batch: "", gender: String(s2.gender || "") || null, updated_at: new Date().toISOString() };
         });
       }
     } catch (e) {}
@@ -19534,8 +19586,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const name = String(r.name || "").trim();
       let theo = String(r.theo_group || "").trim();
       if (!theo) {
-        if (r.gender === "أنثى" || /Group A|البنات/.test(String(r.group_name || ""))) theo = "Group A – البنات";
-        else if (r.gender === "ذكر" || /Group B|العيال/.test(String(r.group_name || ""))) theo = "Group B – العيال";
+        if (timGenderIsFemale(r.gender) || /Group A|البنات/.test(String(r.group_name || ""))) theo = "Group A – البنات";
+        else if (timGenderIsMale(r.gender) || /Group B|العيال/.test(String(r.group_name || ""))) theo = "Group B – العيال";
       }
       let prac = null;
       if (r.prac_group != null && String(r.prac_group).trim() !== "") { const n = Number(r.prac_group); if (isFinite(n) && n > 0) prac = n; }
@@ -19992,7 +20044,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (match.source === "roster") {
         p.studentGroup = match.group;
         p.pracGroup = Number(match.group) || p.pracGroup;
-        p.theoGroup = match.gender === "أنثى" ? "Group A – البنات" : "Group B – العيال";
+        p.theoGroup = timTheoLabelFor(timTheoLetterFor(match.gender, match.group)) || "Group B – العيال";
         p.studentGender = match.gender;
         p.studentKey = match.key;
       } else if (match.source === "cloud") {
@@ -20002,7 +20054,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const _ltl = timTheoLetter(match.theoGroup || "", match.group || "", match.gender || "");
         if (_ltl) p.theoGroup = _ltl === "B" ? "Group B – العيال" : "Group A – البنات";
         else if (match.theoGroup) p.theoGroup = match.theoGroup;
-        else if (match.gender) p.theoGroup = match.gender === "أنثى" ? "Group A – البنات" : "Group B – العيال";
+        else if (match.gender) p.theoGroup = timTheoLabelFor(timTheoLetterFor(match.gender, match.group)) || p.theoGroup;
         if (match.batch) p.batch = match.batch;
         p.studentGender = match.gender;
         p.studentKey = "cloud:" + String(match.id);
@@ -31012,11 +31064,17 @@ async function timCodesPollCheck() {
         const g = Number(d.group);
         const name = String(d.name == null ? "" : d.name).trim();
         if (!name || isNaN(g)) return;
+        // PHASE 2 FIX 8: gender is normalised (timGenderNorm) and an
+        // unknown gender falls back to the roster convention (prac
+        // 1-9 girls, 10-19 boys) — the old `!== "ذكر"` default made
+        // EVERY boy with a missing/odd gender value a girl, so he
+        // appeared on the theo A (girls') sheet.
+        const _ovGn = timGenderNorm(d.gender);
         put({
           group: g,
           name: name,
           id: String(d.id == null ? "" : d.id),
-          gender: d.gender === "ذكر" ? "ذكر" : "أنثى",
+          gender: _ovGn === "M" ? "ذكر" : _ovGn === "F" ? "أنثى" : ((g >= 1 && g <= 9) ? "أنثى" : "ذكر"),
           key: timAttStudentKey(g, name)
         });
         if (!(g in groupAlive)) groupAlive[g] = true;
@@ -31278,6 +31336,27 @@ async function timCodesPollCheck() {
     timAttState.fetchingOv = true;
     timAttState.lastOvFetchAt = now;
     try {
+      // PHASE 2 FIX 8: a Representative holds no code, so the
+      // code-gated overrides reader can never serve him — without
+      // this branch every roster change (added / deleted student)
+      // stayed invisible to him. His overrides come from the JWT
+      // Rep RPC instead (same row shape). A missing RPC is silent:
+      // the base roster still works, only the overrides are stale.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const rrep = await timAttRpc("tim_rep_get_roster_overrides", {}, 10000);
+        if (rrep.ok && Array.isArray(rrep.data)) {
+          const items = timAttNormalizeOverrides(rrep.data);
+          const sig = JSON.stringify(items);
+          if (sig !== timAttState.overridesSig) {
+            timAttState.overridesSig = sig;
+            timAttState.overrides = items;
+            timAttState.rosterCache = null;
+            if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
+          }
+        }
+        timAttState.fetchingOv = false;
+        return;
+      }
       // SECURITY70 (§70, F-04): same code requirement as the sheets read.
       let code70 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
       // PHASE 2 FIX 4 (row 28): same recovery as the sheets read.
@@ -31575,6 +31654,46 @@ async function timCodesPollCheck() {
     } catch (e) { return null; }
   }
 
+  // PHASE 2 FIX 8 — CLOUD-VERIFIED SAVE: a save RPC that returns
+  // "ok" is NOT proof the row is in the cloud (the owner kept
+  // hitting a barrier where a save looked done but the cloud row
+  // never changed). After every save, re-read the register from
+  // the cloud and compare the saved row's present/absent lists
+  // with what was sent. Returns true (verified — the cloud row
+  // matches), false (the cloud row is missing or different), or
+  // null (could not check — offline, RPC missing, or no code to
+  // read with). The caller reports each case honestly.
+  function timAttSameMarkList(a, b) {
+    const sa = (Array.isArray(a) ? a : []).map(String).sort();
+    const sb = (Array.isArray(b) ? b : []).map(String).sort();
+    return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+  }
+
+  async function timAttVerifyCloudSave(sheet, payload) {
+    try {
+      let rows = null;
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const r = await timAttRpc("tim_rep_list_attendance_sheets", {}, 15000);
+        if (!r.ok || !Array.isArray(r.data)) return null;
+        rows = timAttNormalizeSheets(r.data);
+      } else {
+        const code = (typeof timAttStaffCode === "function") ? timAttStaffCode() : null;
+        if (!code) return null;
+        const r = await timAttRpc("tim_get_attendance", { p_code: code, p_subject: null }, 15000);
+        if (!r.ok || !Array.isArray(r.data)) return null;
+        rows = timAttNormalizeSheets(r.data);
+      }
+      const row = (rows || []).find(s =>
+        s.subject === sheet.subject && s.kind === sheet.kind &&
+        String(s.grp) === String(sheet.grp) && s.lecture_key === sheet.lectureKey &&
+        String(s.session_date || "").slice(0, 10) === String(sheet.date || "").slice(0, 10));
+      if (!row) return false;
+      if (!timAttSameMarkList(row.payload.present, payload.present)) return false;
+      if (!timAttSameMarkList(row.payload.absent, payload.absent)) return false;
+      return true;
+    } catch (e) { return null; }
+  }
+
   async function timAttDoSaveSheet(code) {
     const sheet = timAttUi.sheet;
     if (!sheet) return;
@@ -31591,10 +31710,27 @@ async function timCodesPollCheck() {
     const res = await timAttSaveSheetRpc(code, sheet, payload);
     if (res.ok) {
       if (typeof timDoctorCardStripClaim === "function") timDoctorCardStripClaim(payload); // DOCTOR_CARDS69 (§69): the claim never persists locally either
-      timAttUpsertLocalSheet(sheet, payload);
-      sheet.dirty = false;
-      sheet.fromCloud = true;
-      showToast("✅ تم حفظ الكشف في السحابة — يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته.", "success");
+      // PHASE 2 FIX 8: do NOT report success until the cloud row
+      // itself is re-read and matches. A mismatch keeps the sheet
+      // dirty and the local cache untouched, so the device never
+      // shows an edit the cloud does not have.
+      const verified = await timAttVerifyCloudSave(sheet, payload);
+      if (verified === true) {
+        timAttUpsertLocalSheet(sheet, payload);
+        sheet.dirty = false;
+        sheet.fromCloud = true;
+        showToast("✅ تم حفظ الكشف في السحابة وتم التحقق منه — يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته.", "success");
+      } else if (verified === false) {
+        showToast("⚠️ أُرسل الحفظ لكن السحابة لم تُظهر التعديل بعد — علاماتك ما زالت هنا، أعد الضغط على «حفظ ورفع» وتأكد من الكشف قبل المتابعة.", "error");
+        timAttRerenderSheetBox();
+        timAttFetchSheets(true);
+        return;
+      } else {
+        timAttUpsertLocalSheet(sheet, payload);
+        sheet.dirty = false;
+        sheet.fromCloud = true;
+        showToast("تم الحفظ لكن تعذّر التحقق من السحابة الآن — حدّث الكشوفات للتأكد من ظهور التعديل.", "warning");
+      }
       timAttRerenderSheetBox();
       timAttFetchSheets(true);
     } else {
@@ -31605,14 +31741,16 @@ async function timCodesPollCheck() {
   async function timAttSaveSheet() {
     const sheet = timAttUi.sheet;
     if (!sheet) return;
-    // PHASE 2 FIX 1 (§66, now server-enforced): a مندوب saves ONLY
-    // while the owner has enabled Rep marking in «التحكم بالتحضير»
-    // (rep_can_mark). The Fix 1 starting state is print-only; the
-    // flag must have been FETCHED as true — an unfetched flag fails
-    // closed to print-only, never to "allowed". The server re-checks
-    // the flag inside tim_rep_save_attendance, so a hand-crafted
-    // call cannot bypass this either. Doctors still save their own
-    // new sheets through this same function.
+    // PHASE 2 FIX 8 (owner decision 2026-12-10): a مندوب saves while
+    // the owner has enabled Rep marking in «التحكم بالتحضير»
+    // (rep_can_mark). The Fix 8 starting state is ENABLED (the Fix 8
+    // SQL file flips the singleton to true; the toggle stays the
+    // owner's kill-switch). The flag must have been FETCHED as true —
+    // an unfetched flag fails closed to print-only, never to
+    // "allowed". The server re-checks the flag inside
+    // tim_rep_save_attendance, so a hand-crafted call cannot bypass
+    // this either. Doctors still save their own new sheets through
+    // this same function.
     if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
       const _flags = (typeof timAttCtlState !== "undefined" && timAttCtlState) ? timAttCtlState.flags : null;
       if (!_flags) {
@@ -31713,7 +31851,7 @@ async function timCodesPollCheck() {
   function timAttStudentHeldBySubject(student) {
     const held = {};
     if (!student) return held;
-    const theoGrp = student.gender === "أنثى" ? "A" : "B";
+    const theoGrp = timTheoLetterFor(student.gender, student.group);
     timAttState.sheets.forEach(s => {
       const inScope = (s.kind === "prac" && s.grp === String(student.group)) || (s.kind === "theo" && s.grp === theoGrp);
       if (inScope) held[s.subject] = (held[s.subject] || 0) + 1;
@@ -31726,7 +31864,7 @@ async function timCodesPollCheck() {
   // «لم يُحضَّر اليوم بعد» honestly.
   function timAttTodayScopeSubjects(student) {
     const today = timAttToday();
-    const theoGrp = student.gender === "أنثى" ? "A" : "B";
+    const theoGrp = timTheoLetterFor(student.gender, student.group);
     const subs = {};
     timAttState.sheets.forEach(s => {
       if (s.session_date !== today) return;
@@ -31853,7 +31991,7 @@ async function timCodesPollCheck() {
   // his theo A/B).
   function timAttGeneralReport() {
     return timAttRoster().students.map(st => {
-      const theoGrp = st.gender === "أنثى" ? "A" : "B";
+      const theoGrp = timTheoLetterFor(st.gender, st.group);
       let present = 0, absent = 0;
       timAttState.sheets.forEach(s => {
         const inScope = (s.kind === "prac" && s.grp === String(st.group)) || (s.kind === "theo" && s.grp === theoGrp);
@@ -32001,10 +32139,12 @@ async function timCodesPollCheck() {
 
   // ---------------- staff: rendering ---------------------------------------
   function timAttCanMark() {
-    // PHASE 2 FIX 4 (row 21): a Representative can NEVER save a
-    // sheet, so letting him mark a new one was wasted work with
-    // the refusal arriving only at save time. He is print-only
-    // from the first tap; the staff section says so plainly.
+    // PHASE 2 FIX 8: a Representative CAN save a sheet — but he
+    // does it from the «كشوف الحضور والغياب» portal (the saved-sheet
+    // editor), not from this staff section, which stays Doctor /
+    // Admin / Super Admin only. His save still goes through
+    // timAttSaveSheet → tim_rep_save_attendance, gated server-side
+    // on rep_can_mark.
     return ["Doctor", "Admin", "Super Admin"].indexOf(ui.role) !== -1;
   }
 
@@ -32072,7 +32212,7 @@ async function timCodesPollCheck() {
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-4">
       <div>
         <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 التحضير — كشوفات الحضور</h3>
-        <p class="text-[11px] text-slate-500 mt-0.5">التحضير لكل مادة على حدة: اختر المادة والمحاضرة والمجموعة، علّم الحضور والغياب، ثم «💾 حفظ ورفع» — قبل الحفظ لا يُنشر أي شيء، وبعده يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته. الكشف المرفوع يُقفل ولا يمكن للدكتور تعديله أو رفعه مرتين — التصحيح للأدمن والسوبر أدمن فقط.</p>
+        <p class="text-[11px] text-slate-500 mt-0.5">التحضير لكل مادة على حدة: اختر المادة والمحاضرة والمجموعة، علّم الحضور والغياب، ثم «💾 حفظ ورفع» — قبل الحفظ لا يُنشر أي شيء، وبعده يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته. الكشف المرفوع يُقفل ولا يمكن للدكتور تعديله أو رفعه مرتين — التصحيح للأدمن والسوبر أدمن والمندوب (عند تفعيل صلاحيته).</p>
       </div>
 
       ${timAttRosterEmptyBannerHtml()}
@@ -32261,7 +32401,8 @@ async function timCodesPollCheck() {
   // he cannot edit it and cannot upload the same attendance twice.
   // Only a NEW lecture gets a NEW (editable) sheet. Admin / Super
   // Admin keep full correction rights (exempt everywhere below);
-  // مندوب is print-only and never saves.
+  // the Representative corrects while rep_can_mark is ON (Fix 8)
+  // and is locked, like a revoked Doctor, while it is OFF.
   // PURE: true when ANY saved sheet exists for this lecture
   // (same subject + kind + group + lecture key, ANY date) — so a
   // date change can never smuggle in a second upload of the same
@@ -33597,12 +33738,36 @@ async function timCodesPollCheck() {
   // =====================================================================
   const timAttSheetsPortal = { subject: "", kind: "prac", grp: "", query: "", sheetKey: "", studentReg: "" };
 
+  // PHASE 2 FIX 8 (owner decision 2026-12-10): the Representative
+  // OPENS the full sheet and EDITS it, like Admin / Super Admin —
+  // the old "view + print only, never edit" rule is gone. Editing
+  // is still gated, twice: the sheet locks itself while the §66
+  // rep_can_mark flag is OFF (timAttSheetLocked), and the server
+  // refuses the save (tim_rep_save_attendance, 'rep_marking_revoked').
+  // The owner disables Rep editing from «التحكم بالتحضير» — that
+  // toggle is the kill-switch; it never removes the Rep's VIEW.
   function timAttSheetsPortalCanView() {
-    try { return (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin")); } catch (e) { return false; }
+    try { return (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin" || ui.role === "Representative")); } catch (e) { return false; }
   }
 
-  // PRINT 2026-12-07: مندوب may VIEW + PRINT the sheets (read-only),
-  // never edit. Admin/Super Admin can view, print AND edit.
+  // Who may EDIT a sheet from this portal: Admin / Super Admin
+  // always; a Representative only while rep_can_mark is ON (the
+  // §66 flag — fetched via tim_rep_get_attendance_control). The
+  // sheet itself re-checks the same flag when it renders, so this
+  // label/gate can never open an editable sheet the server would
+  // refuse.
+  function timAttSheetsPortalCanEdit() {
+    try {
+      if (typeof ui === "undefined" || !ui) return false;
+      if (ui.role === "Super Admin" || ui.role === "Admin") return true;
+      if (ui.role === "Representative") return (typeof timAttCtlFlags === "function" ? timAttCtlFlags().rep === true : false);
+      return false;
+    } catch (e) { return false; }
+  }
+
+  // PRINT 2026-12-07: مندوب may VIEW + PRINT the sheets, and (Fix 8)
+  // EDIT them while rep_can_mark is ON. Admin/Super Admin can view,
+  // print AND edit.
   function timAttSheetsPortalCanPrint() {
     try { return (typeof ui !== "undefined" && ui && (ui.role === "Super Admin" || ui.role === "Admin" || ui.role === "Representative")); } catch (e) { return false; }
   }
@@ -33695,11 +33860,14 @@ async function timCodesPollCheck() {
 
   // Open one saved sheet for viewing / correction in the portal.
   // Reuses the shared sheet editor (timAttSheetHtml +
-  // timAttBindSheetBox + timAttSaveSheet): Admin/Super Admin can
-  // toggle marks and save — the server only accepts the correction
-  // from an Admin/Super Admin code (tim_attendance_fix63.sql), and
-  // the UI never renders the editor for any other role (view guard
-  // + locked notice below).
+  // timAttBindSheetBox + timAttSaveSheet): Admin / Super Admin and
+  // the Representative (while rep_can_mark is ON) can toggle marks
+  // and save. The server enforces it again: tim_save_attendance
+  // accepts corrections only from an Admin/Super Admin code
+  // (tim_attendance_fix63.sql), and tim_rep_save_attendance only
+  // from a proven Rep while the flag is ON — a hand-crafted call
+  // cannot bypass either. While the flag is OFF the sheet renders
+  // read-only with the revocation notice (timAttSheetLocked).
   function timAttSheetsPortalOpenSheet(sh) {
     timAttUi.subject = sh.subject;
     timAttUi.kind = sh.kind;
@@ -33742,11 +33910,14 @@ async function timCodesPollCheck() {
       <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-6 max-w-lg mx-auto text-center space-y-3">
         <div class="text-3xl">🔒</div>
         <h2 class="text-base font-extrabold text-rose-700">كشوف الحضور والغياب للأدمن والسوبر أدمن والمندوب</h2>
-        <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الاطلاع والطباعة للأدمن والسوبر أدمن والمندوب (الطباعة فقط للمندوب)، وتصحيح الكشوفات للأدمن والسوبر أدمن وحدهما. الطلاب والدكاترة لا يرون هذه البوابة.</p>
+        <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الاطلاع والطباعة والتصحيح للأدمن والسوبر أدمن والمندوب (تصحيح المندوب يعمل فقط عندما تكون صلاحية التحضير مفعّلة له من «التحكم بالتحضير»). الطلاب والدكاترة لا يرون هذه البوابة.</p>
       </div>`;
     }
     try { if (typeof timAttFetchSheets === "function") timAttFetchSheets(false); } catch (e) {}
     try { if (typeof timAttFetchOverrides === "function") timAttFetchOverrides(false); } catch (e) {}
+    // PHASE 2 FIX 8: the Rep's edit flag must be known before the
+    // sheet buttons render (throttled — timAttCtlFetchControl).
+    try { if (typeof timAttCtlFetchControl === "function") timAttCtlFetchControl(false); } catch (e) {}
     try { if (typeof timGoogleFetchCloudUsers === "function") timGoogleFetchCloudUsers(); } catch (e) {}
     const sheets = (typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [];
     const sheetsAvailable = (typeof timAttState !== "undefined") ? timAttState.sheetsAvailable : null;
@@ -33772,7 +33943,7 @@ async function timCodesPollCheck() {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 كشوف الحضور والغياب</h3>
-          <p class="text-[11px] text-slate-500 mt-0.5">كل كشوفات الحضور والغياب المحفوظة، وكم حضر كل طالب في كل مادة — وتصحيح أي كشف فيه خطأ (للأدمن والسوبر أدمن فقط). كل طالب مرتبط برقم قيده وحساب Google الخاص به.</p>
+          <p class="text-[11px] text-slate-500 mt-0.5">كل كشوفات الحضور والغياب المحفوظة، وكم حضر كل طالب في كل مادة — وتصحيح أي كشف فيه خطأ (للأدمن والسوبر أدمن والمندوب عند تفعيل صلاحية التحضير له). كل طالب مرتبط برقم قيده وحساب Google الخاص به.</p>
         </div>
         <div class="flex gap-2">
           <button id="timatt-sheets-print" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🖨️ طباعة تقرير الحضور والغياب</button>
@@ -33849,7 +34020,7 @@ async function timCodesPollCheck() {
               <span class="block text-[10px] text-slate-400">${esc(s.kind === "theo" ? "نظري " + s.grp : "عملي — المجموعة " + s.grp)} • ${esc(timAttDateLabel(s.session_date))} • حفظه: ${esc(s.payload.savedByName || s.payload.savedBy || "—")}</span></span>
               <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-emerald-100 text-emerald-800">حاضر ${p}</span>
               <span class="shrink-0 text-[11px] font-bold px-2 py-1 rounded-full bg-rose-100 text-rose-800">غائب ${a}</span>
-              <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">${timAttSheetsPortalCanView() ? "فتح وتصحيح ←" : "عرض الكشف ←"}</span>
+              <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">${timAttSheetsPortalCanEdit() ? "فتح وتصحيح ←" : "عرض الكشف ←"}</span>
             </button>`;
           }).join("")}
         </div>` : `<p class="text-[11px] text-slate-400">لا كشوفات محفوظة بهذا التصفية بعد — جرّب تصفية أخرى، أو احفظ أول كشف من بوابة الدكتور.</p>`}
@@ -33860,7 +34031,7 @@ async function timCodesPollCheck() {
           <h4 class="text-xs font-extrabold text-slate-700">✏️ تصحيح الكشف — ${esc(selSheet.subject)} (${esc(selSheet.kind === "theo" ? "نظري " + selSheet.grp : "عملي — المجموعة " + selSheet.grp)}) — ${esc(timAttDateLabel(selSheet.session_date))}</h4>
           <button data-timatt-sheets-back type="button" class="text-[11px] font-bold text-[#5B63F6] hover:underline">← رجوع للكشوفات</button>
         </div>
-        <p class="text-[11px] text-slate-500">عدّل العلامات بالضغط على ✓ (حاضر) أو غياب، ثم اضغط «💾 حفظ ورفع» — التصحيح يُحفظ في السحابة ويظهر في ملخص كل طالب عند فتحه صفحته. التصحيح للأدمن والسوبر أدمن فقط.</p>
+        <p class="text-[11px] text-slate-500">عدّل العلامات بالضغط على ✓ (حاضر) أو غياب، ثم اضغط «💾 حفظ ورفع» — التصحيح يُحفظ في السحابة ويُتحقَّق منه فوراً، ويظهر في ملخص كل طالب عند فتحه صفحته. التصحيح للأدمن والسوبر أدمن والمندوب (عند تفعيل صلاحيته من «التحكم بالتحضير»).</p>
         <div id="timatt-sheet-box">${timAttSheetHtml()}</div>
       </div>`; })() : ""}
     </div>`;
@@ -33915,7 +34086,7 @@ async function timCodesPollCheck() {
     });
     bindTimAttSheetsPortalStudentRows();
     document.querySelectorAll("[data-timatt-sheets-open]").forEach(b => b.addEventListener("click", () => {
-      if (!timAttSheetsPortalCanView()) { showToast("فتح الكشف وتصحيحه للأدمن والسوبر أدمن فقط — المندوب يطبع التقرير من زر الطباعة.", "error"); return; }
+      if (!timAttSheetsPortalCanView()) { showToast("فتح الكشوفات للأدمن والسوبر أدمن والمندوب فقط.", "error"); return; }
       timAttSheetsPortal.sheetKey = b.getAttribute("data-timatt-sheets-open");
       timAttSheetsPortal.studentReg = "";
       renderApp();
@@ -33957,9 +34128,12 @@ async function timCodesPollCheck() {
   //    assemble) AND the server refuses his saves with
   //    'doctor_marking_revoked', which the save path surfaces with
   //    the same notice. While rep_can_mark is false, the
-  //    Representative persona is likewise read-only — UI-level only,
-  //    because the Representative acts under the Admin code and the
-  //    server cannot tell the two apart (documented honestly).
+  //    Representative persona is likewise read-only — enforced
+  //    server-side since Fix 1 (the Rep is proven by JWT, so
+  //    tim_rep_save_attendance refuses with 'rep_marking_revoked')
+  //    AND in the UI (timAttSheetLocked). The Fix 8 starting state
+  //    is rep_can_mark = true (owner decision 2026-12-10); the
+  //    toggle in this panel is the owner's kill-switch.
   //    Admin / Super Admin are NEVER blocked.
   //  * FEATURE-DETECT: until tim_attendance_control66.sql is run,
   //    the control RPCs error (PGRST202) — both permissions then
@@ -34294,7 +34468,7 @@ async function timCodesPollCheck() {
   function timAttCtlStudentScopes(student) {
     return [
       { kind: "prac", grp: String(student.group) },
-      { kind: "theo", grp: student.gender === "أنثى" ? "A" : "B" }
+      { kind: "theo", grp: timTheoLetterFor(student.gender, student.group) }
     ];
   }
 
@@ -34344,7 +34518,7 @@ async function timCodesPollCheck() {
           <input id="timattctl-doc-toggle" type="checkbox" ${flags.doctor ? "checked" : ""} class="w-5 h-5 shrink-0 accent-[#5B63F6]" />
         </label>
         <label class="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-white cursor-pointer">
-          <span class="text-xs font-bold text-slate-700">المندوب/المندوبة يستطيع التحضير <span class="block text-[10px] font-normal text-slate-400 mt-0.5">إيقافها يجعل كشوفات المندوب للقراءة فقط داخل التطبيق فقط — وليست منعاً من الخادم: المندوب يعمل برمز الأدمن نفسه، فلا يستطيع الخادم تمييزه. لإيقاف المندوب نهائياً: غيّر رمز الأدمن من «الإعدادات» (سوبر أدمن)، أو أزل دوره من «المستخدمون (Google)».</span></span>
+          <span class="text-xs font-bold text-slate-700">المندوب/المندوبة يستطيع التحضير <span class="block text-[10px] font-normal text-slate-400 mt-0.5">إيقافها يمنع حفظ المندوب من التطبيق ومن الخادم نفسه (الخادم يميّز المندوب بإثبات Google ويرفض حفظه) — ويبقى له الاطلاع والطباعة. هذا هو مفتاح إيقاف تحضير المندوب.</span></span>
           <input id="timattctl-rep-toggle" type="checkbox" ${flags.rep ? "checked" : ""} class="w-5 h-5 shrink-0 accent-[#5B63F6]" />
         </label>
         <div class="flex flex-wrap items-center gap-2">

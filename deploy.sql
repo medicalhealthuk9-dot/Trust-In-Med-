@@ -153,6 +153,27 @@
 --      refuses deletes/disables/confirmations with an honest
 --      "SQL not run yet" message instead of pretending success.
 --
+--  18. tim_rep_attendance_fix8.sql            (FIX 8, 2026-12-10 — NEW,
+--      run once, AFTER #17 tim_admin_tools_fix6.sql AND after
+--      tim_rep_attendance.sql (Fix 1), tim_privacy94.sql (§94),
+--      tim_published_schedule_scoped.sql and tim_accounts_fix2.sql
+--      (#13): Rep attendance editing + theory A/B letter fix. Adds
+--      tim_rep_get_roster94() and tim_rep_get_roster_overrides()
+--      (JWT-only Rep roster reads — without them the Rep's sheets
+--      were empty); flips rep_can_mark to TRUE (owner decision
+--      2026-12-10 — the in-app toggle stays the kill-switch);
+--      REDEFINES tim_roster_theo_letter, tim_get_my_attendance
+--      (two-argument caller-bound form only) and
+--      tim_get_schedule_for_me_jwt() so the theory letter accepts
+--      the cloud's 'انثى' spelling and never defaults an unknown
+--      gender to 'A'. Until #18 runs, the Rep roster stays empty
+--      (honest "SQL not run yet" banner) and Rep saves are refused
+--      by the old rep_can_mark=false starting state. NEVER re-run
+--      an earlier file afterwards or the FIX-8 gates silently drop
+--      — put later changes in a NEW file appended here. NEVER
+--      re-run tim_my_attendance.sql (it would resurrect the
+--      un-gated one-argument tim_get_my_attendance overload).
+--
 --  OWNER SQL STILL TO RUN (from the student audit — the client now
 --  names each file honestly instead of failing silently):
 --   * tim_rate_limit.sql (#7) — online code-guessing lockout; until
