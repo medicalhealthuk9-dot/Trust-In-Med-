@@ -14156,7 +14156,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         TIM_ROSTER94.status = (_re === "not_found") ? "no-doctor-row"
           : (_re === "duplicate") ? "duplicate"
           : (_re === "rpc_missing") ? "missing"
-          : ((_re === "timeout" || _re === "offline")) ? "offline" : "no-code";
+          : ((_re === "timeout" || _re === "offline")) ? "offline"
+          : (_re === "no-job") ? "no-job"
+          : ((_re === "rpc_error" || _re === "exception" || _re === "refused" || _re === "job_number_required")) ? "mint-failed"
+          : "no-code";
         TIM_ROSTER94.lastAttemptAt = now; // throttle recovery attempts too
         return false;
       }
@@ -14232,11 +14235,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // ROSTER-RECOVERY 2026-12-09: re-mint a job-number session when
   // the doctor portal is open but no session code is held in memory
   // (offline/saved boot entry, or a mint that was refused at entry).
-  // Candidates, in order: the bound doctor's job number, the local
-  // users row for the current Google identity, and the integrity-
-  // checked offline record. Minting re-proves the SAME job number
-  // this device already verified — it grants nothing new, and it
-  // never runs for non-doctor personas. Returns the code, or null.
+  // Candidates, in order: the bound doctor's job number, the DURABLE
+  // doctor-profile job number (extState, written by entry itself and
+  // preserved across sign-out — FIX 10), the saved-entry identity,
+  // the session marker, the local users row for the current Google
+  // identity, and the integrity-checked offline record. Minting
+  // re-proves the SAME job number this device already verified — it
+  // grants nothing new, and it never runs for non-doctor personas.
+  // Returns the code, or null.
   // The last failure reason lands on TIM_ROSTER94.recoverError
   // ("not_found" = the job number has no Doctor row in the cloud).
   async function timDoctorRecoverSessionCode() {
@@ -14251,6 +14257,32 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (v && cands.indexOf(v) === -1) cands.push(v);
       };
       try { const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null; if (b && b.jobNumber) push(b.jobNumber); } catch (e) {}
+      // FIX 10 (2026-12-10, owner: sheet empty after entry/reload):
+      // the bound doctor is memory-only, the users cache is empty on
+      // a doctor-testing device, and sign-out wipes the offline
+      // record — so after a reload NO candidate above survives and
+      // the sheet stays empty forever ("no-job" -> "no-code"). The
+      // ONE durable job number entry itself writes is
+      // extState.doctorProfile.googleJobNumber (timGoogleBindDoctor +
+      // saveExtState, localStorage — deliberately preserved across
+      // sign-out: "the college's content, not a session"). Read it
+      // here, plus the saved-entry identity and the session marker.
+      // This grants nothing new: the mint RPC re-proves the number
+      // server-side, and the token itself is never stored.
+      try {
+        if (typeof extState !== "undefined" && extState && extState.doctorProfile) {
+          push(extState.doctorProfile.googleJobNumber || extState.doctorProfile.jobNumber || "");
+        }
+      } catch (e) {}
+      try {
+        if (typeof window !== "undefined" && window && window.__timOfflineIdentity && window.__timOfflineIdentity.jobNumber) push(window.__timOfflineIdentity.jobNumber);
+      } catch (e) {}
+      try {
+        if (typeof localStorage !== "undefined" && typeof TIM_GOOGLE_SESSION_KEY !== "undefined") {
+          const _ms = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null");
+          if (_ms && (_ms.jobNumber || _ms.googleJobNumber)) push(_ms.jobNumber || _ms.googleJobNumber);
+        }
+      } catch (e) {}
       try {
         const em = (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "";
         if (em && typeof timGoogleLoadUsers === "function") {
@@ -14267,7 +14299,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!cands.length) { TIM_ROSTER94.recoverError = "no-job"; return null; }
       for (let i = 0; i < cands.length; i++) {
         const r = await timDoctorMintJobSession({ jobNumber: cands[i] });
-        if (r && r.ok) return timGetAnySessionCode();
+        if (r && r.ok) {
+          // FIX 10: a re-minted token alone leaves the portal
+          // half-bound (name/subject/groups live only in memory).
+          // Re-bind from the cloud row so the whole doctor portal —
+          // not just the roster — works after reload. A lookup
+          // failure must never break the roster: the token is
+          // already minted, so the code is returned regardless.
+          try {
+            if (typeof timGoogleLookupDoctorByJobNumber === "function" && typeof timGoogleBindDoctor === "function") {
+              const lk = await timGoogleLookupDoctorByJobNumber(cands[i]);
+              if (lk && lk.ok && lk.entry) timGoogleBindDoctor(lk.entry, lk.entry.name || "");
+            }
+          } catch (e2) {}
+          return timGetAnySessionCode();
+        }
         if (r && r.error) TIM_ROSTER94.recoverError = r.error;
       }
       return null;
@@ -14303,6 +14349,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (TIM_ROSTER94.status === "loaded") return "";
       const msg = TIM_ROSTER94.status === "no-doctor-row" ? "الكشف فارغ — رقم الوظيفة غير موجود في السحابة؛ اطلب من المشرف العام إعادة إضافة حسابك كدكتور."
         : TIM_ROSTER94.status === "no-code" ? "الكشف فارغ — انتهت جلسة الدكتور على هذا الجهاز ولم تنجح إعادة تفعيلها؛ اضغط «إعادة تفعيل الكشف» بالأسفل، أو أعد الدخول برقم الوظيفة."
+        : TIM_ROSTER94.status === "no-job" ? "الكشف فارغ — لا يوجد رقم وظيفة محفوظ على هذا الجهاز؛ أعد الدخول برقم الوظيفة."
+        : TIM_ROSTER94.status === "mint-failed" ? "الكشف فارغ — تعذّر تفعيل جلسة الدكتور في السحابة (خطوة التفعيل فشلت)؛ تحقق من الإنترنت وحاول «إعادة تفعيل الكشف»، أو أعد الدخول برقم الوظيفة."
         : TIM_ROSTER94.status === "duplicate" ? "الكشف فارغ — رقم الوظيفة مكرر في السحابة؛ أخبر المشرف العام ليصحح التكرار."
         : TIM_ROSTER94.status === "unbound" ? "الكشف فارغ — هذه الجلسة غير مربوطة بدكتور (رمز الدكاترة الموحّد وحده لا يكفي)؛ ادخل برقم وظيفتك أو اختر بطاقتك."
         : TIM_ROSTER94.status === "no-groups" ? "الكشف فارغ — لم تُحدَّد مجموعاتك بعد؛ اطلب من المشرف العام تحديد مجموعاتك."
@@ -17388,7 +17436,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // panels that read it see the same identity as online. The
       // marker alone never grants entry on a later boot — the boot
       // restore re-verifies the GoTrue session server-side.
-      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: id.email, role: id.role, subject: id.subject || "", name: id.name || "", at: new Date().toISOString(), generic: false, offline: !res.online })); } catch (e) {}
+      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: id.email, role: id.role, subject: id.subject || "", name: id.name || "", jobNumber: (id.role === "Doctor" && id.jobNumber) ? id.jobNumber : undefined, at: new Date().toISOString(), generic: false, offline: !res.online })); } catch (e) {}
     } catch (e) {}
     try { timGateEnterSession(id.role); } catch (e) { return { ok: false, reason: "error" }; }
     try { if (!res.online) timOfflineShowBanner(); } catch (e) {}
@@ -18169,6 +18217,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (e === "not_found") return "رقم الوظيفة غير موجود في السحابة — اطلب من المشرف العام إعادة إضافة حسابك كدكتور.";
     if (e === "duplicate") return "رقم الوظيفة مكرر في السحابة — أخبر المشرف العام ليصحح التكرار.";
     if (e === "rpc_missing") return "ملف جلسات الدكتور غير مشغّل في السحابة بعد — أخبر المشرف العام بتشغيل tim_doctor_job_session.sql.";
+    if (e === "rpc_error" || e === "exception" || e === "refused" || e === "job_number_required") return "تعذّر تفعيل جلسة الدكتور في السحابة — تحقق من الإنترنت وحاول مرة أخرى، أو أعد الدخول برقم الوظيفة.";
     if (e === "timeout" || e === "offline") return "لا يوجد اتصال بالإنترنت — تحقق من الاتصال وحاول مرة أخرى.";
     if (e === "no-job") return "لا يوجد رقم وظيفة مربوط بهذه الجلسة — أعد الدخول برقم الوظيفة.";
     return "انتهت الجلسة ولم تنجح إعادة تفعيلها — أعد الدخول برقم الوظيفة.";
@@ -19134,7 +19183,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // FIX 2026-12-07: never carry a remembered "generic" choice
     // forward — generic:false always, so the next sign-in re-shows
     // the رقم القيد prompt for an unlinked student.
-    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, at: new Date().toISOString(), generic: false })); } catch (e) {}
+    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(email), role: role, subject: subject, name: name, jobNumber: (entry && entry.jobNumber) ? String(entry.jobNumber).trim() : undefined, at: new Date().toISOString(), generic: false })); } catch (e) {}
     if (role === "Doctor") {
       // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
       // the first Google sign-in asks for the exact job number the
@@ -20550,7 +20599,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // PHASE2-C (D1/D2): the proven job number mints the session
     // token the code-gated cloud tools accept.
     await timDoctorMintJobSessionOrWarn(entry);
-    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
+    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", jobNumber: timGoogleNormJobNum(entry.jobNumber || ""), at: new Date().toISOString(), generic: false })); } catch (e) {}
     try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
     timGateEnterSession("Doctor");
     showToast("👨‍⚕️ أهلاً " + (entry.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || entry.subject || "") + ".", "success");
@@ -20637,7 +20686,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // PHASE2-C (D1/D2): the proven job number mints the session
     // token the code-gated cloud tools accept.
     await timDoctorMintJobSessionOrWarn(entry);
-    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", at: new Date().toISOString(), generic: false })); } catch (e) {}
+    try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(entry.email), role: "Doctor", subject: entry.subject || "", name: entry.name || "", jobNumber: timGoogleNormJobNum(entry.jobNumber || ""), at: new Date().toISOString(), generic: false })); } catch (e) {}
     try { await timGoogleRecordSignIn(entry.email, entry.name || ""); } catch (e) {}
     try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry("Doctor"); } catch (e2) {} // FIX1-B4: returning-code marker (display only)
     timGateEnterSession("Doctor");
@@ -20875,7 +20924,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const subject = (local && local.subject) || "";
       const name = (local && local.name) || displayName || "";
       const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
-      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: em, role: role, subject: subject, name: name, at: new Date().toISOString(), generic: false })); } catch (e) {}
+      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: em, role: role, subject: subject, name: name, jobNumber: (local && local.jobNumber) ? String(local.jobNumber).trim() : undefined, at: new Date().toISOString(), generic: false })); } catch (e) {}
       // Background only: record the sign-in / cloud lookup. Never awaited, never gates entry.
       try { if (typeof timGoogleRecordSignIn === "function") timGoogleRecordSignIn(em, name).catch(() => {}); } catch (e) {}
       // WIPE 2026-12-07: this path enters synchronously from the LOCAL
