@@ -586,6 +586,12 @@
 
     <!-- MAIN CONTENT AREA -->
     <main id="main-content" style="visibility:hidden" class="flex-1 min-w-0 p-3 sm:p-5 overflow-x-hidden">
+      <!-- PHASE 2 FIX 13 (B2): the in-portal update banner — the
+           gate-only banner (tim-update-banner) is invisible to a
+           signed-in doctor, so a stale build inside the portal had
+           no signal at all. This one lives at the top of the portal
+           itself and is toggled together with the gate banner. -->
+      <button id="tim-update-banner-app" type="button" class="hidden w-full max-w-[1920px] mx-auto mb-3 p-2.5 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-800 font-extrabold text-xs">🔄 يوجد نسخة جديدة من التطبيق — اضغط هنا للتحديث الآن</button>
       <div id="tim-layered-nav-bar" class="max-w-[1920px] mx-auto mb-3 hidden"></div>
       <div id="view-container" class="max-w-[1920px] mx-auto"></div>
     </main>
@@ -708,6 +714,10 @@
     <p id="tim-offline-hint" class="hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 font-bold text-center leading-relaxed">🔑 عائد؟ أدخل إيميلك ورمزك الشخصي للدخول مباشرة — بدون الدخول بـ Google من جديد.</p>
     <button id="tim-app-update-btn" type="button" class="w-full text-[11px] font-bold text-slate-500 underline">🔄 تحديث التطبيق — إذا بقيت على نسخة قديمة اضغط هنا</button>
     <button id="tim-update-banner" type="button" class="hidden w-full p-2.5 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-800 font-extrabold text-xs">🔄 يوجد نسخة جديدة من التطبيق — اضغط هنا للتحديث الآن</button>
+    <!-- PHASE 2 FIX 13 (B1): the running build, honestly on the
+         gate — filled by timFillBuildIds() at boot, so a screenshot
+         can always prove which build a device is on. -->
+    <p class="text-center text-[11px] text-slate-400 font-bold">نسخة التطبيق: <span data-tim-build-id></span></p>
     <!-- UNIFIED-ENTRY 2026-12-08: the old returning email + code form
          lived here. It is gone — the unified box above IS the returning
          path now (the returning-links cache still survives sign-out and
@@ -14436,16 +14446,34 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function timRosterFetch94(force) {
-    // PHASE 2 FIX 4 (row 9/28): a loaded flag from a DEAD session
-    // must not short-circuit the fetch — the code may have been
-    // cleared mid-session (sign-out / reload), and the roster
-    // would then be served stale forever. (A Representative never
-    // holds a code at all — his roster comes from the JWT RPC
-    // below — so this wipe must not run for him.)
-    if (TIM_ROSTER94.loaded && !(typeof timGetAnySessionCode === "function" && timGetAnySessionCode()) && !(typeof ui !== "undefined" && ui && ui.role === "Representative")) {
-      TIM_ROSTER94.loaded = false; TIM_ROSTER94.status = "";
-      try { TIM_ROSTER_BASE = []; } catch (e) {}
-      try { if (typeof timAttState !== "undefined" && timAttState) { timAttState.rosterCache = null; timAttState.rosterCacheSig = ""; } } catch (e) {}
+    // PHASE 2 FIX 13 (C3 — boot poisoning): a fetch that runs
+    // before ANY entry (wrong role, no code at all — e.g. the
+    // render bind chain at boot) must not stamp a status or the
+    // 30 s throttle — it used to write "no-code" + the throttle,
+    // which then blocked the legitimate post-entry fetch for up
+    // to 30 s. Return quietly; the post-entry fetch does the work.
+    const _code0 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+    const _role0 = (typeof ui !== "undefined" && ui && ui.role) ? ui.role : "";
+    if (!_code0 && _role0 !== "Doctor" && _role0 !== "Representative") return false;
+    // PHASE 2 FIX 13 (C1 — the Fix 4 wipe is GONE): a loaded
+    // roster must NOT be blanked when the code is momentarily
+    // null — a transient loss used to flash the sheet to 0/0
+    // mid-work instead of keeping last-loaded names while a
+    // background re-mint runs. Try recovery BEFORE the loaded
+    // early-return; a failed recovery leaves the names AND the
+    // status untouched (throttled, so it is not retried on every
+    // render); a successful recovery forces a fresh fetch with
+    // the new code. (A Representative never holds a code at all
+    // — his roster comes from the JWT RPC below — so recovery
+    // must not run for him.)
+    if (TIM_ROSTER94.loaded && !_code0 && _role0 !== "Representative") {
+      const _recovered = await timDoctorRecoverSessionCode();
+      if (!_recovered) {
+        TIM_ROSTER94.lastAttemptAt = Date.now(); // throttle recovery attempts
+        return TIM_ROSTER94.loaded; // names stay on screen
+      }
+      TIM_ROSTER94.loaded = false; // fresh fetch with the recovered code
+      TIM_ROSTER94.lastAttemptAt = 0; // do not let the throttle block the refresh
     }
     if (TIM_ROSTER94.loaded) return true;
     if (TIM_ROSTER94.loading) return false;
@@ -14677,7 +14705,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         : TIM_ROSTER94.status === "offline" ? "الكشف فارغ — تعذّر الاتصال بالسحابة؛ تحقق من الإنترنت وحاول مرة أخرى."
         : TIM_ROSTER94.status === "refused" ? "الكشف فارغ — رفض الخادم جلب الأسماء؛ تحقق من رمز الدخول وأعد المحاولة."
         : "الكشف فارغ — جارٍ جلب الأسماء من السحابة… إن بقي فارغاً تحقق من الإنترنت وملف tim_privacy94.sql.";
-      return `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-800">⚠️ ${msg} <button type="button" onclick="timRosterRetry94()" class="mt-2 px-3 py-1.5 rounded-lg bg-[#5B63F6] text-white text-xs font-extrabold shadow-sm">🔄 إعادة تفعيل الكشف</button></div>`;
+      // PHASE 2 FIX 13 (B1): name the running build in the banner
+      // itself — a future empty-sheet screenshot is then
+      // self-diagnosing: the build on the screen IS the build that
+      // produced it (the 20:11 screenshot could not prove this).
+      const _bid = (typeof TIM_BUILD_ID !== "undefined" && TIM_BUILD_ID) ? (" — النسخة: " + TIM_BUILD_ID) : "";
+      return `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-800">⚠️ ${msg}${_bid} <button type="button" onclick="timRosterRetry94()" class="mt-2 px-3 py-1.5 rounded-lg bg-[#5B63F6] text-white text-xs font-extrabold shadow-sm">🔄 إعادة تفعيل الكشف</button></div>`;
     } catch (e) { return ""; }
   }
 
@@ -16105,19 +16138,45 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // build for hours. Show an unmissable banner on the gate instead;
   // tapping it forces the update check and reloads when the new
   // build is confirmed.
+  // PHASE 2 FIX 13 (B1): fill every build-id slot on the page
+  // ([data-tim-build-id]) with the running build, so any screen —
+  // gate, portal, or a future empty-sheet screenshot — names the
+  // build it runs. Called at boot and after every render that may
+  // have re-created the slots.
+  function timFillBuildIds() {
+    try {
+      const id = (typeof TIM_BUILD_ID !== "undefined" && TIM_BUILD_ID) ? TIM_BUILD_ID : "";
+      if (!id) return;
+      const els = document.querySelectorAll("[data-tim-build-id]");
+      for (let i = 0; i < els.length; i++) { try { els[i].textContent = id; } catch (e2) {} }
+    } catch (e) {}
+  }
   function timShowUpdateBanner(newId) {
     try {
       const b = document.getElementById("tim-update-banner");
-      if (!b) return;
-      b.classList.remove("hidden");
-      if (!b.dataset.timUpdateBound) {
-        b.dataset.timUpdateBound = "1";
-        b.addEventListener("click", function () { try { if (typeof timForceAppUpdate === "function") timForceAppUpdate(); } catch (e) {} });
+      if (b) {
+        b.classList.remove("hidden");
+        if (!b.dataset.timUpdateBound) {
+          b.dataset.timUpdateBound = "1";
+          b.addEventListener("click", function () { try { if (typeof timForceAppUpdate === "function") timForceAppUpdate(); } catch (e) {} });
+        }
+      }
+      // PHASE 2 FIX 13 (B2): the in-portal banner rides with the
+      // gate banner — a signed-in doctor must see the same signal
+      // inside the portal, where he actually works.
+      const b2 = document.getElementById("tim-update-banner-app");
+      if (b2) {
+        b2.classList.remove("hidden");
+        if (!b2.dataset.timUpdateBound) {
+          b2.dataset.timUpdateBound = "1";
+          b2.addEventListener("click", function () { try { if (typeof timForceAppUpdate === "function") timForceAppUpdate(); } catch (e) {} });
+        }
       }
     } catch (e) {}
   }
   function timHideUpdateBanner() {
     try { const b = document.getElementById("tim-update-banner"); if (b) b.classList.add("hidden"); } catch (e) {}
+    try { const b2 = document.getElementById("tim-update-banner-app"); if (b2) b2.classList.add("hidden"); } catch (e) {}
   }
   function timBindAppUpdateBtn() {
     try {
@@ -18641,6 +18700,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (typeof saveExtState === "function") saveExtState();
       }
     } catch (e) {}
+    // PHASE 2 FIX 13 (A3): persist the job number in the session
+    // marker too, exactly like the job-number paths — the offline
+    // saver reads the marker, so without it no offline record is
+    // ever saved for a personal-code doctor (one recovery candidate
+    // fewer than every other doctor entry path).
+    try {
+      if (ident.jobNumber && typeof TIM_GOOGLE_SESSION_KEY !== "undefined") {
+        localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: timGoogleNormEmail(ident.email || ""), role: "Doctor", subject: subj || "", name: ident.name || "", jobNumber: String(ident.jobNumber).trim(), at: new Date().toISOString(), generic: false }));
+      }
+    } catch (e) {}
+    // PHASE 2 FIX 13 (A3): save the offline record NOW (it carries
+    // the job number), not only at the gate tail — a personal-code
+    // doctor's record must exist the moment he is in, so a later
+    // reload/offline re-entry finds it.
+    try { if (typeof timOfflineSaveFromCurrentState === "function") await timOfflineSaveFromCurrentState(); } catch (e) {}
     if (typeof timMarkValidated === "function") { try { timMarkValidated("Doctor"); } catch (e) {} }
     return ident;
   }
@@ -20857,6 +20931,55 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (errEl) errEl.classList.add("hidden");
   }
 
+  // PHASE 2 FIX 13 (A2): the job-number submit, extracted so the
+  // gate and the role-switch paths can reuse it without going
+  // through the Google screen. Two modes, chosen by
+  // timGooglePendingJob.gateDoctor:
+  //  * gateDoctor — the doctor arrived with only the shared Doctor
+  //    access code (no email, no identity): the number ALONE is
+  //    verified against the cloud (lookup by job number) and the
+  //    doctor enters through timGoogleEnterDoctorByJobNumberOnly
+  //    (bind + mint + marker). A wrong number is refused.
+  //  * pair mode (Google first sign-in) — the (email, job number)
+  //    pair is verified, as before.
+  // Returns { ok: true, entry } on success, { ok: false } on a
+  // wrong number, or { ok: "throttled" | "unknown" | "no-subject" }
+  // on those refusals. `showErr` is optional; without it the
+  // refusal is shown as a toast.
+  async function timGoogleJobNumSubmit(val, showErr) {
+    const v0 = String(val || "").trim();
+    const say = msg => { try { if (typeof showErr === "function") showErr(msg); else showToast(msg, "error"); } catch (e) {} };
+    if (!v0) { say("أدخل رقم الوظيفة أولاً."); return { ok: false }; }
+    const pending = (typeof timGooglePendingJob !== "undefined" && timGooglePendingJob) ? timGooglePendingJob : { email: "", name: "" };
+    if (pending.gateDoctor) {
+      const entry = await timGoogleEnterDoctorByJobNumberOnly(v0);
+      if (!entry) { say("رقم الوظيفة غير صحيح — تأكد من الرقم أو اطلب من المشرف العام."); return { ok: false }; }
+      if (entry.error === "throttled") { say("محاولات كثيرة — انتظر 10 دقائق وحاول مرة أخرى."); return { ok: "throttled" }; }
+      if (entry.error === "unknown") { say("تعذّر التحقق من رقم الوظيفة — تحقق من الإنترنت وحاول مرة أخرى."); return { ok: "unknown" }; }
+      if (entry.error === "no-subject") { say("هذا الرقم ليس له مادة بعد — اطلب من المشرف العام إضافة المادة."); return { ok: "no-subject" }; }
+      try { timGoogleHideJobNumScreen(); } catch (e) {}
+      return { ok: true, entry: entry };
+    }
+    // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY: verify the
+    // (email, job number) pair server-side; never compare against
+    // a locally stored number. On success, record the verification
+    // in the cloud so later sign-ins enter directly by email.
+    const v = await timGoogleVerifyDoctorPair(pending.email, v0);
+    if (!v || v.ok === "throttled") { say("محاولات كثيرة — انتظر 10 دقائق وحاول مرة أخرى."); return { ok: "throttled" }; }
+    if (v.ok === "unknown") { say("تعذّر التحقق من رقم الوظيفة — تحقق من الإنترنت وحاول مرة أخرى."); return { ok: "unknown" }; }
+    if (!v.ok || !v.entry) { say("رقم الوظيفة غير صحيح — تأكد من الرقم أو اطلب من المشرف العام."); return { ok: false }; }
+    const entry = v.entry;
+    timGoogleHideJobNumScreen();
+    try { await timGoogleMarkJobVerified(pending.email, entry); } catch (e) {}
+    const bound = timGoogleBindDoctor(entry, pending.name);
+    // PHASE2-C (D1/D2): the proven job number mints the session
+    // token the code-gated cloud tools accept.
+    await timDoctorMintJobSessionOrWarn(entry);
+    timGateEnterSession("Doctor");
+    showToast("👨‍⚕️ أهلاً " + (pending.name || entry.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || entry.subject || "") + ".", "success");
+    return { ok: true, entry: entry };
+  }
+
   async function timGooglePromptJobNumber(email, displayName, entry) {
     timGooglePendingJob = { email: timGoogleNormEmail(email), name: displayName || "", entry: entry || null };
     timGoogleShowJobNumScreen();
@@ -20869,24 +20992,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const errEl = document.getElementById("tim-google-jobnum-err");
         const val = el ? String(el.value || "").trim() : "";
         const showErr = msg => { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } };
-        if (!val) { showErr("أدخل رقم الوظيفة أولاً."); return; }
-        // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY: verify the
-        // (email, job number) pair server-side; never compare against
-        // a locally stored number. On success, record the verification
-        // in the cloud so later sign-ins enter directly by email.
-        const v = await timGoogleVerifyDoctorPair(timGooglePendingJob.email, val);
-        if (!v || v.ok === "throttled") { showErr("محاولات كثيرة — انتظر 10 دقائق وحاول مرة أخرى."); return; }
-        if (v.ok === "unknown") { showErr("تعذّر التحقق من رقم الوظيفة — تحقق من الإنترنت وحاول مرة أخرى."); return; }
-        if (!v.ok || !v.entry) { showErr("رقم الوظيفة غير صحيح — تأكد من الرقم أو اطلب من المشرف العام."); return; }
-        const entry = v.entry;
-        timGoogleHideJobNumScreen();
-        try { await timGoogleMarkJobVerified(timGooglePendingJob.email, entry); } catch (e) {}
-        const bound = timGoogleBindDoctor(entry, timGooglePendingJob.name);
-        // PHASE2-C (D1/D2): the proven job number mints the session
-        // token the code-gated cloud tools accept.
-        await timDoctorMintJobSessionOrWarn(entry);
-        timGateEnterSession("Doctor");
-        showToast("👨‍⚕️ أهلاً " + (timGooglePendingJob.name || entry.name || "") + " — فُتحت مادة " + ((bound && bound.subjects[0]) || entry.subject || "") + ".", "success");
+        await timGoogleJobNumSubmit(val, showErr);
       });
     }
     const backBtn = document.getElementById("tim-google-jobnum-back");
@@ -20896,6 +21002,43 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
     const inp = document.getElementById("tim-google-jobnum");
     if (inp) { inp.value = ""; inp.focus(); }
+  }
+
+  // PHASE 2 FIX 13 (A2): a bare "Doctor" role code at the
+  // production gate (or the role-switch screen) proves NOTHING
+  // about WHO the doctor is — it used to open an unbound portal
+  // (no job number, no session, no recovery, and a roster that
+  // answers "unbound"). Instead, the gate now asks for the
+  // doctor's job number FIRST and enters him through the
+  // job-number-only path (cloud-verified, bound, minted, marker
+  // written). A doctor already bound in this page session (his
+  // job number is on the page) enters directly. `from` is a
+  // label for the log ("gate" / "role-switch").
+  function timDoctorPromptJobNumberForGate(from) {
+    try { if (typeof timBoundDoctor === "function") { const b = timBoundDoctor(); if (b && b.jobNumber) { timGateEnterSession("Doctor"); return; } } } catch (e) {}
+    try { timGooglePendingJob = { email: "", name: "", entry: null, gateDoctor: true, from: from || "gate" }; } catch (e) {}
+    try { timGoogleShowJobNumScreen(); } catch (e) {}
+    try {
+      const form = document.getElementById("tim-google-jobnum-form");
+      if (form && !form.dataset.timJobBound) {
+        form.dataset.timJobBound = "1";
+        form.addEventListener("submit", async e => {
+          e.preventDefault();
+          const el = document.getElementById("tim-google-jobnum");
+          const errEl = document.getElementById("tim-google-jobnum-err");
+          const val = el ? String(el.value || "").trim() : "";
+          const showErr = msg => { if (errEl) { errEl.textContent = msg; errEl.classList.remove("hidden"); } };
+          await timGoogleJobNumSubmit(val, showErr);
+        });
+      }
+      const backBtn = document.getElementById("tim-google-jobnum-back");
+      if (backBtn && !backBtn.dataset.timJobBound) {
+        backBtn.dataset.timJobBound = "1";
+        backBtn.addEventListener("click", () => timGoogleHideJobNumScreen());
+      }
+      const inp = document.getElementById("tim-google-jobnum");
+      if (inp) { inp.value = ""; inp.focus(); }
+    } catch (e) {}
   }
 
   // PHASE2-C (D1/D2) 2026-12-09: mint a server-side doctor session
@@ -20923,10 +21066,42 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const data = rr && rr.data;
       if (data && data.ok && data.session_token) {
         try { window.__timDoctorCode = data.session_token; } catch (e) {}
+        // PHASE 2 FIX 13 (C2): remember WHEN this token was minted
+        // and when it dies (the server expires it after 12 h) — the
+        // client never knew before, so a doctor who entered in the
+        // morning crossed the boundary mid-evening with a dead
+        // token and no refresh was ever attempted.
+        try {
+          const _now = Date.now();
+          window.__timDoctorMintedAt = _now;
+          let _exp = null;
+          if (data.expires_at) { const _t = Date.parse(data.expires_at); if (!isNaN(_t)) _exp = _t; }
+          window.__timDoctorExpiresAt = _exp || (_now + 12 * 60 * 60 * 1000);
+        } catch (e) {}
         return { ok: true };
       }
       return { ok: false, error: (data && data.error) || "refused" };
     } catch (e) { return { ok: false, error: "exception" }; }
+  }
+  // PHASE 2 FIX 13 (C2): re-mint a doctor session token while the
+  // doctor is ACTIVE, before it expires — never let a background
+  // expiry interrupt mid-attendance. Called from the 3-minute
+  // update poll (timCheckForUpdate) and on tab-visible. The old
+  // token is replaced ONLY by a successful mint; a failed refresh
+  // keeps the old token (it may still be live) and the roster
+  // stays on screen. Returns true when the session is live
+  // (still fresh, or re-minted), false otherwise. No-ops when
+  // there is no session at all.
+  async function timDoctorSessionRefreshIfNeeded() {
+    try {
+      const exp = (typeof window !== "undefined" && window.__timDoctorExpiresAt) || 0;
+      if (!exp) return false;
+      if (exp - Date.now() > 60 * 60 * 1000) return true;
+      const job = (typeof extState !== "undefined" && extState && extState.doctorProfile && extState.doctorProfile.googleJobNumber) ? String(extState.doctorProfile.googleJobNumber).trim() : "";
+      if (!job) return false;
+      const r = await timDoctorMintJobSession({ jobNumber: job });
+      return !!(r && r.ok);
+    } catch (e) { return false; }
   }
   async function timDoctorMintJobSessionOrWarn(entry) {
     const r = await timDoctorMintJobSession(entry);
@@ -32872,6 +33047,12 @@ async function timCodesPollCheck() {
     sheets: [],            // normalized cloud sheets (memory only)
     sheetsSig: "",
     sheetsAvailable: null, // null = unknown yet, false = SQL not run
+    sheetsFetchedOk: false, // PHASE 2 FIX 13 (D): true only after a
+    // code-backed / Rep-JWT sheets fetch returned ok IN THIS PAGE
+    // SESSION — distinguishes "fetched empty" from "never fetched".
+    // A Doctor save with this false must verify first, never upload
+    // blind: every client lock check reads `sheets`, which is empty
+    // on a fresh page or when the fetch failed.
     fetchingSheets: false,
     lastSheetFetchAt: 0,
     overrides: [],         // normalized roster overrides (memory only)
@@ -33177,6 +33358,7 @@ async function timCodesPollCheck() {
         const rrep = await timAttRpc("tim_rep_list_attendance_sheets", {}, 12000);
         if (rrep.ok && !(rrep.data && rrep.data.ok === false)) {
           timAttState.sheetsAvailable = true;
+          timAttState.sheetsFetchedOk = true; // PHASE 2 FIX 13 (D): verified-fresh
           const items = timAttNormalizeSheets(rrep.data);
           const sig = JSON.stringify(items);
           if (sig !== timAttState.sheetsSig) {
@@ -33213,6 +33395,7 @@ async function timCodesPollCheck() {
       const res = await timAttRpc("tim_get_attendance", { p_code: code70 || "", p_subject: null }, 12000);
       if (res.ok) {
         timAttState.sheetsAvailable = true;
+        timAttState.sheetsFetchedOk = true; // PHASE 2 FIX 13 (D): verified-fresh
         const items = timAttNormalizeSheets(res.data);
         const sig = JSON.stringify(items);
         if (sig !== timAttState.sheetsSig) {
@@ -33700,6 +33883,27 @@ async function timCodesPollCheck() {
     // via the date picker) is refused for a Doctor — Admin / Super
     // Admin corrections are exempt.
     if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && timAttLectureAlreadyUploaded(sheet)) { showToast("تم رفع هذا الكشف من قبل — التحضير مرفوع مسبقاً، لا يمكن رفعه مرتين. أنشئ محاضرة جديدة لتحضير جديد.", "error"); return; }
+    // PHASE 2 FIX 13 (D): a Doctor save must never upload BLIND.
+    // Every client-side lock check above reads timAttState.sheets,
+    // which is EMPTY on a fresh page or when the sheets fetch failed
+    // — exactly when the session is dead (Issue 1) — so the sheet
+    // opens editable and the save would upload over a cloud row the
+    // device cannot see, with the server rule as the ONLY backstop.
+    // Ensure a verified-fresh list first; if it still cannot be
+    // verified, refuse with the TRUE reason instead of uploading.
+    // Admin / Super Admin / Rep paths are unchanged (Rep keeps his
+    // JWT flow + rep_can_mark gate, above).
+    if (typeof ui !== "undefined" && ui && ui.role === "Doctor" && !timAttState.sheetsFetchedOk) {
+      await timAttFetchSheets(true);
+      if (!timAttState.sheetsFetchedOk) {
+        showToast("تعذّر التأكد من حالة الكشف في السحابة — تحقق من الإنترنت وأعد المحاولة.", "error");
+        return;
+      }
+      // The fresh list may reveal this lecture is already uploaded:
+      // re-run the lock checks instead of uploading blind.
+      if (timAttSheetLocked(sheet)) { showToast(timAttLockedLabel(), "warning"); return; }
+      if (timAttLectureAlreadyUploaded(sheet)) { showToast("تم رفع هذا الكشف من قبل — التحضير مرفوع مسبقاً، لا يمكن رفعه مرتين. أنشئ محاضرة جديدة لتحضير جديد.", "error"); return; }
+    }
     let code = timAttStaffCode();
     // PHASE 2 FIX 4 (row 28): re-mint before refusing the save —
     // a session code that died on reload is recoverable, and the
@@ -34113,7 +34317,7 @@ async function timCodesPollCheck() {
     return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-4">
       <div>
-        <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 التحضير — كشوفات الحضور</h3>
+        <h3 class="text-sm font-extrabold text-[#5B63F6] flex items-center gap-2">📋 التحضير — كشوفات الحضور <span class="text-[10px] font-bold text-slate-400">نسخة التطبيق: ${TIM_BUILD_ID}</span></h3>
         <p class="text-[11px] text-slate-500 mt-0.5">التحضير لكل مادة على حدة: اختر المادة والمحاضرة والمجموعة، علّم الحضور والغياب، ثم «💾 حفظ ورفع» — قبل الحفظ لا يُنشر أي شيء، وبعده يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته. الكشف المرفوع يُقفل ولا يمكن للدكتور تعديله أو رفعه مرتين — التصحيح للأدمن والسوبر أدمن والمندوب (عند تفعيل صلاحيته).</p>
       </div>
 
@@ -36735,6 +36939,47 @@ async function timCodesPollCheck() {
       jobNumber: (data.jobNumber || data.job_number || "") ? String(data.jobNumber || data.job_number) : "" };
   }
 
+  // PHASE 2 FIX 13 (A1 — §67 entry wrote NO durable job number):
+  // resolve this doctor's job number from the cloud Google row
+  // (matched by NAME — the Fix 4 §1 backfill proves the linkage;
+  // tim_doctor_login itself returns no email / job_number). The
+  // RPC may one day return them; the ident fields win when present.
+  // Returns { jobNumber, email } (either may be "") — never throws.
+  async function timDoctorAcctResolveJobNumber(ident) {
+    try {
+      const byIdent = String((ident && (ident.jobNumber || ident.job_number)) || "").trim();
+      const emIdent = (typeof timGoogleNormEmail === "function")
+        ? timGoogleNormEmail((ident && ident.email) || "")
+        : String((ident && ident.email) || "").trim().toLowerCase();
+      if (byIdent) return { jobNumber: (typeof timGoogleNormJobNum === "function") ? timGoogleNormJobNum(byIdent) : byIdent, email: emIdent };
+      // Email-keyed cloud lookup first (authoritative when present).
+      if (emIdent && typeof timGoogleLookup === "function") {
+        try {
+          const v = await timGoogleLookup(emIdent, { cloudOnly: true });
+          if (v && !v._fromLocal && v.jobNumber) return { jobNumber: String(v.jobNumber).trim(), email: emIdent };
+        } catch (e) {}
+      }
+      // Name-keyed cloud lookup: the §67 account is keyed by NAME.
+      const nm = String((ident && ident.name) || "").trim();
+      if (nm && typeof supabaseClient !== "undefined" && supabaseClient) {
+        try {
+          const res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,role,subject,name,active,job_number,job_verified_at,doctor_type,prac_group,theo_groups").eq("name", nm), 6000);
+          const rows = (res && Array.isArray(res.data)) ? res.data : (res && res.data ? [res.data] : []);
+          const d = rows.find(r => r && String(r.role) === "Doctor" && r.active !== false && r.job_number);
+          if (d) return { jobNumber: String(d.job_number).trim(), email: (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(d.email || "") : String(d.email || "").trim().toLowerCase() };
+        } catch (e) {}
+      }
+      // Last resort: the device's own users cache, by lowercased name.
+      try {
+        if (typeof timGoogleLoadUsers === "function") {
+          const row = timGoogleLoadUsers().find(u => u && String(u.name || "").trim().toLowerCase() === nm.toLowerCase() && u.jobNumber);
+          if (row) return { jobNumber: String(row.jobNumber).trim(), email: emIdent || ((typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(row.email || "") : String(row.email || "").trim().toLowerCase()) };
+        }
+      } catch (e) {}
+      return { jobNumber: "", email: emIdent };
+    } catch (e) { return { jobNumber: "", email: "" }; }
+  }
+
   // Called by the gate (assemble §67) ONLY after timValidateCode
   // returned null for the entered code. On a match: bind the session
   // (identity + his private code retained like a Doctor code +
@@ -36764,15 +37009,49 @@ async function timCodesPollCheck() {
     try { window.__timDoctorCode = val; } catch (e) {}
     try { window.__timSessionCode = null; } catch (e) {}
     if (typeof timMarkValidated === "function") { try { timMarkValidated("Doctor"); } catch (e) {} }
+    // PHASE 2 FIX 13 (A1): a §67 login used to persist NOTHING
+    // durable — no job number (the login RPC returns none), no
+    // session marker, no mint — so after ANY reload the doctor had
+    // zero recovery candidates and the sheet stayed empty forever.
+    // Resolve the job number from the cloud row by NAME, then
+    // persist it exactly like the job-number paths do: extState
+    // (durable), session marker (offline record), and a real
+    // session token (the private code is not a session token, so
+    // the code-gated roster RPCs refuse it). A failed mint keeps
+    // the private code (current behaviour); a missing job number
+    // keeps the entry but the roster fails honestly — the Super
+    // Admin must add the number for that name.
+    let _resolved = { jobNumber: "", email: "" };
+    try { if (typeof timDoctorAcctResolveJobNumber === "function") _resolved = await timDoctorAcctResolveJobNumber(ident) || _resolved; } catch (e) {}
+    if (_resolved.jobNumber) {
+      if (!ident.jobNumber) ident.jobNumber = _resolved.jobNumber;
+      if (!ident.email && _resolved.email) ident.email = _resolved.email;
+      try {
+        const m = await timDoctorMintJobSession({ jobNumber: _resolved.jobNumber });
+        if (!m || !m.ok) { /* keep the private code; entry still opens */ }
+      } catch (e) {}
+    }
     // Lock the portal's doctor identity to his account name — the
     // same field the (now hidden) selector used to write.
     try {
       if (typeof extState !== "undefined" && extState) {
         if (!extState.doctorProfile || typeof extState.doctorProfile !== "object") extState.doctorProfile = {};
         extState.doctorProfile.doctorName = ident.name;
+        if (_resolved.email) extState.doctorProfile.googleEmail = _resolved.email;
+        if (_resolved.jobNumber) extState.doctorProfile.googleJobNumber = _resolved.jobNumber;
+        if (ident.subjects && ident.subjects[0]) extState.doctorProfile.googleSubject = ident.subjects[0];
         if (typeof saveExtState === "function") saveExtState();
       }
     } catch (e) {}
+    try {
+      if (_resolved.jobNumber && typeof TIM_GOOGLE_SESSION_KEY !== "undefined") {
+        localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: _resolved.email || "", role: "Doctor", subject: (ident.subjects && ident.subjects[0]) || "", name: ident.name || "", jobNumber: _resolved.jobNumber, at: new Date().toISOString(), generic: false }));
+      }
+    } catch (e) {}
+    // PHASE 2 FIX 13 (A1): save the offline record NOW (it carries
+    // the resolved job number) — same reason as the personal-code
+    // path: the record must exist the moment he is in.
+    try { if (typeof timOfflineSaveFromCurrentState === "function") await timOfflineSaveFromCurrentState(); } catch (e) {}
     return ident;
   }
 
@@ -40583,6 +40862,16 @@ async function timCodesPollCheck() {
     try {
       const role = await timValidateCode(code);
       if (role) {
+        // PHASE 2 FIX 13 (A2): same as the boot gate — a bare
+        // shared "Doctor" code must not open an unbound portal.
+        // Clear the old session, close the modal, then ask for the
+        // job number and enter through the cloud-verified path.
+        if (role === "Doctor" && typeof timDoctorPromptJobNumberForGate === "function") {
+          timRoleSwitchClearSession76(false);
+          timRoleSwitchCloseModal76();
+          timDoctorPromptJobNumberForGate();
+          return;
+        }
         timRoleSwitchClearSession76(false);
         timRoleSwitchCloseModal76();
         timGateEnterSession(role);
@@ -41056,6 +41345,16 @@ async function timCodesPollCheck() {
         // Super Admin session for the codes-management form.
         timGateSwitchPreEnter79(false); // GATESWITCH79 (§79): switch mode only — clear the old session + leave switch mode first (a no-op at boot)
         try { if (typeof timGateRememberCodeEntry === "function") timGateRememberCodeEntry(role); } catch (e2) {} // FIX1-B4: returning-code marker (display only)
+        // PHASE 2 FIX 13 (A2): a bare shared "Doctor" code proves
+        // NOTHING about WHO the doctor is — it used to open an
+        // unbound portal (no job number, no session token, no
+        // recovery, roster answers "unbound"). Ask for the job
+        // number FIRST and enter through the cloud-verified
+        // job-number path instead. Every other role enters as before.
+        if (role === "Doctor" && typeof timDoctorPromptJobNumberForGate === "function") {
+          timDoctorPromptJobNumberForGate();
+          return;
+        }
         timGateEnterSession(role); // ROLESWITCH76 (§76): the gate entry lives in ONE shared function now (role_switch76.js) — this call IS the block it replaced, verbatim.
         return;
       }
@@ -42740,6 +43039,11 @@ async function timCodesPollCheck() {
     const now = Date.now();
     if (!fromTimer && now - timAutoUpdate.lastCheckAt < timAutoUpdate.THROTTLE_MS) return;
     timAutoUpdate.lastCheckAt = now;
+    // PHASE 2 FIX 13 (C2): the 3-minute poll is also the doctor
+    // session's heartbeat — re-mint the token while the doctor is
+    // active, before the 12 h expiry can interrupt mid-attendance.
+    // No-ops (cheap) when there is no doctor session at all.
+    try { if (typeof timDoctorSessionRefreshIfNeeded === "function") await timDoctorSessionRefreshIfNeeded(); } catch (e) {}
     try {
       if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
         const reg = await navigator.serviceWorker.getRegistration();
@@ -43011,6 +43315,7 @@ async function timCodesPollCheck() {
     initAccessGateListeners();
     initProdGate();
     timStartAutoUpdate();
+    try { if (typeof timFillBuildIds === "function") timFillBuildIds(); } catch (e) {} // PHASE 2 FIX 13 (B1): name the running build on the gate
     githubPullLiveData(true);
     // PWA INSTALL 2026-12-07: Google sign-in is a full-page OAuth redirect
     // to accounts.google.com (Google forbids sign-in inside embedded
