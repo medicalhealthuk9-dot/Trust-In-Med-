@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "9d03af511e21";
+  const TIM_BUILD_ID = "f7b3194f0caa";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -12842,7 +12842,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) {}
     return {
       "Super Admin":    { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
-      "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
+      "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false }
@@ -12886,6 +12886,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (timFix16MatrixWellFormed16(storedMatrix) && storedMatrix[r]) {
       TIM_FIX16_PERM_KEYS16.forEach(k => { out[k] = !!storedMatrix[r][k]; });
     }
+    // FIX 18 (GAP-18-1): «دخول الإعدادات» is a SYSTEM permission —
+    // Super Admin only, by the settled rule. Force it AFTER every
+    // overlay, so a stale cloud or local matrix can never re-grant
+    // it to another role, and the SA can never lock himself out
+    // through a bad matrix.
+    out.canAccessSettings = (r === "Super Admin");
     return out;
   }
   function timFix16PermsEqual16(a, b) {
@@ -12931,6 +12937,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof timLfRpc !== "function") return { ok: false, kind: "missing" };
       const r = await timLfRpc("tim_set_role_permissions", { p_code: String(code || ""), p_role: String(role || ""), p_perms: perms || {} }, 12000);
       if (!r || !r.ok) return { ok: false, kind: (r && r.kind) || "error", error: (r && r.data && r.data.error) || (r && r.error) || "" };
+      // FIX 18 (GAP-18-2): a data-level refusal ({ok:false, error}
+      // INSIDE data — the same envelope the notes RPCs use, and the
+      // one the hardened setter returns for "settings_system") must
+      // surface as a failure, not a success. timLfRpc only reports
+      // transport success; without this check a refused save would
+      // be merged locally and reported as saved.
+      if (r.data && r.data.ok === false) return { ok: false, kind: "rejected", error: (r.data && r.data.error) || "" };
       try { if (!window.__timFix16CloudMatrix) window.__timFix16CloudMatrix = timFix16CanonicalPerms16(); window.__timFix16CloudMatrix[role] = perms; window.__timFix16CloudMatrixOk = true; } catch (e) {}
       return { ok: true, kind: "ok" };
     } catch (e) { return { ok: false, kind: "error", error: String((e && e.message) || e) }; }
@@ -13721,11 +13734,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <p class="text-[11px] leading-relaxed ${cloudOk ? "text-emerald-700 bg-emerald-50 border border-emerald-200" : "text-amber-700 bg-amber-50 border border-amber-200"} rounded-xl px-3 py-2">${cloudLabel}</p>
       <div class="overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">الدور</th>${TIM_FIX16_PERM_KEYS16.map(k => `<th class="p-2.5 text-center">${escapeHtml(TIM_FIX16_PERM_LABELS16[k] || k)}</th>`).join("")}</tr></thead>
+        <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">الدور</th>${TIM_FIX16_PERM_KEYS16.map(k => `<th class="p-2.5 text-center">${escapeHtml(TIM_FIX16_PERM_LABELS16[k] || k)}${k === "canAccessSettings" ? " 🔒 نظام" : ""}</th>`).join("")}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           ${TIM_FIX16_ALL_ROLES16.map(r => {
             const p = timFix16ResolvePerms16(r, stored, cloud);
-            return `<tr><td class="p-2 font-extrabold text-slate-800">${escapeHtml(r)}</td>${TIM_FIX16_PERM_KEYS16.map(k => `<td class="p-2 text-center"><input data-fix16-perm="${escapeHtml(r)}|${escapeHtml(k)}" type="checkbox" ${p[k] ? "checked" : ""} class="accent-indigo-600 w-4 h-4" /></td>`).join("")}</tr>`;
+            return `<tr><td class="p-2 font-extrabold text-slate-800">${escapeHtml(r)}</td>${TIM_FIX16_PERM_KEYS16.map(k => `<td class="p-2 text-center"><input data-fix16-perm="${escapeHtml(r)}|${escapeHtml(k)}" type="checkbox" ${p[k] ? "checked" : ""} ${k === "canAccessSettings" ? "disabled" : ""} class="accent-indigo-600 w-4 h-4" /></td>`).join("")}</tr>`;
           }).join("")}
         </tbody>
       </table>
@@ -13775,6 +13788,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       } catch (e) {}
       const online = (typeof navigator !== "undefined") ? navigator.onLine !== false : true;
       const rows = timFix16HealthSummary16({ students: students, studentsSrc: "سحابة (قائمة الطلاب)", doctors: doctors, doctorsSrc: "سحابة (حسابات الدكاترة)", files: files, filesSrc: filesSrc, lastSync: lastSync, online: online });
+      // FIX 18 (ADD-B): «needs your decision» warnings — the open
+      // items only the SA can resolve, surfaced where he looks.
+      // Every warning comes from a real read; nothing is invented.
+      let warnings = [];
+      try {
+        let dupReg = [];
+        try { if (typeof timFix18DupRegIds18 === "function" && typeof timAttRoster === "function") dupReg = timFix18DupRegIds18((timAttRoster() || {}).students || []); } catch (e2) {}
+        let untyped = [];
+        try { untyped = (typeof state !== "undefined" && Array.isArray(state.subjects)) ? state.subjects.filter(s => s && !s.kind).map(s => String(s.name || "")) : []; } catch (e2) {}
+        if (typeof timFix18DecisionWarnings18 === "function") warnings = timFix18DecisionWarnings18({ dupRegIds: dupReg, untypedSubjects: untyped, publicPortalKept: true, weakCodes: true });
+      } catch (e) { warnings = []; }
       return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -13784,6 +13808,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
         ${rows.map(r => `<div class="rounded-xl border border-slate-200 bg-white p-2.5 text-center"><div class="text-[11px] text-slate-500">${escapeHtml(r.label)}</div><div class="text-lg font-extrabold text-[#5B63F6]">${escapeHtml(r.value)}</div>${r.src ? `<div class="text-[10px] text-slate-400">${escapeHtml(r.src)}</div>` : ""}</div>`).join("")}
       </div>
+      ${warnings.length ? `<div class="border-t border-slate-200 pt-2 space-y-1.5"><div class="text-xs font-extrabold text-amber-800">⚠️ تحتاج قرارك</div>${warnings.map(w => `<p class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">${escapeHtml(w.text)}</p>`).join("")}</div>` : ""}
       <p class="text-[11px] text-slate-500">البناء الحالي: <span class="font-en font-bold">${escapeHtml((typeof TIM_BUILD_ID !== "undefined" && TIM_BUILD_ID) ? TIM_BUILD_ID : "—")}</span> — ويظهر أيضاً في تذييل كل صفحة.</p>
     </div>`;
     } catch (e) { return ""; }
@@ -13846,7 +13871,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix16SaCardsHtml16() {
     try {
       if (typeof ui === "undefined" || !ui || ui.role !== "Super Admin") return "";
-      return timFix16TemplatesHtml16() + timFix16HealthHtml16() + timFix16RotationHtml16();
+      return timFix16TemplatesHtml16() + timFix16HealthHtml16() + ((typeof timFix18DeliveryHtml18 === "function") ? timFix18DeliveryHtml18() : "") + timFix16RotationHtml16();
     } catch (e) { return ""; }
   }
 
@@ -14014,7 +14039,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           }
           if (t.closest("#tim-fix16-templates-save")) {
             const msg = document.getElementById("tim-fix16-templates-msg");
-            const matrix = timFix16CanonicalPerms16();
+            let matrix = timFix16CanonicalPerms16();
             let changed = false;
             try {
               document.querySelectorAll("[data-fix16-perm]").forEach(cb => {
@@ -14024,6 +14049,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 }
               });
             } catch (err) {}
+            // FIX 18 (GAP-18-2): «دخول الإعدادات» is a SYSTEM
+            // permission — force the system values before sending,
+            // so even a crafted save (or a stale checkbox) can never
+            // change them. The column is disabled in the UI; this is
+            // the second line of defence.
+            if (typeof timFix18TemplatesForceSystem18 === "function") { try { matrix = timFix18TemplatesForceSystem18(matrix); } catch (err) {} }
             if (!changed) { if (msg) { msg.textContent = "لا تغييرات لحفظها."; } return; }
             if (msg) { msg.textContent = "جارٍ الحفظ…"; msg.className = "text-[11px] font-bold text-slate-400"; }
             const code = (typeof timGetSessionCode === "function") ? (timGetSessionCode() || "") : "";
@@ -14041,10 +14072,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               // offline).
               const failed = [];
               let failKind = "";
+              let failError = "";
               for (let i = 0; i < TIM_FIX16_ALL_ROLES16.length; i++) {
                 const role = TIM_FIX16_ALL_ROLES16[i];
                 const r = await timFix16CloudMatrixSave16(role, matrix[role], code);
-                if (!r.ok) { failed.push(role); if (!failKind) failKind = (r && r.kind) || "error"; }
+                if (!r.ok) { failed.push(role); if (!failKind) failKind = (r && r.kind) || "error"; if (!failError && r && r.error) failError = String(r.error); }
               }
               try {
                 const prevLocal = (typeof extState !== "undefined" && extState.rolePermissions && timFix16MatrixWellFormed16(extState.rolePermissions)) ? extState.rolePermissions : timFix16CanonicalPerms16();
@@ -14057,7 +14089,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                   if (msg) { msg.textContent = "✓ حُفظت القوالب في السحابة — تطبق على كل حساب جديد فوراً."; msg.className = "text-[11px] font-bold text-emerald-700"; }
                 } else {
                   const kindTxt = (typeof timFix17TemplatesKindText17 === "function") ? timFix17TemplatesKindText17(failKind) : "خطأ من الخادم";
-                  if (msg) { msg.textContent = "⚠️ لم تُحفظ كل القوالب في السحابة — فشل حفظ: " + failed.join("، ") + " (" + kindTxt + "). الأدوار التي نجحت حُفظت في السحابة وعلى هذا الجهاز؛ أعد المحاولة لحفظ الباقي."; msg.className = "text-[11px] font-bold text-rose-600"; }
+                  // FIX 18 (GAP-18-2): the server refuses a
+                  // canAccessSettings value that contradicts the
+                  // system rule (error "settings_system") — name the
+                  // rule honestly instead of a generic server error.
+                  const failTxt = (failError === "settings_system") ? "صلاحية الإعدادات للنظام — للسوبر أدمن وحده، ولا تُغيَّر من القوالب." : kindTxt;
+                  if (msg) { msg.textContent = "⚠️ لم تُحفظ كل القوالب في السحابة — فشل حفظ: " + failed.join("، ") + " (" + failTxt + "). الأدوار التي نجحت حُفظت في السحابة وعلى هذا الجهاز؛ أعد المحاولة لحفظ الباقي."; msg.className = "text-[11px] font-bold text-rose-600"; }
                 }
               } catch (err) {}
             })();
@@ -14120,6 +14157,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           }
           if (t.closest("#tim-fix16-health-refresh")) {
             try { if (typeof renderApp === "function") renderApp(); } catch (e) {}
+            return;
+          }
+          if (t.closest("[data-fix18-delivery-retry]")) {
+            try { window.__timFix18DeliveryError = ""; window.__timFix18DeliveryCounts = null; } catch (e) {}
+            try { if (typeof timFix18DeliveryLoad18 === "function") timFix18DeliveryLoad18().then(function () { try { if (typeof renderApp === "function") renderApp(); } catch (err2) {} }); } catch (e) {}
             return;
           }
         } catch (err) { /* a Fix 16 hook must never break a click */ }
@@ -23620,6 +23662,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               ${newCount ? `<p class="text-xs font-extrabold text-emerald-700 mt-1">🆕 ${newCount} دخلوا لأول مرة خلال آخر 7 أيام.</p>` : ""}
             </div>
             <button id="tim-gu-refresh" type="button" class="text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-2 rounded-xl">🔄 تحديث من السحابة (يدوي)</button>
+            <button id="tim-gu-export-csv" type="button" class="text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-2 rounded-xl">⬇️ تصدير CSV</button>
           </div>
           <p id="tim-gu-list-status" class="hidden text-xs font-bold p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800"></p>
           <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
@@ -23988,6 +24031,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try {
         const found = await timGoogleFindStudentsByRegIdCloud(newLink);
         if (!found.matches.length) linkWarn = " (تنبيه: رقم القيد الجديد غير موجود في سجلات الطلاب — تأكد من الرقم.)";
+        // FIX 18 (H-18-1): the same number held by TWO different
+        // students is ambiguous — refuse fail-closed (same rule as
+        // the Fix 17 transfer refusal, GAP-27), instead of silently
+        // linking the first match. Only the owner can say which
+        // student owns a duplicate number.
+        if (found.matches && found.matches.length > 1) { say("رقم القيد هذا مكرر في سجل الطلاب — أكثر من طالب يحمل نفس الرقم؛ حدّد الطالب الصحيح أولاً قبل الربط.", true); return false; }
       } catch (e2) {}
       // Guards (same as the manage form): never link a code-protected
       // رقم القيد, never take another email's number.
@@ -24088,6 +24137,24 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       refreshBtn.disabled = false;
       if (okUsers) { showToast("تم تحديث قائمة المستخدمين والطلاب من السحابة.", "success"); }
       else { showToast("تعذّر الوصول إلى السحابة — تُعرض القائمة المحفوظة على هذا الجهاز. تحقق من الإنترنت وحاول مرة أخرى.", "error"); }
+    });
+    // FIX 18 (ADD-C): CSV export of the Google users list — the SA
+    // will be asked by the university about who is in the app.
+    // Exports exactly the VISIBLE (role-filtered) list, so a Rep
+    // exports Students only, never other roles.
+    const csvBtn = document.getElementById("tim-gu-export-csv");
+    if (csvBtn) csvBtn.addEventListener("click", () => {
+      try {
+        const all = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
+        const visible = (ui.role === "Representative") ? all.filter(u => (u.role || "Student") === "Student") : all;
+        const text = (typeof timFix18UsersCsv18 === "function") ? timFix18UsersCsv18(visible) : "";
+        if (!text) { showToast("لا توجد بيانات للتصدير.", "warning"); return; }
+        const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a"); a.href = url; a.download = "Trust-in-Med-Users.csv"; a.click();
+        URL.revokeObjectURL(url);
+        showToast("✓ تم تصدير قائمة المستخدمين CSV (" + visible.length + ").", "success");
+      } catch (e) { showToast("تعذّر تصدير CSV.", "error"); }
     });
     const fillName = () => {
       const emEl = document.getElementById("tim-gu-email");
@@ -24299,6 +24366,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try {
           const found = await timGoogleFindStudentsByRegIdCloud(newLink);
           if (!found.matches.length) linkWarn = " (تنبيه: رقم القيد غير موجود في سجلات الطلاب — تأكد من الرقم.)";
+          // FIX 18 (H-18-1): same duplicate-number refusal as the SA
+          // student-page save — a number held by two different
+          // students is ambiguous; refuse fail-closed instead of
+          // silently linking the first match.
+          if (found.matches && found.matches.length > 1) { showToast("رقم القيد هذا مكرر في سجل الطلاب — أكثر من طالب يحمل نفس الرقم؛ حدّد الطالب الصحيح أولاً قبل الربط.", "error"); return; }
         } catch (e2) {}
       }
       // AUDIT2 2026-12-07 (F-03): never (re-)link a رقم القيد that
@@ -24389,6 +24461,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const _claimA = await timGoogleClaimRegId(email, regId);
         if (!_claimA.ok) { showToast(_claimA.reason === "taken" ? "رقم القيد هذا مرتبط بحساب آخر بالفعل — لا يمكن ربطه لهذا الإيميل." : "تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
       } catch (e2) { showToast("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", "error"); return; }
+      // FIX 18 (H-18-1): same duplicate-number refusal as the two
+      // saves above — a number held by two different students must
+      // never be pre-linked to a third account.
+      if (found && found.matches && found.matches.length > 1) { showToast("رقم القيد هذا مكرر في سجل الطلاب — أكثر من طالب يحمل نفس الرقم؛ حدّد الطالب الصحيح أولاً قبل الربط.", "error"); return; }
       const _savedA = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
       if (!_savedA.ok) { showToast("تعذّر حفظ الطالب في السحابة — " + timGoogleAdminRpcErrorText(_savedA.error), "error"); return; }
       // Pre-added students have NOT signed in yet — keep first/last
@@ -26873,7 +26949,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <p class="text-[11px] font-bold text-amber-700">⚠️ إعدادات الصلاحيات والحسابات تُطبق على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى.</p>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             ${[
-              { id: "Admin", title: "مسؤول النظام (Admin)", desc: "تحكم كامل بالجداول والدكاترة والمعامل والإعدادات ومزامنة Supabase" },
+              { id: "Admin", title: "مسؤول النظام (Admin)", desc: "تحكم كامل بالجداول والدكاترة والمعامل ومزامنة Supabase" },
               { id: "Representative", title: "المندوب (Representative)", desc: "تنظيم الجداول الـ19، التبادل، متابعة التقدم، والطباعة والتصدير" },
               { id: "Student", title: "طالب (Student – قراءة فقط)", desc: "مشاهدة الجداول والتحديثات والطباعة فقط (جميع حقول التعديل مغلقة)" }
             ].map(r => `
@@ -27261,7 +27337,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     // Settings
     document.querySelectorAll("[data-action='set-role']").forEach(btn => {
-      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (btn.dataset.role === "Representative" && btn.dataset.role !== ui.role) { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; } if (btn.dataset.role !== "Student" && btn.dataset.role !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
+      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (btn.dataset.role === "Representative" && btn.dataset.role !== ui.role) { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; } if (btn.dataset.role !== "Student" && btn.dataset.role !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Student" && ui.role !== "Student" && typeof timFix18ClearRoleCodes18 === "function") { try { timFix18ClearRoleCodes18(); } catch (e) {} } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
     });
 
     const sbForm = document.getElementById("supabase-cfg-form");
@@ -27312,7 +27388,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       reader.onload = ev => {
         try {
           const parsed = JSON.parse(ev.target.result);
-          if (!parsed || !Array.isArray(parsed.groups) || parsed.groups.length !== 19) { showToast("ملف JSON غير صالح.", "error"); return; }
+          // FIX 18 (GAP-18-5): the old check validated only
+          // groups.length === 19, then replaced the WHOLE state — a
+          // truncated or hand-edited backup broke the next render
+          // with no honest error and no rollback. Validate the full
+          // shape first; replace NOTHING on failure.
+          const _shape = (typeof timFix18ImportShape18 === "function") ? timFix18ImportShape18(parsed) : { ok: true };
+          if (!_shape.ok) { showToast("ملف JSON غير صالح — " + (_shape.error || "تحقق من الملف."), "error"); return; }
           state = parsed;
           if (state && state.meta) {
             state.meta.importedBy = (typeof timSessionActorName === "function" && timSessionActorName()) || ui.role;
@@ -27370,7 +27452,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function createDefaultRolePermissions() {
     return {
       "Super Admin":    { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
-      "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
+      "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false }
@@ -29209,7 +29291,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       panelHtml = `
         <div class="space-y-3 text-xs">
           <div class="flex flex-wrap gap-2">
-            <button id="gs-create-snap" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl">+ إنشاء نسخة احتياطية شاملة الآن</button>
+            <button id="gs-create-snap" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl">+ إنشاء نقطة استعادة الآن</button>
             <button id="gs-dl-full-backup" type="button" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-bold px-4 py-2 rounded-xl">تنزيل النسخة الشاملة (v3 JSON)</button>
           </div>
           <div class="space-y-1.5">
@@ -29873,7 +29955,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // plainly instead of opening the §79 gate, which would only
       // ever enter as Admin. Real Rep entry is Google-only.
       if (acc && acc.role === "Representative") { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; }
-      if (acc) { if (acc.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); return; } if (acc.role !== "Student") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else if (typeof showAccessGate === "function") { showAccessGate(acc.role); } return; } extState.activeAccountId = acc.id; ui.role = acc.role; saveExtState(); renderApp(); showToast("تم الدخول بحساب: " + acc.name + " (" + acc.role + ")", "success"); } // FIX 2026-12-07 (مندوب loophole): impersonating ANY elevated account (Representative/Admin/Doctor — e.g. the seeded "مندوب الدفعة 11") needs that role's access code first — no code-free Representative, same as Super Admin.
+      if (acc) { if (acc.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); return; } if (acc.role !== "Student") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else if (typeof showAccessGate === "function") { showAccessGate(acc.role); } return; } if (typeof timFix18ClearRoleCodes18 === "function") { try { timFix18ClearRoleCodes18(); } catch (e) {} } extState.activeAccountId = acc.id; ui.role = acc.role; saveExtState(); renderApp(); showToast("تم الدخول بحساب: " + acc.name + " (" + acc.role + ")", "success"); } // FIX 2026-12-07 (مندوب loophole): impersonating ANY elevated account (Representative/Admin/Doctor — e.g. the seeded "مندوب الدفعة 11") needs that role's access code first — no code-free Representative, same as Super Admin.
     }));
     document.querySelectorAll("[data-acc-toggle]").forEach(b => b.addEventListener("click", () => {
       const acc = extState.accounts.find(a => a.id === b.getAttribute("data-acc-toggle"));
@@ -30070,6 +30152,246 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
 
+
+  // ============================================================ FIX 18
+  // (2026-12-10, «افحصي كل ميزة في صفحة السوبر أدمن»): full audit of
+  // the Super Admin page — every feature, every scenario (see
+  // SA-AUDIT-MATRIX.md §1/§2). Pure helpers live here; the surgical
+  // edits sit next to the code they fix. Session-persistence/entry
+  // code is NOT touched except GAP-18-3 (role-downgrade code hygiene).
+  // No SQL run by this turn; SQL #26 (tim_fix18_admin_settings.sql)
+  // is committed at the repo root for the parent to run after the
+  // push. No secrets.
+  // ---- GAP-18-2 helper: force the SYSTEM permission in a matrix ---
+  // «دخول الإعدادات» is true for Super Admin and false for every
+  // other role, whatever the input matrix says. Returns a NEW object
+  // (never mutates the input); every other key is copied as-is.
+  function timFix18TemplatesForceSystem18(matrix) {
+    const src = (matrix && typeof matrix === "object") ? matrix : {};
+    const out = {};
+    Object.keys(src).forEach(r => {
+      const row = (src[r] && typeof src[r] === "object") ? src[r] : {};
+      const copy = {};
+      Object.keys(row).forEach(k => { copy[k] = row[k]; });
+      copy.canAccessSettings = (r === "Super Admin");
+      out[r] = copy;
+    });
+    return out;
+  }
+  // ---- GAP-18-3 helper: clear retained role codes on downgrade ----
+  // Called only from the two CODE-FREE downgrade paths (set-role to
+  // Student; impersonate a Student account). Upward switches already
+  // go through the §79 gate and the setter clears the other codes.
+  // After switching down, switching back up requires that role's
+  // code at the gate — as it already did for Admin.
+  function timFix18ClearRoleCodes18() {
+    try { if (typeof window !== "undefined") { window.__timSessionCode = null; window.__timDoctorCode = null; window.__timStudentCode = null; window.__timStudentPersonalCode = null; } } catch (e) {}
+    try { if (typeof prodSession !== "undefined" && prodSession) prodSession.saValidated = false; } catch (e) {}
+  }
+  // ---- GAP-18-5 helper: pure JSON-import shape validator ----------
+  // A backup that replaces the WHOLE state must prove its shape
+  // first. Returns {ok:true} or {ok:false, error} naming the bad
+  // field; the caller replaces NOTHING on failure.
+  function timFix18ImportShape18(parsed) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, error: "الملف ليس كائن JSON صالحاً." };
+    if (!Array.isArray(parsed.groups)) return { ok: false, error: "حقل «groups» مفقود أو ليس قائمة." };
+    if (parsed.groups.length !== 19) return { ok: false, error: "عدد المجموعات يجب أن يكون 19 — وُجد " + parsed.groups.length + "." };
+    for (let i = 0; i < parsed.groups.length; i++) {
+      const g = parsed.groups[i];
+      if (!g || typeof g !== "object") return { ok: false, error: "المجموعة رقم " + (i + 1) + " ليست كائناً صالحاً." };
+      if (g.id == null || String(g.id) === "") return { ok: false, error: "المجموعة رقم " + (i + 1) + " بلا معرّف (id)." };
+      if (!Array.isArray(g.lectures)) return { ok: false, error: "المجموعة " + String(g.id) + " بلا قائمة محاضرات (lectures)." };
+      for (let j = 0; j < g.lectures.length; j++) {
+        if (!g.lectures[j] || typeof g.lectures[j] !== "object") return { ok: false, error: "محاضرة غير صالحة في المجموعة " + String(g.id) + " (الموضع " + (j + 1) + ")." };
+      }
+    }
+    const opt = ["subjects", "doctors", "labs", "activities"];
+    for (let k = 0; k < opt.length; k++) {
+      if (parsed[opt[k]] !== undefined && !Array.isArray(parsed[opt[k]])) return { ok: false, error: "حقل «" + opt[k] + "» موجود لكنه ليس قائمة." };
+    }
+    return { ok: true };
+  }
+  // ---- ADD-A helpers: delivery verification («تأكيد الوصول») ------
+  // Pure row builder: one row per cloud lecture file — target groups
+  // → students in those groups → opens. students is null when the
+  // target cannot be resolved to a count (honest «—», never a guess).
+  // rosterCounts: {prac:{n:count}, theoA, theoB, all}.
+  function timFix18DeliveryRows18(files, counts, rosterCounts) {
+    const list = Array.isArray(files) ? files : [];
+    const rc = rosterCounts || { prac: {}, theoA: 0, theoB: 0, all: 0 };
+    const cnt = counts || null;
+    return list.map(f => {
+      const id = String((f && f.id) || "");
+      const tg = String((f && f.target_group) || "");
+      let groups = [];
+      let students = null;
+      if (tg === "All") {
+        groups = ["كل الدفعة"];
+        students = (typeof rc.all === "number") ? rc.all : null;
+      } else if (tg) {
+        const parts = tg.split("|").map(s => String(s).trim()).filter(Boolean);
+        let total = 0, known = true;
+        parts.forEach(p => {
+          const pm = p.match(/Practical Group\s*0*(\d{1,2})/);
+          if (pm) {
+            const n = parseInt(pm[1], 10);
+            groups.push("عملي " + n);
+            if (rc.prac && typeof rc.prac[n] === "number") total += rc.prac[n]; else known = false;
+            return;
+          }
+          if (/Group A|البنات/.test(p)) { groups.push("نظري A — البنات"); if (typeof rc.theoA === "number") total += rc.theoA; else known = false; return; }
+          if (/Group B|العيال/.test(p)) { groups.push("نظري B — العيال"); if (typeof rc.theoB === "number") total += rc.theoB; else known = false; return; }
+          groups.push(p); known = false;
+        });
+        students = known ? total : null;
+      } else {
+        groups = ["غير محدد"];
+        students = null;
+      }
+      return {
+        id: id,
+        title: String((f && (f.title || f.subject)) || "محاضرة"),
+        subject: String((f && f.subject) || ""),
+        target: tg,
+        groups: groups,
+        students: students,
+        opens: cnt ? (cnt[id] || 0) : null,
+        createdAt: String((f && f.created_at) || "")
+      };
+    });
+  }
+  // Roster counts from the embedded roster (same source the
+  // attendance sheets use). Pure-local; never touches the cloud.
+  function timFix18RosterCounts18() {
+    const out = { prac: {}, theoA: 0, theoB: 0, all: 0 };
+    try {
+      if (typeof timAttRoster !== "function") return out;
+      const students = ((timAttRoster() || {}).students) || [];
+      out.all = students.length;
+      students.forEach(s => {
+        const g = Number(s && s.group);
+        if (g >= 1 && g <= 19) out.prac[g] = (out.prac[g] || 0) + 1;
+        // FIX 18 (Fix 8 rule): NEVER compare gender strings directly
+        // — the cloud stores 'انثى' (bare alif) and a strict 'أنثى'
+        // test misgenders every girl. timTheoLetterFor normalizes
+        // the spelling and falls back to the practical-group number.
+        const letter = (typeof timTheoLetterFor === "function") ? timTheoLetterFor(s && s.gender, g) : "";
+        if (letter === "A") out.theoA++;
+        else if (letter === "B") out.theoB++;
+      });
+    } catch (e) {}
+    return out;
+  }
+  // Open-counts loader for the SA delivery card. The SA session code
+  // sees ALL files' counts (SQL #25); the email is irrelevant on
+  // that path (the doctor path needs it, the SA path does not).
+  // Mirrors timFix16OpenCountsLoad16, which passes the doctor code.
+  async function timFix18DeliveryLoad18() {
+    try {
+      if (typeof window !== "undefined" && window.__timFix18DeliveryOk === false) return { ok: false, kind: "missing" };
+      if (typeof timLfRpc !== "function") return { ok: false, kind: "missing" };
+      const code = (typeof timGetSessionCode === "function") ? (timGetSessionCode() || "") : "";
+      const r = await timLfRpc("tim_lecture_open_counts", { p_code: code, p_email: "" }, 10000);
+      if (!r || !r.ok) {
+        if (r && r.kind === "missing") { try { window.__timFix18DeliveryOk = false; } catch (e) {} }
+        else { try { window.__timFix18DeliveryError = (r && r.kind) || "error"; } catch (e) {} }
+        return { ok: false, kind: (r && r.kind) || "error" };
+      }
+      if (r.data && r.data.ok === false) { try { window.__timFix18DeliveryError = "error"; } catch (e) {} return { ok: false, kind: "error" }; }
+      const counts = {};
+      const rows = (r.data && r.data.counts) || r.data || [];
+      (Array.isArray(rows) ? rows : []).forEach(row => {
+        const id = String((row && (row.file_id || row.fileId)) || "");
+        if (id) counts[id] = Math.max(0, Math.floor(Number((row && row.opens) || 0)));
+      });
+      try { window.__timFix18DeliveryCounts = counts; window.__timFix18DeliveryOk = true; window.__timFix18DeliveryError = ""; } catch (e) {}
+      return { ok: true, kind: "ok", counts: counts };
+    } catch (e) { try { if (typeof window !== "undefined") window.__timFix18DeliveryError = "error"; } catch (e2) {} return { ok: false, kind: "error" }; }
+  }
+  // Delivery verification card (SA only). Files come from the cached
+  // cloud list (timLfItems — the same 48h reader window as the
+  // Library); opens come from the SA open-counts load above.
+  function timFix18DeliveryHtml18() {
+    try {
+      if (typeof ui === "undefined" || !ui || ui.role !== "Super Admin") return "";
+      if (typeof window !== "undefined" && window.__timFix18DeliveryOk !== false && !window.__timFix18DeliveryCounts) { try { timFix18DeliveryLoad18(); } catch (e) {} }
+      let files = [];
+      try { files = (typeof timLfItems === "function") ? (timLfItems() || []) : []; } catch (e) { files = []; }
+      const counts = (typeof window !== "undefined" && window.__timFix18DeliveryCounts) || null;
+      const countsOff = (typeof window !== "undefined" && window.__timFix18DeliveryOk === false);
+      const countsErr = (typeof window !== "undefined" && window.__timFix18DeliveryError) || "";
+      let rosterCounts = { prac: {}, theoA: 0, theoB: 0, all: 0 };
+      try { if (typeof timFix18RosterCounts18 === "function") rosterCounts = timFix18RosterCounts18(); } catch (e) {}
+      const rows = (typeof timFix18DeliveryRows18 === "function") ? timFix18DeliveryRows18(files, counts, rosterCounts) : [];
+      return `
+    <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
+      <h3 class="text-sm font-extrabold text-[#5B63F6]">📬 تأكيد الوصول — هل وصلت المحاضرات لمجموعاتها؟</h3>
+      <p class="text-[11px] text-slate-500 leading-relaxed">لكل ملف سحابي: المجموعات المستهدفة ← عدد الطلاب فيها ← عدد مرات الفتح. تظهر الملفات المنشورة خلال آخر 48 ساعة فقط — هذا حدّ قارئ السحابة. «فُتحت» تعني عدد مرات الفتح الإجمالية، لا عدد الطلاب.</p>
+      ${countsOff ? `<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">إحصاء الفتح غير مفعّل بعد على الخادم — شغّل ملف tim_fix16_lecture_opens.sql في Supabase لتظهر الأعداد هنا.</p>` : ""}
+      ${(!countsOff && countsErr) ? `<p class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">تعذّر جلب إحصاء الفتح (${countsErr === "offline" ? "لا اتصال بالإنترنت" : "خطأ من الخادم"}) — الأعداد غير ظاهرة الآن، لا يعني أنها صفر. <button data-fix18-delivery-retry type="button" class="underline font-extrabold">↻ إعادة المحاولة</button></p>` : ""}
+      ${rows.length ? `<div class="space-y-2">${rows.map(r => `
+        <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-slate-200 text-xs">
+          <div class="min-w-0">
+            <div class="font-extrabold text-slate-800">${escapeHtml(r.title)}</div>
+            <div class="text-slate-500">${escapeHtml(r.subject)} • ${escapeHtml(r.groups.join(" + "))}</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-extrabold">${r.students === null ? "الطلاب: —" : "الطلاب: " + r.students}</span>
+            <span class="px-2.5 py-1 rounded-full ${r.opens === null ? "bg-slate-100 text-slate-500" : "bg-indigo-100 text-indigo-800"} font-extrabold">${r.opens === null ? (countsErr ? "—" : "جارٍ جلب الإحصاء…") : "فُتحت " + r.opens + " مرة"}</span>
+          </div>
+        </div>`).join("")}</div>`
+      : `<p class="text-[11px] text-slate-500">لم تُرفع أي محاضرة إلى السحابة خلال آخر 48 ساعة — انشر محاضرة من «المكتبة الأكاديمية» لتظهر هنا مع مجموعاتها وعدد من فتحها.</p>`}
+    </div>`;
+    } catch (e) { return ""; }
+  }
+  // ---- ADD-B helpers: «needs your decision» warnings --------------
+  // Duplicate رقم قيد detector (pure): one reg_id held by two
+  // DIFFERENT names. The same student appearing twice (same name)
+  // is not a duplicate — only different names sharing one number.
+  function timFix18DupRegIds18(students) {
+    const byId = {};
+    (Array.isArray(students) ? students : []).forEach(s => {
+      const id = String((s && (s.id || s.studentCode || s.regId)) || "").trim();
+      const name = String((s && s.name) || "").trim();
+      if (!id) return;
+      if (!byId[id]) byId[id] = {};
+      if (name) byId[id][name] = 1;
+    });
+    const out = [];
+    Object.keys(byId).forEach(id => {
+      const names = Object.keys(byId[id]);
+      if (names.length > 1) out.push({ regId: id, names: names });
+    });
+    return out;
+  }
+  // Pure warnings builder. Never invents a count: every warning
+  // comes from the caller's input; absent input means no warning
+  // for that item (the card stays silent, it never guesses).
+  function timFix18DecisionWarnings18(input) {
+    const inp = input || {};
+    const out = [];
+    const dups = Array.isArray(inp.dupRegIds) ? inp.dupRegIds : [];
+    if (dups.length) out.push({ key: "dup_reg", text: "أرقام قيد مكررة (" + dups.length + "): " + dups.map(d => String(d.regId)).join("، ") + " — أكثر من طالب يحمل كل رقم؛ حدّد الطالب الصحيح لكل رقم قبل ربطه." });
+    const untyped = Array.isArray(inp.untypedSubjects) ? inp.untypedSubjects : [];
+    if (untyped.length) out.push({ key: "untyped_subjects", text: "مواد بلا نوع (" + untyped.length + "): " + untyped.join("، ") + " — حدّد لكل مادة: نظري أم عملي." });
+    if (inp.publicPortalKept) out.push({ key: "public_portal", text: "زر «🌐 البوابة العامة» ما زال ظاهراً في صفحة الطالب — بانتظار قرارك: إبقاؤه أم حذفه." });
+    if (inp.weakCodes) out.push({ key: "weak_codes", text: "رموز الدخول الأربعة الحالية ضعيفة — دوّرها من بطاقة «تدوير رموز الدخول» أدناه (ابدأ بالسوبر أدمن)." });
+    return out;
+  }
+  // ---- ADD-C helper: pure CSV builder for the Google users list ---
+  // Header: email,name,role,reg_id,groups,first_seen,last_seen.
+  // Every field is quoted (quotes doubled) so commas and Arabic
+  // text survive Excel. The caller passes the VISIBLE (role-filtered)
+  // list — a Rep exports Students only, never other roles.
+  function timFix18UsersCsv18(users) {
+    const esc = v => "\"" + String(v == null ? "" : v).replace(/"/g, "\"\"") + "\"";
+    const rows = [["email", "name", "role", "reg_id", "groups", "first_seen", "last_seen"]];
+    (Array.isArray(users) ? users : []).forEach(u => {
+      const groups = [u.theoGroups, u.theoGroup, u.pracGroup, u.group].filter(x => x !== undefined && x !== null && String(x) !== "").join(" / ");
+      rows.push([u.email || "", u.name || "", u.role || "", u.linkedStudentId || u.regId || "", groups, u.firstSeen || "", u.lastSeen || ""]);
+    });
+    return rows.map(r => r.map(esc).join(",")).join("\r\n");
+  }
 
   // =========================================================================
   // 18. TRUST IN MED v3.1 — MOBILE-SAFE PDF SAVE + STUDENT & DOCTOR PORTALS

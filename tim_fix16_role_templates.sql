@@ -51,7 +51,7 @@ alter table public.tim_role_permissions enable row level security;
 -- never overwritten by a re-run.
 insert into public.tim_role_permissions (role, perms) values
   ('Super Admin',    '{"canAdd":true,"canEdit":true,"canDelete":true,"canApprove":true,"canUploadFiles":true,"canViewLibrary":true,"canDownloadFiles":true,"canExportReports":true,"canAccessSettings":true}'::jsonb),
-  ('Admin',          '{"canAdd":true,"canEdit":true,"canDelete":true,"canApprove":true,"canUploadFiles":true,"canViewLibrary":true,"canDownloadFiles":true,"canExportReports":true,"canAccessSettings":true}'::jsonb),
+  ('Admin',          '{"canAdd":true,"canEdit":true,"canDelete":true,"canApprove":true,"canUploadFiles":true,"canViewLibrary":true,"canDownloadFiles":true,"canExportReports":true,"canAccessSettings":false}'::jsonb),
   ('Doctor',         '{"canAdd":true,"canEdit":true,"canDelete":false,"canApprove":false,"canUploadFiles":true,"canViewLibrary":true,"canDownloadFiles":true,"canExportReports":true,"canAccessSettings":false}'::jsonb),
   ('Representative', '{"canAdd":true,"canEdit":true,"canDelete":true,"canApprove":false,"canUploadFiles":true,"canViewLibrary":true,"canDownloadFiles":true,"canExportReports":true,"canAccessSettings":false}'::jsonb),
   ('Student',        '{"canAdd":false,"canEdit":false,"canDelete":false,"canApprove":false,"canUploadFiles":false,"canViewLibrary":true,"canDownloadFiles":true,"canExportReports":true,"canAccessSettings":false}'::jsonb)
