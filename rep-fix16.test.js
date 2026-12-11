@@ -392,7 +392,7 @@ section("11. Render — sections render for the right role only");
   const absFns = loadFnsWithConsts(["timFix16AbsenceRows16", "timFix16AbsenceAllowance16", "timFix16AbsenceHtml16"], {
     ui: { role: "Student" },
     extState: { studentProfile: { studentId: "27120034" } },
-    timMyAttState: { data: { entries: [
+    timMyAttState: { regId: "27120034", data: { entries: [
       { subject: "Pathology", status: "P" }, { subject: "Pathology", status: "P" }, { subject: "Pathology", status: "A" },
       { subject: "Microbiology", status: "P" }, { subject: "Microbiology", status: "P" }, { subject: "Microbiology", status: "P" }, { subject: "Microbiology", status: "P" }
     ], held: { Pathology: 3, Microbiology: 4 } } },

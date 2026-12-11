@@ -156,9 +156,9 @@ check("theo letter from theoGroup/gender", PURE.timFix12TheoLetterOf({ theoGroup
   const a = PURE.timFix12AttAnalytics(sheets, roster);
   check("analytics: 3 sheets counted", a.sheetsCount === 3);
   check("analytics: Pathology rate 3/6 = 50%", (a.subjects.find(s => s.subject === "Pathology") || {}).rate === 50, JSON.stringify(a.subjects));
-  check("analytics: at-risk = سعيد (0%) + خالد (50%), worst first", a.atRisk.length === 2 && a.atRisk[0].name === "سعيد علي" && a.atRisk[0].pct === 0 && a.atRisk[1].name === "خالد حسن" && a.atRisk[1].pct === 50, JSON.stringify(a.atRisk));
+  check("analytics: at-risk = سعيد (0%) + خالد (33% held), worst first", a.atRisk.length === 2 && a.atRisk[0].name === "سعيد علي" && a.atRisk[0].pct === 0 && a.atRisk[1].name === "خالد حسن" && a.atRisk[1].pct === 33, JSON.stringify(a.atRisk));
   check("analytics: أحمد 3/3 = 100% not at risk", a.atRisk.every(x => x.name !== "أحمد محمد"));
-  check("analytics: group prac-17 rate 50%, theo-B 100%", (a.groups.find(g => g.key === "prac-17") || {}).rate === 50 && (a.groups.find(g => g.key === "theo-B") || {}).rate === 100);
+  check("analytics: group prac-17 rate 50%, theo-B 33% held", (a.groups.find(g => g.key === "prac-17") || {}).rate === 50 && (a.groups.find(g => g.key === "theo-B") || {}).rate === 33);
   check("analytics: roster row without group counted as unmatched, never guessed", a.unmatched === 1 && a.studentsCounted === 3);
   check("analytics: empty sheets → empty", PURE.timFix12AttAnalytics([], roster).sheetsCount === 0 && PURE.timFix12AttAnalytics([], roster).atRisk.length === 0);
 }

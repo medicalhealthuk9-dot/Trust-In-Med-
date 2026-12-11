@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "a3595d3c70bb";
+  const TIM_BUILD_ID = "e465718d9d0f";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1128,6 +1128,16 @@
       const canvases = timRenderTableCanvases20(title, headers, rows, subtitle || "");
       const blob = buildOfflinePdfBlobFromCanvases(canvases);
       const previewUrls = canvases.map(c => c.toDataURL("image/jpeg", 0.85));
+      // FIX 22 (owner bug 2026-12-11): on a phone the report must
+      // land as a real file via the share sheet (printer / Files /
+      // Telegram) with download fallback — the preview modal's
+      // auto-download silently never reached his phone.
+      if (timIsMobile20()) {
+        const how = await timShareOrDownload20(blob, filename || "TRUST_IN_MED_Report.pdf", title);
+        if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف في هاتفك.", "success");
+        else if (how === "downloaded") showToast("تم تنزيل ملف PDF إلى هاتفك — افتحه من التنزيلات للطباعة أو الرفع.", "success");
+        return how !== "cancelled";
+      }
       if (typeof savePdfBlobReliably === "function") {
         await savePdfBlobReliably(blob, filename || "TRUST_IN_MED_Report.pdf", "", { previewUrls: previewUrls, pageCount: canvases.length });
       } else {
@@ -13409,19 +13419,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix16AbsenceRows16(entries, held) {
     const per = {};
     (Array.isArray(entries) ? entries : []).forEach(e => {
-      const s = String((e && e.subject) || "عام");
-      if (!per[s]) per[s] = { subject: s, attended: 0, held: 0 };
+      const s = String((e && e.subject) || "").trim();
+      if (!s) return; // FIX 22: never invent a «عام» subject
+      if (!per[s]) per[s] = { subject: s, attended: 0, held: 0, hasHeld: false };
       if (e && e.status === "P") per[s].attended++;
     });
     const heldMap = (held && typeof held === "object") ? held : {};
     Object.keys(heldMap).forEach(s => {
-      if (!per[s]) per[s] = { subject: String(s), attended: 0, held: 0 };
+      if (!per[s]) per[s] = { subject: String(s), attended: 0, held: 0, hasHeld: false };
       per[s].held = Math.max(0, Math.floor(Number(heldMap[s]) || 0));
+      per[s].hasHeld = true;
     });
     return Object.keys(per).sort().map(s => {
       const r = per[s];
-      const pct = r.held > 0 ? Math.round((r.attended / r.held) * 100) : null;
-      return { subject: r.subject, attended: r.attended, held: r.held, pct: pct, allowed: timFix16AbsenceAllowance16(r.attended, r.held) };
+      // FIX 22: missing/zero held, or attended > held (scope mismatch),
+      // is «لا بيانات» — never a fabricated allowance («حضرت 5 من 0»).
+      const noData = !r.hasHeld || r.held <= 0 || r.attended > r.held;
+      const pct = noData ? null : Math.round((r.attended / r.held) * 100);
+      return { subject: r.subject, attended: r.attended, held: r.held, pct: pct, noData: noData,
+        below75: !noData && (r.attended / r.held) < 0.75,
+        allowed: noData ? 0 : timFix16AbsenceAllowance16(r.attended, r.held) };
     });
   }
   function timFix16AbsenceHtml16() {
@@ -13429,7 +13446,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof ui === "undefined" || !ui || ui.role !== "Student") return "";
       const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
       if (!prof.studentId) return "";
-      const data = (typeof timMyAttState !== "undefined" && timMyAttState.data) || null;
+      const data = (typeof timMyAttState !== "undefined" && timMyAttState.data && String(timMyAttState.regId || "") === String(prof.studentId)) ? timMyAttState.data : null; // FIX 22: never another student's rows
       // FIX 17 (GAP-8): the old code showed «جارٍ جلب ملخص حضورك…»
       // FOREVER whenever data was absent — including after a failed
       // load (offline / missing RPC / refused). The load state now
@@ -13466,13 +13483,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     </div>`;
       return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-2">
-      <h3 class="text-sm font-extrabold text-[#5B63F6]">🛡️ كم محاضرة أستطيع أن أغيبها؟ <span class="text-[11px] font-bold text-slate-400">(قبل النزول عن 75%)</span></h3>
+      <h3 class="text-sm font-extrabold text-[#5B63F6]">🛡️ كم محاضرة أستطيع أن أغيبها؟ <span class="text-[11px] font-bold text-slate-400">(كل الفترات — قبل النزول عن 75%)</span></h3>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         ${rows.map(r => `
-        <div class="rounded-xl border ${r.pct !== null && r.pct < 75 ? "border-rose-300 bg-rose-50" : "border-slate-200 bg-white"} p-2.5">
+        <div class="rounded-xl border ${r.below75 ? "border-rose-300 bg-rose-50" : "border-slate-200 bg-white"} p-2.5">
           <div class="text-xs font-extrabold text-slate-800">${escapeHtml(r.subject)}</div>
-          <div class="text-[11px] text-slate-500 mt-0.5">حضرت ${r.attended} من ${r.held}${r.pct !== null ? ` — ${r.pct}%` : ""}</div>
-          <div class="text-[11px] font-extrabold mt-0.5 ${r.allowed > 0 ? "text-emerald-700" : "text-rose-700"}">${r.allowed > 0 ? `تستطيع أن تغيب ${r.allowed} محاضرة بعد` : (r.pct !== null && r.pct < 75 ? "أنت دون 75% — لا تغب عن أي محاضرة قادمة" : "لا غياب إضافي مسموح الآن")}</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">${r.noData ? "لا بيانات كافية بعد" : `حضرت ${r.attended} من ${r.held} — ${r.pct}%`}</div>
+          <div class="text-[11px] font-extrabold mt-0.5 ${r.allowed > 0 ? "text-emerald-700" : "text-rose-700"}">${r.noData ? "لا بيانات — لا يمكن حساب الغياب المسموح بعد" : (r.allowed > 0 ? `تستطيع أن تغيب ${r.allowed} محاضرة بعد` : (r.below75 ? "أنت دون 75% — لا تغب عن أي محاضرة قادمة" : "لا غياب إضافي مسموح الآن"))}</div>
         </div>`).join("")}
       </div>
     </div>`;
@@ -29489,8 +29506,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // without the Fix 19 builder the dataset is honestly empty.)
       const rep = (typeof timFix19UnivReportData19 === "function") ? timFix19UnivReportData19() : { rows: [], range: { from: "", to: "" } };
       let rows19 = rep.rows;
-      if (typeof ui !== "undefined" && ui && ui.role === "Student" && ui.studentRegId) {
-        rows19 = rows19.filter(r => String(r.student.id || "") === String(ui.studentRegId));
+      if (typeof ui !== "undefined" && ui && ui.role === "Student") {
+        const myReg22 = (typeof timFix3LinkedRegId === "function") ? timFix3LinkedRegId() : "";
+        rows19 = myReg22 ? rows19.filter(r => String(r.student.id || "") === String(myReg22)) : []; // FIX 22 fail closed
       }
       const periodLabel = timAttCtlPeriodLabel(timFix19UnivUi19.period) + (rep.range.from ? " (" + rep.range.from + " ← " + rep.range.to + ")" : "");
       const rows = [];
@@ -29510,6 +29528,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function renderReportsView() {
+    if (extUi.reportType === "attendance") { try { if (typeof timAttFetchSheets === "function") timAttFetchSheets(false); } catch (e) {} } // FIX 22 fetch on entry
     const ds = getReportDataset(extUi.reportType);
     return `
       <div class="space-y-4">
@@ -29522,6 +29541,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div class="flex flex-wrap gap-2">
               <button id="rep-pdf-btn" type="button" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl">تصدير PDF</button>
               <button id="rep-csv-btn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl">تصدير CSV</button>
+              <button id="rep-xlsx-btn" type="button" class="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl">تصدير Excel</button>
               <button id="rep-print-btn" type="button" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold px-3.5 py-2 rounded-xl">طباعة</button>
             </div>
           </div>
@@ -30465,7 +30485,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const repCsv = document.getElementById("rep-csv-btn");
     if (repCsv) repCsv.addEventListener("click", () => {
       const ds = getReportDataset(extUi.reportType);
-      exportCsvRows(ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".csv");
+      timExportCsv20(ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".csv");
+    });
+    const repXl = document.getElementById("rep-xlsx-btn");
+    if (repXl) repXl.addEventListener("click", async () => {
+      const ds = getReportDataset(extUi.reportType);
+      try {
+        const XLSX = (typeof timResultsLoadXlsx === "function") ? await timResultsLoadXlsx() : null;
+        if (XLSX) {
+          const ws = XLSX.utils.aoa_to_sheet([ds.headers].concat(ds.rows));
+          const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "تقرير");
+          const blob = new Blob([XLSX.write(wb, { bookType: "xlsx", type: "array" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          await timShareOrDownload20(blob, "TRUST_IN_MED_" + extUi.reportType + ".xlsx", ds.title);
+        } else await timExportCsv20(ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".csv");
+      } catch (e) { showToast("تعذّر تصدير Excel.", "error"); }
     });
     const repPrint = document.getElementById("rep-print-btn");
     if (repPrint) repPrint.addEventListener("click", () => {
@@ -32274,7 +32307,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     (rows || []).forEach(r => {
       if (!r || !r.subject) return;
       const pct = timFix9AttPct(r.present, r.held);
-      if (pct !== null && pct < 75) out.push({ subject: r.subject, pct: pct });
+      // FIX 22: exact fraction — 149/200 = 74.5% displays 75% but IS below.
+      if (pct !== null && (Number(r.present) || 0) / (Number(r.held) || 1) < 0.75) out.push({ subject: r.subject, pct: pct });
     });
     return out;
   }
@@ -32489,51 +32523,63 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // shape (local {name, studentCode, pracGroup, theoGroup, gender}
   // or cloud {name, reg_id, group_name, theo_group, prac_group}).
   function timFix12AttAnalytics(sheets, students) {
+    // FIX 22: ONE held denominator. Per student: held = dated, not
+    // future sheets in HIS scope (prac group + theo letter by gender
+    // fold / group fallback), marked or not. Subject/group rate =
+    // present / (held sheets x roster students in that scope).
+    // No marks but held > 0 -> pct 0 and at-risk (visible, not
+    // invisible). Duplicate keys / present+absent counted once.
     const norm = timFix12NormName;
-    const bySubject = {}, byGroup = {};
-    const perStudent = {};
-    (sheets || []).forEach(sh => {
-      if (!sh) return;
-      const subj = String(sh.subject || "");
-      const kind = String(sh.kind || "");
-      const grp = String(sh.grp || "");
-      const pay = (sh.payload && typeof sh.payload === "object") ? sh.payload : {};
-      const pres = Array.isArray(pay.present) ? pay.present : [];
-      const abs = Array.isArray(pay.absent) ? pay.absent : [];
-      if (!bySubject[subj]) bySubject[subj] = { subject: subj, held: 0, present: 0, marks: 0 };
-      bySubject[subj].held++;
-      bySubject[subj].present += pres.length;
-      bySubject[subj].marks += pres.length + abs.length;
-      const gk = kind === "theo" ? ("theo-" + grp) : ("prac-" + grp);
-      if (!byGroup[gk]) byGroup[gk] = { key: gk, kind: kind, grp: grp, held: 0, present: 0, marks: 0 };
-      byGroup[gk].held++;
-      byGroup[gk].present += pres.length;
-      byGroup[gk].marks += pres.length + abs.length;
-      pres.forEach(k => { const key = norm(k); if (!perStudent[key]) perStudent[key] = { key: key, present: 0, held: 0 }; perStudent[key].present++; perStudent[key].held++; });
-      abs.forEach(k => { const key = norm(k); if (!perStudent[key]) perStudent[key] = { key: key, present: 0, held: 0 }; perStudent[key].held++; });
-    });
-    const rate = x => (x.marks ? Math.round((x.present / x.marks) * 100) : null);
-    const subjects = Object.keys(bySubject).map(k => ({ subject: k, held: bySubject[k].held, present: bySubject[k].present, marks: bySubject[k].marks, rate: rate(bySubject[k]) })).sort((a, b) => (a.rate == null ? 1 : b.rate == null ? -1 : a.rate - b.rate));
-    const groups = Object.keys(byGroup).map(k => ({ key: k, kind: byGroup[k].kind, grp: byGroup[k].grp, held: byGroup[k].held, present: byGroup[k].present, marks: byGroup[k].marks, rate: rate(byGroup[k]) })).sort((a, b) => (a.rate == null ? 1 : b.rate == null ? -1 : a.rate - b.rate));
-    // Per-student: match roster names to sheet keys. A roster row
-    // without a prac group cannot be keyed, so it is skipped
-    // honestly (counted as unmatched, never guessed).
+    const fold = g => { let t = String(g == null ? "" : g).trim().toLowerCase(); t = t.replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه"); return (["انثي","f","female"].indexOf(t) !== -1) ? "F" : (["ذكر","m","male"].indexOf(t) !== -1) ? "M" : ""; };
+    const today = (typeof timAttToday === "function") ? timAttToday() : new Date().toISOString().slice(0, 10);
+    const roster = [];
     let unmatched = 0;
-    const studentsOut = [];
-    (students || []).forEach(s => {
-      if (!s || !s.name) return;
-      const prac = (s.pracGroup != null && String(s.pracGroup) !== "") ? String(s.pracGroup)
-        : (s.prac_group != null && String(s.prac_group) !== "") ? String(s.prac_group)
-        : (s.group_name != null && String(s.group_name) !== "") ? String(s.group_name).replace(/\D/g, "") : "";
+    (students || []).forEach(st => {
+      if (!st || !st.name) return;
+      const pracRaw = (st.pracGroup != null && String(st.pracGroup) !== "") ? String(st.pracGroup)
+        : (st.prac_group != null && String(st.prac_group) !== "") ? String(st.prac_group)
+        : (st.group != null && String(st.group) !== "") ? String(st.group)
+        : (st.group_name != null && String(st.group_name) !== "") ? String(st.group_name).replace(/\D/g, "") : "";
+      const prac = String(parseInt(pracRaw, 10) || "");
       if (!prac) { unmatched++; return; }
-      const key = norm("g" + prac + "|" + s.name);
-      const rec = perStudent[key];
-      if (!rec) { studentsOut.push({ name: String(s.name), group: prac, present: 0, held: 0, pct: null }); return; }
-      studentsOut.push({ name: String(s.name), group: prac, present: rec.present, held: rec.held, pct: rec.held ? Math.round((rec.present / rec.held) * 100) : null });
+      const gn = fold(st.gender);
+      const theo = gn === "F" ? "A" : gn === "M" ? "B" : (Number(prac) >= 1 && Number(prac) <= 9 ? "A" : Number(prac) >= 10 && Number(prac) <= 19 ? "B" : "");
+      roster.push({ name: String(st.name), group: prac, theo: theo, key: norm("g" + prac + "|" + st.name), present: 0, absent: 0, held: 0 });
     });
-    const atRisk = studentsOut.filter(x => x.pct != null && x.pct < 75).sort((a, b) => a.pct - b.pct);
-    const withMarks = studentsOut.filter(x => x.pct != null);
-    return { subjects: subjects, groups: groups, atRisk: atRisk, studentsCounted: withMarks.length, studentsTotal: studentsOut.length, unmatched: unmatched, sheetsCount: (sheets || []).length };
+    const bySubject = {}, byGroup = {};
+    let sheetsCount = 0;
+    (sheets || []).forEach(sh => {
+      if (!sh || !sh.subject) return;
+      const dt = String(sh.session_date || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || dt > today) return; // dateless/future never held
+      const subj = String(sh.subject).trim(), kind = String(sh.kind || "");
+      let grp = String(sh.grp == null ? "" : sh.grp).trim();
+      if (kind === "prac") grp = String(parseInt(grp, 10) || "");
+      if (kind === "theo") grp = grp.toUpperCase();
+      if ((kind !== "prac" && kind !== "theo") || !grp) return;
+      sheetsCount++;
+      const pay = (sh.payload && typeof sh.payload === "object") ? sh.payload : {};
+      const pres = new Set((Array.isArray(pay.present) ? pay.present : []).map(k => norm(k)));
+      const abs = new Set((Array.isArray(pay.absent) ? pay.absent : []).map(k => norm(k)));
+      const inScope = roster.filter(r => kind === "prac" ? r.group === grp : r.theo === grp);
+      if (!bySubject[subj]) bySubject[subj] = { subject: subj, held: 0, present: 0, marks: 0, opportunities: 0 };
+      bySubject[subj].held++; bySubject[subj].opportunities += inScope.length;
+      const gk = kind === "theo" ? ("theo-" + grp) : ("prac-" + grp);
+      if (!byGroup[gk]) byGroup[gk] = { key: gk, kind: kind, grp: grp, held: 0, present: 0, marks: 0, opportunities: 0 };
+      byGroup[gk].held++; byGroup[gk].opportunities += inScope.length;
+      inScope.forEach(r => {
+        r.held++;
+        if (pres.has(r.key)) { r.present++; bySubject[subj].present++; byGroup[gk].present++; bySubject[subj].marks++; byGroup[gk].marks++; }
+        else if (abs.has(r.key)) { r.absent++; bySubject[subj].marks++; byGroup[gk].marks++; }
+      });
+    });
+    const rate = x => (x.opportunities ? Math.round((x.present / x.opportunities) * 100) : null);
+    const subjects = Object.keys(bySubject).map(k => ({ subject: k, held: bySubject[k].held, present: bySubject[k].present, marks: bySubject[k].marks, opportunities: bySubject[k].opportunities, rate: rate(bySubject[k]) })).sort((a, b) => (a.rate == null ? 1 : b.rate == null ? -1 : a.rate - b.rate));
+    const groups = Object.keys(byGroup).map(k => ({ key: k, kind: byGroup[k].kind, grp: byGroup[k].grp, held: byGroup[k].held, present: byGroup[k].present, marks: byGroup[k].marks, opportunities: byGroup[k].opportunities, rate: rate(byGroup[k]) })).sort((a, b) => (a.rate == null ? 1 : b.rate == null ? -1 : a.rate - b.rate));
+    const studentsOut = roster.map(r => ({ name: r.name, group: r.group, present: r.present, absent: r.absent, held: r.held, pct: r.held ? Math.round((r.present / r.held) * 100) : null }));
+    const atRisk = studentsOut.filter(x => x.held > 0 && (x.present / x.held) < 0.75).sort((a, b) => (a.present / a.held) - (b.present / b.held));
+    const noData = studentsOut.filter(x => !x.held);
+    return { subjects: subjects, groups: groups, atRisk: atRisk, noData: noData, studentsCounted: studentsOut.filter(x => x.held > 0).length, studentsTotal: studentsOut.length, unmatched: unmatched, sheetsCount: sheetsCount };
   }
   // (f) .ics helpers ------------------------------------------------------
   function timFix12ParseTime(str) {
@@ -32866,7 +32912,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // ---- (b) admin analytics ----------------------------------------------
   const timFix12AnalyticsState = { sheets: null, kind: "", loading: false };
   async function timFix12AnalyticsLoad(force) {
-    if (timFix12AnalyticsState.loading) return;
+    if (timFix12AnalyticsState.loading && Date.now() - (timFix12AnalyticsState.startedAt || 0) < 20000) return; // FIX 22 never stuck forever
+    timFix12AnalyticsState.startedAt = Date.now();
     if (!force && timFix12AnalyticsState.sheets) return;
     timFix12AnalyticsState.loading = true;
     try {
@@ -32877,7 +32924,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
         res = await timAttRpc("tim_get_attendance", { p_code: code || "", p_subject: null }, 15000);
       }
-      if (res && res.ok && Array.isArray(res.data)) { timFix12AnalyticsState.sheets = timAttNormalizeSheets(res.data); timFix12AnalyticsState.kind = "ok"; }
+      if (res && res.ok && res.data && res.data.ok === false) { timFix12AnalyticsState.kind = "error"; timFix12AnalyticsState.error = String(res.data.error || ""); }
+      else if (res && res.ok && Array.isArray(res.data)) { timFix12AnalyticsState.sheets = timAttNormalizeSheets(res.data); timFix12AnalyticsState.kind = "ok"; }
       else if (res && res.kind === "missing") timFix12AnalyticsState.kind = "missing";
       else timFix12AnalyticsState.kind = "error";
     } catch (e) { timFix12AnalyticsState.kind = "error"; }
@@ -32903,7 +32951,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const st = timFix12AnalyticsState;
     let body = "";
     if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ التحضير السحابي غير مفعّل بعد على الخادم — شغّل ملفات التحضير في Supabase أولاً.</p>`;
-    else if (st.kind === "error") body = `<p class="text-[11px] text-amber-700 font-bold">تعذّر جلب كشوف الحضور — تحقق من الاتصال ثم حدّث.</p>`;
+    else if (st.kind === "error") body = `<p class="text-[11px] text-amber-700 font-bold">تعذّر جلب كشوف الحضور${st.error ? " — " + escapeHtml(st.error) : ""} — إن كنت مندوباً بجلستك المحفوظة، سجّل دخولك بـ Google مرة واحدة ثم اضغط «تحديث».</p>`;
     else if (!st.sheets) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ حساب التحليلات من كشوف الحضور…</p>`;
     else if (!st.sheets.length) body = `<p class="text-[11px] text-slate-500">لا توجد كشوف حضور محفوظة بعد — التحليلات تظهر بعد أول تحضير.</p>`;
     else {
@@ -32911,7 +32959,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // roster only (the sheets she reads are already server-scoped
       // by tim_fix19_rep_scope.sql #27). Do not change the pure
       // timFix12AttAnalytics function itself.
-      let roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+      let roster = (typeof timAttRoster === "function" && timAttRoster().students.length) ? timAttRoster().students.map(x => ({ name: x.name, pracGroup: x.group, gender: x.gender, studentCode: x.id })) : ((typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : []); // FIX 22: cloud roster
       if (ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function") roster = timFix19RepFilterStudents19(roster);
       const a = timFix12AttAnalytics(st.sheets, roster);
       const rateBadge = r => (r == null ? `<span class="text-slate-400">—</span>` : `<span class="font-en font-extrabold ${r < 75 ? "text-rose-700" : r < 90 ? "text-amber-700" : "text-emerald-700"}" dir="ltr">${r}%</span>`);
@@ -32933,6 +32981,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div class="font-extrabold text-xs text-slate-700 mb-1">👥 نسبة الحضور لكل مجموعة</div>
           <div class="space-y-1">${a.groups.map(g => `<div class="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200 text-xs"><span class="font-bold text-slate-800">${g.kind === "theo" ? "نظري Group " + escapeHtml(g.grp) : "عملي — المجموعة " + escapeHtml(g.grp)} <span class="text-slate-400">(${g.held} كشف)</span></span>${rateBadge(g.rate)}</div>`).join("")}</div>
         </div>
+        ${a.noData && a.noData.length ? `<p class="text-[10px] text-slate-400">${a.noData.length} طالباً بلا أي كشف في نطاقهم بعد — «لا بيانات»، وليسوا 0%.</p>` : ""}
         ${a.unmatched ? `<p class="text-[10px] text-slate-400">${a.unmatched} طالب في القائمة بلا مجموعة عملية مسجلة — لم يُحسبوا في «المعرضون للخطر».</p>` : ""}
       </div>`;
     }
@@ -32954,7 +33003,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!st.sheets || !st.sheets.length) { showToast("لا توجد بيانات لتصديرها بعد.", "warning"); return; }
     // FIX 19 (B-7): same scope rule as the on-screen analytics.
     if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function" && !timFix19MyRepScope19()) { showToast("حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) أولاً.", "error"); return; }
-    let roster = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
+    let roster = (typeof timAttRoster === "function" && timAttRoster().students.length) ? timAttRoster().students.map(x => ({ name: x.name, pracGroup: x.group, gender: x.gender, studentCode: x.id })) : ((typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : []);
     if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function") roster = timFix19RepFilterStudents19(roster);
     const a = timFix12AttAnalytics(st.sheets, roster);
     const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -35743,6 +35792,7 @@ async function timCodesPollCheck() {
     // blind: every client lock check reads `sheets`, which is empty
     // on a fresh page or when the fetch failed.
     fetchingSheets: false,
+    sheetsError: "",       // FIX 22: honest fetch refusal (never silent 0)
     lastSheetFetchAt: 0,
     overrides: [],         // normalized roster overrides (memory only)
     overridesSig: "",
@@ -35823,7 +35873,7 @@ async function timCodesPollCheck() {
         group: g,
         name: String(t[1] == null ? "" : t[1]),
         id: String(t[2] == null ? "" : t[2]),
-        gender: t[3] === "F" ? "أنثى" : "ذكر",
+        gender: (typeof timGenderNorm === "function" ? timGenderNorm(t[3]) : (t[3] === "F" ? "F" : t[3] === "M" ? "M" : "")) === "F" ? "أنثى" : (typeof timGenderNorm === "function" ? timGenderNorm(t[3]) : (t[3] === "F" ? "F" : t[3] === "M" ? "M" : "")) === "M" ? "ذكر" : ((Number(t[0]) >= 1 && Number(t[0]) <= 9) ? "أنثى" : (Number(t[0]) >= 10 && Number(t[0]) <= 19) ? "ذكر" : ""), // FIX 22 unknown never guessed male beyond group convention
         key: timAttStudentKey(g, t[1])
       };
       put(st);
@@ -35890,7 +35940,9 @@ async function timCodesPollCheck() {
   }
 
   function timAttStudentsByGender(gender) {
-    return timAttRoster().students.filter(s => s.gender === gender);
+    const target = timGenderNorm(gender);
+    if (!target) return [];
+    return timAttRoster().students.filter(s => timGenderNorm(s.gender) === target || (!timGenderNorm(s.gender) && timTheoLetterFor(s.gender, s.group) === (target === "F" ? "A" : "B"))); // FIX 22 fold
   }
 
   function timAttFindStudentByKey(key) {
@@ -35903,11 +35955,13 @@ async function timCodesPollCheck() {
   // prac → the one group; theo A/B → that gender, sectioned by
   // practical group. Returns [{label, students:[...]}].
   function timAttSheetSections(kind, grp) {
+    if (kind === "theo" && grp !== "A" && grp !== "B") return []; // FIX 22 fail closed
+    if (kind === "prac" && !(parseInt(grp, 10) >= 1 && parseInt(grp, 10) <= 19)) return [];
+    if (kind !== "theo" && kind !== "prac") return [];
     if (kind === "theo") {
-      const gender = grp === "A" ? "أنثى" : "ذكر";
       const secs = [];
       timAttGroups().forEach(g => {
-        const sts = timAttStudentsOfGroup(g).filter(s => s.gender === gender);
+        const sts = timAttStudentsOfGroup(g).filter(s => timTheoLetterFor(s.gender, s.group) === grp); // FIX 22 fold
         // PHASE 2 FIX 4 (row 14): a genuinely empty group renders
         // its own header with (0) — it must never look like a
         // sheet that failed to load (that case has its own banner).
@@ -35994,13 +36048,15 @@ async function timCodesPollCheck() {
 
   function timAttNormalizeSheets(items) {
     if (!Array.isArray(items)) return [];
-    return items.filter(x => x && x.subject).map(x => {
+    return items.filter(x => x && x.subject && (x.kind === "theo" || x.kind === "prac")).map(x => {
       const p = (x.payload && typeof x.payload === "object") ? x.payload : {};
       return {
-        subject: String(x.subject || ""),
-        kind: x.kind === "theo" ? "theo" : "prac",
-        grp: String(x.grp == null ? "" : x.grp),
-        lecture_key: String(x.lecture_key || ""),
+        subject: String(x.subject || "").trim().replace(/\s+/g, " "),
+        kind: x.kind,
+        // FIX 22 canonical grp/lecture: spelling variants cannot
+        // bypass the doctor lock or split one lecture into two.
+        grp: x.kind === "prac" ? String(parseInt(String(x.grp == null ? "" : x.grp), 10) || String(x.grp || "").trim()) : String(x.grp == null ? "" : x.grp).trim().toUpperCase(),
+        lecture_key: String(x.lecture_key || "").trim().toUpperCase(),
         session_date: String(x.session_date || p.sessionDate || ""),
         payload: {
           present: Array.isArray(p.present) ? p.present.map(String) : [],
@@ -36045,7 +36101,15 @@ async function timCodesPollCheck() {
       // call the code reader at all.
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
         const rrep = await timAttRpc("tim_rep_list_attendance_sheets", {}, 12000);
-        if (rrep.ok && !(rrep.data && rrep.data.ok === false)) {
+        if (rrep.ok && rrep.data && rrep.data.ok === false) {
+          // FIX 22 live root cause: saved Rep session without a live
+          // Google JWT -> server refusal was swallowed, portal showed
+          // «الكشوفات المحفوظة (0)» with no explanation.
+          timAttState.sheetsError = String(rrep.data.error || "رفض الخادم جلب الكشوفات.");
+          timAttState.sheetsFetchedOk = false;
+          if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
+        } else if (rrep.ok && Array.isArray(rrep.data)) {
+          timAttState.sheetsError = "";
           timAttState.sheetsAvailable = true;
           timAttState.sheetsFetchedOk = true; // PHASE 2 FIX 13 (D): verified-fresh
           const items = timAttNormalizeSheets(rrep.data);
@@ -36082,7 +36146,8 @@ async function timCodesPollCheck() {
         } catch (e) {}
       }
       const res = await timAttRpc("tim_get_attendance", { p_code: code70 || "", p_subject: null }, 12000);
-      if (res.ok) {
+      if (res.ok && Array.isArray(res.data)) {
+        timAttState.sheetsError = "";
         timAttState.sheetsAvailable = true;
         timAttState.sheetsFetchedOk = true; // PHASE 2 FIX 13 (D): verified-fresh
         const items = timAttNormalizeSheets(res.data);
@@ -36097,8 +36162,10 @@ async function timCodesPollCheck() {
           timAttState.sheetsAvailable = false;
           if (["student-portal", "doctor-portal", "progress", "attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
         }
+      } else if (!res.ok) {
+        timAttState.sheetsError = timAttReasonText(res); // FIX 22 honest, never silent 0
+        if (["attendance-sheets"].indexOf(ui.activeView) !== -1) renderApp();
       }
-      // offline / error: keep whatever is cached, say nothing.
     } catch (e) { /* best-effort only */ }
     timAttState.fetchingSheets = false;
   }
@@ -36295,6 +36362,19 @@ async function timCodesPollCheck() {
       lectureTitle: title, date: date, marks: marks,
       dirty: false, fromCloud: fromCloud
     };
+    // FIX 22: restore device-local draft (never over a doctor-locked
+    // cloud sheet — the lock label still governs saving).
+    try {
+      const draft = timFix22DraftLoad22(timAttUi.sheet);
+      const lockedDoc = (typeof ui !== "undefined" && ui && ui.role === "Doctor" && fromCloud);
+      if (draft && !lockedDoc) {
+        timAttUi.sheet.marks = draft.marks;
+        if (draft.date) timAttUi.sheet.date = draft.date;
+        if (draft.lectureTitle) timAttUi.sheet.lectureTitle = draft.lectureTitle;
+        timAttUi.sheet.dirty = true;
+        timAttUi.sheet.draftRestored = true;
+      }
+    } catch (e) {}
   }
 
   // PURE (smoke-tested): the exact payload «حفظ ورفع» will send.
@@ -36352,6 +36432,52 @@ async function timCodesPollCheck() {
     return { present: p, absent: a, unmarked: Math.max(0, total - p - a), total: total };
   }
 
+  // FIX 22 pure: completeness decision — unmarked is NOT absent.
+  function timFix22Completeness22(total, present, absent) {
+    const t = Number(total) || 0, p = Number(present) || 0, a = Number(absent) || 0;
+    const unmarked = Math.max(0, t - p - a);
+    if (t <= 0) return { ok: false, unmarked: 0, reason: "empty-roster" };
+    if (p + a <= 0) return { ok: false, unmarked: unmarked, reason: "all-unmarked" };
+    if (unmarked > 0) return { ok: false, unmarked: unmarked, reason: "unmarked" };
+    return { ok: true, unmarked: 0, reason: "" };
+  }
+  // FIX 22 draft persistence (device-local, labelled as such).
+  function timFix22DraftKey22(sheet) {
+    return "tim-att-draft22:" + [sheet.subject, sheet.kind, sheet.grp, sheet.lectureKey].join("|");
+  }
+  function timFix22DraftSave22() {
+    try {
+      const sh = timAttUi.sheet;
+      if (!sh || !sh.dirty) return;
+      localStorage.setItem(timFix22DraftKey22(sh), JSON.stringify({ marks: sh.marks, date: sh.date, lectureTitle: sh.lectureTitle, savedAt: new Date().toISOString() }));
+    } catch (e) {}
+  }
+  function timFix22DraftClear22(sheet) {
+    try { localStorage.removeItem(timFix22DraftKey22(sheet)); } catch (e) {}
+  }
+  function timFix22DraftLoad22(sheet) {
+    try {
+      const raw = localStorage.getItem(timFix22DraftKey22(sheet));
+      if (!raw) return null;
+      const d = JSON.parse(raw);
+      return (d && d.marks && typeof d.marks === "object") ? d : null;
+    } catch (e) { return null; }
+  }
+  // FIX 22 portal scope: Rep reads own gender only, scopeless nothing.
+  function timFix22PortalData22(sheets, students) {
+    const sh = Array.isArray(sheets) ? sheets : [], st = Array.isArray(students) ? students : [];
+    try {
+      if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return { sheets: sh, students: st };
+    } catch (e) { return { sheets: sh, students: st }; }
+    const scope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+    if (!scope) return { sheets: [], students: [] };
+    const theo = scope === "girls" ? "A" : "B";
+    return {
+      sheets: sh.filter(x => (typeof timFix19RepScopeAllowsSheet19 === "function") ? timFix19RepScopeAllowsSheet19(scope, x.kind, x.grp) : false),
+      students: st.filter(x => (typeof timTheoLetterFor === "function") ? timTheoLetterFor(x.gender, x.group) === theo : false)
+    };
+  }
+
   async function timAttSaveSheetRpc(code, sheet, payload) {
     // PHASE 2 FIX 1: a Representative saves through the JWT Rep RPC
     // (tim_rep_save_attendance) — he holds no code, and the server
@@ -36404,7 +36530,8 @@ async function timCodesPollCheck() {
         // sheet. The client says the true rule instead.
         : ((d && typeof d.error === "string" && d.error.indexOf("correction requires") === 0)
           ? "هذا الكشف محفوظ مسبقاً — تصحيحه للأدمن والسوبر أدمن فقط"
-          : ((d && d.error) || "رفض الخادم الحفظ — تحقق من الرمز."));
+          : ((d && d.error === "doctor_card_required") ? "حفظ التحضير يتطلب دخول الدكتور برقم الوظيفة أو رمزه الشخصي — رمز الدكتور المشترك وحده لا يكفي."
+          : ((d && d.error) || "رفض الخادم الحفظ — تحقق من الرمز.")));
       return { ok: false, kind: "rejected", error: errTxt66 };
     }
     return { ok: true, data: d };
@@ -36478,7 +36605,9 @@ async function timCodesPollCheck() {
 
   async function timAttDoSaveSheet(code) {
     const sheet = timAttUi.sheet;
-    if (!sheet) return;
+    if (!sheet || timAttUi.saving) return; // FIX 22 in-flight guard
+    timAttUi.saving = true;
+    try {
     // SHEET-LOCK 2026-12-07: a Doctor never re-uploads a lecture
     // whose sheet already exists (any date). Admin / Super Admin
     // corrections are exempt.
@@ -36499,6 +36628,7 @@ async function timCodesPollCheck() {
       const verified = await timAttVerifyCloudSave(sheet, payload);
       if (verified === true) {
         timAttUpsertLocalSheet(sheet, payload);
+        if (typeof timFix22DraftClear22 === "function") timFix22DraftClear22(sheet); // FIX 22 verified cloud save clears draft
         sheet.dirty = false;
         sheet.fromCloud = true;
         showToast("✅ تم حفظ الكشف في السحابة وتم التحقق منه — يظهر في «ملخص حضوري» لكل طالب عند فتحه صفحته.", "success");
@@ -36518,11 +36648,24 @@ async function timCodesPollCheck() {
     } else {
       showToast("تعذّر الحفظ (" + timAttReasonText(res) + ") — علاماتك ما زالت محفوظة على هذه الصفحة فقط، أعد المحاولة.", "error");
     }
+    } finally { timAttUi.saving = false; }
   }
 
   async function timAttSaveSheet() {
     const sheet = timAttUi.sheet;
     if (!sheet) return;
+    if (timAttUi.saving) { showToast("جارٍ الحفظ الآن — انتظر لحظة.", "info"); return; } // FIX 22 in-flight guard
+    // FIX 22 completeness: unmarked ≠ absent; empty sheet never saves+locks.
+    {
+      const counts = timAttMarkCounts(sheet);
+      const gate = (typeof timFix22Completeness22 === "function") ? timFix22Completeness22(counts.total, counts.present, counts.absent) : { ok: true };
+      if (!gate.ok) {
+        if (gate.reason === "empty-roster") showToast("قائمة طلاب هذا الكشف فارغة أو لم تُحمّل بعد — حدّث الكشوفات ثم أعد المحاولة.", "error");
+        else if (gate.reason === "all-unmarked") showToast("لم تعلّم أي طالب بعد — علّم الحاضرين والغائبين أولاً، الكشف الفارغ لا يُحفظ ولا يُقفل.", "error");
+        else showToast("بقي " + gate.unmarked + " طالباً بلا علامة — غير المعلّم ليس غائباً. علّمهم، أو اضغط «تعليم الباقين غائبين» إن كانوا غائبين فعلاً.", "error");
+        return;
+      }
+    }
     // PHASE 2 FIX 8 (owner decision 2026-12-10): a مندوب saves while
     // the owner has enabled Rep marking in «التحكم بالتحضير»
     // (rep_can_mark). The Fix 8 starting state is ENABLED (the Fix 8
@@ -36552,7 +36695,10 @@ async function timCodesPollCheck() {
     if (typeof ui !== "undefined" && ui && ui.role === "Doctor") {
       const _b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
       if (!_b) { showToast("حفظ التحضير يتطلب حساب دكتور مربوط — سجّل دخولك برقم الوظيفة أو بـ Google أولاً.", "error"); return; }
-      if (_b.subjects.length && _b.subjects.indexOf(sheet.subject) < 0) { showToast("لا يمكنك حفظ تحضير لمادة خارج مادتك.", "error"); return; }
+      if (!(_b.subjects || []).length) { showToast("لم تُحدَّد مادتك بعد — اطلب من المشرف العام تحديدها.", "error"); return; } // FIX 22 fail closed
+      if (_b.subjects.indexOf(sheet.subject) < 0) { showToast("لا يمكنك حفظ تحضير لمادة خارج مادتك.", "error"); return; }
+      if (sheet.kind === "prac" && !(_b.pracGroups || []).length) { showToast("لم تُحدَّد مجموعاتك العملية بعد — اطلب من المشرف العام تحديدها.", "error"); return; }
+      if (sheet.kind === "theo" && !(_b.theoGroups || []).length) { showToast("لم تُحدَّد مجموعاتك النظرية بعد — اطلب من المشرف العام تحديدها.", "error"); return; }
       // PHASE2-C (D14): the prac check is guarded — a §67 doctor's
       // identity carries no pracGroups array, and the unguarded
       // .length threw instead of refusing. The theo branch mirrors
@@ -36722,25 +36868,11 @@ async function timCodesPollCheck() {
       + "</body>\n</html>";
   }
 
-  function timAttOpenPrint(title, bodyHtml, fileName) {
-    const html = timAttBuildPrintDoc(title, bodyHtml);
-    let win = null;
-    try { win = window.open("", "_blank"); } catch (e) { win = null; }
-    if (win && win.document) {
-      try {
-        win.document.open();
-        win.document.write(html);
-        win.document.close();
-        try { win.focus(); } catch (e) {}
-        showToast("فُتح التقرير في تبويب جديد — اطبع منه ثم أغلقه. تبويب التطبيق لم يتأثر.", "success");
-        return;
-      } catch (e) { /* fall through to the download fallback */ }
-    }
-    const blob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
-    timShareOrDownload20(blob, fileName || "trust-in-med-attendance-print.html", title).then(how => {
-      if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف.", "success");
-      else if (how === "downloaded") showToast("تم تنزيل ملف التقرير — افتحه في المتصفح ثم اضغط «🖨️ طباعة» فيه.", "warning");
-    });
+  function timAttOpenPrint(title, bodyHtml, fileName, orientation) {
+    // FIX 22: every attendance print path goes through the Fix 20
+    // engine — standalone document, share sheet on mobile (printer /
+    // Files), download fallback. No legacy popup path left here.
+    return timOpenPrintDoc20(title, bodyHtml, fileName || "trust-in-med-attendance-print.html", orientation || "landscape");
   }
 
   function timAttPrintHead(subTitle) {
@@ -36772,7 +36904,7 @@ async function timCodesPollCheck() {
          { grp: "B", label: "النظري B — العيال", students: timAttStudentsByGender("ذكر") }]
       : timAttGroups().map(g => ({ grp: String(g), label: "المجموعة " + g, students: timAttStudentsOfGroup(g) }));
     scopeDefs.forEach(sd => {
-      const sheets = timAttState.sheets.filter(s => s.subject === subject && s.kind === kind && s.grp === sd.grp);
+      const sheets = ((typeof timFix22PortalData22 === "function") ? timFix22PortalData22(timAttState.sheets, sd.students).sheets : timAttState.sheets).filter(s => s.subject === subject && s.kind === kind && s.grp === sd.grp && /^\d{4}-\d{2}-\d{2}$/.test(String(s.session_date || "").slice(0, 10)) && String(s.session_date).slice(0, 10) <= timAttToday()); // FIX 22 scope+held
       const rows = sd.students.map(st => {
         let present = 0, absent = 0;
         sheets.forEach(s => {
@@ -36790,17 +36922,23 @@ async function timCodesPollCheck() {
   // subjects — only sheets in HIS scope count (his prac group +
   // his theo A/B).
   function timAttGeneralReport() {
-    return timAttRoster().students.map(st => {
+    // FIX 22: held denominator + Rep gender scope (scopeless = []).
+    const data = (typeof timFix22PortalData22 === "function") ? timFix22PortalData22(timAttState.sheets, timAttRoster().students) : { sheets: timAttState.sheets, students: timAttRoster().students };
+    const today = timAttToday();
+    return data.students.map(st => {
       const theoGrp = timTheoLetterFor(st.gender, st.group);
-      let present = 0, absent = 0;
-      timAttState.sheets.forEach(s => {
+      let present = 0, absent = 0, held = 0;
+      data.sheets.forEach(s => {
+        const dt = String(s.session_date || "").slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || dt > today) return;
         const inScope = (s.kind === "prac" && s.grp === String(st.group)) || (s.kind === "theo" && s.grp === theoGrp);
         if (!inScope) return;
+        held++;
         if ((s.payload.present || []).indexOf(st.key) !== -1) present++;
         else if ((s.payload.absent || []).indexOf(st.key) !== -1) absent++;
       });
       const marked = present + absent;
-      return { student: st, present: present, absent: absent, pct: marked ? Math.round((present / marked) * 100) : null };
+      return { student: st, present: present, absent: absent, held: held, pct: marked ? Math.round((present / held) * 100) : null };
     });
   }
 
@@ -36838,7 +36976,7 @@ async function timCodesPollCheck() {
         <table class="w-full text-[11px]">
           <thead><tr class="bg-slate-50 text-slate-600"><th class="p-2 text-right font-bold">الطالب</th><th class="p-2 font-bold">المجموعة</th><th class="p-2 font-bold">حضر</th><th class="p-2 font-bold">غاب</th><th class="p-2 font-bold">نسبة الحضور</th></tr></thead>
           <tbody>
-            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center">${r.student.group}</td><td class="p-2 text-center text-emerald-700 font-bold">${r.present}</td><td class="p-2 text-center text-rose-700 font-bold">${r.absent}</td><td class="p-2 text-center text-slate-600">${r.pct === null ? "—" : r.pct + "%"}</td></tr>`).join("")}
+            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center">${r.student.group}</td><td class="p-2 text-center text-emerald-700 font-bold">${r.present}</td><td class="p-2 text-center text-rose-700 font-bold">${r.absent}</td><td class="p-2 text-center text-slate-600">${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
           </tbody>
         </table>
       </div>`;
@@ -36873,7 +37011,7 @@ async function timCodesPollCheck() {
         ${timAttPrintHead("التقرير العام للحضور والغياب — كل المواد")}
         <table class="print-table">
           <thead><tr><th>الطالب</th><th>المجموعة</th><th>حضر</th><th>غاب</th><th>نسبة الحضور</th></tr></thead>
-          <tbody>${rows.map(r => `<tr><td>${esc(r.student.name)}</td><td>${r.student.group}</td><td>${r.present}</td><td>${r.absent}</td><td>${r.pct === null ? "—" : r.pct + "%"}</td></tr>`).join("")}</tbody>
+          <tbody>${rows.map(r => `<tr><td>${esc(r.student.name)}</td><td>${r.student.group}</td><td>${r.present}</td><td>${r.absent}</td><td>${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}</tbody>
         </table>
         ${timAttPrintFoot()}
       </div>`;
@@ -37255,6 +37393,8 @@ async function timCodesPollCheck() {
         ${sh.dirty ? `<span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">● تعديلات غير محفوظة — لن تصل للطلاب حتى تضغط «حفظ ورفع»</span>` : (sh.fromCloud ? `<span class="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">✓ محفوظ ومنشور</span>` : `<span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">كشف جديد — لم يُحفظ بعد</span>`)}
         <button id="timatt-all-present" type="button" class="ms-auto px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>✓✓ الكل حاضر</button>
         <button id="timatt-clear-marks" type="button" class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-600${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>مسح العلامات</button>
+        ${counts.unmarked > 0 ? `<button id="timatt-rest-absent" type="button" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>تعليم الباقين غائبين (${counts.unmarked})</button>` : ""}
+        ${sh.draftRestored ? `<span class="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800">مسودة محفوظة على هذا الجهاز فقط — لم تُرفع بعد</span>` : ""}
       </div>
       ${_rosterEmpty ? `<p class="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] font-bold text-amber-800">⚠️ لا أسماء في هذا الكشف لأن أسماء الطلاب لم تُجلب من السحابة بعد — تحقق من الإنترنت وملف tim_privacy94.sql، ثم أعد فتح الصفحة.</p>` : ""}
       <div class="space-y-3">
@@ -37281,7 +37421,7 @@ async function timCodesPollCheck() {
       </div>
       ${locked ? `<button type="button" disabled class="w-full py-2.5 rounded-xl bg-slate-300 text-slate-500 text-sm font-extrabold cursor-not-allowed">🔒 ${(typeof timAttCtlMarkingBlocked === "function" && timAttCtlMarkingBlocked()) ? timAttCtlRevokedNoticeText() : timAttLockedLabel()}</button>
       <p class="text-[10px] text-slate-400 text-center">لتحضير جديد أنشئ محاضرة جديدة من زر «+ محاضرة جديدة».</p>` : `<button id="timatt-save-btn" type="button" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm">💾 حفظ ورفع — يُحفظ الكشف في السحابة ويظهر في ملخص الطلاب</button>
-      <p class="text-[10px] text-slate-400 text-center">حتى تضغط «حفظ ورفع» تبقى العلامات على هذه الصفحة فقط ولا تُحفظ في أي مكان.</p>`}
+      <p class="text-[10px] text-slate-400 text-center">حتى تضغط «حفظ ورفع» تبقى العلامات مسودة على هذا الجهاز فقط ولا تصل للطلاب. غير المعلّم ليس غائباً — الحفظ يتطلب تعليم كل طالب.</p>`}
     </div>`;
   }
 
@@ -37303,14 +37443,24 @@ async function timCodesPollCheck() {
       if (timAttUi.sheet.marks[key] === val) delete timAttUi.sheet.marks[key]; // tap again = cancel
       else timAttUi.sheet.marks[key] = val;
       timAttUi.sheet.dirty = true;
+      if (typeof timFix22DraftSave22 === "function") timFix22DraftSave22();
       timAttRerenderSheetBox();
     }));
+    const restBtn = document.getElementById("timatt-rest-absent");
+    if (restBtn) restBtn.addEventListener("click", () => {
+      if (!timAttUi.sheet || timAttSheetLocked(timAttUi.sheet)) return;
+      timAttSheetStudents(timAttUi.sheet.kind, timAttUi.sheet.grp).forEach(st => { if (!timAttUi.sheet.marks[st.key]) timAttUi.sheet.marks[st.key] = "A"; });
+      timAttUi.sheet.dirty = true;
+      if (typeof timFix22DraftSave22 === "function") timFix22DraftSave22();
+      timAttRerenderSheetBox();
+    });
     const allBtn = document.getElementById("timatt-all-present");
     if (allBtn) allBtn.addEventListener("click", () => {
       if (!timAttUi.sheet) return;
       if (timAttSheetLocked(timAttUi.sheet)) return; // ATTENDANCE_FIX63
       timAttSheetStudents(timAttUi.sheet.kind, timAttUi.sheet.grp).forEach(st => { timAttUi.sheet.marks[st.key] = "P"; });
       timAttUi.sheet.dirty = true;
+      if (typeof timFix22DraftSave22 === "function") timFix22DraftSave22();
       timAttRerenderSheetBox();
     });
     const clrBtn = document.getElementById("timatt-clear-marks");
@@ -37319,6 +37469,7 @@ async function timCodesPollCheck() {
       if (timAttSheetLocked(timAttUi.sheet)) return; // ATTENDANCE_FIX63
       timAttUi.sheet.marks = {};
       timAttUi.sheet.dirty = true;
+      if (typeof timFix22DraftSave22 === "function") timFix22DraftSave22();
       timAttRerenderSheetBox();
     });
     const titleInp = document.getElementById("timatt-sheet-title");
@@ -37327,6 +37478,7 @@ async function timCodesPollCheck() {
       if (timAttSheetLocked(timAttUi.sheet)) return; // ATTENDANCE_FIX63
       timAttUi.sheet.lectureTitle = titleInp.value;
       timAttUi.sheet.dirty = true;
+      if (typeof timFix22DraftSave22 === "function") timFix22DraftSave22();
       // ATTENDANCE_FIX63: a session-created lecture shows the typed
       // title in the lecture list even before its first save.
       timAttNoteCreatedTitle(timAttUi.sheet.subject, timAttUi.sheet.kind, timAttUi.sheet.lectureKey, titleInp.value);
@@ -37353,10 +37505,12 @@ async function timCodesPollCheck() {
         }
       }
       cur.date = dateInp.value;
+      if (cur.dirty) if (typeof timFix22DraftSave22 === "function") timFix22DraftSave22();
       timAttRerenderSheetBox();
     });
     const saveBtn = document.getElementById("timatt-save-btn");
     if (saveBtn) saveBtn.addEventListener("click", timAttSaveSheet);
+    if (!window.__timAttDirtyGuard22) { window.__timAttDirtyGuard22 = true; window.addEventListener("beforeunload", e => { if (timAttUi.sheet && timAttUi.sheet.dirty) { e.preventDefault(); e.returnValue = ""; } }); } // FIX 22
     void sh;
   }
 
@@ -37474,7 +37628,7 @@ async function timCodesPollCheck() {
     if (stu.prac_group) groupBits.push("المجموعة العملية " + esc(stu.prac_group));
     // PHASE 2 FIX 9 (C1): per-subject % + the <75% warning list
     // (display only — nothing written, no new SQL).
-    const attRows9 = subjList.map(s => ({ subject: s, present: (bySubject[s] || []).filter(e => e.status === "P").length, held: held[s] || (bySubject[s] || []).length }));
+    const attRows9 = subjList.map(s => ({ subject: s, present: (bySubject[s] || []).filter(e => e.status === "P").length, held: held[s] || 0 })); // FIX 22 no marks-only denominator
     const attPctBySubj9 = {};
     attRows9.forEach(r => { attPctBySubj9[r.subject] = timFix9AttPct(r.present, r.held); });
     const lowAtt9 = timFix9LowAttSubjects(attRows9);
@@ -37514,7 +37668,7 @@ async function timCodesPollCheck() {
         <h4 class="text-xs font-extrabold text-slate-700">سجلي الكامل حسب المادة</h4>
         ${subjList.map(subj => `
           <div>
-            <div class="text-[11px] font-extrabold text-slate-500 mb-1">${esc(subj)} — حضرت ${(bySubject[subj] || []).filter(e => e.status === "P").length} من ${held[subj] || (bySubject[subj] || []).length}${(attPctBySubj9[subj] === null || attPctBySubj9[subj] === undefined) ? "" : " (" + attPctBySubj9[subj] + "%)"}</div>
+            <div class="text-[11px] font-extrabold text-slate-500 mb-1">${esc(subj)} — ${held[subj] ? ("حضرت " + (bySubject[subj] || []).filter(e => e.status === "P").length + " من " + held[subj] + ((attPctBySubj9[subj] === null || attPctBySubj9[subj] === undefined) ? "" : " (" + attPctBySubj9[subj] + "%)")) : "لا بيانات"}</div>
             <div class="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
               ${(bySubject[subj] || []).map(e => `
                 <div class="flex items-center justify-between gap-2 p-2 bg-white">
@@ -37541,7 +37695,7 @@ async function timCodesPollCheck() {
     const period = timMyAttState.period19 || "month";
     const today = (typeof timAttToday === "function") ? timAttToday() : new Date().toISOString().slice(0, 10);
     const range = timAttCtlPeriodRange(period, today);
-    const inRange = dt => (!range.from || dt >= range.from) && (!range.to || dt <= range.to);
+    const inRange = dt => dt <= today && (!range.from || dt >= range.from) && (!range.to || dt <= range.to); // FIX 22 future excluded even «الكل»
     const hbd = (d && d.held_by_date && typeof d.held_by_date === "object") ? d.held_by_date : null;
     const bySubj = {};
     (Array.isArray(entries) ? entries : []).forEach(e => {
@@ -37891,7 +38045,7 @@ async function timCodesPollCheck() {
         <p style="font-size:12px;margin:6px 0;"><strong>الطالب:</strong> ${esc(student.name)} — <strong>المجموعة العملية:</strong> ${student.group} — <strong>النوع:</strong> ${esc(student.gender)} — <strong>رقم القيد:</strong> ${esc(student.id || "—")}</p>
         <p style="font-size:12px;margin:6px 0;"><strong>إجمالي الحضور:</strong> ${rec.presentCount} محاضرة في ${rec.daysCount} يوم — <strong>إجمالي الغياب:</strong> ${rec.absentCount} محاضرة — <strong>إجمالي المحاضرات المحضّرة في نطاق الطالب:</strong> ${typeof timAttCtlHeldTotal === "function" ? timAttCtlHeldTotal(student) : (rec.presentCount + rec.absentCount)} محاضرة</p>
         ${subjList70.length ? subjList70.map(subj => `
-          <h3 style="margin:14px 0 6px;font-size:13px;">مادة: ${esc(subj)} — حضرت ${bySubject[subj].filter(e => e.status === 'P').length} من أصل ${(typeof timAttCtlHeldForSubject === "function" ? timAttCtlHeldForSubject(student, subj) : 0) || bySubject[subj].length}</h3>
+          <h3 style="margin:14px 0 6px;font-size:13px;">مادة: ${esc(subj)} — ${(typeof timAttCtlHeldForSubject === "function" ? timAttCtlHeldForSubject(student, subj) : 0) ? ("حضرت " + bySubject[subj].filter(e => e.status === 'P').length + " من أصل " + timAttCtlHeldForSubject(student, subj)) : "لا بيانات"}</h3>
           <table class="print-table">
             <thead><tr><th>المحاضرة</th><th>النوع / المجموعة</th><th>التاريخ</th><th>الحالة</th></tr></thead>
             <tbody>${(bySubject[subj] || []).map(e => `<tr><td>${esc(e.lectureTitle || timAttLectureLabel({ n: parseInt(String(e.lectureKey).replace("L", ""), 10) || 0, title: "" }))}</td><td>${e.kind === "theo" ? "نظري " + esc(e.grp) : "عملي — " + esc(e.grp)}</td><td>${esc(e.date)}</td><td>${e.status === 'P' ? "حاضر" : "غائب"}</td></tr>`).join("")}</tbody>
@@ -38619,7 +38773,7 @@ async function timCodesPollCheck() {
   // handler) and again server-side by tim_validate_code inside
   // tim_save_attendance, so a hand-crafted call cannot bypass it.
   // =====================================================================
-  const timAttSheetsPortal = { subject: "", kind: "prac", grp: "", query: "", sheetKey: "", studentReg: "" };
+  const timAttSheetsPortal = { subject: "", kind: "all", grp: "", query: "", sheetKey: "", studentReg: "", openedKey: "" }; // FIX 22 all kinds default
 
   // PHASE 2 FIX 8 (owner decision 2026-12-10): the Representative
   // OPENS the full sheet and EDITS it, like Admin / Super Admin —
@@ -38665,10 +38819,11 @@ async function timCodesPollCheck() {
     if (!timAttSheetsPortalCanPrint()) { showToast("طباعة الكشوفات للأدمن والسوبر أدمن والمندوب فقط.", "error"); return; }
     try {
       const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [] };
-      const sheets = (typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [];
+      const _pd = timFix22PortalData22((typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [], roster.students || []);
+      const sheets = _pd.sheets;
       const linkedByReg = {};
-      try { (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; }); } catch (e) {}
-      const totals = timAttSheetsPortalTotals(roster.students || [], sheets, linkedByReg);
+      if (!(typeof ui !== "undefined" && ui && ui.role === "Representative")) { try { (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; }); } catch (e) {} } // FIX 22 no emails to Rep
+      const totals = timAttSheetsPortalTotals(_pd.students, sheets, linkedByReg);
       const subjects = Array.from(new Set(sheets.map(s => s.subject))).filter(Boolean).sort();
       const totalPresent = totals.reduce((a, r) => a + r.present, 0);
       const totalMarks = totals.reduce((a, r) => a + r.total, 0);
@@ -38676,10 +38831,11 @@ async function timCodesPollCheck() {
       const esc = escapeHtml;
       const subjCell = (r, subj) => { const s = r.subjects[subj]; return s ? ("حضر " + s.present + " من " + s.total) : "—"; };
       // FIX 20 (P1): real offline PDF instead of in-tab window.print().
-      const _headers20 = ["الطالب", "رقم القيد", "المجموعة"].concat(subjects).concat(["المجموع", "حساب Google"]);
+      const _isRep22 = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+      const _headers20 = ["الطالب", "رقم القيد", "المجموعة"].concat(subjects).concat(_isRep22 ? ["المجموع"] : ["المجموع", "حساب Google"]);
       const _rows20 = totals.map(r => [r.name, r.reg_id || "—", String(r.group == null ? "—" : r.group)]
         .concat(subjects.map(s => subjCell(r, s)))
-        .concat(["حضر " + r.present + " من " + r.total, r.linkedEmail || "غير مرتبط بعد"]));
+        .concat(_isRep22 ? ["حضر " + r.present + " من " + r.total] : ["حضر " + r.present + " من " + r.total, r.linkedEmail || "غير مرتبط بعد"]));
       timExportTablePdf20("تقرير الحضور والغياب — Trust in Med", _headers20, _rows20,
         "TRUST_IN_MED_Attendance_Report.pdf",
         "الدفعة 11 — " + dateStr + " — الطلاب: " + totals.length + " — الكشوفات: " + sheets.length + " — الحضور: " + totalPresent + " من " + totalMarks);
@@ -38695,29 +38851,62 @@ async function timCodesPollCheck() {
   // timAttState.sheets; linkedByReg: {reg_id: googleEmail}.
   // Returns [{reg_id, name, group, gender, linkedEmail, subjects:
   // {subj: {present, total}}, present, total}].
+  async function timFix22PortalExcel22() {
+    // FIX 22: real .xlsx via SheetJS loader, CSV fallback, share/download.
+    try {
+      const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [] };
+      const pd = timFix22PortalData22((typeof timAttState !== "undefined") ? timAttState.sheets : [], roster.students || []);
+      const totals = timAttSheetsPortalTotals(pd.students, pd.sheets, {});
+      const subjects = Array.from(new Set(pd.sheets.map(x => x.subject))).filter(Boolean).sort();
+      const headers = ["الطالب", "رقم القيد", "المجموعة"].concat(subjects).concat(["حضر", "من أصل"]);
+      const rows = totals.map(r => [r.name, r.reg_id || "", String(r.group == null ? "" : r.group)].concat(subjects.map(sub => r.subjects[sub] ? ("حضر " + r.subjects[sub].present + " من " + r.subjects[sub].total) : "لا بيانات")).concat([r.present, r.total]));
+      if (typeof timResultsLoadXlsx === "function") {
+        const XLSX = await timResultsLoadXlsx();
+        if (XLSX) {
+          const ws = XLSX.utils.aoa_to_sheet([headers].concat(rows));
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, "الحضور والغياب");
+          const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+          const blob = new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          const how = await timShareOrDownload20(blob, "TRUST_IN_MED_Attendance_Report.xlsx", "تقرير الحضور والغياب");
+          showToast(how === "cancelled" ? "أُلغي الحفظ." : "تم تجهيز ملف Excel — احفظه في هاتفك من القائمة أو التنزيلات.", how === "cancelled" ? "warning" : "success");
+          return;
+        }
+      }
+      await timExportCsv20(headers, rows, "TRUST_IN_MED_Attendance_Report.csv");
+      showToast("تعذّر تجهيز Excel الآن — نُزّل CSV بدلاً منه.", "warning");
+    } catch (e) { showToast("تعذّر تصدير Excel.", "error"); }
+  }
+
   function timAttSheetsPortalTotals(students, sheets, linkedByReg) {
-    const byKey = {};
-    const rows = [];
-    (students || []).forEach(st => {
-      const r = { reg_id: String(st.id || ""), name: st.name || "", group: st.group, gender: st.gender || "", key: st.key, linkedEmail: "", subjects: {}, present: 0, total: 0 };
+    // FIX 22: held denominator — held = dated non-future sheets in
+    // the student's scope, marked or not; present wins, deduped.
+    // Legacy kind-less sheets count only where marked.
+    const today = (typeof timAttToday === "function") ? timAttToday() : new Date().toISOString().slice(0, 10);
+    const theoOf = st => (typeof timTheoLetterFor === "function") ? timTheoLetterFor(st.gender, st.group) : "";
+    return (students || []).map(st => {
+      const r = { reg_id: String(st.id || ""), name: st.name || "", group: st.group, gender: st.gender || "", key: st.key, linkedEmail: "", subjects: {}, present: 0, absent: 0, total: 0, held: 0 };
       if (r.reg_id && linkedByReg) r.linkedEmail = linkedByReg[r.reg_id] || "";
-      byKey[st.key] = r;
-      rows.push(r);
+      (sheets || []).forEach(sh => {
+        const subj = String((sh && sh.subject) || "").trim();
+        if (!subj) return;
+        const dt = String((sh && sh.session_date) || "").slice(0, 10);
+        if (dt && (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || dt > today)) return;
+        const pay = (sh && sh.payload && typeof sh.payload === "object") ? sh.payload : {};
+        const pres = Array.isArray(pay.present) ? pay.present : [], abs = Array.isArray(pay.absent) ? pay.absent : [];
+        const isP = pres.indexOf(st.key) !== -1, isA = !isP && abs.indexOf(st.key) !== -1;
+        let inScope;
+        if (sh.kind === "prac") inScope = String(parseInt(sh.grp, 10)) === String(parseInt(st.group, 10));
+        else if (sh.kind === "theo") inScope = theoOf(st) !== "" && String(sh.grp || "").toUpperCase() === theoOf(st);
+        else inScope = isP || isA;
+        if (!inScope) return;
+        if (!r.subjects[subj]) r.subjects[subj] = { present: 0, absent: 0, total: 0, held: 0 };
+        r.subjects[subj].total++; r.subjects[subj].held++; r.total++; r.held++;
+        if (isP) { r.subjects[subj].present++; r.present++; }
+        else if (isA) { r.subjects[subj].absent++; r.absent++; }
+      });
+      return r;
     });
-    (sheets || []).forEach(sh => {
-      const subj = sh.subject;
-      const apply = (k, isP) => {
-        const r = byKey[k];
-        if (!r) return;
-        if (!r.subjects[subj]) r.subjects[subj] = { present: 0, total: 0 };
-        r.subjects[subj].total += 1;
-        r.total += 1;
-        if (isP) { r.subjects[subj].present += 1; r.present += 1; }
-      };
-      (sh.payload.present || []).forEach(k => apply(k, true));
-      (sh.payload.absent || []).forEach(k => apply(k, false));
-    });
-    return rows;
   }
 
   // Open one saved sheet for viewing / correction in the portal.
@@ -38757,9 +38946,9 @@ async function timCodesPollCheck() {
           <span class="min-w-0 flex-1">
             <span class="block text-xs font-bold text-slate-700 truncate">${esc(r.name)}</span>
             <span class="block text-[10px] text-slate-400"><span class="font-en" dir="ltr">${esc(r.reg_id || "—")}</span> • المجموعة ${esc(String(r.group == null ? "—" : r.group))} • ${esc(r.gender || "")}</span>
-            <span class="block text-[10px] ${r.linkedEmail ? "text-emerald-700" : "text-slate-400"}">${r.linkedEmail ? "🔗 مرتبط بإيميل Google: " + esc(r.linkedEmail) : "— حساب Google غير مرتبط بعد"}</span>
+            ${(typeof ui !== "undefined" && ui && ui.role === "Representative") ? "" : `<span class="block text-[10px] ${r.linkedEmail ? "text-emerald-700" : "text-slate-400"}">${r.linkedEmail ? "🔗 مرتبط بإيميل Google: " + esc(r.linkedEmail) : "— حساب Google غير مرتبط بعد"}</span>`}
           </span>
-          <span class="shrink-0 text-[11px] font-extrabold px-2.5 py-1 rounded-full ${r.total ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}">حضر ${r.present} من ${r.total}</span>
+          <span class="shrink-0 text-[11px] font-extrabold px-2.5 py-1 rounded-full ${r.total ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}">${r.total ? "حضر " + r.present + " من " + r.total : "لا بيانات"}</span>
           <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">التفاصيل ←</span>
         </button>`).join("")}
     </div>`;
@@ -38781,17 +38970,19 @@ async function timCodesPollCheck() {
     // sheet buttons render (throttled — timAttCtlFetchControl).
     try { if (typeof timAttCtlFetchControl === "function") timAttCtlFetchControl(false); } catch (e) {}
     try { if (typeof timGoogleFetchCloudUsers === "function") timGoogleFetchCloudUsers(); } catch (e) {}
-    const sheets = (typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [];
-    const sheetsAvailable = (typeof timAttState !== "undefined") ? timAttState.sheetsAvailable : null;
     const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [], groups: [] };
-    const students = roster.students || [];
+    const _pd22 = timFix22PortalData22((typeof timAttState !== "undefined" && Array.isArray(timAttState.sheets)) ? timAttState.sheets : [], roster.students || []); // FIX 22 Rep read scope
+    const sheets = _pd22.sheets;
+    const sheetsAvailable = (typeof timAttState !== "undefined") ? timAttState.sheetsAvailable : null;
+    const students = _pd22.students;
     const linkedByReg = {};
-    try { (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; }); } catch (e) {}
+    if (!(typeof ui !== "undefined" && ui && ui.role === "Representative")) { try { (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; }); } catch (e) {} }
     const subjects = Array.from(new Set(sheets.map(s => s.subject))).filter(Boolean).sort();
-    const groups = (roster.groups || []).slice().sort((a, b) => a - b);
+    const _scope22 = (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+    const groups = (roster.groups || []).filter(g => !_scope22 || (_scope22 === "girls" ? (g >= 1 && g <= 9) : (g >= 10 && g <= 19))).slice().sort((a, b) => a - b);
     const fSubj = timAttSheetsPortal.subject, fKind = timAttSheetsPortal.kind, fGrp = timAttSheetsPortal.grp;
     const filteredSheets = sheets.filter(s =>
-      (!fSubj || s.subject === fSubj) && s.kind === fKind && (!fGrp || String(s.grp) === String(fGrp))
+      (!fSubj || s.subject === fSubj) && (fKind === "all" || s.kind === fKind) && (!fGrp || String(s.grp) === String(fGrp))
     ).slice().sort((a, b) => (a.session_date < b.session_date ? 1 : -1));
     const totals = timAttSheetsPortalTotals(students, sheets, linkedByReg);
     const selSheet = timAttSheetsPortal.sheetKey ? sheets.find(s => timAttSheetsPortalKey(s) === timAttSheetsPortal.sheetKey) || null : null;
@@ -38809,10 +39000,15 @@ async function timCodesPollCheck() {
         </div>
         <div class="flex gap-2">
           <button id="timatt-sheets-print" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🖨️ طباعة تقرير الحضور والغياب</button>
+          <button id="timatt-sheets-pdf" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white">📄 حفظ PDF في الهاتف</button>
+          <button id="timatt-sheets-excel" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white">📊 Excel</button>
           <button id="timatt-sheets-refresh" type="button" class="text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🔄 تحديث الكشوفات</button>
         </div>
       </div>
       ${sheetsAvailable === false ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة التحضير السحابي غير مفعّلة بعد على الخادم (بانتظار تشغيل ملف tim_attendance.sql في Supabase) — ستظهر الكشوفات هنا فور تفعيلها.</p>` : ""}
+      ${(typeof timFix19RepScopeBanner19 === "function") ? timFix19RepScopeBanner19() : ""}
+      ${(typeof timAttState !== "undefined" && timAttState.sheetsError) ? `<div class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 space-y-2"><p class="font-bold">⚠️ تعذّر جلب الكشوفات من السحابة — العدد الظاهر الآن ليس الحقيقة. السبب: ${esc(timAttState.sheetsError)}</p>${(typeof ui !== "undefined" && ui && ui.role === "Representative") ? `<p>جلستك المحفوظة قد لا تحمل إثبات Google حياً الآن. اضغط الزر التالي لتسجيل الدخول بـ Google مرة واحدة، ثم «تحديث الكشوفات».</p><button id="timatt-sheets-google" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-rose-600 text-white">تسجيل الدخول بـ Google لجلب الكشوفات</button>` : ""}</div>` : ""}
+      <p class="text-[11px] text-slate-500">زر الطباعة و«حفظ PDF» ينتجان ملفاً حقيقياً يصل لهاتفك (قائمة مشاركة: طابعة / ملفات / تليجرام، أو تنزيل مباشر). التقرير لا يُرفع إلى «ملخصات وملفات الدفعة» لأنها ظاهرة للطلاب وفيه أسماء وأرقام قيد — يُعاد توليده من الكشوفات المحفوظة متى احتجته.</p>
       ${!students.length ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">قائمة الطلاب (الكشف) لم تُحمّل بعد — حدّث الصفحة أو تأكد من الاتصال، ثم أعد فتح البوابة.</p>` : ""}
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div>
@@ -38825,6 +39021,7 @@ async function timCodesPollCheck() {
         <div>
           <label class="block text-[11px] font-bold text-slate-600 mb-1">النوع</label>
           <div class="flex gap-1.5">
+            <button data-timatt-sheets-kind="all" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind === 'all' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">الكل</button>
             <button data-timatt-sheets-kind="prac" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind === 'prac' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">عملي</button>
             <button data-timatt-sheets-kind="theo" type="button" class="flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind === 'theo' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200'}">نظري</button>
           </div>
@@ -38834,7 +39031,7 @@ async function timCodesPollCheck() {
           <select id="timatt-sheets-grp" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
             <option value="">كل المجموعات</option>
             ${fKind === "theo"
-              ? `<option value="A" ${fGrp === "A" ? "selected" : ""}>A — البنات</option><option value="B" ${fGrp === "B" ? "selected" : ""}>B — العيال</option>`
+              ? ((_scope22 === "girls" ? [["A", "A — البنات"]] : _scope22 === "boys" ? [["B", "B — العيال"]] : [["A", "A — البنات"], ["B", "B — العيال"]]).map(o => `<option value="${o[0]}" ${fGrp === o[0] ? "selected" : ""}>${o[1]}</option>`).join(""))
               : groups.map(g => `<option value="${g}" ${String(fGrp) === String(g) ? "selected" : ""}>المجموعة ${g}</option>`).join("")}
           </select>
         </div>
@@ -38887,7 +39084,7 @@ async function timCodesPollCheck() {
           }).join("")}
         </div>` : `<p class="text-[11px] text-slate-400">لا كشوفات محفوظة بهذا التصفية بعد — جرّب تصفية أخرى، أو احفظ أول كشف من بوابة الدكتور.</p>`}
       </div>
-      ${selSheet ? (() => { if (!timAttSheetsPortalCanView()) return ""; timAttSheetsPortalOpenSheet(selSheet); return `
+      ${selSheet ? (() => { if (!timAttSheetsPortalCanView()) return ""; const _k22 = timAttSheetsPortalKey(selSheet); if (timAttSheetsPortal.openedKey !== _k22 || !(timAttUi.sheet && timAttUi.sheet.dirty)) { timAttSheetsPortalOpenSheet(selSheet); timAttSheetsPortal.openedKey = _k22; } return `
       <div class="pt-3 border-t border-slate-100 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <h4 class="text-xs font-extrabold text-slate-700">✏️ تصحيح الكشف — ${esc(selSheet.subject)} (${esc(selSheet.kind === "theo" ? "نظري " + selSheet.grp : "عملي — المجموعة " + selSheet.grp)}) — ${esc(timAttDateLabel(selSheet.session_date))}</h4>
@@ -38896,6 +39093,8 @@ async function timCodesPollCheck() {
         <p class="text-[11px] text-slate-500">عدّل العلامات بالضغط على ✓ (حاضر) أو غياب، ثم اضغط «💾 حفظ ورفع» — التصحيح يُحفظ في السحابة ويُتحقَّق منه فوراً، ويظهر في ملخص كل طالب عند فتحه صفحته. التصحيح للأدمن والسوبر أدمن والمندوب (عند تفعيل صلاحيته من «التحكم بالتحضير»).</p>
         <div id="timatt-sheet-box">${timAttSheetHtml()}</div>
       </div>`; })() : ""}
+      ${(typeof timGenRep68SectionHtml === "function") ? timGenRep68SectionHtml() : ""}
+      ${(typeof timFix19UnivReportHtml19 === "function") ? timFix19UnivReportHtml19() : ""}
     </div>`;
   }
 
@@ -38913,6 +39112,12 @@ async function timCodesPollCheck() {
     if (!timAttSheetsPortalCanPrint()) return;
     const printBtn = document.getElementById("timatt-sheets-print");
     if (printBtn) printBtn.addEventListener("click", () => { timAttSheetsPrintReport(); });
+    const pdfBtn22 = document.getElementById("timatt-sheets-pdf");
+    if (pdfBtn22) pdfBtn22.addEventListener("click", () => { timAttSheetsPrintReport(); });
+    const xlBtn22 = document.getElementById("timatt-sheets-excel");
+    if (xlBtn22) xlBtn22.addEventListener("click", () => { timFix22PortalExcel22(); });
+    const gBtn22 = document.getElementById("timatt-sheets-google");
+    if (gBtn22) gBtn22.addEventListener("click", () => { if (typeof timGoogleSignIn === "function") timGoogleSignIn(); });
     const refreshBtn = document.getElementById("timatt-sheets-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", async () => {
       refreshBtn.disabled = true;
@@ -38938,9 +39143,10 @@ async function timCodesPollCheck() {
       if (box) {
         try {
           const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [] };
+          const _pdq = timFix22PortalData22((typeof timAttState !== "undefined") ? timAttState.sheets : [], roster.students || []);
           const linkedByReg = {};
-          (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; });
-          const totals = timAttSheetsPortalTotals(roster.students || [], (typeof timAttState !== "undefined") ? timAttState.sheets : [], linkedByReg);
+          if (!(typeof ui !== "undefined" && ui && ui.role === "Representative")) (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; });
+          const totals = timAttSheetsPortalTotals(_pdq.students, _pdq.sheets, linkedByReg);
           box.innerHTML = timAttSheetsPortalTotalsHtml(totals, timAttSheetsPortal.query);
           bindTimAttSheetsPortalStudentRows();
         } catch (e) {}
@@ -38949,7 +39155,9 @@ async function timCodesPollCheck() {
     bindTimAttSheetsPortalStudentRows();
     document.querySelectorAll("[data-timatt-sheets-open]").forEach(b => b.addEventListener("click", () => {
       if (!timAttSheetsPortalCanView()) { showToast("فتح الكشوفات للأدمن والسوبر أدمن والمندوب فقط.", "error"); return; }
-      timAttSheetsPortal.sheetKey = b.getAttribute("data-timatt-sheets-open");
+      const _nk = b.getAttribute("data-timatt-sheets-open");
+      if (timAttUi.sheet && timAttUi.sheet.dirty && timAttSheetsPortal.openedKey && timAttSheetsPortal.openedKey !== _nk && !window.confirm("عندك تعديلات غير محفوظة على الكشف الحالي — فتح كشف آخر سيتركها مسودة على هذا الجهاز. متابعة؟")) return; // FIX 22
+      timAttSheetsPortal.sheetKey = _nk;
       timAttSheetsPortal.studentReg = "";
       renderApp();
     }));
@@ -39293,7 +39501,9 @@ async function timCodesPollCheck() {
   // window).
   function timAttCtlPeriodRange(period, todayIso) {
     const t = String(todayIso || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(t) || period === "all") return { from: "", to: "" };
+    // FIX 22: unknown period / invalid today FAIL CLOSED.
+    if (["all", "week", "month", "quarter", "half", "year"].indexOf(period) === -1 || !/^\d{4}-\d{2}-\d{2}$/.test(t)) return { from: "9999-12-31", to: "0000-01-01" };
+    if (period === "all") return { from: "", to: "" };
     if (period === "month") return { from: t.slice(0, 8) + "01", to: t };
     if (period === "week") {
       const d = new Date(t + "T12:00:00Z");
@@ -39314,7 +39524,7 @@ async function timCodesPollCheck() {
       d.setUTCFullYear(d.getUTCFullYear() - 1);
       return { from: d.toISOString().slice(0, 10), to: t };
     }
-    return { from: "", to: "" };
+    return { from: "9999-12-31", to: "0000-01-01" };
   }
 
   // =====================================================================
@@ -39503,7 +39713,8 @@ async function timCodesPollCheck() {
     }
     function range19(p, t) {
       var tt = String(t || "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(tt) || p === "all") return { from: "", to: "" };
+      if (["all", "week", "month", "quarter", "half", "year"].indexOf(p) === -1 || !/^\d{4}-\d{2}-\d{2}$/.test(tt)) return { from: "9999-12-31", to: "0000-01-01" }; // FIX 22 fail closed
+      if (p === "all") return { from: "", to: "" };
       if (p === "month") return { from: tt.slice(0, 8) + "01", to: tt };
       if (p === "week") {
         var d = new Date(tt + "T12:00:00Z");
@@ -39523,7 +39734,7 @@ async function timCodesPollCheck() {
         dy.setUTCFullYear(dy.getUTCFullYear() - 1);
         return { from: dy.toISOString().slice(0, 10), to: tt };
       }
-      return { from: "", to: "" };
+      return { from: "9999-12-31", to: "0000-01-01" };
     }
     var list = Array.isArray(sheets) ? sheets : [];
     var studs = Array.isArray(students) ? students : [];
@@ -39550,14 +39761,12 @@ async function timCodesPollCheck() {
     var sheetCount = 0;
     list.forEach(function (sh) {
       if (!sh || !sh.subject) return;
-      var dt = String((sh && sh.session_date) || "");
-      if (!dt) {
-        if (studs.some(function (st) { return inScope(st, sh); })) dateless++;
-        sheetCount++;
-        return;
-      }
+      var dt = String((sh && sh.session_date) || "").slice(0, 10);
+      var scoped = studs.some(function (st) { return inScope(st, sh); });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) { if (scoped) dateless++; return; }
+      if (dt > String(todayIso || "")) return; // FIX 22: future never held, even «الكل»
       if (!inRange(dt)) return;
-      sheetCount++;
+      if (scoped) sheetCount++; // FIX 22: in-scope dated only, no cross-gender leak
       if (!seenSubj[sh.subject] && studs.some(function (st) { return inScope(st, sh); })) {
         seenSubj[sh.subject] = true;
         subjects.push(String(sh.subject));
@@ -39569,8 +39778,8 @@ async function timCodesPollCheck() {
         var held = 0, attended = 0, hasMarks = false;
         list.forEach(function (sh) {
           if (!sh || String(sh.subject) !== subj) return;
-          var dt = String((sh && sh.session_date) || "");
-          if (!dt || !inRange(dt)) return;
+          var dt = String((sh && sh.session_date) || "").slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || dt > String(todayIso || "") || !inRange(dt)) return;
           if (!inScope(st, sh)) return;
           var pay = (sh.payload && typeof sh.payload === "object") ? sh.payload : {};
           var pres = Array.isArray(pay.present) ? pay.present : [];
@@ -39581,12 +39790,14 @@ async function timCodesPollCheck() {
           held++;
           if (isP) attended++;
         });
-        if (!hasMarks) return { subject: subj, attended: 0, held: 0, pct: null };
-        return { subject: subj, attended: attended, held: held, pct: held ? Math.round((attended / held) * 100) : null };
+        if (!hasMarks) return { subject: subj, attended: 0, held: 0, scopeHeld: held, pct: null };
+        return { subject: subj, attended: attended, held: held, scopeHeld: held, pct: held ? Math.round((attended / held) * 100) : null };
       });
-      var tA = 0, tH = 0;
-      cells.forEach(function (c) { tA += c.attended; tH += c.held; });
-      return { student: st, cells: cells, totalAttended: tA, totalHeld: tH, pct: tH ? Math.round((tA / tH) * 100) : null };
+      var tA = 0, tH = 0, tM = 0;
+      // FIX 22: total held includes no-marks scope-held (no blended
+      // 100%); total pct stays null when the student has no marks at all.
+      cells.forEach(function (c) { tA += c.attended; tH += (c.scopeHeld || 0); if (c.pct !== null) tM++; });
+      return { student: st, cells: cells, totalAttended: tA, totalHeld: tH, pct: (tH && tM) ? Math.round((tA / tH) * 100) : null };
     });
     return { subjects: subjects, range: range, dateless: dateless, sheetCount: sheetCount, rows: rows };
   }
@@ -39679,7 +39890,8 @@ async function timCodesPollCheck() {
   // — whether or not this student was marked on every one of them.
   function timAttCtlStatement(student, kind, grp, period) {
     const range = timAttCtlPeriodRange(period, timAttToday());
-    const inRange = d => (!range.from || d >= range.from) && (!range.to || d <= range.to);
+    const today22 = timAttToday();
+    const inRange = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || "").slice(0, 10)) && String(d).slice(0, 10) <= today22 && (!range.from || d >= range.from) && (!range.to || d <= range.to); // FIX 22
     const bySubj = {};
     const order = [];
     timAttState.sheets.forEach(s => {
@@ -39695,7 +39907,7 @@ async function timCodesPollCheck() {
     const days = {};
     const rows = order.map(k => {
       const r = bySubj[k];
-      r.pct = r.held ? Math.round((r.attended / r.held) * 100) : null;
+      r.pct = (r.held && (r.attended + r.absent) > 0) ? Math.round((r.attended / r.held) * 100) : null; // FIX 22 لا بيانات
       totalAttended += r.attended;
       totalHeld += r.held;
       return r;
@@ -40689,8 +40901,9 @@ async function timCodesPollCheck() {
   // note in the header); row totals sum across subjects.
   function timGenRepMatrix(kind, grp, period) {
     const range = timAttCtlPeriodRange(period, timAttToday());
-    const inRange = d => (!range.from || d >= range.from) && (!range.to || d <= range.to);
-    const subjects = timGenRepSubjects(kind, grp);
+    const today22 = timAttToday();
+    const inRange = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || "").slice(0, 10)) && String(d).slice(0, 10) <= today22 && (!range.from || d >= range.from) && (!range.to || d <= range.to); // FIX 22
+    const subjects = []; // FIX 22 only subjects with sheets in period
     const students = kind === "theo"
       ? timAttStudentsByGender(grp === "A" ? "أنثى" : "ذكر")
       : timAttStudentsOfGroup(grp);
@@ -40708,16 +40921,17 @@ async function timCodesPollCheck() {
     });
     const rows = students.map(st => {
       const cells = subjects.map(subj => {
-        let att = 0;
+        let att = 0, marks = 0;
         (sheetsBySubj[subj] || []).forEach(s => {
-          if ((s.payload.present || []).indexOf(st.key) !== -1) att++;
+          if ((s.payload.present || []).indexOf(st.key) !== -1) { att++; marks++; }
+          else if ((s.payload.absent || []).indexOf(st.key) !== -1) marks++;
         });
-        return { subject: subj, attended: att, held: held[subj] };
+        return { subject: subj, attended: att, held: held[subj], pct: marks ? Math.round((att / held[subj]) * 100) : null };
       });
-      let tA = 0, tH = 0;
-      cells.forEach(c => { tA += c.attended; tH += c.held; });
+      let tA = 0, tH = 0, tM = 0;
+      cells.forEach(c => { tA += c.attended; tH += c.held; if (c.pct !== null) tM++; });
       return { student: st, cells: cells, totalAttended: tA, totalHeld: tH,
-               pct: tH ? Math.round((tA / tH) * 100) : null };
+               pct: (tH && tM) ? Math.round((tA / tH) * 100) : null }; // FIX 22 لا بيانات
     });
     return { subjects: subjects, held: held, rows: rows, range: range, sheetCount: sheetCount };
   }
@@ -40793,6 +41007,7 @@ async function timCodesPollCheck() {
             </select>
           </div>
           <button id="timgenrep-print" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🖨️ طباعة التقرير العام</button>
+          <button id="timgenrep-pdf" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white">📄 PDF</button>
         </div>
         <div>
           <label class="block text-[11px] font-bold text-slate-600 mb-1">بحث بالاسم (للعرض على الشاشة فقط — الطباعة تشمل الكل)</label>
@@ -40822,7 +41037,7 @@ async function timCodesPollCheck() {
         <table class="w-full text-[11px]">
           <thead><tr class="bg-slate-50 text-slate-600"><th class="p-2 text-right font-bold">الطالب</th><th class="p-2 font-bold">رقم القيد</th>${m.subjects.map(s => `<th class="p-2 font-bold">${esc(s)}</th>`).join("")}<th class="p-2 font-bold">الإجمالي</th><th class="p-2 font-bold">النسبة</th></tr></thead>
           <tbody>
-            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center text-slate-500 font-en">${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td class="p-2 text-center ${c.held ? "text-slate-700 font-bold" : "text-slate-300"}">${c.held ? c.attended + "/" + c.held + "<br><span class=\"text-[10px] text-slate-400\">" + Math.round((c.attended / c.held) * 100) + "%</span>" : "—"}</td>`).join("")}<td class="p-2 text-center font-extrabold text-slate-700">${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td class="p-2 text-center text-slate-600 font-bold">${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
+            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center text-slate-500 font-en">${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td class="p-2 text-center ${c.held ? "text-slate-700 font-bold" : "text-slate-300"}">${c.pct !== null && c.pct !== undefined ? c.attended + "/" + c.held + "<br><span class=\"text-[10px] text-slate-400\">" + c.pct + "%</span>" : "لا بيانات"}</td>`).join("")}<td class="p-2 text-center font-extrabold text-slate-700">${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td class="p-2 text-center text-slate-600 font-bold">${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
           </tbody>
         </table>
       </div>`;
@@ -40861,7 +41076,7 @@ async function timCodesPollCheck() {
         <table class="print-table tim-genrep-ptable">
           <thead><tr><th class="tim-genrep-name">الطالب</th><th>رقم القيد</th>${m.subjects.map(s => `<th>${esc(s)}</th>`).join("")}<th>الإجمالي</th><th>النسبة</th></tr></thead>
           <tbody>
-            ${m.rows.map(r => `<tr><td class="tim-genrep-name">${esc(r.student.name)}</td><td>${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td>${c.held ? c.attended + "/" + c.held + " (" + Math.round((c.attended / c.held) * 100) + "%)" : "—"}</td>`).join("")}<td>${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td>${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
+            ${m.rows.map(r => `<tr><td class="tim-genrep-name">${esc(r.student.name)}</td><td>${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td>${c.pct !== null && c.pct !== undefined ? c.attended + "/" + c.held + " (" + c.pct + "%)" : "لا بيانات"}</td>`).join("")}<td>${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td>${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
           </tbody>
         </table>
         ${timAttPrintFoot()}
@@ -40898,6 +41113,13 @@ async function timCodesPollCheck() {
     });
     const prBtn = document.getElementById("timgenrep-print");
     if (prBtn) prBtn.addEventListener("click", timGenRepPrint);
+    const pdfBtn = document.getElementById("timgenrep-pdf");
+    if (pdfBtn) pdfBtn.addEventListener("click", () => {
+      const m = timGenRepMatrix(timGenRepUi.scope, timGenRepScopeGrp(), timGenRepUi.period);
+      const headers = ["الطالب", "رقم القيد"].concat(m.subjects).concat(["الإجمالي", "النسبة"]);
+      const rows = m.rows.map(r => [r.student.name, r.student.id || "—"].concat(r.cells.map(c => c.pct === null ? "لا بيانات" : c.attended + "/" + c.held + " (" + c.pct + "%)")).concat([r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—", r.pct === null ? "لا بيانات" : r.pct + "%"]));
+      timExportTablePdf20("التقرير العام للحضور — " + timGenRepScopeLabel(), headers, rows, "TRUST_IN_MED_General_Attendance.pdf", "الفترة: " + timAttCtlPeriodLabel(timGenRepUi.period) + " — كشوفات: " + m.sheetCount);
+    });
   }
 
   // =====================================================================
@@ -40955,7 +41177,9 @@ async function timCodesPollCheck() {
             <select id="timfix19-univ-period" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">${opts}</select>
           </div>
           <button id="timfix19-univ-print" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white">🖨️ طباعة الكشف</button>
-          <button id="timfix19-univ-csv" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700">⬇️ تصدير Excel (CSV)</button>
+          <button id="timfix19-univ-pdf" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white">📄 PDF</button>
+          <button id="timfix19-univ-xlsx" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white">📊 Excel</button>
+          <button id="timfix19-univ-csv" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700">⬇️ CSV</button>
         </div>
         <div id="timfix19-univ-box">${head}${!rep.sheetCount ? `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">لا توجد كشوفات محفوظة في هذا النطاق ضمن الفترة المختارة بعد — الكشف أدناه بخانات «لا بيانات».</p>` : ""}${table}</div>
       </div>`;
@@ -41013,7 +41237,10 @@ async function timCodesPollCheck() {
       r.pct === null ? "لا بيانات" : r.pct + "%",
       periodLabel
     ]);
-    exportCsvRows(headers, rows, "TRUST_IN_MED_University_Attendance_" + timFix19UnivUi19.period + ".csv");
+    headers.push("النطاق", "كشوفات الفترة", "بلا تاريخ (لم تُحسب)");
+    const scope22 = (typeof ui !== "undefined" && ui && ui.role === "Representative") ? timFix19RepScopeLabel19(timFix19MyRepScope19()) : "الدفعة كاملة";
+    rows.forEach(r => r.push(scope22, rep.sheetCount, rep.dateless));
+    timExportCsv20(headers, rows, "TRUST_IN_MED_University_Attendance_" + timFix19UnivUi19.period + ".csv"); // FIX 22 share/download
   }
 
   function bindTimFix19UnivEvents19() {
@@ -41024,6 +41251,29 @@ async function timCodesPollCheck() {
     if (prBtn) prBtn.addEventListener("click", timFix19UnivPrint19);
     const csvBtn = document.getElementById("timfix19-univ-csv");
     if (csvBtn) csvBtn.addEventListener("click", timFix19UnivCsv19);
+    const pdfBtn = document.getElementById("timfix19-univ-pdf");
+    if (pdfBtn) pdfBtn.addEventListener("click", () => {
+      const rep = timFix19UnivReportData19();
+      const headers = ["الطالب", "رقم القيد"].concat(rep.subjects).concat(["الإجمالي", "النسبة"]);
+      const rows = rep.rows.map(r => [r.student.name, r.student.id || "—"].concat(r.cells.map(c => c.held ? c.attended + "/" + c.held + " (" + c.pct + "%)" : "لا بيانات")).concat([r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—", r.pct === null ? "لا بيانات" : r.pct + "%"]));
+      timExportTablePdf20("كشف التحضير للجامعة", headers, rows, "TRUST_IN_MED_University_Attendance.pdf", "الفترة: " + timAttCtlPeriodLabel(timFix19UnivUi19.period) + " — كشوفات: " + rep.sheetCount + (rep.dateless ? " — بلا تاريخ لم تُحسب: " + rep.dateless : ""));
+    });
+    const xlBtn = document.getElementById("timfix19-univ-xlsx");
+    if (xlBtn) xlBtn.addEventListener("click", async () => {
+      const rep = timFix19UnivReportData19();
+      const headers = ["الطالب", "رقم القيد", "المجموعة العملية"].concat(rep.subjects).concat(["الإجمالي", "النسبة", "الفترة", "كشوفات الفترة", "بلا تاريخ"]);
+      const rows = rep.rows.map(r => [r.student.name, r.student.id || "", String(r.student.group || "")].concat(r.cells.map(c => c.held ? c.attended + "/" + c.held + " (" + c.pct + "%)" : "لا بيانات")).concat([r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—", r.pct === null ? "لا بيانات" : r.pct + "%", timAttCtlPeriodLabel(timFix19UnivUi19.period), rep.sheetCount, rep.dateless]));
+      try {
+        const XLSX = (typeof timResultsLoadXlsx === "function") ? await timResultsLoadXlsx() : null;
+        if (XLSX) {
+          const ws = XLSX.utils.aoa_to_sheet([headers].concat(rows));
+          const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "كشف الجامعة");
+          const blob = new Blob([XLSX.write(wb, { bookType: "xlsx", type: "array" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          await timShareOrDownload20(blob, "TRUST_IN_MED_University_Attendance.xlsx", "كشف التحضير للجامعة");
+          showToast("تم تجهيز ملف Excel — احفظه في هاتفك.", "success");
+        } else { await timExportCsv20(headers, rows, "TRUST_IN_MED_University_Attendance.csv"); showToast("تعذّر Excel الآن — نُزّل CSV بدلاً منه.", "warning"); }
+      } catch (e) { showToast("تعذّر تصدير Excel.", "error"); }
+    });
   }
 
   // =====================================================================
@@ -42902,6 +43152,12 @@ async function timCodesPollCheck() {
       } else {
         return "لم أعرف أي طالب تقصد — اكتب الاسم الرباعي كاملاً، وأستطيع إخبارك عن طلاب مجموعاتك في موادك فقط (عملي " + ((bound.pracGroups || []).join("، ") || "—") + "، نظري " + ((bound.theoGroups || []).join(" و") || "—") + ").";
       }
+    }
+    // FIX 22: Rep AI scope — never unrestricted admin.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const scope22 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+      if (!scope22) return "حساب المندوب هذا بلا نطاق محدد بعد — لا أستطيع إعطاء بيانات حضور حتى يُحدَّد نطاقك (العيال أو البنات).";
+      if (st && timTheoLetterFor(st.gender, st.group) !== (scope22 === "girls" ? "A" : "B")) return "هذا الطالب خارج نطاقك — المندوب يرى حضور جنسه فقط.";
     }
     const sheets = timAssistantAttSheets5();
     if (st) {

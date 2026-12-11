@@ -159,8 +159,8 @@ section("§A Periods — timAttCtlPeriodRange / timAttCtlPeriodLabel");
   check("A2.5 year (السنوي = آخر 12 شهراً): same date 12 months ago -> today",
     JSON.stringify(range("year", TODAY)) === JSON.stringify({ from: "2025-12-10", to: "2026-12-10" }),
     JSON.stringify(range("year", TODAY)));
-  check("A2.6 unknown period -> unbounded (fail safe, never a guessed window)",
-    JSON.stringify(range("nonsense", TODAY)) === JSON.stringify({ from: "", to: "" }),
+  check("A2.6 unknown period -> FAIL CLOSED empty range (Fix 22)",
+    JSON.stringify(range("nonsense", TODAY)) === JSON.stringify({ from: "9999-12-31", to: "0000-01-01" }),
     JSON.stringify(range("nonsense", TODAY)));
 
   // A3 — labels: each new period has its own non-empty label, distinct
@@ -194,7 +194,7 @@ section("§B Part A builder — timFix19PeriodReport19");
   check("B1.3 dateless sheet counted separately, never silently included",
     m.dateless === 1, "dateless=" + m.dateless);
   check("B1.4 sheetCount counts only in-period sheets in scope (all 4 students' scopes)",
-    m.sheetCount === 7, "sheetCount=" + m.sheetCount);
+    m.sheetCount === 5, "sheetCount=" + m.sheetCount);
 
   // B2 — per-student per-subject math for BOY17 (prac 17 + theo B).
   // Pathology in Dec for him: prac17 x2 + theo B x1 = 3 held, all present.
@@ -248,8 +248,8 @@ section("§B Part A builder — timFix19PeriodReport19");
   check("B6.1 no-record student: one row, all cells pct null",
     !!rn && rn.cells.every(c => c.pct === null) && rn.pct === null,
     JSON.stringify(rn));
-  check("B6.2 no-record student: held 0 everywhere (not a fake 0%)",
-    !!rn && rn.cells.every(c => c.held === 0) && rn.totalHeld === 0,
+  check("B6.2 no-record student: cells لا بيانات, scopeHeld counted in total (Fix22)",
+    !!rn && rn.cells.every(c => c.held === 0 && c.pct === null) && rn.totalHeld === 1 && rn.pct === null,
     JSON.stringify(rn));
 
   // B7 — unmarked sheet counts in held (statement convention): add a
