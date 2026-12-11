@@ -262,7 +262,7 @@ section("6. Doctor — open counts + per-lecture quiz scope");
   const sc2 = fns.timFix16QuizScopeForLecture16({ target_group: "Practical Group 17" });
   check("E: prac-17 lecture → quiz scope prac|17", sc2.scope_kind === "prac" && sc2.scope_value === "17" && sc2.multi === false);
   const sc3 = fns.timFix16QuizScopeForLecture16({ target_group: "Practical Group 05 | Practical Group 17" });
-  check("E: multi-group lecture → first group + multi flag", sc3.scope_kind === "prac" && sc3.scope_value === "5" && sc3.multi === true);
+  check("E: multi-group lecture → ALL its groups (Fix 21, was first only)", sc3.scope_kind === "prac" && sc3.scope_value === "5,17" && sc3.multi === true);
   const sc4 = fns.timFix16QuizScopeForLecture16({ target_group: "Group A – البنات" });
   check("E: theo-A lecture → quiz scope theo|A", sc4.scope_kind === "theo" && sc4.scope_value === "A");
   const sc5 = fns.timFix16QuizScopeForLecture16({ target_group: "Group B – العيال" });

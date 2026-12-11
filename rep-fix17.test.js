@@ -280,8 +280,8 @@ function runB() {
     const f = loadFns(["timFix16QuizScopeForLecture16"], {});
     const q = f.timFix16QuizScopeForLecture16;
     const multi = q({ target_group: "Practical Group 05 | Practical Group 09" });
-    check("B19.1 multi-group lecture → prac scope, first group, multi=true",
-      multi.scope_kind === "prac" && multi.scope_value === "5" && multi.multi === true, JSON.stringify(multi));
+    check("B19.1 multi-group lecture → prac scope, ALL groups, multi=true (Fix 21)",
+      multi.scope_kind === "prac" && multi.scope_value === "5,9" && multi.multi === true, JSON.stringify(multi));
     const theo = q({ target_group: "Group A – البنات" });
     check("B19.2 theo-A lecture → theo scope A", theo.scope_kind === "theo" && theo.scope_value === "A", JSON.stringify(theo));
     const slug = q({ target_group: "prac-17" });

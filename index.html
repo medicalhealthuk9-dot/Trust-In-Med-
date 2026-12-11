@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "94d442e9eaa0";
+  const TIM_BUILD_ID = "a3595d3c70bb";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -7759,6 +7759,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // owner row has no groups at all — never fall through to the
     // legacy free list (an unbound doctor must bind first).
     try { if (typeof ui !== "undefined" && ui && ui.role === "Doctor") return { labels: [], scoped: true, noGroups: true }; } catch (e) {}
+    // FIX 21: a Rep's picker shows ONLY his gender's groups (Fix 19
+    // scope) — the old legacy list offered all 21 and the server
+    // then refused the other gender at upload. A scopeless Rep
+    // gets no groups at all (fail closed). The ملزمة (everyone)
+    // choice is the explicit box in the picker HTML, never an
+    // implicit collapse of "select all".
+    try {
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const _scope21 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+        if ((_scope21 === "boys" || _scope21 === "girls") && typeof timFix19RepTargetGroups19 === "function") {
+          return { labels: timFix19RepTargetGroups19(_scope21, "lecture"), scoped: true, rep: true };
+        }
+        return { labels: [], scoped: true, noGroups: true, repNoScope: true };
+      }
+    } catch (e) {}
     const legacy = ["Group A – البنات", "Group B – العيال"];
     for (let i = 1; i <= 19; i++) legacy.push("Practical Group " + String(i).padStart(2, "0"));
     return { labels: legacy, scoped: false };
@@ -7770,6 +7785,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const opts = timMultiGroupOptionsForDoctor();
     const p = String(prefix || "mg");
     if ((opts && opts.noGroups) || !opts.labels.length) {
+      if (opts && opts.repNoScope) return '<div class="text-[11px] font-bold text-rose-700">حساب المندوب هذا بلا نطاق محدد — اطلب من السوبر أدمن تعيينك مندوب عيال أو مندوبة بنات قبل الرفع.</div>';
       return '<div class="text-[11px] font-bold text-rose-700">لم تُحدَّد مجموعاتك بعد — اطلب من المشرف العام تحديدها قبل النشر.</div>';
     }
     const sel = Array.isArray(selected) ? selected : null;
@@ -7777,28 +7793,35 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const chk = (sel && sel.indexOf(l) !== -1) ? " checked" : "";
       return '<label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer bg-white border border-slate-200 rounded-lg px-2 py-1.5"><input type="checkbox" data-tim-mg-check="' + p + '" data-tim-mg-group="' + escapeHtml(l) + '"' + chk + ' class="accent-indigo-600" /><span>' + escapeHtml(l) + '</span></label>';
     }).join("");
-    return '<label class="flex items-center gap-1.5 text-xs font-extrabold text-[#5B63F6] cursor-pointer bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1.5"><input type="checkbox" data-tim-mg-all="' + p + '" class="accent-indigo-600" /><span>تحديد الكل' + (opts.scoped ? ' — كل مجموعاتي (' + opts.labels.length + ')' : ' — جميع المجموعات') + '</span></label>' + boxes;
+    // FIX 21: explicit ملزمة choice for Rep / Admin / Super Admin
+    // (never for a scoped doctor — his lecture goes to his groups
+    // only). Checking it means "All" (everyone); checking groups
+    // means محاضرة per group. No implicit collapse either way.
+    const malzama = (opts.rep || !opts.scoped)
+      ? '<label class="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 cursor-pointer bg-emerald-50 border border-emerald-300 rounded-lg px-2 py-1.5"><input type="checkbox" data-tim-mg-malzama="' + p + '"' + ((sel && sel.indexOf("All") !== -1) ? " checked" : "") + ' class="accent-emerald-600" /><span>📚 ملزمة — للجميع (كل الدفعة)</span></label>'
+      : "";
+    return '<label class="flex items-center gap-1.5 text-xs font-extrabold text-[#5B63F6] cursor-pointer bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1.5"><input type="checkbox" data-tim-mg-all="' + p + '" class="accent-indigo-600" /><span>تحديد الكل' + (opts.scoped ? ' — كل مجموعاتي (' + opts.labels.length + ')' : ' — جميع المجموعات') + '</span></label>' + malzama + boxes;
   }
   // The checked group labels for one picker ("dp" / "lib").
   function timMultiGroupSelectedFromDom(prefix) {
     try {
       const p = String(prefix || "mg");
+      // FIX 21: the explicit ملزمة box wins alone — ["All"].
+      const mz = document.querySelector('[data-tim-mg-malzama="' + p + '"]:checked');
+      if (mz) return ["All"];
       const els = document.querySelectorAll('[data-tim-mg-check="' + p + '"]:checked');
       const out = [];
       els.forEach(function (el) { const v = el.getAttribute("data-tim-mg-group") || ""; if (v && out.indexOf(v) === -1) out.push(v); });
       return out;
     } catch (e) { return []; }
   }
-  // An unscoped caller who checked EVERY group collapses to
-  // "All" (the legacy whole-batch target). A scoped doctor never
-  // collapses: his full selection stays the encoded list of his
-  // own groups, so it can never leak to the rest of the batch.
+  // FIX 21: NO implicit All-collapse any more. Checking every
+  // group is a محاضرة to those groups (the encoded label list);
+  // a ملزمة to everyone is only the explicit ملزمة box, which
+  // timMultiGroupSelectedFromDom already returns as ["All"].
+  // (Kept as a named step so every call site stays identical.)
   function timMultiGroupCollapseAll(labels, opts) {
-    const list = timMultiGroupParse(labels);
-    if (!list.length) return [];
-    const o = opts || timMultiGroupOptionsForDoctor();
-    if (!o.scoped && o.labels && list.length === o.labels.length && o.labels.every(function (l) { return list.indexOf(l) !== -1; })) return ["All"];
-    return list;
+    return timMultiGroupParse(labels);
   }
   // Wire one picker's "تحديد الكل" box to its group boxes.
   // Idempotent (setting .checked twice is a no-op), so re-renders
@@ -7809,6 +7832,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       document.querySelectorAll('[data-tim-mg-all="' + p + '"]').forEach(function (el) {
         el.addEventListener("change", function () {
           document.querySelectorAll('[data-tim-mg-check="' + p + '"]').forEach(function (c) { c.checked = el.checked; });
+          if (el.checked) document.querySelectorAll('[data-tim-mg-malzama="' + p + '"]').forEach(function (m) { m.checked = false; });
+        });
+      });
+      // FIX 21: ملزمة (everyone) and group selection are mutually
+      // exclusive — checking one clears the other, so the choice
+      // on screen is always the choice that uploads.
+      document.querySelectorAll('[data-tim-mg-malzama="' + p + '"]').forEach(function (el) {
+        el.addEventListener("change", function () {
+          if (!el.checked) return;
+          document.querySelectorAll('[data-tim-mg-check="' + p + '"]').forEach(function (c) { c.checked = false; });
+          document.querySelectorAll('[data-tim-mg-all="' + p + '"]').forEach(function (a) { a.checked = false; });
         });
       });
       document.querySelectorAll('[data-tim-mg-check="' + p + '"]').forEach(function (c) {
@@ -7816,6 +7850,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           const boxes = Array.from(document.querySelectorAll('[data-tim-mg-check="' + p + '"]'));
           const allBox = document.querySelector('[data-tim-mg-all="' + p + '"]');
           if (allBox) allBox.checked = boxes.length > 0 && boxes.every(function (x) { return x.checked; });
+          if (c.checked) document.querySelectorAll('[data-tim-mg-malzama="' + p + '"]').forEach(function (m) { m.checked = false; });
         });
       });
     } catch (e) {}
@@ -8254,6 +8289,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // purpose — pick at least one group before uploading; a file
     // with no target group is never uploaded.
     if (res.error === "target_group_required") return "لم تُحدد مجموعة مستهدفة للملف — حدّد مجموعة واحدة على الأقل قبل الرفع؛ ملف بلا مجموعة لا يُرفع أبداً.";
+    if (res.error === "target_group_invalid") return "إحدى المجموعات المستهدفة غير معروفة — اختر المجموعات من القائمة، أو «ملزمة — للجميع» وحدها للملزمة.";
     // PHASE 2 FIX 11 (L3): the true reason a Rep / Google-only
     // upload never landed — name it, so the owner can fix the
     // account instead of re-uploading forever.
@@ -8473,7 +8509,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // paths (outbox/retry) re-read the cloud before claiming.
     const _repOk = { ok: true, ids: d.ids || [], id: (d.ids && d.ids[0]) || "", data: d };
     if (!quiet) {
-      const _vok = _repOk.id ? await timLfVerifyInCloud([_repOk.id]) : false;
+      // FIX 21: verify EVERY uploaded id (one row per group), not
+      // only the first — a partial delivery must never toast ✅.
+      const _vok = (_repOk.ids && _repOk.ids.length) ? await timLfVerifyInCloud(_repOk.ids) : false;
+      _repOk.verified = _vok;
       if (_vok) showToast("✅ تم رفع الملف إلى السحابة — تأكدنا من ظهوره في السحابة.", "success");
       else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
     }
@@ -8896,20 +8935,42 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // touched. The purge only runs after a SUCCESSFUL online list:
   // an offline device keeps its copies and is labelled stale
   // instead (see the library hint wrapper below).
+  //
+  // FIX 21 (age-aware): "gone from the cloud" has two causes the
+  // old purge could not tell apart — deliberate deletion (must
+  // propagate to the device) and 48-hour expiry (the device copy
+  // is the student's library and must STAY; the UI always promised
+  // so, yet coming online after 48h deleted it). The record's
+  // cloud created_at decides: younger than 48h + gone = deleted
+  // -> purge; 48h or older + gone = expired -> keep. An unknown
+  // created_at also keeps (deletion cannot be proven). The 48h
+  // cloud window itself is unchanged (owner Step 82 decision).
+  function timFix21PurgeDecision21(record, nowMs) {
+    const created = Date.parse(String((record && record.created_at) || ""));
+    if (!isFinite(created)) return "keep";
+    const now = (typeof nowMs === "number" && isFinite(nowMs)) ? nowMs : Date.now();
+    return (now - created >= 48 * 60 * 60 * 1000) ? "keep" : "purge";
+  }
   async function timFix3PurgeGoneLectureCopies() {
     try {
       if (typeof timLfState === "undefined" || !timLfState || !timLfState.available) return 0;
       if (typeof timLfItems !== "function" || typeof timLib83State === "undefined" || !timLib83State) return 0;
+      const items21 = timLfItems() || [];
+      // FIX 21: a list at the server limit (500, SQL #30) may be
+      // truncated — absence then proves nothing, so purge nothing.
+      if (items21.length >= 500) return 0;
       const live = {};
-      timLfItems().forEach(x => { if (x && x.id) live[String(x.id)] = true; });
+      items21.forEach(x => { if (x && x.id) live[String(x.id)] = true; });
       const recs = Array.isArray(timLib83State.records) ? timLib83State.records : [];
-      const gone = recs.filter(r => r && r.id && !live[String(r.id)]);
+      const gone = recs.filter(r => r && r.id && !live[String(r.id)] && timFix21PurgeDecision21(r) === "purge");
       if (!gone.length) return 0;
+      const goneIds = {};
+      gone.forEach(r => { goneIds[String(r.id)] = true; });
       for (const r of gone) {
         try { if (typeof timLibDbDel83 === "function") await timLibDbDel83(r.id); } catch (e) {}
         try { delete timLib83State.savedIds[r.id]; } catch (e) {}
       }
-      timLib83State.records = recs.filter(r => r && (!r.id || live[String(r.id)]));
+      timLib83State.records = recs.filter(r => r && (!r.id || !goneIds[String(r.id)]));
       try {
         if (typeof ui !== "undefined" && ui && ui.activeView === "library" && typeof renderApp === "function") renderApp();
       } catch (e) {}
@@ -8959,7 +9020,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try { html = _timFix3SectionOrig83.apply(null, arguments); } catch (e) { html = ""; }
       try {
         if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) {
-          html = '<div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] leading-relaxed text-amber-900">📴 دون اتصال — المعروض هنا نسخة محفوظة قد تكون قديمة؛ المحاضرات المحذوفة من السحابة تختفي من جهازك عند الاتصال بالإنترنت.</div>' + html;
+          html = '<div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] leading-relaxed text-amber-900">📴 دون اتصال — المعروض هنا نسخة محفوظة قد تكون قديمة؛ المحاضرة التي يحذفها صاحبها من السحابة تختفي من جهازك عند الاتصال، أما التي انتهت مدتها في السحابة فنسختك في جهازك تبقى.</div>' + html;
         }
       } catch (e) {}
       return html;
@@ -12671,7 +12732,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---- Library view: tabs + local section -----------------------------------
   function timLibCloudHintHtml83() {
-    return '<div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] leading-relaxed text-amber-900">⏳ تُحفظ المحاضرات في السحابة 48 ساعة ثم تُحذف — وتُحفظ تلقائياً في جهازك عند فتح التطبيق.</div>';
+    return '<div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] leading-relaxed text-amber-900">⏳ تُحفظ المحاضرات في السحابة 48 ساعة ثم تُحذف منها — ونسختك المحفوظة في جهازك تبقى عندك ولا تُحذف بانتهاء المدة. تُحفظ تلقائياً في جهازك عند فتح التطبيق وأنت متصل.</div>';
   }
 
   function timLibTabsHtml83(localCount) {
@@ -12932,7 +12993,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
           <h2 class="text-base font-extrabold text-[#5B63F6]">📥 الحفظ التلقائي في مكتبتي</h2>
           <div class="flex items-center justify-between flex-wrap gap-2">
-            <p class="text-xs text-slate-500 leading-relaxed">عند فتح التطبيق وأنت متصل بالإنترنت، تُحفظ المحاضرات الجديدة تلقائياً في <strong>مكتبة جهازك</strong> وتبقى متاحة بدون إنترنت — علماً أن المحاضرة تبقى في السحابة <strong>48 ساعة فقط</strong> ثم تُحذف منها.</p>
+            <p class="text-xs text-slate-500 leading-relaxed">عند فتح التطبيق وأنت متصل بالإنترنت، تُحفظ المحاضرات الجديدة تلقائياً في <strong>مكتبة جهازك</strong> وتبقى متاحة بدون إنترنت — علماً أن المحاضرة تبقى في السحابة <strong>48 ساعة فقط</strong> ثم تُحذف منها — ونسختك المحفوظة في جهازك تبقى عندك بعدها.</p>
             <button id="tim-lib-toggle83" type="button" class="text-xs font-bold px-4 py-2 rounded-xl ${on ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">${on ? "📥 مفعّل" : "⏸️ متوقف"}</button>
           </div>
         </div>`;
@@ -13785,11 +13846,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!tg) return { scope_kind: "unknown", scope_value: "", multi: false, label: "غير محدد" };
     if (tg === "All") return { scope_kind: "all", scope_value: "", multi: false, label: "كل الدفعة" };
     const parts = tg.split("|").map(s => String(s).trim()).filter(Boolean);
-    const first = parts[0] || "";
-    const pm = first.match(/Practical Group\s*0*(\d{1,2})/);
-    if (pm) return { scope_kind: "prac", scope_value: String(parseInt(pm[1], 10)), multi: parts.length > 1, label: "عملي — المجموعة " + String(parseInt(pm[1], 10)) };
-    if (/Group A|البنات/.test(first)) return { scope_kind: "theo", scope_value: "A", multi: parts.length > 1, label: "نظري — Group A (البنات)" };
-    if (/Group B|العيال/.test(first)) return { scope_kind: "theo", scope_value: "B", multi: parts.length > 1, label: "نظري — Group B (العيال)" };
+    // FIX 21: EVERY group of a multi-group lecture, not only the
+    // first — scope_value is the comma list the server now accepts
+    // ("5,9" / "A,B", SQL #30), so the quiz reaches all of them.
+    const prac = [], theo = [];
+    parts.forEach(part => {
+      const pm = part.match(/Practical Group\s*0*(\d{1,2})/);
+      if (pm) { const n = String(parseInt(pm[1], 10)); if (prac.indexOf(n) === -1) prac.push(n); return; }
+      if (/Group A|البنات/.test(part)) { if (theo.indexOf("A") === -1) theo.push("A"); return; }
+      if (/Group B|العيال/.test(part)) { if (theo.indexOf("B") === -1) theo.push("B"); }
+    });
+    // A lecture mixing prac + theo labels: the quiz scope holds
+    // one kind, so the lecture's own division decides (else the
+    // first label's kind); multi flags it for the doctor to check.
+    const div = String((lecture && lecture.division) || "");
+    const firstIsTheo = /Group A|Group B|البنات|العيال/.test(parts[0] || "");
+    if (prac.length && (!theo.length || div === "prac" || (div !== "theo" && !firstIsTheo))) {
+      return { scope_kind: "prac", scope_value: prac.join(","), multi: parts.length > 1, label: "عملي — " + (prac.length > 1 ? "المجموعات " : "المجموعة ") + prac.join("، ") };
+    }
+    if (theo.length) {
+      return { scope_kind: "theo", scope_value: theo.join(","), multi: parts.length > 1, label: "نظري — Group " + theo.join("، ") + (theo.length === 1 ? (theo[0] === "A" ? " (البنات)" : " (العيال)") : "") };
+    }
     return { scope_kind: "unknown", scope_value: "", multi: parts.length > 1, label: tg };
   }
   // FIX 17 (GAP-16, verified): "my files" matched doctor_name by
@@ -14255,7 +14332,24 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (own) setVal("tim-fix12-cq-scope", own);
         else scopeUnknown = true;
       } else {
-        setVal("tim-fix12-cq-scope", sc.scope_kind + "|" + sc.scope_value);
+        // FIX 21: a multi-group scope ("prac|5,9") is not one of
+        // the form's fixed options — add it, or setting .value
+        // silently fails and the quiz publishes to group 1.
+        const scopeVal = sc.scope_kind + "|" + sc.scope_value;
+        try {
+          const sel = document.getElementById("tim-fix12-cq-scope");
+          if (sel && sel.options && typeof document.createElement === "function") {
+            let has = false;
+            for (let i = 0; i < sel.options.length; i++) if (sel.options[i].value === scopeVal) { has = true; break; }
+            if (!has) {
+              const opt = document.createElement("option");
+              opt.value = scopeVal;
+              opt.textContent = sc.label || scopeVal;
+              sel.appendChild(opt);
+            }
+          }
+        } catch (e) {}
+        setVal("tim-fix12-cq-scope", scopeVal);
       }
       try { const f = document.getElementById("tim-fix12-cq-form"); if (f) f.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
       return { ok: true, scopeUnknown: scopeUnknown };
@@ -32327,11 +32421,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (quiz.scope_kind === "all") return true;
     if (quiz.scope_kind === "prac") {
       if (pracGroup == null || String(pracGroup) === "") return true;
-      return String(quiz.scope_value) === String(pracGroup);
+      // FIX 21: scope_value may be a comma list ("5,9").
+      return String(quiz.scope_value || "").split(",").map(s => s.trim()).indexOf(String(pracGroup)) !== -1;
     }
     if (quiz.scope_kind === "theo") {
       if (!theoLetter) return true;
-      return String(quiz.scope_value || "").toUpperCase() === String(theoLetter).toUpperCase();
+      return String(quiz.scope_value || "").toUpperCase().split(",").map(s => s.trim()).indexOf(String(theoLetter).toUpperCase()) !== -1;
     }
     return false;
   }
@@ -32351,8 +32446,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix12QuizScopeLabel(quiz) {
     if (!quiz) return "";
     if (quiz.scope_kind === "all") return "كل الدفعة";
-    if (quiz.scope_kind === "prac") return "عملي — المجموعة " + String(quiz.scope_value);
-    if (quiz.scope_kind === "theo") return "نظري — Group " + String(quiz.scope_value || "").toUpperCase();
+    if (quiz.scope_kind === "prac") { const v = String(quiz.scope_value || ""); return "عملي — " + (v.indexOf(",") !== -1 ? "المجموعات " + v.split(",").join("، ") : "المجموعة " + v); }
+    if (quiz.scope_kind === "theo") return "نظري — Group " + String(quiz.scope_value || "").toUpperCase().split(",").join("، ");
     return "";
   }
   // (c) per-student trend: numeric scores only; result text without
