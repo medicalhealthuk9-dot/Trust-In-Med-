@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "aa54dce6a0a2";
+  const TIM_BUILD_ID = "94d442e9eaa0";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -890,6 +890,256 @@
     });
     return _loadedScripts[url];
   }
+
+  // =========================================================================
+  // FIX 20 (2026-12-11) — PRINT / PDF / EXCEL / EXPORT ENGINE
+  // Owner complaint: «الملفات PDF لا يستطيع أحد أن يطبعها» + Excel/export
+  // broken. Root causes found in the schedule-first audit:
+  //   P1 in-tab window.print() is a no-op / modal hang in installed
+  //      PWA + APK WebView, and print CSS hides #app-shell (blank page
+  //      when #print-sheet-root is stale/empty).
+  //   P2 jsPDF/html2canvas: vendor/ never existed in the repo (two 404s),
+  //      then one CDN; offline fell back to P1; success shrank the whole
+  //      report onto ONE unreadable page.
+  //   P3 standalone print docs fell back to downloading an .html file
+  //      phones cannot print.
+  //   E1 immediate revokeObjectURL on a detached anchor cancelled
+  //      downloads before they started (Android/Safari).
+  //   E2 master Excel: one CDN mirror, no cache, dead-end toast;
+  //      XLSX.writeFile's own anchor fails silently in WebViews.
+  //   E3 ledger «Excel» was HTML named .xls — phone Excel refuses it.
+  // Fix: one engine — attached-anchor download with delayed revoke,
+  // mobile share sheet (printer / Files / Telegram) with download
+  // fallback, standalone print doc with share/download fallback, and a
+  // REAL offline multi-page table PDF (canvas -> buildOfflinePdfBlob-
+  // FromCanvases, zero CDN). No print path calls window.print() in the
+  // app tab any more.
+  // =========================================================================
+  function timDownloadBlob20(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename || "trust-in-med-export";
+    a.rel = "noopener";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { try { a.remove(); } catch (e) {} }, 400);
+    // FIX 20 (E1): revoke LATE — immediate revoke cancelled the
+    // download on Android/Safari before it started.
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 60000);
+    return true;
+  }
+
+  function timIsMobile20() {
+    try {
+      if (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return true;
+      return /Android|iPhone|iPad|iPod/i.test((typeof navigator !== "undefined" && navigator.userAgent) || "");
+    } catch (e) { return false; }
+  }
+
+  // Mobile: share sheet first (print / save to Files / send). Desktop:
+  // plain download. Returns "shared" | "downloaded" | "cancelled".
+  async function timShareOrDownload20(blob, filename, title) {
+    try {
+      if (timIsMobile20() && typeof navigator !== "undefined" && navigator.share &&
+          typeof File === "function") {
+        const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: title || filename, files: [file] });
+          return "shared";
+        }
+      }
+    } catch (e) {
+      if (e && e.name === "AbortError") return "cancelled";
+      // share unavailable / gesture lost -> download below
+    }
+    timDownloadBlob20(blob, filename);
+    return "downloaded";
+  }
+
+  function timCsvText20(headers, rows) {
+    const esc = (v) => '"' + String(v === null || v === undefined ? "" : v).replace(/"/g, '""') + '"';
+    return "\uFEFF" + [(headers || []).map(esc).join(","),
+      ...(rows || []).map(r => (Array.isArray(r) ? r : [r]).map(esc).join(","))].join("\r\n");
+  }
+
+  async function timExportCsv20(headers, rows, filename) {
+    const blob = new Blob([timCsvText20(headers, rows)], { type: "text/csv;charset=utf-8;" });
+    return timShareOrDownload20(blob, filename || "TRUST_IN_MED_Report.csv", filename);
+  }
+
+  // Standalone printable document (ledger/attendance/university/master
+  // schedule print): new tab with its own print button on desktop;
+  // share/download of the same document when the popup is blocked or
+  // on mobile, where window.open/document.write is unreliable.
+  function timOpenPrintDoc20(title, bodyHtml, filename, orientation) {
+    const css = [
+      "* { box-sizing: border-box; }",
+      "body { font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif; margin: 16px; color: #000; background: #fff; }",
+      ".print-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px; margin-bottom: 10px; }",
+      ".print-table thead { display: table-header-group; }",
+      ".print-table tr { break-inside: avoid; page-break-inside: avoid; }",
+      ".print-table th, .print-table td { border: 1px solid #000; padding: 4px 5px; vertical-align: top; word-wrap: break-word; }",
+      ".print-table th { background: #fff; color: #000; font-weight: 800; border-bottom: 2px solid #000; }",
+      ".tim-ppage { page-break-after: always; break-after: page; }",
+      ".print-table.tim-matrix { font-size: 9px; }",
+      ".print-table.tim-matrix th, .print-table.tim-matrix td { padding: 2px 3px; }",
+      ".tim-doc-head { text-align: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 10px; }",
+      ".tim-sig-block { margin-top: 28px; display: flex; justify-content: space-between; gap: 24px; font-size: 12px; font-weight: 700; }",
+      ".tim-doc-footer { margin-top: 12px; border-top: 1px solid #000; padding-top: 6px; font-size: 10px; text-align: center; }",
+      ".tim-print-bar { text-align: center; margin: 0 0 14px; }",
+      ".tim-print-bar button { font-family: inherit; font-size: 17px; font-weight: 700; padding: 13px 40px; border: 2px solid #000; border-radius: 12px; background: #fff; color: #000; cursor: pointer; }",
+      ".tim-print-hint { font-size: 12.5px; color: #333; margin: 9px 0 0; }",
+      "@page { size: A4 " + (orientation === "portrait" ? "portrait" : "landscape") + "; margin: 8mm; }",
+      "@media print { .tim-print-bar { display: none !important; } body { margin: 0; } }"
+    ].join("\n");
+    const html = "<!DOCTYPE html>\n"
+      + "<html lang=\"ar\" dir=\"rtl\">\n<head>\n<meta charset=\"utf-8\"/>\n"
+      + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n"
+      + "<title>" + escapeHtml(title || "TRUST IN MED") + "</title>\n"
+      + "<style>" + css + "</style>\n</head>\n<body>\n"
+      + "<div class=\"tim-print-bar\"><button type=\"button\" onclick=\"window.print()\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
+      + bodyHtml
+      + "</body>\n</html>";
+    if (!timIsMobile20()) {
+      let win = null;
+      try { win = window.open("", "_blank"); } catch (e) { win = null; }
+      if (win && win.document) {
+        try {
+          win.document.open();
+          win.document.write(html);
+          win.document.close();
+          try { win.focus(); } catch (e) {}
+          showToast("فُتح التقرير في تبويب جديد — اطبع منه ثم أغلقه. تبويب التطبيق لم يتأثر.", "success");
+          return "tab";
+        } catch (e) { /* fall through to share/download */ }
+      }
+    }
+    const blob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
+    timShareOrDownload20(blob, filename || "trust-in-med-print.html", title).then(how => {
+      if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف.", "success");
+      else if (how === "downloaded") showToast("تم تنزيل ملف التقرير — افتحه في المتصفح ثم اضغط «🖨️ طباعة» فيه.", "warning");
+    });
+    return "file";
+  }
+
+  // ---- offline multi-page table PDF (zero CDN) --------------------------
+  function timWrapLines20(ctx, text, maxW, maxLines) {
+    const words = String(text === null || text === undefined ? "" : text).split(/\s+/).filter(Boolean);
+    if (!words.length) return [""];
+    const lines = [];
+    let cur = "";
+    for (const w of words) {
+      const trial = cur ? cur + " " + w : w;
+      if (ctx.measureText(trial).width <= maxW || !cur) cur = trial;
+      else { lines.push(cur); cur = w; if (lines.length >= (maxLines || 4)) break; }
+    }
+    if (cur && lines.length < (maxLines || 4)) lines.push(cur);
+    if (lines.length === (maxLines || 4) && ctx.measureText(lines[lines.length - 1]).width > maxW) {
+      let t = lines[lines.length - 1];
+      while (t.length > 2 && ctx.measureText(t + "…").width > maxW) t = t.slice(0, -1);
+      lines[lines.length - 1] = t + "…";
+    }
+    return lines;
+  }
+
+  // Column widths proportional to content, clamped. Pure given a
+  // measure function — unit-tested in rep-schedule.test.js.
+  function timTableColWidths20(headers, rows, totalW, measure) {
+    const n = Math.max(1, (headers || []).length);
+    const weights = [];
+    for (let i = 0; i < n; i++) {
+      let w = measure(String(headers[i] || ""));
+      (rows || []).slice(0, 60).forEach(r => { w = Math.max(w, Math.min(measure(String((r && r[i]) || "")), 420)); });
+      weights.push(Math.max(60, Math.min(w + 24, 460)));
+    }
+    const sum = weights.reduce((a, b) => a + b, 0) || 1;
+    return weights.map(w => Math.max(56, Math.floor(totalW * w / sum)));
+  }
+
+  function timRenderTableCanvases20(title, headers, rows, subtitle) {
+    const W = 1754, H = 1240, margin = 46;
+    const fontBase = "'Cairo', 'Traditional Arabic', Tahoma, Arial, sans-serif";
+    const meas = document.createElement("canvas").getContext("2d");
+    meas.font = "700 17px " + fontBase;
+    const colW = timTableColWidths20(headers, rows, W - margin * 2, s => meas.measureText(s).width);
+    // RTL: first column is rightmost.
+    const colLefts = [];
+    let cursor = W - margin;
+    colW.forEach(w => { cursor -= w; colLefts.push(cursor); });
+    const tableW = colW.reduce((a, b) => a + b, 0);
+    const tableX = W - margin - tableW;
+    const canvases = [];
+    const allRows = (rows && rows.length) ? rows : [headers.map(() => "—")];
+    let idx = 0, page = 0;
+    while (idx < allRows.length || page === 0) {
+      page++;
+      const canvas = document.createElement("canvas");
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext("2d");
+      ctx.direction = "rtl";
+      ctx.fillStyle = "#FFFFFF"; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = "#111827"; ctx.lineWidth = 2.5;
+      ctx.strokeRect(24, 22, W - 48, H - 44);
+      ctx.fillStyle = "#111827"; ctx.textAlign = "center";
+      ctx.font = "900 27px " + fontBase;
+      ctx.fillText(String(title || "TRUST IN MED"), W / 2, 72);
+      ctx.fillStyle = "#374151"; ctx.font = "600 16px " + fontBase;
+      ctx.fillText(String(subtitle || "") + "   |   صفحة " + page, W / 2, 104);
+      let y = 132;
+      const drawRow = (cells, isHead) => {
+        ctx.font = (isHead ? "800" : "600") + " 17px " + fontBase;
+        const wrapped = cells.map((c, i) => timWrapLines20(ctx, c, colW[i] - 16, 4));
+        const lines = Math.max.apply(null, wrapped.map(l => l.length).concat([1]));
+        const rowH = Math.max(40, lines * 24 + 14);
+        if (y + rowH > H - 84) return -1;
+        ctx.fillStyle = isHead ? "#F3F4F6" : (idx % 2 ? "#FAFAFA" : "#FFFFFF");
+        ctx.fillRect(tableX, y, tableW, rowH);
+        cells.forEach((c, i) => {
+          ctx.strokeStyle = "#374151"; ctx.lineWidth = 1.1;
+          ctx.strokeRect(colLefts[i], y, colW[i], rowH);
+          ctx.fillStyle = "#111827"; ctx.textAlign = "right";
+          wrapped[i].forEach((ln, li) => ctx.fillText(ln, colLefts[i] + colW[i] - 8, y + 28 + li * 24));
+        });
+        y += rowH;
+        return rowH;
+      };
+      drawRow(headers, true);
+      while (idx < allRows.length) {
+        const before = y;
+        if (drawRow(allRows[idx], false) < 0) { y = before; break; }
+        idx++;
+      }
+      ctx.strokeStyle = "#374151"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(margin, H - 64); ctx.lineTo(W - margin, H - 64); ctx.stroke();
+      ctx.fillStyle = "#111827"; ctx.font = "700 15px " + fontBase; ctx.textAlign = "right";
+      ctx.fillText("TRUST IN MED — الدفعة 11", W - margin, H - 38);
+      ctx.textAlign = "left"; ctx.fillStyle = "#374151";
+      ctx.fillText(new Date().toLocaleDateString("ar"), margin, H - 38);
+      canvases.push(canvas);
+      if (idx >= allRows.length) break;
+    }
+    return canvases;
+  }
+
+  async function timExportTablePdf20(title, headers, rows, filename, subtitle) {
+    try {
+      const canvases = timRenderTableCanvases20(title, headers, rows, subtitle || "");
+      const blob = buildOfflinePdfBlobFromCanvases(canvases);
+      const previewUrls = canvases.map(c => c.toDataURL("image/jpeg", 0.85));
+      if (typeof savePdfBlobReliably === "function") {
+        await savePdfBlobReliably(blob, filename || "TRUST_IN_MED_Report.pdf", "", { previewUrls: previewUrls, pageCount: canvases.length });
+      } else {
+        await timShareOrDownload20(blob, filename || "TRUST_IN_MED_Report.pdf", title);
+      }
+      return true;
+    } catch (e) {
+      showToast("تعذّر تجهيز PDF — جرّب زر الطباعة أو التصدير CSV.", "error");
+      return false;
+    }
+  }
+
 
   // =========================================================================
   // 1. CONSTANTS, OFFICIAL DEFAULTS & SUBJECT COLOR SYSTEM
@@ -1843,15 +2093,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         rows.push([g.name, n, taken, total, rem, pct + "%"]);
       });
     });
-    const csv = "\uFEFF" + [["Group", "Subject", "Taken", "Total Planned", "Remaining", "Completion %"].map(esc).join(","), ...rows.map(r => r.map(esc).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "TRUST_IN_MED_Progress_Ledger.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("تم تصدير سجل التقدم CSV بنجاح.", "success");
+    timExportCsv20(["Group", "Subject", "Taken", "Total Planned", "Remaining", "Completion %"], rows, "TRUST_IN_MED_Progress_Ledger.csv")
+      .then(how => { if (how !== "cancelled") showToast("تم تصدير سجل التقدم CSV بنجاح.", "success"); });
   }
 
   // ---------------- Event binding (called from renderApp) ------------------
@@ -3381,16 +3624,34 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 </html>`;
   }
 
-  function timLedgerExportExcel() {
-    const html = timLedgerBuildExcelHtml();
-    const blob = new Blob(["\ufeff" + html], { type: "application/vnd.ms-excel;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "trust-in-med-report.xls";
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("تم تصدير تقرير المحاضرات Excel بنجاح.", "success");
+  async function timLedgerExportExcel() {
+    // FIX 20 (E3): real .xlsx via the multi-mirror cached SheetJS
+    // loader — the old HTML-named-.xls is refused by phone Excel.
+    try {
+      const XLSX = (typeof timResultsLoadXlsx === "function") ? await timResultsLoadXlsx() : null;
+      if (XLSX && XLSX.utils) {
+        const wb = XLSX.utils.book_new();
+        const matrixRows = (m) => [["المجموعة"].concat(m.subjects.map(n => n + " (مأخوذة / المطلوب)")).concat(["مجموع المجموعة"])]
+          .concat(m.rows.map(r => [r.label].concat(r.cells.map(c => c.taken + " / " + c.total)).concat([r.sumTaken + " / " + r.sumTotal])));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matrixRows(timReportMatrix("prac"))), "العملي");
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matrixRows(timReportMatrix("theo"))), "النظري");
+        const det = [["المادة", "النوع", "المجموعة", "اسم الدرس", "الدكتور", "التاريخ", "الحالة"]];
+        timLedgerSubjectNames().forEach(subj => {
+          (state.groups || []).forEach(g => timReportRowsFor("prac", String(g.id), subj).forEach(r => det.push([subj, "عملي", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+          timLedgerTheoGroups().forEach(g => timReportRowsFor("theo", g.key, subj).forEach(r => det.push([subj, "نظري", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+        });
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), "التفاصيل");
+        const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+        const how = await timShareOrDownload20(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "trust-in-med-report.xlsx", "تقرير المحاضرات");
+        if (how !== "cancelled") showToast("تم تصدير تقرير المحاضرات Excel (.xlsx) بنجاح.", "success");
+        return;
+      }
+      throw new Error("xlsx unavailable");
+    } catch (e) {
+      const blob = new Blob(["\ufeff" + timLedgerBuildExcelHtml()], { type: "application/vnd.ms-excel;charset=utf-8" });
+      const how = await timShareOrDownload20(blob, "trust-in-med-report.xls", "تقرير المحاضرات");
+      if (how !== "cancelled") showToast("تم تصدير تقرير المحاضرات Excel بنجاح (صيغة بديلة — تحقق من الإنترنت لملف .xlsx).", "success");
+    }
   }
 
   // ---------------- Print (Representative / Admin / Super Admin) ---------
@@ -3611,13 +3872,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // standalone document as a file — still never the old in-page
     // print, and the app tab stays untouched.
     const blob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "trust-in-med-report-print.html";
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("تعذّر فتح تبويب جديد (النوافذ المنبثقة محظورة) — تم تنزيل ملف التقرير: افتحه ثم اضغط «🖨️ طباعة» فيه.", "warning");
+    timShareOrDownload20(blob, "trust-in-med-report-print.html", "تقرير رسمي — TRUST IN MED").then(how => {
+      if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف.", "success");
+      else if (how === "downloaded") showToast("تم تنزيل ملف التقرير — افتحه في المتصفح ثم اضغط «🖨️ طباعة» فيه.", "warning");
+    });
   }
 
   // ---------------- Event binding (called from renderApp) ----------------
@@ -5305,6 +5563,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             if (catsAdd64) { if (!state.meta || typeof state.meta !== "object") state.meta = {}; state.meta.catalogsUpdatedAt = catsAdd64.catalogsUpdatedAt; }
             saveState();
             if (typeof timSec70NotePublish === "function") timSec70NotePublish(merged);
+            // FIX 20 (S1): verify by cloud re-read before claiming
+            // success — the bundle path used to skip this while the
+            // toast said «تم التحقق من السحابة».
+            try {
+              const _verify20 = _isRepPub ? await timRepGetPublishedScopes() : await timFetchPublishedScopes();
+              if (_verify20 && _verify20.scopes && typeof _verify20.scopes === "object") {
+                const _missing20 = _frags.filter(f => !_verify20.scopes[f.scope]);
+                if (_missing20.length) {
+                  const err = new Error("التحقق فشل: " + _missing20.length + " نطاقاً غير ظاهر في السحابة بعد النشر.");
+                  err.ok = false; err.partial = true;
+                  err.succeeded = scopesToPublish.filter(x => _verify20.scopes["sched-" + x.kind + "-" + x.group]);
+                  err.failed = _missing20.map(f => ({ scope: f.scope, error: "verify-missing" }));
+                  throw err;
+                }
+                if (_verify20.publishers && state.meta) state.meta.publishedSchedulePublishers = _verify20.publishers;
+              } else {
+                const err = new Error("نُشر الجدول لكن تعذّر التحقق من السحابة — أعد فتح شاشة الجدول للتأكد.");
+                err.ok = false; err.partial = true; err.succeeded = scopesToPublish; err.failed = [];
+                throw err;
+              }
+            } catch (e20) { if (e20 && e20.ok === false) throw e20; throw e20; }
             return _bcache;
           } catch (_be) {
             if (_be && _be.kind === "missing") { try { window.__timFix3BundleMissing = true; } catch (e2) {} }
@@ -5388,7 +5667,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 أنت داخل بحساب المندوب (Google) — النشر يُسجَّل باسمك، ويظهر لكل الطلاب والدكاترة عند فتحهم بوابتهم. بعد النشر نتحقق من السحابة قبل أن نخبرك أنه تم. لإلغاء نشر مجموعة أخطأت فيها، اختر نطاقها بالأسفل واضغط «إلغاء نشر النطاق المختار».</p>` : ''}
         <label class="block text-xs font-bold text-slate-600 mb-1 mt-3">نطاق النشر</label>
         <select id="all-pub-scope" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
-  <option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>
+  ${ui.role === "Representative" ? "" : '<option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>'}
   <option value="theo-A">📖 النظري — Group A (البنات) فقط</option>
   <option value="theo-B">📖 النظري — Group B (العيال) فقط</option>
   <option value="prac-1">🔬 العملي — المجموعة 1 فقط</option>
@@ -5443,6 +5722,24 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     modal.querySelector("#all-pub-close").addEventListener("click", close);
     modal.querySelector("#all-pub-cancel").addEventListener("click", close);
     modal.addEventListener("click", e => { if (e.target === modal) close(); });
+    // FIX 20 (S2): a Rep sees only his own gender's scopes — the
+    // «الكل» default and other-gender scopes were always refused by
+    // the Fix 19 check after he pressed publish.
+    if (ui.role === "Representative") {
+      try {
+        const _scope20 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+        const _sel20 = modal.querySelector("#all-pub-scope");
+        if (_sel20) {
+          Array.from(_sel20.options).forEach(o => {
+            const v = o.value;
+            const ok = _scope20 === "boys" ? (v === "theo-B" || /^prac-(1[0-9])$/.test(v))
+              : _scope20 === "girls" ? (v === "theo-A" || /^prac-[1-9]$/.test(v)) : false;
+            if (!ok) o.remove();
+          });
+          if (!_sel20.options.length) showErr("حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) أولاً.");
+        }
+      } catch (e) {}
+    }
     // FIX 2 (A17): scope publish status + per-scope unpublish.
     (async () => {
       const st = document.getElementById("all-pub-scopes-status");
@@ -13627,7 +13924,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix16SchedulePreview16(draftItems) {
     const groups = {};
     (Array.isArray(draftItems) ? draftItems : []).forEach(a => {
-      const lbl = String((a && (a.targetGroup || a.target_group)) || "كل الدفعة");
+      const lbl = String((a && (a.targetGroup || a.target_group)) || "⚠️ بلا مجموعة محددة — لن يصل لأحد حتى تُحدَّد مجموعته");
       if (!groups[lbl]) groups[lbl] = [];
       groups[lbl].push({
         subject: String((a && a.subject) || ""),
@@ -14415,9 +14712,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const meta = extState.libraryFiles.find(f => f.id === id);
       const blob = await idbGetBlob(id);
       if (!blob || !meta) { showToast("تعذر العثور على بيانات الملف.", "error"); return; }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = meta.fileName; a.click();
-      URL.revokeObjectURL(url);
+      timShareOrDownload20(blob, meta.fileName, meta.fileName);
     }));
     grid.querySelectorAll("[data-toggle-pub]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-toggle-pub"));
@@ -24250,10 +24545,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const text = (typeof timFix18UsersCsv18 === "function") ? timFix18UsersCsv18(visible) : "";
         if (!text) { showToast("لا توجد بيانات للتصدير.", "warning"); return; }
         const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a"); a.href = url; a.download = "Trust-in-Med-Users.csv"; a.click();
-        URL.revokeObjectURL(url);
-        showToast("✓ تم تصدير قائمة المستخدمين CSV (" + visible.length + ").", "success");
+        timShareOrDownload20(blob, "Trust-in-Med-Users.csv", "قائمة المستخدمين").then(how => {
+          if (how !== "cancelled") showToast("✓ تم تصدير قائمة المستخدمين CSV (" + visible.length + ").", "success");
+        });
       } catch (e) { showToast("تعذّر تصدير CSV.", "error"); }
     });
     const fillName = () => {
@@ -26159,8 +26453,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function triggerNativePrint(mode, subtitle) {
     const subset = getPrintFilteredGroups(mode);
     if (!subset.length) { showToast("لا توجد مجموعات مطابقة للطباعة.", "warning"); return; }
-    document.getElementById("print-sheet-root").innerHTML = buildPrintHtml(subset, subtitle);
-    setTimeout(() => window.print(), 150);
+    // FIX 20 (P1): standalone print document — in-tab window.print()
+    // is a no-op in the installed app/WebView.
+    timOpenPrintDoc20("جدول العملي — TRUST IN MED", buildPrintHtml(subset, subtitle), "trust-in-med-schedule-print.html", "landscape");
   }
 
   async function exportPdf(mode, filename, subtitle) {
@@ -26170,11 +26465,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function exportExcelWorkbook() {
+    // FIX 20 (E2): multi-mirror cached SheetJS loader (same as the
+    // results upload) instead of one CDN; CSV fallback, never a
+    // dead end.
     if (!window.XLSX) {
       showToast("جاري تجهيز محرك Excel...", "info");
-      try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"); } catch (e) {}
+      try { if (typeof timResultsLoadXlsx === "function") await timResultsLoadXlsx(); } catch (e) {}
     }
-    if (!window.XLSX) { showToast("مكتبة Excel غير متوفرة حالياً (تحقق من الإنترنت).", "error"); return; }
+    if (!window.XLSX) {
+      const rows = state.groups.map(g => [g.name, g.day].concat(g.lectures.map(l => l.subject ? (l.subject + " | " + (l.doctor || "—") + " | " + l.startTime + "–" + l.endTime + " | " + (l.lab || "—")) : "")).concat([g.notes || ""]));
+      const how = await timExportCsv20(["Group", "Day", "Lecture 1", "Lecture 2", "Lecture 3", "Lecture 4", "Lecture 5", "Notes"], rows, "TRUST_IN_MED_Master_Schedule_Batch11.csv");
+      if (how !== "cancelled") showToast("مكتبة Excel غير متاحة الآن — صُدِّر الجدول CSV بدلاً منه (يفتح في Excel).", "warning");
+      return;
+    }
     try {
       const wb = window.XLSX.utils.book_new();
       const masterRows = state.groups.map(g => {
@@ -26199,8 +26502,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(state.doctors.map(d => ({ Doctor: d.name, Subjects: (d.subjects || []).join(", "), Notes: d.notes || "" }))), "Doctors");
       window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(state.labs.map(l => ({ Laboratory: l.name, "Default Floor": l.defaultFloor || "", "Default Subject": l.defaultSubject || "" }))), "Laboratories");
 
-      window.XLSX.writeFile(wb, "TRUST_IN_MED_Master_Schedule_Batch11.xlsx");
-      showToast("تم تصدير ملف Excel (.xlsx) بنجاح.", "success");
+      const _out20 = window.XLSX.write(wb, { bookType: "xlsx", type: "array" });
+      const _how20 = await timShareOrDownload20(new Blob([_out20], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "TRUST_IN_MED_Master_Schedule_Batch11.xlsx", "الجدول الرئيسي");
+      if (_how20 !== "cancelled") showToast("تم تصدير ملف Excel (.xlsx) بنجاح.", "success");
     } catch (err) {
       showToast("حدث خطأ أثناء تصدير Excel.", "error");
     }
@@ -27546,11 +27850,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const btnExpJson = document.getElementById("btn-export-json");
     if (btnExpJson) btnExpJson.addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = "TRUST_IN_MED_Backup_Batch11.json"; a.click();
-      URL.revokeObjectURL(url);
-      showToast("تم تنزيل النسخة الاحتياطية JSON.", "success");
+      timShareOrDownload20(blob, "TRUST_IN_MED_Backup_Batch11.json", "نسخة احتياطية").then(how => { if (how !== "cancelled") showToast("تم تنزيل النسخة الاحتياطية JSON.", "success"); });
     });
     const inpImpJson = document.getElementById("input-import-json");
     if (inpImpJson) inpImpJson.addEventListener("change", e => {
@@ -28310,58 +28610,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       showToast("ليس لديك صلاحية تصدير التقارير.", "error");
       return;
     }
-    const pdfCfg = extState.settings.pdf;
-    if (!window.jspdf || !window.html2canvas) {
-      showToast("جاري تحميل محرك PDF...", "info");
-      await ensureOfflineOrCdnPdfLibs();
-    }
-    if (!window.jspdf || !window.html2canvas) {
-      document.getElementById("print-sheet-root").innerHTML = htmlString;
-      setTimeout(() => window.print(), 150);
-      return;
-    }
-    try {
-      const { jsPDF } = window.jspdf;
-      const pdf = new jsPDF({
-        orientation: pdfCfg.orientation || "landscape",
-        unit: "mm",
-        format: pdfCfg.paperSize || "a4"
-      });
-      const off = document.createElement("div");
-      off.style.cssText = "position:fixed;left:-9999px;top:0;width:" + (pdfCfg.orientation === "portrait" ? "790px" : "1140px") + ";background:#FFFFFF;padding:16px;";
-      off.innerHTML = htmlString;
-      document.body.appendChild(off);
-      const canvas = await window.html2canvas(off, { scale: 2, useCORS: true, backgroundColor: "#FFFFFF" });
-      document.body.removeChild(off);
-      const imgData = canvas.toDataURL("image/jpeg", 0.94);
-      const pageW = pdf.internal.pageSize.getWidth();
-      const pageH = pdf.internal.pageSize.getHeight();
-      const margin = Number(pdfCfg.marginsMm) || 8;
-      let renderW = pageW - margin * 2;
-      let renderH = (canvas.height * renderW) / canvas.width;
-      if (renderH > pageH - margin * 2) {
-        renderH = pageH - margin * 2;
-        renderW = (canvas.width * renderH) / canvas.height;
-      }
-      pdf.addImage(imgData, "JPEG", (pageW - renderW) / 2, margin, renderW, renderH);
-      logAudit("EXPORT_PDF", "تصدير تقرير PDF: " + (filename || "Report"));
-      await savePdfBlobReliably(pdf, filename || "TRUST_IN_MED_Report.pdf", htmlString);
-    } catch (err) {
-      document.getElementById("print-sheet-root").innerHTML = htmlString;
-      setTimeout(() => window.print(), 150);
-    }
+    // FIX 20 (P2): jsPDF/html2canvas are gone from this path — the
+    // vendor files never existed, the CDN failed offline, and the
+    // whole report was shrunk onto one page. Dataset callers use
+    // timExportTablePdf20 (real offline multi-page PDF); this legacy
+    // HTML path opens the standalone print document instead.
+    timOpenPrintDoc20(filename || "تقرير — TRUST IN MED", htmlString,
+      String(filename || "trust-in-med-report").replace(/\.pdf$/i, "") + "-print.html", "landscape");
   }
 
   function exportCsvRows(headers, rows, filename) {
     if (!hasPerm("canExportReports")) { showToast("ليس لديك صلاحية التصدير.", "error"); return; }
-    const esc = (v) => '"' + String(v === null || v === undefined ? "" : v).replace(/"/g, '""') + '"';
-    const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map(r => r.map(esc).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = filename || "TRUST_IN_MED_Report.csv"; a.click();
-    URL.revokeObjectURL(url);
-    showToast("تم تصدير ملف CSV بنجاح.", "success");
+    timExportCsv20(headers, rows, filename || "TRUST_IN_MED_Report.csv")
+      .then(how => { if (how !== "cancelled") showToast("تم تصدير ملف CSV بنجاح.", "success"); });
   }
 
   // =========================================================================
@@ -29653,14 +29914,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const ds = getReportDataset("schedules");
       const html = buildCustomReportHtml(extState.settings.pdf.reportTitle, ds.headers, ds.rows, extUi.allSchedFilter);
       openModal("معاينة PDF قبل التصدير", `<div class="max-h-[60vh] overflow-auto border border-slate-200 rounded-xl p-2 bg-white">${html}</div>`, () => {
-        exportCustomHtmlToPdf(html, "TRUST_IN_MED_Schedule_" + extUi.allSchedFilter + ".pdf");
+        timExportTablePdf20(extState.settings.pdf.reportTitle, ds.headers, ds.rows, "TRUST_IN_MED_Schedule_" + extUi.allSchedFilter + ".pdf", extUi.allSchedFilter);
       }, "تصدير PDF الآن", "bg-rose-600 hover:bg-rose-700");
     });
     const asPrintBtn = document.getElementById("as-print-btn");
     if (asPrintBtn) asPrintBtn.addEventListener("click", () => {
       const ds = getReportDataset("schedules");
-      document.getElementById("print-sheet-root").innerHTML = buildCustomReportHtml(extState.settings.pdf.reportTitle, ds.headers, ds.rows, "");
-      setTimeout(() => window.print(), 150);
+      timOpenPrintDoc20(extState.settings.pdf.reportTitle, buildCustomReportHtml(extState.settings.pdf.reportTitle, ds.headers, ds.rows, ""), "trust-in-med-schedule-print.html", "landscape");
     });
 
     // Academic Library events
@@ -29827,9 +30087,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const meta = extState.libraryFiles.find(f => f.id === id);
       const blob = await idbGetBlob(id);
       if (!blob || !meta) { showToast("تعذر العثور على بيانات الملف.", "error"); return; }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = meta.fileName; a.click();
-      URL.revokeObjectURL(url);
+      timShareOrDownload20(blob, meta.fileName, meta.fileName);
     }));
     // FIX1 (U3): retry a local-only lecture (re-uploads from the
     // IndexedDB blob through the normal cloud path).
@@ -30108,7 +30366,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const repPdf = document.getElementById("rep-pdf-btn");
     if (repPdf) repPdf.addEventListener("click", () => {
       const ds = getReportDataset(extUi.reportType);
-      exportCustomHtmlToPdf(buildCustomReportHtml(ds.title, ds.headers, ds.rows, ""), "TRUST_IN_MED_" + extUi.reportType + ".pdf");
+      timExportTablePdf20(ds.title, ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".pdf", "");
     });
     const repCsv = document.getElementById("rep-csv-btn");
     if (repCsv) repCsv.addEventListener("click", () => {
@@ -30118,8 +30376,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const repPrint = document.getElementById("rep-print-btn");
     if (repPrint) repPrint.addEventListener("click", () => {
       const ds = getReportDataset(extUi.reportType);
-      document.getElementById("print-sheet-root").innerHTML = buildCustomReportHtml(ds.title, ds.headers, ds.rows, "");
-      setTimeout(() => window.print(), 150);
+      timOpenPrintDoc20(ds.title, buildCustomReportHtml(ds.title, ds.headers, ds.rows, ""), "trust-in-med-report-print.html", "landscape");
     });
 
     // Accounts & 5-Roles events
@@ -30327,10 +30584,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (gsDlFull) gsDlFull.addEventListener("click", () => {
       const payload = { version: 3, exportedAt: new Date().toISOString(), master: state, platform: extState };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = "TRUST_IN_MED_Full_Backup_v3.json"; a.click();
-      URL.revokeObjectURL(url);
-      showToast("تم تنزيل النسخة الاحتياطية الشاملة v3.", "success");
+      timShareOrDownload20(blob, "TRUST_IN_MED_Full_Backup_v3.json", "نسخة احتياطية شاملة").then(how => { if (how !== "cancelled") showToast("تم تنزيل النسخة الاحتياطية الشاملة v3.", "success"); });
     });
     document.querySelectorAll("[data-restore-snap]").forEach(b => b.addEventListener("click", () => {
       const snap = extState.backupHistory.find(x => x.id === b.getAttribute("data-restore-snap"));
@@ -31136,15 +31390,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     const printBtn = document.getElementById("pdfs-print-btn");
     if (printBtn) {
-      printBtn.addEventListener("click", () => {
-        closeSheet();
-        const root = document.getElementById("print-sheet-root");
-        if (root && fallbackHtml) {
-          root.innerHTML = fallbackHtml;
-          setTimeout(() => window.print(), 150);
-        } else {
-          window.print();
-        }
+      printBtn.addEventListener("click", async () => {
+        // FIX 20 (P1): share/download the REAL PDF — window.print()
+        // does nothing in the installed app/WebView.
+        const how = await timShareOrDownload20(pdfBlob, safeName, safeName);
+        if (how === "shared") showToast("اختر الطابعة أو حفظ الملف من القائمة.", "success");
+        else if (how === "downloaded") showToast("تم تنزيل ملف PDF — افتحه واطبعه من تطبيق الملفات أو الطابعة.", "success");
       });
     }
 
@@ -32625,7 +32876,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <h3 style="font-size:14px;margin:14px 0 6px;">نسبة الحضور لكل مجموعة</h3>
       <table style="width:100%;border-collapse:collapse;font-size:11px;"><tbody>${a.groups.map(g => `<tr><td style="padding:4px 6px;border:1px solid #CBD5E1;">${g.kind === "theo" ? "نظري Group " + esc(g.grp) : "عملي — المجموعة " + esc(g.grp)} (${g.held} كشف)</td><td style="padding:4px 6px;border:1px solid #CBD5E1;">${g.rate == null ? "—" : g.rate + "%"}</td></tr>`).join("")}</tbody></table>
     </div>`;
-    try { await exportCustomHtmlToPdf(html, "TRUST_IN_MED_Attendance_Analytics.pdf"); }
+    try { await timExportTablePdf20("تحليلات الحضور — الطلاب المعرضون للخطر", rows[0], rows.slice(1), "TRUST_IN_MED_Attendance_Analytics.pdf", "الدفعة 11 — كشوف: " + a.sheetsCount); }
     catch (e) { showToast("تعذّر تصدير PDF — جرّب الطباعة من المتصفح.", "error"); }
   }
 
@@ -32686,7 +32937,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr>${["الاختبار", "المادة", "عدد الطلاب", "المتوسط", "الأدنى", "الأعلى"].map(h => `<th style="background:#5B63F6;color:#fff;padding:5px;border:1px solid #94A3B8;">${esc(h)}</th>`).join("")}</tr></thead>
       <tbody>${st.rows.map(r => `<tr>${[r.exam_name, r.subject, r.n, r.avg_score == null ? "—" : r.avg_score, r.min_score == null ? "—" : r.min_score, r.max_score == null ? "—" : r.max_score].map(c => `<td style="padding:4px 6px;border:1px solid #CBD5E1;">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>
     </div>`;
-    try { await exportCustomHtmlToPdf(html, "TRUST_IN_MED_Results_Summary.pdf"); }
+    try { await timExportTablePdf20("ملخص نتائج الاختبارات — مجاميع فقط", ["الاختبار", "المادة", "عدد الطلاب", "المتوسط", "الأدنى", "الأعلى"], st.rows.map(r => [r.exam_name, r.subject, r.n, r.avg_score == null ? "—" : r.avg_score, r.min_score == null ? "—" : r.min_score, r.max_score == null ? "—" : r.max_score]), "TRUST_IN_MED_Results_Summary.pdf", "الدفعة 11"); }
     catch (e) { showToast("تعذّر تصدير PDF — جرّب الطباعة من المتصفح.", "error"); }
   }
 
@@ -32699,11 +32950,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!items.length) { showToast("لا توجد محاضرات منشورة لمجموعتك في الأسبوع القادم.", "warning"); return; }
     const ics = timFix12BuildIcs(items, new Date());
     const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = "TrustInMed-Schedule.ics";
-    document.body.appendChild(a); a.click();
-    setTimeout(() => { try { URL.revokeObjectURL(url); a.remove(); } catch (e) {} }, 1000);
+    timShareOrDownload20(blob, "TrustInMed-Schedule.ics", "جدولي — TRUST IN MED");
     showToast("تم تنزيل ملف التقويم (" + ics.split("BEGIN:VEVENT").length - 1 + " محاضرة) — افتحه في هاتفك ليُضاف إلى تقويمك.", "success");
   }
   function timFix12AppearanceCardHtml() {
@@ -33454,7 +33701,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const headers = ["اليوم", "الوقت", "المادة", "الموضوع / ماذا سنأخذ", "الدكتور", "المكان", "الحالة"];
       const rows = items.map(it => [DAY_AR_MAP[it.day] || it.day, (it.startTime || "") + "–" + (it.endTime || ""), it.subject, it.topic || it.activityType, it.doctor, it.location, it.status]);
       const html = buildCustomReportHtml("جدول الطالب الشخصي – " + prof.batch, headers, rows, prof.theoGroup + " | Practical G" + prof.pracGroup + " — " + _srcLine5);
-      exportCustomHtmlToPdf(html, "TRUST_IN_MED_My_Schedule.pdf");
+      timExportTablePdf20("جدول الطالب الشخصي – " + prof.batch, headers, rows, "TRUST_IN_MED_My_Schedule.pdf", prof.theoGroup + " | Practical G" + prof.pracGroup + " — " + _srcLine5);
     });
 
     // Doctor Portal bindings
@@ -36395,13 +36642,10 @@ async function timCodesPollCheck() {
       } catch (e) { /* fall through to the download fallback */ }
     }
     const blob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName || "trust-in-med-attendance-print.html";
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("تعذّر فتح تبويب جديد (النوافذ المنبثقة محظورة) — تم تنزيل ملف التقرير: افتحه ثم اضغط «🖨️ طباعة» فيه.", "warning");
+    timShareOrDownload20(blob, fileName || "trust-in-med-attendance-print.html", title).then(how => {
+      if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف.", "success");
+      else if (how === "downloaded") showToast("تم تنزيل ملف التقرير — افتحه في المتصفح ثم اضغط «🖨️ طباعة» فيه.", "warning");
+    });
   }
 
   function timAttPrintHead(subTitle) {
@@ -38334,37 +38578,16 @@ async function timCodesPollCheck() {
       const totalPresent = totals.reduce((a, r) => a + r.present, 0);
       const totalMarks = totals.reduce((a, r) => a + r.total, 0);
       const dateStr = new Date().toLocaleDateString("ar", { year: "numeric", month: "long", day: "numeric" });
-      const root = document.getElementById("print-sheet-root");
-      if (!root) { showToast("تعذّرت الطباعة — حدّث الصفحة وحاول مرة أخرى.", "error"); return; }
       const esc = escapeHtml;
       const subjCell = (r, subj) => { const s = r.subjects[subj]; return s ? ("حضر " + s.present + " من " + s.total) : "—"; };
-      root.innerHTML = `
-      <div dir="rtl" style="font-family:inherit;color:#0F172A">
-        <h1 style="font-size:20px;font-weight:800;text-align:center;margin:0 0 2px">تقرير الحضور والغياب — Trust in Med</h1>
-        <p style="text-align:center;font-size:12px;color:#475569;margin:0 0 10px">الدفعة 11 — كلية الطب • ${esc(dateStr)} • عدد الطلاب: ${totals.length} • عدد الكشوفات المحفوظة: ${sheets.length} • مجموع علامات الحضور: ${totalPresent} من ${totalMarks}</p>
-        <table class="print-table" style="width:100%;border-collapse:collapse;font-size:11px">
-          <thead><tr>
-            <th style="border:1px solid #94A3B8;padding:5px">الطالب</th>
-            <th style="border:1px solid #94A3B8;padding:5px">رقم القيد</th>
-            <th style="border:1px solid #94A3B8;padding:5px">المجموعة</th>
-            ${subjects.map(s => `<th style="border:1px solid #94A3B8;padding:5px">${esc(s)}</th>`).join("")}
-            <th style="border:1px solid #94A3B8;padding:5px">المجموع</th>
-            <th style="border:1px solid #94A3B8;padding:5px">حساب Google</th>
-          </tr></thead>
-          <tbody>
-            ${totals.map(r => `<tr>
-              <td style="border:1px solid #CBD5E1;padding:5px;font-weight:700">${esc(r.name)}</td>
-              <td style="border:1px solid #CBD5E1;padding:5px" dir="ltr">${esc(r.reg_id || "—")}</td>
-              <td style="border:1px solid #CBD5E1;padding:5px">${esc(String(r.group == null ? "—" : r.group))}</td>
-              ${subjects.map(s => `<td style="border:1px solid #CBD5E1;padding:5px">${esc(subjCell(r, s))}</td>`).join("")}
-              <td style="border:1px solid #CBD5E1;padding:5px;font-weight:700">حضر ${r.present} من ${r.total}</td>
-              <td style="border:1px solid #CBD5E1;padding:5px;font-size:10px">${esc(r.linkedEmail || "غير مرتبط بعد")}</td>
-            </tr>`).join("") || `<tr><td colspan="${6 + subjects.length}" style="border:1px solid #CBD5E1;padding:8px;text-align:center">لا توجد كشوفات محفوظة بعد.</td></tr>`}
-          </tbody>
-        </table>
-        <p style="font-size:11px;color:#475569;margin-top:10px">ملخص عام: ${subjects.map(s => { let p = 0, t = 0; totals.forEach(r => { const x = r.subjects[s]; if (x) { p += x.present; t += x.total; } }); return esc(s) + ": حضر " + p + " من " + t; }).join(" • ") || "لا مواد مسجلة بعد."}</p>
-      </div>`;
-      setTimeout(() => window.print(), 150);
+      // FIX 20 (P1): real offline PDF instead of in-tab window.print().
+      const _headers20 = ["الطالب", "رقم القيد", "المجموعة"].concat(subjects).concat(["المجموع", "حساب Google"]);
+      const _rows20 = totals.map(r => [r.name, r.reg_id || "—", String(r.group == null ? "—" : r.group)]
+        .concat(subjects.map(s => subjCell(r, s)))
+        .concat(["حضر " + r.present + " من " + r.total, r.linkedEmail || "غير مرتبط بعد"]));
+      timExportTablePdf20("تقرير الحضور والغياب — Trust in Med", _headers20, _rows20,
+        "TRUST_IN_MED_Attendance_Report.pdf",
+        "الدفعة 11 — " + dateStr + " — الطلاب: " + totals.length + " — الكشوفات: " + sheets.length + " — الحضور: " + totalPresent + " من " + totalMarks);
     } catch (e) { showToast("تعذّرت الطباعة.", "error"); }
   }
 
@@ -44776,12 +44999,8 @@ async function timCodesPollCheck() {
   // 23. APK-NATIVE & OFFLINE-BUNDLED PDF ENGINE
   // =========================================================================
   async function ensureOfflineOrCdnPdfLibs() {
-    if (!window.jspdf) {
-      try { await loadScriptOnce("./vendor/jspdf.umd.min.js"); } catch (e) {}
-    }
-    if (!window.html2canvas) {
-      try { await loadScriptOnce("./vendor/html2canvas.min.js"); } catch (e) {}
-    }
+    // FIX 20 (P2): ./vendor/ never existed in the repo — those two
+    // guaranteed 404s only delayed every PDF export.
     if (!window.jspdf || !window.html2canvas) {
       try {
         await Promise.all([
