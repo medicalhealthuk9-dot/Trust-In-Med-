@@ -160,12 +160,11 @@ section("1. Role templates — resolver (Part A core)");
   const cloud = JSON.parse(JSON.stringify(TEMPLATES)); cloud.Representative.canApprove = true; cloud.Student.canUploadFiles = true;
   check("A: well-formed cloud matrix overlays the template", fns.timFix16ResolvePerms16("Representative", null, cloud).canApprove === true && fns.timFix16ResolvePerms16("Student", null, cloud).canUploadFiles === true);
   check("A: cloud overlay does not leak into other roles", fns.timFix16ResolvePerms16("Doctor", null, cloud).canApprove === false);
-  // Stored overlay (same device) beats cloud — the SA's local edit.
-  // (FIX 18: the fixture's Admin row already has canAccessSettings=false
-  // — the canonical value — so the stored-override check uses canApprove
-  // instead, or the permsEqual check on line 166 would break.)
+  // FIX 23 cell 68: cloud WINS over a stale local matrix; local is
+  // only the offline cache when no cloud matrix has loaded.
   const stored = JSON.parse(JSON.stringify(TEMPLATES)); stored.Admin.canApprove = false;
-  check("A: well-formed stored matrix overlays cloud+template", fns.timFix16ResolvePerms16("Admin", stored, cloud).canApprove === false);
+  check("A: cloud matrix wins over stale stored matrix (cell 68)", fns.timFix16ResolvePerms16("Admin", stored, cloud).canApprove === true);
+  check("A: stored matrix is offline cache when cloud absent", fns.timFix16ResolvePerms16("Admin", stored, null).canApprove === false);
   check("A: permsEqual detects a one-key difference", fns.timFix16PermsEqual16(TEMPLATES.Admin, stored.Admin) === false && fns.timFix16PermsEqual16(TEMPLATES.Admin, TEMPLATES.Admin) === true);
 }
 

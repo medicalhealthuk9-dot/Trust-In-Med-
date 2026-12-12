@@ -162,8 +162,8 @@ check("attendance control SQL file named in a missing-RPC message", /tim_rep_att
 section("11. Wiring — student management (Rep create / delete via JWT)");
 check("timRepSaveStudentJwtRpc → tim_rep_save_student_jwt", /tim_rep_save_student_jwt/.test(html));
 check("timRepDeleteStudentRpc → tim_rep_delete_student", /tim_rep_delete_student/.test(html));
-check("save-user has a Rep JWT-first branch", /function timGoogleAdminSaveUser[\s\S]{0,4000}?timRepSaveStudentJwtRpc/.test(html));
-check("delete-user has a Rep JWT branch", /function timGoogleAdminDeleteUser[\s\S]{0,4000}?timRepDeleteStudentRpc/.test(html));
+check("save-user has a Rep proven-actor branch (JWT fallback)", /function timGoogleAdminSaveUser[\s\S]{0,6000}?timRepSaveStudent23Rpc[\s\S]{0,2000}?timRepSaveStudentJwtRpc/.test(html));
+check("delete-user has an atomic branch (Rep restricted)", /function timGoogleAdminDeleteUser[\s\S]{0,6000}?tim_delete_user_atomic23/.test(html));
 check("Rep RPC-missing error names the Fix 1 files", /rpc_missing_rep/.test(html) && /tim_rep_upload\.sql/.test(html));
 check("code-list fallback skipped for Rep", /Representative[\s\S]{0,300}?code-list|code-list[\s\S]{0,300}?Representative/.test(html) || /skip.*Rep|Rep.*skip/i.test(html));
 

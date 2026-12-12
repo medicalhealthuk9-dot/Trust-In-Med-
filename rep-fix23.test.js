@@ -959,3 +959,151 @@ test("cell 60: parser invents nothing, analytics denominators, trend chronologic
   assert.ok(sqlQuiz23.includes("tim_fix23_student_gender_scope(r.reg_id) = v_actor ->> 'scope'"),
     "Rep analytics own-gender only");
 });
+
+// ---- Batch 7 = cells 61-70 (messaging completeness + users I) ------
+// Simulation only: pure helpers + source traces + SQL #35 text.
+// Server behaviour was pglite-simulated (78 probes); phone proof
+// is still pending for every cell.
+const sqlMsgUsers23 = fs.readFileSync(
+  path.join(path.dirname(htmlPath), "tim_fix23_messaging_users.sql"), "utf8");
+const F7 = load([
+  "timFix23CanonGroups23", "timFix23GenderGroupsOk23",
+  "timFix23MsgErrorText23", "timFix23ThreadKey23",
+  "timFix23UserSaveValid23", "timFix23PermMatrix23",
+]);
+
+test("cell 61: student initiate own-gender Rep / assigned doctor only", () => {
+  const contacts = extractFn("timFix12MsgCardHtml");
+  assert.ok(contacts.includes("c.available === false"), "unknown-gender Rep contact disabled");
+  assert.ok(contacts.includes("ambiguous_name"), "same-name doctors labelled");
+  assert.ok(html.includes('parts[2] + " — " + topic'), "typed topic kept after subject");
+  assert.ok(sqlMsgUsers23.includes("rep_mailbox_unknown"), "server refuses unknown mailbox");
+  assert.ok(sqlMsgUsers23.includes("student_to_student_forbidden"), "no student-student");
+  assert.ok(sqlMsgUsers23.includes("tim_fix23_doctor_reach23"), "assigned doctor reach gate");
+  assert.ok(F7.timFix23MsgErrorText23("recipient_not_in_scope").includes("خارج نطاقك"));
+  assert.ok(F7.timFix23MsgErrorText23("duplicate_reg_id").includes("مكرر"));
+});
+
+test("cell 62: staff compose scoped, proven identity, no code prompt", () => {
+  assert.ok(sqlMsgUsers23.includes("tim_list_message_recipients23"), "recipients RPC");
+  assert.ok(html.includes("tim-fix23-staff-msg-form"), "staff compose form exists");
+  assert.ok(html.includes("باسم الإدارة (إشراف)"), "oversight labelled");
+  assert.ok(html.includes("لا مادة معيّنة لك"), "empty assignment honest, send disabled");
+  const ensure = extractFn("timAdminEnsureCode");
+  assert.ok(!ensure.includes("window.prompt"), "ensure-code never prompts");
+  assert.ok(!html.includes('window.prompt("أدخل رمز'), "no code prompt anywhere");
+  const proof = extractFn("timFix23MsgProof23");
+  assert.ok(proof.includes("timFix23ActorCode23"), "device/job/JWT proof picker");
+});
+
+test("cell 63: delete/moderate/report scoped + audited + verified-gone", () => {
+  for (const fn of ["tim_delete_message23", "tim_report_message23",
+                    "tim_list_message_reports23", "tim_resolve_message_report23"])
+    assert.ok(sqlMsgUsers23.includes(fn), fn + " in SQL #35");
+  assert.ok(sqlMsgUsers23.includes("MESSAGE_MODERATE_DELETE"), "moderation audited");
+  assert.ok(sqlMsgUsers23.includes("already_reported"), "duplicate report honest");
+  assert.ok(html.includes("data-fix23-msg-delete"), "delete button wired");
+  assert.ok(html.includes("data-fix23-msg-report"), "report button wired");
+  assert.ok(html.includes("بلاغات مفتوحة"), "reports inbox rendered");
+  const del = extractFn("timFix23MsgDelete23");
+  assert.ok(del.includes("verified_gone !== true"), "success only on verified-gone");
+});
+
+test("cell 64: scope edges fail closed (05=5, empty, same-name, dup, gender)", () => {
+  assert.equal(F7.timFix23CanonGroups23("prac", "05,5,9").value, "5,9");
+  assert.equal(F7.timFix23CanonGroups23("theo", "a,A").value, "A");
+  assert.equal(F7.timFix23CanonGroups23("prac", "").ok, false);
+  assert.equal(F7.timFix23GenderGroupsOk23("girls", "A", 3), true);
+  assert.equal(F7.timFix23GenderGroupsOk23("girls", "B", 17), false);
+  assert.equal(F7.timFix23GenderGroupsOk23("boys", "B", 17), true);
+  assert.equal(F7.timFix23GenderGroupsOk23("", "A", 17), false);
+  const m1 = { sender_kind: "student", sender_ref: "1", recipient_kind: "doctor",
+               recipient_ref: "Dr Twin", recipient_ref_key: "aaa", subject: "Pathology" };
+  const m2 = Object.assign({}, m1, { recipient_ref_key: "bbb" });
+  assert.notEqual(F7.timFix23ThreadKey23(m1, "student", "1"),
+                  F7.timFix23ThreadKey23(m2, "student", "1"),
+                  "same-name doctors are separate threads");
+  assert.ok(sqlMsgUsers23.includes("'doc:' || md5(lower(g.email))"), "opaque doctor ref");
+  assert.ok(sqlMsgUsers23.includes("duplicate_reg_id"), "duplicate reg fail-closed");
+});
+
+test("cell 65: drafts preserved, states distinguished, truncation honest", () => {
+  assert.ok(html.includes("timFix23MsgDraftCapture23"), "draft capture exists");
+  assert.ok(html.includes("drafts: { compose: null, staff: null, reply: {} }"), "draft state");
+  const card = extractFn("timFix12MsgCardHtml");
+  assert.ok(card.includes("ليس صندوقاً فارغاً"), "error != empty");
+  assert.ok(card.includes("صندوقك فارغ فعلاً"), "empty labelled as fetched-empty");
+  assert.ok(card.includes("رسائل أقدم غير معروضة"), "truncation notice");
+  assert.ok(sqlMsgUsers23.includes("'total_count', count(*) over ()"), "server total_count");
+  assert.ok(sqlMsgUsers23.includes("rate_limited"), "send rate limit");
+  assert.ok(F7.timFix23MsgErrorText23("rate_limited").includes("نصك محفوظ"));
+});
+
+test("cell 66: Rep student management own-gender, persists, scopeless nothing", () => {
+  assert.ok(sqlMsgUsers23.includes("tim_fix23_rep_save_student_core23"), "rep core");
+  assert.ok(sqlMsgUsers23.includes("rep_unlink_forbidden"), "rep cannot unlink");
+  assert.ok(sqlMsgUsers23.includes("REP_SAVE_STUDENT"), "rep save audited");
+  assert.ok(html.includes("tim_rep_save_student23"), "client uses proven-actor RPC");
+  assert.ok(html.includes("tim-gu-student-prac"), "rep student group edit offered");
+  const save = extractFn("timGoogleAdminSaveUser");
+  assert.ok(save.includes("verify_failed"), "returned row verified before cache");
+});
+
+test("cell 67: upsert validation, active preserved, duplicates, canonical", () => {
+  assert.equal(F7.timFix23UserSaveValid23({ email: "a@b.co", role: "Representative" }).error,
+    "rep_scope_required");
+  assert.equal(F7.timFix23UserSaveValid23({ email: "a@b.co", role: "Doctor", subject: "P" }).error,
+    "job_number_required");
+  assert.equal(F7.timFix23UserSaveValid23({ email: "a@b.co", role: "Super Admin" }).error,
+    "no_google_super_admin");
+  for (const e of ["rep_scope_taken", "duplicate_email", "duplicate_reg_id",
+                   "job_number_taken", "self_lockout", "bad_active",
+                   "doctor_groups_required"])
+    assert.ok(sqlMsgUsers23.includes("'" + e + "'"), e + " refused server-side");
+  const save = extractFn("timGoogleAdminSaveUser");
+  assert.ok(save.includes("typeof entry.active === \"boolean\""), "active preserved unless explicit");
+  assert.ok(!html.includes("active: true, jobNumber: _newJobNum"), "manage save does not force active");
+  assert.ok(html.includes('id="tim-gu-active"'), "active toggle in manage form");
+});
+
+test("cell 68: permission matrix agrees UI/server, settings SA-only", () => {
+  assert.equal(F7.timFix23PermMatrix23("Super Admin", "Doctor", "Admin").settings, true);
+  assert.equal(F7.timFix23PermMatrix23("Admin", "Student", "Doctor").ok, true);
+  assert.equal(F7.timFix23PermMatrix23("Admin", "Doctor", "Student").ok, false);
+  assert.equal(F7.timFix23PermMatrix23("Admin", "Student", "Admin").ok, false);
+  assert.equal(F7.timFix23PermMatrix23("Representative", "Student", "Student").ok, true);
+  assert.equal(F7.timFix23PermMatrix23("Representative", "Student", "Admin").ok, false);
+  assert.equal(F7.timFix23PermMatrix23("Student", "Student", "Student").ok, false);
+  assert.equal(F7.timFix23PermMatrix23("Admin", "Student", "Doctor").settings, false);
+  assert.ok(html.includes('["Doctor", "👨‍⚕️ دكتور"]'), "Admin offered Doctor like server");
+  assert.ok(html.includes("مرآة للقراءة فقط"), "legacy matrix read-only mirror");
+  assert.ok(sqlMsgUsers23.includes("'canAccessSettings', p_role = 'Super Admin'"),
+    "server forces settings SA-only");
+  assert.ok(html.includes("_changedRoles23"), "templates save changed roles only");
+  assert.ok(html.includes("timFix16CloudMatrixLoad16"), "templates read-back verify");
+});
+
+test("cell 69: delete atomic/audited with counts, Rep restricted", () => {
+  assert.ok(sqlMsgUsers23.includes("tim_delete_user_atomic23"), "atomic delete RPC");
+  assert.ok(sqlMsgUsers23.includes("USER_DELETE_ATOMIC"), "delete audited");
+  assert.ok(sqlMsgUsers23.includes("ambiguous_doctor_name"), "same-name doctor refused");
+  assert.ok(sqlMsgUsers23.includes("retained_legacy_messages"), "legacy retained counted");
+  assert.ok(sqlMsgUsers23.includes("attendance_refs_removed"), "attendance refs stripped+counted");
+  const del = extractFn("timGoogleAdminDeleteUser");
+  assert.ok(del.includes("tim_delete_user_atomic23"), "client atomic first");
+  assert.ok(del.includes("verified_gone !== true"), "local row only after verified-gone");
+  assert.ok(html.includes("سيُحذف في عملية واحدة"), "confirm states atomic policy");
+});
+
+test("cell 70: SA student page summary + atomic save, counts verified", () => {
+  assert.ok(sqlMsgUsers23.includes("tim_sa_student_summary23"), "summary RPC");
+  assert.ok(sqlMsgUsers23.includes("tim_sa_save_student23"), "atomic save RPC");
+  assert.ok(sqlMsgUsers23.includes("SA_STUDENT_VIEW"), "view audited");
+  assert.ok(sqlMsgUsers23.includes("SA_SAVE_STUDENT"), "save audited");
+  assert.ok(sqlMsgUsers23.includes("'other', count(*)"), "attendance other != absent");
+  assert.ok(html.includes("عرض إشرافي"), "honest scope label, not 'as student sees it'");
+  assert.ok(!html.includes("هذه صفحة الطالب كما يراها"), "old claim removed");
+  const save = extractFn("timSaSaveStudentEdits");
+  assert.ok(save.includes("tim_sa_save_student23"), "client atomic save");
+  assert.ok(save.includes("لم يُحفظ شيء"), "refusal saves nothing, said plainly");
+});

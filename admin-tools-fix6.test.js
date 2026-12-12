@@ -355,7 +355,7 @@ section("12. Catalog toasts, publish modal, misc");
   check("publish modal has an unpublish-all button (hidden for Rep)", html.indexOf("all-pub-unpublish-all") !== -1 && html.indexOf("timDeleteAllPublishedScopes") !== -1);
   check("publish modal warns while the demo is on", html.indexOf("المثال التوضيحي مفعّل الآن — النشر متوقف") !== -1);
   check("publish path refuses demo data", extractFn(html, "timPublishAllToCloud").indexOf("isDemoMode") !== -1);
-  check("SA attendance summary distinguishes failure from empty", html.indexOf("تعذّر الاتصال بالسحابة لعرض ملخص الحضور") !== -1 && html.indexOf("تعذّر جلب ملخص الحضور من السحابة") !== -1);
+  check("SA attendance summary distinguishes failure from empty", html.indexOf("تعذّر الاتصال بالسحابة — هذا خطأ جلب") !== -1 && html.indexOf("تعذّر جلب الملخص من السحابة") !== -1);
   check("legacy 4-step codes panel is retired (zero callers)", html.indexOf("function renderSecurityCodesSetupPanel") === -1);
   check("bindSecurityLockEvents still exists and is still called", html.indexOf("function bindSecurityLockEvents") !== -1 && html.indexOf("bindSecurityLockEvents();") !== -1);
   check("attendance-control Rep toggle says how to revoke for real", html.indexOf("هذا هو مفتاح إيقاف تحضير المندوب") !== -1);

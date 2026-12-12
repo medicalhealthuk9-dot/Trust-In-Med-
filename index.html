@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "f4f980bc3ee3";
+  const TIM_BUILD_ID = "179a8317e894";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1671,6 +1671,125 @@
       if (rec && rec.token) return String(rec.token);
     } catch (e) {}
     return "";
+  }
+
+  // =====================================================================
+  // FIX 23 BATCH 7 (cells 61-70) — messaging completeness + users I.
+  // Server truth is SQL #35 (tim_fix23_messaging_users.sql): student
+  // initiate own-gender Rep / assigned doctor only, staff compose
+  // scoped by proven identity (JWT/device/job token, never a code
+  // prompt), delete/moderate/report audited, scope edges fail closed
+  // (05=5, empty assignment, same-name doctors by proven email,
+  // duplicate reg_id, unknown gender), Rep/Admin/SA user writes
+  // validated + atomic + audited. Until #35 runs the client degrades
+  // honestly (old server refusals named, drafts kept, no fake success).
+  // =====================================================================
+  // Canonical group lists (cells 64/67): prac "05,5,9" -> "5,9",
+  // theo "a,A" -> "A"; invalid/empty = not ok (never guessed).
+  function timFix23CanonGroups23(kind, value) {
+    const k = String(kind || "").trim().toLowerCase();
+    const raw = String(value == null ? "" : value).trim();
+    if (!raw) return { ok: false, value: "", tokens: [] };
+    const tokens = [];
+    for (const part of raw.split(",")) {
+      const t = part.trim();
+      if (!t) return { ok: false, value: "", tokens: [] };
+      if (k === "prac") {
+        if (!/^\d{1,2}$/.test(t)) return { ok: false, value: "", tokens: [] };
+        const n = parseInt(t, 10);
+        if (n < 1 || n > 19) return { ok: false, value: "", tokens: [] };
+        if (tokens.indexOf(String(n)) === -1) tokens.push(String(n));
+      } else if (k === "theo") {
+        const u = t.toUpperCase();
+        if (u !== "A" && u !== "B") return { ok: false, value: "", tokens: [] };
+        if (tokens.indexOf(u) === -1) tokens.push(u);
+      } else return { ok: false, value: "", tokens: [] };
+    }
+    tokens.sort((a, b) => k === "prac" ? Number(a) - Number(b) : a.localeCompare(b));
+    return { ok: tokens.length > 0, value: tokens.join(","), tokens: tokens };
+  }
+  // Gender/group consistency (cells 66/67/70): girls = theo A + prac
+  // 1-9, boys = theo B + prac 10-19. Unknown gender: theo and prac
+  // must at least agree with each other; both unknown = not ok when
+  // a group is being set.
+  function timFix23GenderGroupsOk23(genderScope, theo, prac) {
+    const t = String(theo || "").trim().toUpperCase();
+    const p = prac == null || prac === "" ? null : parseInt(String(prac), 10);
+    if (t && t !== "A" && t !== "B") return false;
+    if (p != null && (isNaN(p) || p < 1 || p > 19)) return false;
+    if (genderScope === "girls") return (!t || t === "A") && (p == null || (p >= 1 && p <= 9));
+    if (genderScope === "boys") return (!t || t === "B") && (p == null || (p >= 10 && p <= 19));
+    if (t === "A" && p != null && p > 9) return false;
+    if (t === "B" && p != null && p < 10) return false;
+    return true;
+  }
+  // Messaging error honesty (cells 61/62/65): every server refusal
+  // gets its own Arabic sentence; nothing generic, nothing that asks
+  // for a code a saved session should never re-type.
+  function timFix23MsgErrorText23(err) {
+    const e = String(err || "");
+    if (e === "recipient_not_in_scope") return "هذا المستلم خارج نطاقك — تراسل مجموعتك/جنسك فقط، ولم تُرسل الرسالة.";
+    if (e === "doctor_identity_required" || e === "doctor_private_code_required") return "تعذّر إثبات هويتك كدكتور من جلستك الحالية — ادخل برقم الوظيفة أو رمزك الخاص (الرمز الموحّد للدكاترة لا يثبت هويتك).";
+    if (e === "rep_scope_required") return "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (عيال/بنات) أولاً.";
+    if (e === "rep_mailbox_unknown") return "تعذّر تحديد صندوق مندوب جنسك من بياناتك في السحابة — أخبر المندوب أو الإدارة لتصحيح مجموعتك/جنسك في السجل.";
+    if (e === "student_not_found") return "الطالب غير موجود في سجل الطلاب السحابي — تأكد من رقم القيد.";
+    if (e === "duplicate_reg_id") return "رقم القيد هذا مكرر في سجل الطلاب — المراسلة موقوفة لهذا الرقم حتى يحدّد السوبر أدمن الطالب الصحيح.";
+    if (e === "subject_required") return "اختر المادة أولاً — رسالة الدكتور تُربط بمادته المعيّنة.";
+    if (e === "body_required") return "اكتب نص الرسالة (حتى 2000 حرف) ثم أرسل.";
+    if (e === "subject_too_long") return "موضوع الرسالة طويل جداً — اختصره ثم أعد الإرسال.";
+    if (e === "student_to_student_forbidden") return "لا مراسلة بين الطلاب — راسل دكتور مجموعتك أو المندوب فقط.";
+    if (e === "doctor_to_doctor_forbidden" || e === "recipient_required" || e === "sender_required") return "المستلم غير صالح لهذا النوع من المراسلة.";
+    if (e === "rate_limited") return "أرسلت رسائل كثيرة في وقت قصير — انتظر قليلاً ثم أعد المحاولة. نصك محفوظ.";
+    if (e === "auth_required" || e === "forbidden") return "تعذّر إثبات هويتك من جلستك الحالية — إن استمر ذلك فتحديث الخادم (SQL #35) لم يُشغَّل بعد. لن نطلب منك رمزاً أبداً.";
+    if (e === "not_found") return "هذه الرسالة لم تعد موجودة في السحابة.";
+    if (e === "already_reported") return "بلّغت عن هذه الرسالة من قبل — البلاغ عند الإدارة.";
+    return "تعذّر إرسال الرسالة — لم يُحفظ شيء في السحابة، ونصك محفوظ هنا. تحقق من الإنترنت وأعد المحاولة.";
+  }
+  // Thread identity (cells 63/64): same-name doctors are different
+  // threads — the server ref_key (hash of the proven email) decides,
+  // never the display name alone.
+  function timFix23ThreadKey23(m, meKind, meRef) {
+    if (!m) return "";
+    const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
+    const otherKind = mine ? m.recipient_kind : m.sender_kind;
+    const otherRef = mine ? m.recipient_ref : m.sender_ref;
+    const otherKey = mine ? (m.recipient_ref_key || "") : (m.sender_ref_key || "");
+    return otherKind + "|" + String(otherRef) + "|" + String(otherKey) + "|" + String(m.subject || "");
+  }
+  // Users validation mirror (cells 66/67): the client refuses what
+  // the server refuses, with the same reason — no form offered that
+  // always fails, no silent partial save.
+  function timFix23UserSaveValid23(entry) {
+    const e = entry || {};
+    const role = String(e.role || "Student");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e.email || "").trim().toLowerCase())) return { ok: false, error: "email_required" };
+    if (role === "Super Admin") return { ok: false, error: "no_google_super_admin" };
+    if (["Student", "Representative", "Doctor", "Admin"].indexOf(role) === -1) return { ok: false, error: "bad_role" };
+    if (role === "Representative" && ["boys", "girls"].indexOf(String(e.repScope || "")) === -1) return { ok: false, error: "rep_scope_required" };
+    if (role === "Doctor") {
+      if (!String(e.subject || "").trim()) return { ok: false, error: "doctor_subject_required" };
+      if (!String(e.jobNumber || "").replace(/[\s-]/g, "")) return { ok: false, error: "job_number_required" };
+      if (e.doctorType === "prac") {
+        if (!timFix23CanonGroups23("prac", e.pracGroup).ok) return { ok: false, error: "doctor_groups_required" };
+      } else if (e.doctorType === "theo") {
+        if (!timFix23CanonGroups23("theo", e.theoGroups).ok) return { ok: false, error: "doctor_groups_required" };
+      } else return { ok: false, error: "doctor_type_required" };
+    }
+    return { ok: true, error: "" };
+  }
+  // Permission matrix agreement (cell 68): who may manage whom and
+  // assign what — one pure table the UI and the server both follow.
+  // Settings is Super Admin only, always.
+  function timFix23PermMatrix23(actorRole, targetRole, newRole) {
+    if (actorRole === "Super Admin") return { ok: newRole !== "Super Admin", settings: true };
+    if (actorRole === "Admin") {
+      if (["Super Admin", "Doctor", "Admin"].indexOf(targetRole) !== -1) return { ok: false, settings: false };
+      return { ok: !newRole || ["Representative", "Student", "Doctor"].indexOf(newRole) !== -1, settings: false };
+    }
+    if (actorRole === "Representative") {
+      return { ok: targetRole === "Student" && (!newRole || newRole === "Student"), settings: false };
+    }
+    return { ok: false, settings: false };
   }
 
   // ---- history runtime (cells 41-42) --------------------------------
@@ -14572,8 +14691,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
   // THE resolver (Part A core): permissions for a role come from the
   // canonical template; a well-formed CLOUD matrix (fetched from
-  // tim_get_role_permissions) overlays it; a well-formed LOCAL matrix
-  // overlays only after that. An unknown, empty or missing role gets
+  // tim_get_role_permissions) overlays it and WINS; a well-formed
+  // LOCAL matrix is only the offline cache when cloud is absent. An unknown, empty or missing role gets
   // NOTHING (fail closed). Two holders of the same role — old or
   // brand-new, any device — resolve identically by construction.
   function timFix16ResolvePerms16(role, storedMatrix, cloudMatrix) {
@@ -14582,10 +14701,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const base = timFix16CanonicalPerms16()[r] || timFix16EmptyPerms16();
     const out = {};
     TIM_FIX16_PERM_KEYS16.forEach(k => { out[k] = !!base[k]; });
+    // FIX 23 cell 68: the CLOUD template wins. A stale local matrix
+    // must never silently beat the Super Admin's cloud template —
+    // local is only the offline cache used when no well-formed
+    // cloud matrix has loaded on this device.
     if (timFix16MatrixWellFormed16(cloudMatrix) && cloudMatrix[r]) {
       TIM_FIX16_PERM_KEYS16.forEach(k => { out[k] = !!cloudMatrix[r][k]; });
-    }
-    if (timFix16MatrixWellFormed16(storedMatrix) && storedMatrix[r]) {
+    } else if (timFix16MatrixWellFormed16(storedMatrix) && storedMatrix[r]) {
       TIM_FIX16_PERM_KEYS16.forEach(k => { out[k] = !!storedMatrix[r][k]; });
     }
     // FIX 18 (GAP-18-1): «دخول الإعدادات» is a SYSTEM permission —
@@ -14646,8 +14768,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // transport success; without this check a refused save would
       // be merged locally and reported as saved.
       if (r.data && r.data.ok === false) return { ok: false, kind: "rejected", error: (r.data && r.data.error) || "" };
-      try { if (!window.__timFix16CloudMatrix) window.__timFix16CloudMatrix = timFix16CanonicalPerms16(); window.__timFix16CloudMatrix[role] = perms; window.__timFix16CloudMatrixOk = true; } catch (e) {}
-      return { ok: true, kind: "ok" };
+      const savedPerms = (r.data && r.data.perms) || perms;
+      try { if (!window.__timFix16CloudMatrix) window.__timFix16CloudMatrix = timFix16CanonicalPerms16(); window.__timFix16CloudMatrix[role] = savedPerms; window.__timFix16CloudMatrixOk = true; } catch (e) {}
+      return { ok: true, kind: "ok", perms: savedPerms, verified: !!(r.data && r.data.verified) };
     } catch (e) { return { ok: false, kind: "error", error: String((e && e.message) || e) }; }
   }
 
@@ -15838,9 +15961,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             // change them. The column is disabled in the UI; this is
             // the second line of defence.
             if (typeof timFix18TemplatesForceSystem18 === "function") { try { matrix = timFix18TemplatesForceSystem18(matrix); } catch (err) {} }
-            if (!changed) { if (msg) { msg.textContent = "لا تغييرات لحفظها."; } return; }
+            // FIX 23 cell 68: changed roles only (compared with the
+            // matrix in force), proven by session/device token —
+            // never a code prompt for a saved SA session.
+            const _stored23 = (typeof extState !== "undefined" && extState.rolePermissions) || null;
+            const _cloud23 = (typeof window !== "undefined" && window.__timFix16CloudMatrix) || null;
+            const _changedRoles23 = TIM_FIX16_ALL_ROLES16.filter(role =>
+              !timFix16PermsEqual16(matrix[role], timFix16ResolvePerms16(role, _stored23, _cloud23)));
+            if (!_changedRoles23.length) { if (msg) { msg.textContent = "لا تغييرات لحفظها — القوالب كما هي في السحابة."; } return; }
             if (msg) { msg.textContent = "جارٍ الحفظ…"; msg.className = "text-[11px] font-bold text-slate-400"; }
-            const code = (typeof timGetSessionCode === "function") ? (timGetSessionCode() || "") : "";
+            const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : "";
             (async function () {
               // FIX 17 (GAP-1/GAP-2): the old save broke on the first
               // failed role, then saved the FULL new matrix locally
@@ -15856,15 +15986,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               const failed = [];
               let failKind = "";
               let failError = "";
-              for (let i = 0; i < TIM_FIX16_ALL_ROLES16.length; i++) {
-                const role = TIM_FIX16_ALL_ROLES16[i];
+              for (let i = 0; i < _changedRoles23.length; i++) {
+                const role = _changedRoles23[i];
                 const r = await timFix16CloudMatrixSave16(role, matrix[role], code);
                 if (!r.ok) { failed.push(role); if (!failKind) failKind = (r && r.kind) || "error"; if (!failError && r && r.error) failError = String(r.error); }
+                else if (r.perms && !timFix16PermsEqual16(r.perms, matrix[role])) { failed.push(role); if (!failKind) failKind = "error"; }
+              }
+              // FIX 23 cell 68: read the cloud matrix back and
+              // verify every saved role before claiming success.
+              if (!failed.length && typeof timFix16CloudMatrixLoad16 === "function") {
+                const _back23 = await timFix16CloudMatrixLoad16();
+                if (_back23 && _back23.ok && _back23.matrix) {
+                  _changedRoles23.forEach(role => {
+                    if (!timFix16PermsEqual16(_back23.matrix[role], matrix[role])) failed.push(role);
+                  });
+                  if (failed.length && !failKind) failKind = "error";
+                }
               }
               try {
                 const prevLocal = (typeof extState !== "undefined" && extState.rolePermissions && timFix16MatrixWellFormed16(extState.rolePermissions)) ? extState.rolePermissions : timFix16CanonicalPerms16();
                 const merged = {};
-                TIM_FIX16_ALL_ROLES16.forEach(role => { merged[role] = (failed.indexOf(role) === -1) ? matrix[role] : prevLocal[role]; });
+                TIM_FIX16_ALL_ROLES16.forEach(role => { merged[role] = (_changedRoles23.indexOf(role) !== -1 && failed.indexOf(role) === -1) ? matrix[role] : prevLocal[role]; });
                 if (typeof extState !== "undefined") { extState.rolePermissions = merged; if (typeof saveExtState === "function") saveExtState(); }
                 try { window.__timFix16CloudMatrixKind = failed.length ? failKind : "ok"; } catch (e) {}
                 if (!failed.length) {
@@ -19993,7 +20135,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timGoogleAdminRpcErrorText(err) {
     if (!err) return "";
     if (err === "rpc_missing") return "دوال الحفظ الإدارية غير مشغَّلة في السحابة بعد — شغّل ملف tim_admin_write_rpc.sql في Supabase مرة واحدة ثم أعد المحاولة.";
-    if (err === "code_required") return "انتهت جلسة الإدارة — أعد الدخول برمز السوبر أدمن أو الأدمن من البوابة ثم أعد المحاولة.";
+    if (err === "code_required" || err === "auth_required") return "تعذّر إثبات هويتك من جلستك الحالية — إن استمر ذلك فتحديث الخادم (SQL #35) لم يُشغَّل بعد. لن نطلب منك رمزاً أبداً.";
     if (err === "forbidden") return "صلاحياتك لا تسمح بهذا التعديل.";
     if (err === "email_required") return "أدخل إيميل Google صحيحاً.";
     if (err === "bad_role") return "الدور المطلوب غير صحيح.";
@@ -20016,6 +20158,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (err === "rep_scope_required") return "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) أولاً.";
     if (err === "rep_scope_taken") return "هذا المقعد مشغول — يوجد مندوب لهذا الجنس بالفعل؛ مقعد واحد لكل جنس.";
     if (err === "student_not_found") return "الطالب غير موجود في سجل الطلاب — تأكد من رقم القيد.";
+    // FIX 23 cells 66/67/69/70: every server refusal named.
+    if (err === "duplicate_email") return "هذا الإيميل مكرر في السحابة — الحفظ موقوف حتى يحدّد السوبر أدمن الصف الصحيح.";
+    if (err === "duplicate_reg_id") return "رقم القيد هذا مكرر في سجل الطلاب — الحفظ موقوف حتى يحدّد السوبر أدمن الطالب الصحيح.";
+    if (err === "doctor_subject_required") return "الدكتور يحتاج مادة معيّنة — اختر المادة أولاً.";
+    if (err === "job_number_required") return "الدكتور يحتاج رقم وظيفة — أدخله أولاً.";
+    if (err === "doctor_type_required") return "اختر نوع الدكتور (نظري/عملي) أولاً.";
+    if (err === "doctor_groups_required") return "الدكتور يحتاج مجموعاته المعيّنة — اختر مجموعة واحدة على الأقل.";
+    if (err === "name_required") return "الاسم مطلوب لهذا الدور.";
+    if (err === "bad_active") return "قيمة «مفعّل» غير صحيحة — لم يُحفظ شيء.";
+    if (err === "bad_group" || err === "gender_group_mismatch") return "المجموعة لا تناسب الجنس (بنات: نظري A وعملي 1-9 — عيال: نظري B وعملي 10-19) — لم يُحفظ شيء.";
+    if (err === "self_lockout") return "لا يمكنك خفض صلاحيتك أو تعطيل حسابك أنت — حماية من قفل نفسك خارجاً.";
+    if (err === "rep_unlink_forbidden") return "فك الربط للإدارة فقط — المندوب لا يفك ربط طالب.";
+    if (err === "ambiguous_doctor_name") return "يوجد دكتور آخر بنفس الاسم — الحذف موقوف حتى لا يُحذف حساب الدكتور الخطأ.";
+    if (err === "code_taken") return "هذا الرمز الشخصي مستخدم لحساب آخر — اختر رمزاً مختلفاً.";
+    if (err === "bad_code_hash") return "الرمز الجديد غير صالح — أعد كتابته.";
+    if (err === "unlink_marker_failed") return "حُفظ فك الربط لكن تعذّر تأكيده في السحابة — أعد المحاولة قبل اعتبار الطالب مفكوكاً.";
     return "تعذّر الحفظ في السحابة — لم يُحفظ شيء. تحقق من الإنترنت وحاول مرة أخرى.";
   }
 
@@ -20024,8 +20182,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
-      if (!code) return { ok: false, error: "code_required" };
-      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "", first_seen: clean.firstSeen || "", last_seen: clean.lastSeen || "", code_changed_at: clean.codeChangedAt || "", job_number: clean.jobNumber || "", job_verified_at: clean.jobVerifiedAt || "", doctor_type: clean.doctorType || "", prac_group: clean.pracGroup || "", theo_groups: clean.theoGroups || "", rep_scope: clean.repScope || "" };
+      // FIX 23 cells 67/68: an empty code is NOT a refusal here —
+      // a Google Admin JWT or a device token proves the actor
+      // server-side. No caller dates are sent (the server owns
+      // first_seen/last_seen/code_changed_at/job_verified_at).
+      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "", job_number: clean.jobNumber || "", doctor_type: clean.doctorType || "", prac_group: clean.pracGroup || "", theo_groups: clean.theoGroups || "", rep_scope: clean.repScope || "" };
       const res = await timWithTimeout(supabaseClient.rpc("tim_google_admin_upsert", { p_code: code, p_row: row }), 8000);
       if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
       if (res.error) {
@@ -20044,9 +20205,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // used to pass as success — verify them too (normalised).
       if (String((saved.subject || "").trim()) !== String((clean.subject || "").trim())) return { ok: false, error: "verify_failed" };
       if (String(saved.doctor_type || "") !== String(clean.doctorType || "")) return { ok: false, error: "verify_failed" };
-      const _normList = v => String(v || "").split(",").map(x => String(x).trim()).filter(Boolean).sort().join(",");
-      if (_normList(saved.prac_group) !== _normList(clean.pracGroup)) return { ok: false, error: "verify_failed" };
-      if (_normList(saved.theo_groups) !== _normList(clean.theoGroups)) return { ok: false, error: "verify_failed" };
+      const _canon = (kind, v) => (typeof timFix23CanonGroups23 === "function" && timFix23CanonGroups23(kind, v).ok)
+        ? timFix23CanonGroups23(kind, v).value : String(v || "").split(",").map(x => String(x).trim()).filter(Boolean).sort().join(",");
+      if (_canon("prac", saved.prac_group) !== _canon("prac", clean.pracGroup)) return { ok: false, error: "verify_failed" };
+      if (_canon("theo", saved.theo_groups) !== _canon("theo", clean.theoGroups)) return { ok: false, error: "verify_failed" };
+      // FIX 23 cell 67: active + name are verified too — an edit
+      // must never silently re-activate or rename.
+      if (("active" in saved) && (saved.active !== false) !== (clean.active !== false)) return { ok: false, error: "verify_failed" };
+      if (clean.name && String(saved.name || "").trim() !== String(clean.name).trim()) return { ok: false, error: "verify_failed" };
       // FIX 19 (D6): the saved row must carry the Rep scope that was
       // sent. The check runs ONLY when the server returns the field
       // — before tim_fix19_rep_scope.sql runs, the old RPC has no
@@ -20078,10 +20244,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       const jobNum = timGoogleNormJobNum(("jobNumber" in entry && entry.jobNumber) ? entry.jobNumber : ((prev && prev.jobNumber) || ""));
       const jobChanged = jobNum !== timGoogleNormJobNum(prev && prev.jobNumber);
-      const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim(), name: String(entry.name || (prev && prev.name) || "").trim(), active: entry.active !== false, linkedStudentId: newLink, group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: (prev && prev.firstSeen) || new Date().toISOString(), lastSeen: new Date().toISOString(), codeChangedAt: (prev && prev.codeChangedAt) || "", personalCodeHash: (prev && prev.personalCodeHash) || "", hasPersonalCode: !!((prev && prev.hasPersonalCode)), jobNumber: jobNum, jobVerifiedAt: jobChanged ? "" : ((prev && prev.jobVerifiedAt) || ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: ("pracGroup" in entry) ? String(entry.pracGroup || "") : ((prev && prev.pracGroup) || ""), theoGroups: ("theoGroups" in entry) ? String(entry.theoGroups || "") : ((prev && prev.theoGroups) || ""), repScope: ("repScope" in entry) ? String(entry.repScope || "") : ((prev && prev.repScope) || ""), updated_at: new Date().toISOString() };
+      // FIX 23 cell 67: active is preserved unless explicitly set —
+      // an edit never forces active:true.
+      const _active23 = (typeof entry.active === "boolean") ? entry.active
+        : (prev ? prev.active !== false : true);
+      const clean = { email: em, role: (TIM_GOOGLE_ROLES.indexOf(entry.role) !== -1) ? entry.role : ((prev && prev.role && prev.role !== "Super Admin") ? prev.role : "Student"), subject: String(("subject" in entry) ? (entry.subject || "") : ((prev && prev.subject) || "")).trim().replace(/\s+/g, " "), name: String(entry.name || (prev && prev.name) || "").trim(), active: _active23, linkedStudentId: newLink, group: String(("group" in entry) ? (entry.group || "") : ((prev && prev.group) || "")).trim(), firstSeen: (prev && prev.firstSeen) || new Date().toISOString(), lastSeen: new Date().toISOString(), codeChangedAt: (prev && prev.codeChangedAt) || "", personalCodeHash: (prev && prev.personalCodeHash) || "", hasPersonalCode: !!((prev && prev.hasPersonalCode)), jobNumber: jobNum, jobVerifiedAt: jobChanged ? "" : ((prev && prev.jobVerifiedAt) || ""), doctorType: (entry.doctorType === "theo" || entry.doctorType === "prac") ? entry.doctorType : ((prev && prev.doctorType) || ""), pracGroup: ("pracGroup" in entry) ? String(entry.pracGroup || "") : ((prev && prev.pracGroup) || ""), theoGroups: ("theoGroups" in entry) ? String(entry.theoGroups || "") : ((prev && prev.theoGroups) || ""), repScope: ("repScope" in entry) ? String(entry.repScope || "") : ((prev && prev.repScope) || ""), updated_at: new Date().toISOString() };
       // FIX 19: the scope lives on the Representative role only — a
       // demotion clears it (mirrors the server, tim_fix19_rep_scope.sql).
       if (clean.role !== "Representative") clean.repScope = "";
+      // FIX 23 cells 64/67: canonical groups (05 = 5) and the
+      // client validation mirror — refuse here what the server
+      // refuses, with the same reason, before any cloud call.
+      if (clean.role === "Doctor" && typeof timFix23CanonGroups23 === "function") {
+        if (clean.doctorType === "prac") { const c = timFix23CanonGroups23("prac", clean.pracGroup); if (c.ok) { clean.pracGroup = c.value; clean.theoGroups = ""; } }
+        if (clean.doctorType === "theo") { const c = timFix23CanonGroups23("theo", clean.theoGroups); if (c.ok) { clean.theoGroups = c.value; clean.pracGroup = ""; } }
+      }
+      if (clean.role !== "Doctor") { clean.subject = clean.role === "Doctor" ? clean.subject : clean.subject; }
+      if (!(typeof ui !== "undefined" && ui && ui.role === "Representative")
+          && typeof timFix23UserSaveValid23 === "function") {
+        const _v = timFix23UserSaveValid23(clean);
+        if (!_v.ok) return { ok: false, error: _v.error };
+      }
+      clean.studentPracGroup = ("studentPracGroup" in entry) ? String(entry.studentPracGroup || "") : "";
+      clean.studentTheoGroup = ("studentTheoGroup" in entry) ? String(entry.studentTheoGroup || "") : "";
       // FIX 2 (A3) + PHASE 2 FIX 1: a Representative never touches
       // the admin upsert — his writes go through the Rep RPC, which
       // enforces the student-rows-only matrix server-side. Fix 1
@@ -20092,32 +20277,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // code RPC stays only as a fallback while the Fix 1 SQL has
       // not run yet.
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
-        const _rr = await timRepSaveStudentJwtRpc(clean);
-        if (_rr.ok || _rr.error !== "rpc_missing_rep") {
-          if (!_rr.ok) return _rr;
-          const _list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
-          _list.push(clean);
-          timGoogleSaveUsersLocal(_list);
-          return { ok: true, row: _rr.row };
-        }
-        const _actor = (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "";
-        const _repCode = await timAdminEnsureCode(true);
-        if (!_repCode) return { ok: false, error: "code_required" };
-        const _rr2 = await timRepSaveStudentRpc(_repCode, _actor, clean);
-        if (!_rr2.ok) return _rr2;
-        const _list2 = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
-        _list2.push(clean);
-        timGoogleSaveUsersLocal(_list2);
-        return { ok: true, row: _rr2.row };
+        // FIX 23 cell 66: proven-actor Rep save (device token /
+        // session / JWT) — name/reg/group edits persist atomically
+        // server-side; the returned row is verified before the
+        // local cache moves. No code is ever asked.
+        if (clean.role !== "Student") return { ok: false, error: "forbidden" };
+        let _rr = await timRepSaveStudent23Rpc(clean);
+        if (!_rr.ok && _rr.error === "rpc_missing_rep") _rr = await timRepSaveStudentJwtRpc(clean);
+        if (!_rr.ok) return _rr;
+        const _savedRow = _rr.row || {};
+        if (_savedRow.email && timGoogleNormEmail(_savedRow.email) !== em) return { ok: false, error: "verify_failed" };
+        if (clean.name && _savedRow.name && String(_savedRow.name).trim() !== clean.name) return { ok: false, error: "verify_failed" };
+        if (String(_savedRow.linked_student_id || "") !== String(clean.linkedStudentId || "")) return { ok: false, error: "verify_failed" };
+        const _list = timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em);
+        _list.push(clean);
+        timGoogleSaveUsersLocal(_list);
+        return { ok: true, row: _rr.row };
       }
-      // FIX 2 (A2/A14): no session code (Google-signed-in Admin) —
-      // ask once for the Admin/Super Admin access code and use the
-      // RPC. The legacy direct save is gone: the anon client is
-      // RLS-blocked and the authenticated policy is using(true), so
-      // it both failed for code sessions and bypassed the server
-      // matrix for JWT sessions. A local-only save is never success.
-      const code = await timAdminEnsureCode(true);
-      if (!code) return { ok: false, error: "code_required" };
+      // FIX 23 cells 67/68: proof = session code, device token, or
+      // Google Admin JWT (empty code). Never a prompt.
+      const code = (await timAdminEnsureCode(true)) || "";
       const r = await timGoogleAdminUpsertRpc(code, clean);
       if (!r.ok) return r;
       // SECOND-ENTRY-FIX3: an unlink must be marked server-side
@@ -20152,42 +20331,41 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // goes through the JWT Rep RPC, which deletes Student rows
       // only, server-side. The local row is removed only after the
       // cloud confirms.
+      const _target = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
-        const _target = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
         if (_target && (_target.role || "Student") !== "Student") return { ok: false, error: "forbidden" };
-        // FIX 19 (B-9): a Rep deletes only Student rows of his own
-        // gender — an unlinked row, or a row whose gender cannot be
-        // resolved from the roster, is refused (fail closed). The
-        // server check lives in tim_fix19_rep_scope_checks.sql (#28).
         const _tg = (typeof timFix19StudentGender19 === "function") ? timFix19StudentGender19(_target && _target.linkedStudentId ? _target.linkedStudentId : "") : "";
         if (!_tg || (typeof timFix19RepCanSeeStudent19 === "function" && !timFix19RepCanSeeStudent19(timFix19MyRepScope19(), _tg))) return { ok: false, error: "rep_scope_mismatch" };
-        const _rd = await timRepDeleteStudentRpc(em);
-        if (!_rd.ok) return _rd;
-        timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
-        return { ok: true };
       }
-      // FIX 2 (A2/A14): no session code — ask once for the admin code
-      // and delete through the RPC. The legacy direct delete is gone
-      // (it deleted locally first and never checked the cloud).
-      const code = await timAdminEnsureCode(true);
-      if (!code) return { ok: false, error: "code_required" };
-      if (code) {
-        if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
-        if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
-        const res = await timWithTimeout(supabaseClient.rpc("tim_google_admin_delete", { p_code: code, p_email: em }), 8000);
-        if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
-        if (res.error) {
-          const m = String((res.error && res.error.message) || "");
-          if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
-          return { ok: false, error: "cloud_unavailable" };
+      // FIX 23 cell 69: ONE atomic server transaction (google row,
+      // roster, results, attempts, messages, attendance refs,
+      // sessions — per policy) with counts + audit. The local row
+      // moves only after verified_gone. Pre-#35 the old delete name
+      // still answers, but its reply carries no counts — that is
+      // reported honestly as unverified-scope, never as atomic.
+      const code = (await timAdminEnsureCode(true)) || "";
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      let res = await timWithTimeout(supabaseClient.rpc("tim_delete_user_atomic23", { p_code: code, p_email: em }), 12000);
+      let atomic = true;
+      if (res && res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) {
+          atomic = false;
+          res = await timWithTimeout(supabaseClient.rpc("tim_google_admin_delete", { p_code: code, p_email: em }), 8000);
         }
-        const d = res.data || {};
-        if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
-        timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
-        return { ok: true };
       }
-      // (No legacy branch any more — the code above is guaranteed
-      // by timAdminEnsureCode, and the RPC block already returned.)
+      if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = res.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      if (atomic && d.verified_gone !== true) return { ok: false, error: "verify_failed" };
+      timGoogleSaveUsersLocal(timGoogleLoadUsers().filter(u => timGoogleNormEmail(u.email) !== em));
+      return { ok: true, atomic: atomic, counts: d.counts || null, role: d.role || (_target && _target.role) || "" };
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
 
@@ -20203,23 +20381,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // save passes force=true and asks again. Never prompts for a
   // non-admin persona, and never stores the code anywhere.
   async function timAdminEnsureCode(force) {
+    // FIX 23 cells 62/68 — owner rule: a code is typed ONCE, ever.
+    // This never prompts. It returns the retained session code or
+    // the saved device token, or "" when the Google JWT alone
+    // proves the actor server-side. Callers must let "" reach the
+    // server instead of pre-refusing.
     try {
       const existing = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
       if (existing) return existing;
-      if (typeof ui === "undefined" || !ui || ["Super Admin", "Admin", "Representative"].indexOf(ui.role) === -1) return null;
-      if (!force && window.__timAdminCodeDeclined) return null;
-      if (typeof window === "undefined" || typeof window.prompt !== "function") return null;
-      const val = window.prompt("أدخل رمز الإدارة (السوبر أدمن أو الأدمن) لمرة واحدة — يُحفظ في ذاكرة هذه الصفحة فقط ولا يُرسل إلا للتحقق من الصلاحية:");
-      if (!val || !String(val).trim()) { window.__timAdminCodeDeclined = true; return null; }
-      const role = await timValidateCode(String(val).trim());
-      if (!role) {
-        window.__timAdminCodeDeclined = true;
-        try { showToast("الرمز غير صحيح — لم تُفعَّل صلاحيات الإدارة.", "error"); } catch (e) {}
-        return null;
+      if (typeof timFix23ActorCode23 === "function") {
+        const actor = timFix23ActorCode23("admin");
+        if (actor) return actor;
       }
-      window.__timAdminCodeDeclined = false;
-      return (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-    } catch (e) { return null; }
+    } catch (e) {}
+    return "";
   }
 
   // FIX 2 (A2/C7): does this device hold a GoTrue session? Used to
@@ -20238,8 +20413,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
-      const code = await timAdminEnsureCode(true);
-      if (!code) return { ok: false, error: "code_required" };
+      const code = (await timAdminEnsureCode(true)) || "";
       const r = await timWithTimeout(supabaseClient.rpc("tim_admin_reset_personal_code", { p_code: code, p_email: email, p_new_hash: hash }), 8000);
       if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
       if (r.error) {
@@ -20285,8 +20459,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
-      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "" };
+      const row = { email: clean.email, role: clean.role, subject: clean.subject || "", name: clean.name || "", active: clean.active !== false, linked_student_id: clean.linkedStudentId || "", prac_group: clean.studentPracGroup || "", theo_group: clean.studentTheoGroup || "" };
       const res = await timWithTimeout(supabaseClient.rpc("tim_rep_save_student_jwt", { p_row: row }), 8000);
+      if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (res.error) {
+        const m = String((res.error && res.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || res.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing_rep" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = res.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, row: d.row || null, created: !!d.created };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
+  // FIX 23 cell 66: Rep save by proven actor (device token /
+  // session code / JWT) — the saved Rep session never re-types.
+  async function timRepSaveStudent23Rpc(clean) {
+    try {
+      if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : "";
+      const row = { email: clean.email, role: "Student", name: clean.name || "", linked_student_id: clean.linkedStudentId || "", prac_group: clean.studentPracGroup || "", theo_group: clean.studentTheoGroup || "" };
+      const res = await timWithTimeout(supabaseClient.rpc("tim_rep_save_student23", { p_code: code, p_row: row }), 8000);
       if (!res || res.__timTimeout) return { ok: false, error: "cloud_unavailable" };
       if (res.error) {
         const m = String((res.error && res.error.message) || "");
@@ -25680,9 +25875,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // offered for a Google email — it is a code session only. The old
     // list let an admin grant Super Admin to an email, and every
     // refresh then restored Super Admin without any code.
+    // FIX 23 cell 68: Admin options match the server matrix —
+    // Admin may ASSIGN Doctor (new/Student target) but never manage
+    // an existing Doctor/Admin/SA row.
     const roleOptions = isSA
       ? [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"]]
-      : [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"]];
+      : [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"]];
     const subjects = (state.subjects || []).map(x => x.name);
     const groupOptions = [...((extState.settings && extState.settings.groups && extState.settings.groups.theoretical) || []).filter(g => g.enabled).map(g => g.name), ...Array.from({ length: 19 }, (_, i) => "Practical Group " + String(i + 1).padStart(2, "0"))];
     return `
@@ -25735,6 +25933,30 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <input id="tim-gu-subject" type="text" list="tim-gu-subject-list" placeholder="اختر المادة..." class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
               <datalist id="tim-gu-subject-list">${subjects.map(x => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>
             </div>`}
+            ${isRep ? `<div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">مجموعة الطالب العملية (اختياري)</label>
+              <select id="tim-gu-student-prac" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+                <option value="">— بدون تغيير —</option>
+                ${Array.from({ length: 19 }, (_, i) => `<option value="${i + 1}">المجموعة العملية ${i + 1}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">مجموعة الطالب النظرية (اختياري)</label>
+              <select id="tim-gu-student-theo" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+                <option value="">— بدون تغيير —</option>
+                <option value="A">Group A – البنات</option>
+                <option value="B">Group B – العيال</option>
+              </select>
+              <p class="text-[11px] text-slate-400 mt-1">تعديلات الاسم ورقم القيد والمجموعة تُحفظ في السحابة وتظهر في صفحة الطالب — لطلاب جنسك فقط.</p>
+            </div>` : `<div>
+              <label class="font-extrabold text-[#5B63F6] block mb-1">حالة الحساب</label>
+              <select id="tim-gu-active" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
+                <option value="">— بدون تغيير —</option>
+                <option value="true">✅ مفعّل</option>
+                <option value="false">⛔ موقوف</option>
+              </select>
+              <p class="text-[11px] text-slate-400 mt-1">التعديل وحده لا يفعّل حساباً موقوفاً — الحالة تتغير فقط إذا اخترتها هنا.</p>
+            </div>
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">رقم الوظيفة (للدكتور فقط)</label>
               <input id="tim-gu-jobnum" type="text" inputmode="numeric" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الرقم الحالي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
@@ -25767,6 +25989,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-sky-200 bg-sky-50 font-extrabold text-sky-700"><input type="checkbox" data-tim-gu-theo="B" class="w-4 h-4 accent-sky-600" /> B — العيال</label>
               </div>
             </div>
+            `}
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">رقم القيد المرتبط</label>
               <input id="tim-gu-regid" type="text" inputmode="numeric" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الربط الحالي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
@@ -25928,7 +26151,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <div class="space-y-4">
         <div class="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 text-center space-y-1">
           <div class="text-base font-extrabold text-amber-800">👁️ أنت تدخل صفحة الطالب كمشرف عام</div>
-          <p class="text-xs text-amber-700 font-bold leading-relaxed">هذه صفحة الطالب كما يراها — للعرض والتعديل فقط. جلسة الطالب نفسه لا تتأثر بأي تعديل هنا، ويُسجَّل كل دخول وكل تعديل في سجل التدقيق.</p>
+          <p class="text-xs text-amber-700 font-bold leading-relaxed">عرض إشرافي لبيانات الطالب (نتائج/حضور/رسائل/كويزات بأعداد مُتحقق منها من السحابة) مع تعديل ذرّي — ليست نسخة حرفية من شاشته. جلسة الطالب نفسه لا تتأثر، ويُسجَّل كل دخول وكل تعديل في سجل التدقيق.</p>
         </div>
         <div class="tim-gloss-card rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -25946,8 +26169,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           ${lecListHtml(tomorrowItems)}
         </div>
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
-          <h3 class="text-sm font-extrabold text-[#5B63F6]">✅ ملخص حضوره</h3>
-          <div id="tim-sa-att-summary"><p class="text-xs text-slate-500">⏳ جاري تحميل ملخص الحضور…</p></div>
+          <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 ملخص بياناته من السحابة (نتائج • حضور • رسائل • كويزات)</h3>
+          <div id="tim-sa-att-summary"><p class="text-xs text-slate-500">⏳ جاري تحميل الملخص من السحابة…</p></div>
         </div>
         <form id="tim-sa-student-form" class="tim-gloss-card rounded-2xl border-2 border-amber-300 p-5 space-y-3 text-xs">
           <div>
@@ -26014,25 +26237,54 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!box) return;
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
-      if (!supabaseClient) { box.innerHTML = '<p class="text-xs text-slate-500">تعذّر الاتصال بالسحابة لعرض ملخص الحضور.</p>'; return; }
-      // FIX 2 (C11): the SA panel proves itself with the SA/Admin
-      // session code — the bare call always answers auth_required
-      // under Stage 1.
-      const _saCode = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId || ""), p_code: _saCode || "" }), 8000);
-      // PHASE 2 FIX 6 (audit #38): a fetch FAILURE must never render
-      // as "no attendance yet" — timeout and server refusal each get
-      // their own honest message. A genuine empty register (ok:true,
-      // no entries) still renders the empty summary below.
-      if (!r || r.__timTimeout) { box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ تعذّر الاتصال بالسحابة لعرض ملخص الحضور — تحقق من الإنترنت ثم أعد فتح صفحة الطالب.</p>'; return; }
-      if (r.error || !r.data || !r.data.ok) { box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ تعذّر جلب ملخص الحضور من السحابة — أعد المحاولة. (هذا لا يعني أن الطالب بلا حضور؛ الجلب نفسه فشل.)</p>'; return; }
-      const d = r.data;
-      const entries = Array.isArray(d.entries) ? d.entries : [];
-      const perSubj = {};
-      entries.forEach(function (en) { if (!en || !en.subject) return; perSubj[en.subject] = perSubj[en.subject] || { p: 0, a: 0 }; if (en.status === "P") perSubj[en.subject].p++; else perSubj[en.subject].a++; });
-      const keys = Object.keys(perSubj);
-      box.innerHTML = '<p class="text-xs font-extrabold text-[#5B63F6]">✅ ملخص حضوره — ' + escapeHtml((d.student && d.student.name) || "") + '</p>' + (keys.length ? '<div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">' + keys.map(function (k) { return '<div class="rounded-xl border border-slate-200 bg-white p-2 text-center"><div class="text-[11px] font-extrabold text-slate-700">' + escapeHtml(k) + '</div><div class="text-[11px] text-emerald-700 font-bold">حاضر: ' + perSubj[k].p + ' • غائب: ' + perSubj[k].a + '</div></div>'; }).join("") + '</div>' : '<p class="text-xs text-slate-500 mt-1">لا توجد محاضرات مسجلة له بعد.</p>');
-    } catch (e) { try { box.innerHTML = '<p class="text-xs text-slate-500">تعذّر عرض ملخص الحضور.</p>'; } catch (e2) {} }
+      if (!supabaseClient) { box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ تعذّر الاتصال بالسحابة — هذا خطأ جلب، وليس طالباً بلا بيانات.</p>'; return; }
+      // FIX 23 cell 70: one SA summary RPC — every count queried,
+      // attendance other-status never counted absent, view audited.
+      const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : "";
+      const em = (timSaViewStudent && timSaViewStudent.email) || "";
+      const r = await timWithTimeout(supabaseClient.rpc("tim_sa_student_summary23",
+        { p_code: code, p_email: em, p_reg_id: String(regId || "") }), 10000);
+      if (r && !r.__timTimeout && !r.error && r.data && r.data.ok) {
+        const d = r.data;
+        const results = Array.isArray(d.results) ? d.results : [];
+        const att = d.attendance || { entries: [], present: 0, absent: 0, other: 0 };
+        const msgs = d.messages || { total: 0, student_unread: 0, threads: [] };
+        const quiz = d.quizzes || { attempts: 0, official: 0, practice: 0, rows: [] };
+        const perSubj = {};
+        (att.entries || []).forEach(function (en) {
+          if (!en || !en.subject) return;
+          perSubj[en.subject] = perSubj[en.subject] || { p: 0, a: 0, o: 0 };
+          if (en.status === "present") perSubj[en.subject].p++;
+          else if (en.status === "absent") perSubj[en.subject].a++;
+          else perSubj[en.subject].o++;
+        });
+        const subjKeys = Object.keys(perSubj);
+        box.innerHTML =
+          '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">' +
+          '<div class="rounded-xl border border-slate-200 bg-white p-2"><div class="text-[11px] text-slate-500 font-bold">النتائج</div><div class="font-extrabold text-[#5B63F6]">' + results.length + '</div></div>' +
+          '<div class="rounded-xl border border-slate-200 bg-white p-2"><div class="text-[11px] text-slate-500 font-bold">الحضور / الغياب / أخرى</div><div class="font-extrabold text-[#5B63F6]">' + (att.present || 0) + " / " + (att.absent || 0) + " / " + (att.other || 0) + '</div></div>' +
+          '<div class="rounded-xl border border-slate-200 bg-white p-2"><div class="text-[11px] text-slate-500 font-bold">الرسائل (غير مقروءة عنده)</div><div class="font-extrabold text-[#5B63F6]">' + (msgs.total || 0) + " (" + (msgs.student_unread || 0) + ')</div></div>' +
+          '<div class="rounded-xl border border-slate-200 bg-white p-2"><div class="text-[11px] text-slate-500 font-bold">الكويزات (رسمي/تدريب)</div><div class="font-extrabold text-[#5B63F6]">' + (quiz.attempts || 0) + " (" + (quiz.official || 0) + "/" + (quiz.practice || 0) + ')</div></div></div>' +
+          (results.length ? '<div class="mt-2 space-y-1">' + results.slice(0, 20).map(function (x) { return '<div class="flex justify-between rounded-xl border border-slate-200 bg-white p-2 text-[11px]"><span class="font-bold text-slate-700">' + escapeHtml(x.exam_name || "") + " — " + escapeHtml(x.subject || "") + '</span><span class="font-extrabold text-[#5B63F6]">' + escapeHtml(String(x.result == null ? "" : x.result)) + (x.score != null ? " (" + escapeHtml(String(x.score)) + ")" : "") + "</span></div>"; }).join("") + "</div>"
+            : '<p class="text-[11px] text-slate-500 mt-2">لا نتائج منشورة له بعد (تم الجلب من السحابة).</p>') +
+          (subjKeys.length ? '<div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">' + subjKeys.map(function (k) { return '<div class="rounded-xl border border-slate-200 bg-white p-2 text-center"><div class="text-[11px] font-extrabold text-slate-700">' + escapeHtml(k) + '</div><div class="text-[11px] text-emerald-700 font-bold">حاضر: ' + perSubj[k].p + " • غائب: " + perSubj[k].a + (perSubj[k].o ? " • أخرى: " + perSubj[k].o : "") + "</div></div>"; }).join("") + "</div>"
+            : '<p class="text-[11px] text-slate-500 mt-2">لا كشوف حضور مسجلة له بعد.</p>') +
+          ((quiz.rows || []).length ? '<div class="mt-2 space-y-1">' + quiz.rows.slice(0, 10).map(function (x) { return '<div class="flex justify-between rounded-xl border border-slate-200 bg-white p-2 text-[11px]"><span class="font-bold text-slate-700">' + escapeHtml(x.title || x.subject || "") + (x.official ? " (رسمية)" : " (تدريب)") + '</span><span class="font-extrabold text-[#5B63F6]">' + escapeHtml(String(x.score)) + "/" + escapeHtml(String(x.total)) + "</span></div>"; }).join("") + "</div>" : "");
+        return;
+      }
+      if (r && r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) {
+          box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ ملخص بيانات الطالب ينتظر تحديث الخادم (SQL #35) — لا أعداد معروضة حتى لا تكون مُخمّنة.</p>';
+          return;
+        }
+      }
+      if (r && r.data && r.data.ok === false) {
+        box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ ' + escapeHtml(timGoogleAdminRpcErrorText(r.data.error)) + "</p>";
+        return;
+      }
+      box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ تعذّر جلب الملخص من السحابة — أعد فتح الصفحة. (هذا لا يعني أن الطالب بلا بيانات.)</p>';
+    } catch (e) { try { box.innerHTML = '<p class="text-xs text-amber-700 font-bold">⚠️ تعذّر جلب الملخص من السحابة.</p>'; } catch (e2) {} }
   }
 
   async function timSaSaveStudentEdits() {
@@ -26093,53 +26345,52 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       } catch (e) { say("تعذّر التحقق من رقم القيد — تحقق من الإنترنت وحاول مرة أخرى.", true); return false; }
     }
     const changes = [];
-    // 1) Personal-code reset FIRST (fail fast): a cloud failure must
-    //    report loudly and save nothing else — a local-only "success"
-    //    would leave the student locked out of his real code.
+    if (nameChanged) changes.push("الاسم: " + curName + " ← " + newName);
+    if (linkChanged) changes.push(newLink ? ("رقم القيد: " + curReg + " ← " + newLink) : ("إلغاء ربط رقم القيد " + curReg));
+    if (groupsChanged) changes.push("المجموعات: نظري " + (curTheo || "—") + " ← " + (newTheo || "—") + "، عملي " + (curPrac || "—") + " ← " + (newPrac || "—"));
+    if (wantCodeReset) changes.push("إعادة تعيين الرمز الشخصي");
+    // FIX 23 cell 70: ONE atomic server transaction (name/groups/
+    // link/unlink/code-reset + audit + session revoke). Any refusal
+    // saves NOTHING — no sequential partial legs. Pre-#35 the save
+    // refuses honestly instead of half-applying.
+    let hash = "";
     if (wantCodeReset) {
-      const hash = await timGoogleSha256Hex(newCode);
-      if (!hash) { say("تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS).", true); return false; }
-      // FIX 2 (A1): the reset goes through the server RPC
-      // tim_admin_reset_personal_code (SA code, audited server-side)
-      // — never the direct upsert, which is RLS-blocked for a
-      // code session, so the reset used to fail always.
-      const okCode = await timAdminResetPersonalCode(em, hash);
-      if (!okCode.ok) {
-        say("تعذّر حفظ الرمز الجديد في السحابة — " + timGoogleAdminRpcErrorText(okCode.error) + " لم يُغيَّر الرمز.", true); return false;
+      hash = await timGoogleSha256Hex(newCode);
+      if (!hash) { say("تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS). لم يُحفظ شيء.", true); return false; }
+    }
+    if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+    if (!supabaseClient) { say("تعذّر الوصول إلى السحابة — لم يُحفظ شيء.", true); return false; }
+    const _code23 = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : "";
+    const _res23 = await timWithTimeout(supabaseClient.rpc("tim_sa_save_student23", {
+      p_code: _code23, p_email: em,
+      p_row: { name: newName, linked_student_id: newLink,
+               prac_group: pracIn || "", theo_group: theoIn || "" },
+      p_new_code_hash: hash || null
+    }), 10000);
+    if (!_res23 || _res23.__timTimeout) { say("تعذّر الوصول إلى السحابة — لم يُحفظ شيء. تحقق من الإنترنت وحاول مرة أخرى.", true); return false; }
+    if (_res23.error) {
+      const _m23 = String((_res23.error && _res23.error.message) || "");
+      if (_m23.indexOf("PGRST202") !== -1 || _res23.error.code === "PGRST202" || /does not exist/i.test(_m23)) {
+        say("الحفظ الذرّي لصفحة الطالب ينتظر تحديث الخادم (SQL #35) — لم يُحفظ شيء حتى لا يُطبَّق نصف التعديل.", true); return false;
       }
-      try { const lst = timGoogleLoadUsers(); const it = lst.find(function (u) { return timGoogleNormEmail(u.email) === em; }); if (it) { it.codeChangedAt = new Date().toISOString(); timGoogleSaveUsersLocal(lst); } } catch (e) {}
-      changes.push("إعادة تعيين الرمز الشخصي");
+      say("تعذّر حفظ التعديلات في السحابة — لم يُحفظ شيء.", true); return false;
     }
-    // 2) Google row: name + link.
-    if (nameChanged || linkChanged) {
-      const okRow = await timGoogleAdminSaveUser({ email: em, name: newName, role: "Student", subject: "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true });
-      if (!okRow.ok) { say("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(okRow.error), true); return false; }
-      if (nameChanged) changes.push("الاسم: " + curName + " ← " + newName);
-      if (linkChanged) changes.push(newLink ? ("رقم القيد: " + curReg + " ← " + newLink) : ("إلغاء ربط رقم القيد " + curReg));
+    const _d23 = _res23.data || {};
+    if (!_d23.ok) { say("رفض الخادم الحفظ — لم يُحفظ شيء. " + timGoogleAdminRpcErrorText(_d23.error), true); return false; }
+    const _row23 = _d23.row || {};
+    if (String(_row23.linked_student_id || "") !== String(newLink || "")
+        || (newName && String(_row23.name || "").trim() !== newName)) {
+      say("⚠️ قبل الخادم الحفظ لكن الصف الراجع لا يطابق المطلوب — أعد فتح الصفحة وتأكد قبل المتابعة.", true); return false;
     }
-    // 3) Roster row: name + groups. FIX 2 (A6): the cloud sync is
-    //    AWAITED and VERIFIED here — the old code trusted the
-    //    debounced auto-sync and toasted success regardless, so on
-    //    a Google-SA device (or offline) the change never reached
-    //    the student's own page, which reads the roster. A failed
-    //    sync fails the whole save loudly.
-    if (nameChanged || groupsChanged || (linkChanged && newLink)) {
-      const targetReg = newLink || curReg;
-      if (targetReg) {
-        try {
-          if (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) {
-            let row = extState.students.find(function (s2) { return s2 && timGoogleNormRegId(s2.studentCode) === timGoogleNormRegId(targetReg); });
-            if (!row) { row = { id: "sa-" + targetReg, studentCode: targetReg, name: newName, theoGroup: newTheo ? (newTheo === "B" ? "Group B – العيال" : "Group A – البنات") : "", pracGroup: newPrac ? Number(newPrac) : "", batch: timSaViewStudent.batch || "", active: true }; extState.students.push(row); }
-            else { row.name = newName; if (theoIn) row.theoGroup = newTheo === "B" ? "Group B – العيال" : "Group A – البنات"; if (pracIn) row.pracGroup = Number(newPrac); }
-            if (typeof saveExtState === "function") saveExtState();
-          }
-        } catch (e) {}
-        const _syncRow = { reg_id: targetReg, name: newName, group_name: String(newPrac || ""), theo_group: newTheo ? (newTheo === "B" ? "Group B – العيال" : "Group A – البنات") : "", prac_group: newPrac ? String(newPrac) : null, batch: timSaViewStudent.batch || "", gender: null, updated_at: new Date().toISOString() };
-        const _rr = await timGoogleRosterSyncRpc([_syncRow]);
-        if (!_rr.ok) { say("تعذّر حفظ الاسم/المجموعات في سجل الطلاب السحابي — " + timGoogleAdminRpcErrorText(_rr.error) + " لم تُحفظ التعديلات بالكامل.", true); return false; }
+    try {
+      const lst = timGoogleLoadUsers();
+      const it = lst.find(function (u) { return timGoogleNormEmail(u.email) === em; });
+      if (it) {
+        it.name = newName; it.linkedStudentId = newLink;
+        if (wantCodeReset) it.codeChangedAt = _row23.code_changed_at || new Date().toISOString();
+        timGoogleSaveUsersLocal(lst);
       }
-      if (groupsChanged) changes.push("المجموعات: نظري " + (curTheo || "—") + " ← " + (newTheo || "—") + "، عملي " + (curPrac || "—") + " ← " + (newPrac || "—"));
-    }
+    } catch (e) {}
     if (unlink && linkChanged) { try { if (typeof logAudit === "function") logAudit("إلغاء ربط رقم القيد", em + " — كان مرتبطاً برقم القيد " + curReg + " — بواسطة Super Admin (من صفحة الطالب)"); } catch (e) {} }
     try { if (typeof logAudit === "function") logAudit("تعديل صفحة طالب كمشرف عام", em + " — " + (timSaViewStudent.name || "") + " — رقم القيد " + curReg + " — " + changes.join("، ")); } catch (e) {}
     try {
@@ -26162,7 +26413,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // write then fails only at submit time. Ask once, up front, for
     // the admin code while the panel opens (cancel once = no more
     // prompts until a save asks again).
-    try { if (typeof timAdminEnsureCode === "function") timAdminEnsureCode(false); } catch (e) {}
+    // FIX 23 cell 68: opening the panel never prompts for a code —
+    // the saved session/JWT/device token proves the actor.
     const refreshBtn = document.getElementById("tim-gu-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", async () => {
       // USERS-HANG FIX 2026-12-07: the manual refresh always runs
@@ -26231,6 +26483,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const rsEl = document.getElementById("tim-gu-repscope");
       if (rsEl) rsEl.value = (u.repScope || "");
       if (typeof timGuSyncRepScope === "function") timGuSyncRepScope();
+      const actEl = document.getElementById("tim-gu-active");
+      if (actEl) actEl.value = u.active === false ? "false" : "true";
+      try {
+        const _info = u.linkedStudentId ? timGoogleStudentInfoByRegId(u.linkedStudentId) : null;
+        const spEl = document.getElementById("tim-gu-student-prac");
+        if (spEl && _info && _info.group) spEl.value = String(parseInt(String(_info.group), 10) || "");
+        const stEl = document.getElementById("tim-gu-student-theo");
+        if (stEl && _info && _info.theoGroup) stEl.value = String(_info.theoGroup).indexOf("A") !== -1 ? "A" : "B";
+      } catch (e) {}
       const unEl = document.getElementById("tim-gu-unlink");
       if (unEl) unEl.checked = false;
     };
@@ -26296,9 +26557,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
       const label = ((target && target.name) ? target.name + " — " : "") + em;
       const _isStuDel = !!(target && target.role === "Student" && target.linkedStudentId);
-      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً" + (_isStuDel ? "، وسيُحذف الطالب أيضاً من سجل الطلاب السحابي نهائياً — فلن يستطيع الدخول برقم القيد بعدها أبداً (للتراجع أعد إضافته من «إضافة طالب جديد»)." : "، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم."))) return;
+      // FIX 23 cell 69: the confirm states the atomic policy.
+      const _policy = target && target.role === "Doctor"
+        ? "سيُحذف في عملية واحدة: الحساب، جلساته، حساب رقم الوظيفة، رسائله وكويزاته. نتائج الطلاب تبقى."
+        : target && (target.role === "Representative" || target.role === "Admin")
+        ? "سيُحذف الحساب وجلساته في عملية واحدة — رسائل الصندوق تبقى للمندوب التالي/الإشراف دون اسم المرسل."
+        : "سيُحذف في عملية واحدة: الحساب، سجل الطالب، نتائجه، محاولات الكويز، رسائله، ومراجع حضوره.";
+      if (!window.confirm("حذف هذا الحساب نهائياً؟\n" + label + "\n" + _policy + "\nلا يمكن التراجع.")) return;
       const _del = await timGoogleAdminDeleteUser(em);
-      if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
+      if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — لم يُحذف شيء. " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
+      if (_del.atomic) {
+        try { state.doctors = (state.doctors || []).filter(x => timGoogleNormEmail(x.googleEmail || "") !== timGoogleNormEmail(em)); saveState(); } catch (e) {}
+        renderApp();
+        const _c = _del.counts || {};
+        showToast("✓ حُذف الحساب ذرّياً وتأكدنا من اختفائه" + (_c.messages != null ? " — رسائل: " + _c.messages : "") + (_c.results != null ? "، نتائج: " + _c.results : "") + (_c.retained_legacy_messages ? " ⚠️ بقيت " + _c.retained_legacy_messages + " رسالة قديمة باسم مكرر لم تُنسب إليه بيقين." : "") + ".", "success");
+        return;
+      }
       // FIX 2 (A9): deleting a Doctor also revokes his §67
       // private-code account and removes his catalog entry — the
       // old code left both alive, so the "deleted" doctor could
@@ -26437,7 +26711,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _repScope = (finalRole === "Representative") ? (_rsInput || ((prev && prev.repScope) || "")) : "";
       if (finalRole === "Representative" && !_repScope) { showToast("اختر نطاق المندوب أولاً: مندوب العيال (نظري B + عملي 10–19) أو مندوبة البنات (نظري A + عملي 1–9).", "error"); return; }
       const _rsChanged = (finalRole === "Representative" && _repScope !== ((prev && prev.repScope) || ""));
-      if (!newRole && !linkChanged && !unlink && !_pgChanged && !_dtChanged && !_tgChanged && !_rsChanged && name === ((prev && prev.name) || "")) { _promoteMsg("no_change", ""); showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد أو نوع الدكتور ثم احفظ.", "warning"); return; }
+      // FIX 23 cells 66/67: active toggle + student groups +
+      // subject/job-only edits all count as changes.
+      const _actInput = ((document.getElementById("tim-gu-active") || {}).value || "");
+      const _activeVal = _actInput === "true" ? true : _actInput === "false" ? false
+        : (prev ? prev.active !== false : true);
+      const _actChanged = !!prev && _activeVal !== (prev.active !== false);
+      const _stuPrac = ((document.getElementById("tim-gu-student-prac") || {}).value || "");
+      const _stuTheo = ((document.getElementById("tim-gu-student-theo") || {}).value || "");
+      const _subjectChanged = finalRole === "Doctor" && subject !== ((prev && prev.subject) || "");
+      const _jobChanged = finalRole === "Doctor" && timGoogleNormJobNum(((document.getElementById("tim-gu-jobnum") || {}).value || "")) !== ""
+        && timGoogleNormJobNum(((document.getElementById("tim-gu-jobnum") || {}).value || "")) !== timGoogleNormJobNum(prev && prev.jobNumber);
+      if (prev && !newRole && !linkChanged && !unlink && !_pgChanged && !_dtChanged && !_tgChanged && !_rsChanged && !_actChanged && !_stuPrac && !_stuTheo && !_subjectChanged && !_jobChanged && name === ((prev && prev.name) || "")) { _promoteMsg("no_change", ""); showToast("لم يتغيّر شيء — عدّل الدور أو رقم القيد أو نوع الدكتور ثم احفظ.", "warning"); return; }
       let linkWarn = "";
       if (linkChanged && newLink) {
         try {
@@ -26498,7 +26783,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // (_newJobNum already falls back to the stored number, so this
       // only fires when the doctor has no number at all.)
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
-      const _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: true, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "", repScope: _repScope });
+      const _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: _activeVal, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "", repScope: _repScope, studentPracGroup: _stuPrac, studentTheoGroup: _stuTheo });
       if (!_savedP.ok) { _promoteMsg("error", timGoogleAdminRpcErrorText(_savedP.error)); showToast("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(_savedP.error), "error"); return; }
       // FIX 2 (A9/A16): demoting a Doctor to any other role revokes
       // his §67 private doctor code — the old code left the account
@@ -26555,7 +26840,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // saves above — a number held by two different students must
       // never be pre-linked to a third account.
       if (found && found.matches && found.matches.length > 1) { showToast("رقم القيد هذا مكرر في سجل الطلاب — أكثر من طالب يحمل نفس الرقم؛ حدّد الطالب الصحيح أولاً قبل الربط.", "error"); return; }
-      const _savedA = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: true });
+      // FIX 23 cell 66: a Rep adds own-gender students only; the
+      // group text is parsed into real prac/theo values (never a
+      // dead field), and an existing row keeps its active state.
+      if (ui.role === "Representative") {
+        const _gA = (found && found.matches && found.matches[0] && found.matches[0].gender) || "";
+        if (!_gA || (typeof timFix19RepCanSeeStudent19 === "function" && !timFix19RepCanSeeStudent19(timFix19MyRepScope19(), _gA))) { showToast("هذا الطالب من الجنس الآخر أو تعذّر تحديد جنسه — المندوب يضيف طلاب جنسه فقط.", "error"); return; }
+      }
+      const _pracM = String(group || "").match(/(\d{1,2})/);
+      const _stuPracA = _pracM ? String(parseInt(_pracM[1], 10)) : "";
+      const _stuTheoA = /\bA\b|بنات/.test(String(group || "")) ? "A" : /\bB\b|عيال/.test(String(group || "")) ? "B" : "";
+      const _savedA = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || (found.matches[0] && found.matches[0].name) || "", role: "Student", subject: "", linkedStudentId: regId, group: group, active: prev ? prev.active !== false : true, studentPracGroup: _stuPracA, studentTheoGroup: _stuTheoA });
       if (!_savedA.ok) { showToast("تعذّر حفظ الطالب في السحابة — " + timGoogleAdminRpcErrorText(_savedA.error), "error"); return; }
       // Pre-added students have NOT signed in yet — keep first/last
       // sign-in blank (timGoogleSaveUser defaults them to now).
@@ -26848,9 +27143,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
       const label = ((target && target.name) ? target.name + " — " : "") + em;
       const _isStuDel = !!(target && target.role === "Student" && target.linkedStudentId);
-      if (!window.confirm("حذف حساب Google هذا نهائياً؟\n" + label + "\nسيُحذف الحساب من السحابة أيضاً" + (_isStuDel ? "، وسيُحذف الطالب أيضاً من سجل الطلاب السحابي نهائياً — فلن يستطيع الدخول برقم القيد بعدها أبداً (للتراجع أعد إضافته من «إضافة طالب جديد»)." : "، وسيُطلب من صاحبه إدخال رقم القيد من جديد عند دخوله القادم."))) return;
+      // FIX 23 cell 69: the confirm states the atomic policy.
+      const _policy = target && target.role === "Doctor"
+        ? "سيُحذف في عملية واحدة: الحساب، جلساته، حساب رقم الوظيفة، رسائله وكويزاته. نتائج الطلاب تبقى."
+        : target && (target.role === "Representative" || target.role === "Admin")
+        ? "سيُحذف الحساب وجلساته في عملية واحدة — رسائل الصندوق تبقى للمندوب التالي/الإشراف دون اسم المرسل."
+        : "سيُحذف في عملية واحدة: الحساب، سجل الطالب، نتائجه، محاولات الكويز، رسائله، ومراجع حضوره.";
+      if (!window.confirm("حذف هذا الحساب نهائياً؟\n" + label + "\n" + _policy + "\nلا يمكن التراجع.")) return;
       const _del = await timGoogleAdminDeleteUser(em);
-      if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
+      if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — لم يُحذف شيء. " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
+      if (_del.atomic) {
+        try { state.doctors = (state.doctors || []).filter(x => timGoogleNormEmail(x.googleEmail || "") !== timGoogleNormEmail(em)); saveState(); } catch (e) {}
+        renderApp();
+        const _c = _del.counts || {};
+        showToast("✓ حُذف الحساب ذرّياً وتأكدنا من اختفائه" + (_c.messages != null ? " — رسائل: " + _c.messages : "") + (_c.results != null ? "، نتائج: " + _c.results : "") + (_c.retained_legacy_messages ? " ⚠️ بقيت " + _c.retained_legacy_messages + " رسالة قديمة باسم مكرر لم تُنسب إليه بيقين." : "") + ".", "success");
+        return;
+      }
       // FIX 2 (A9): deleting a Doctor also revokes his §67
       // private-code account and removes his catalog entry (same as
       // the Users-panel delete above).
@@ -26884,7 +27192,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const em = btn.getAttribute("data-google-toggle");
       const entry = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(em));
       if (!entry) return;
-      const _tog = await timGoogleAdminSaveUser({ email: entry.email, name: entry.name, role: entry.role, subject: entry.subject, active: entry.active === false ? true : false });
+      const _tog = await timGoogleAdminSaveUser({ email: entry.email, name: entry.name, role: entry.role, subject: entry.subject, active: entry.active === false ? true : false, linkedStudentId: entry.linkedStudentId || "", jobNumber: entry.jobNumber || "", doctorType: entry.doctorType || "", pracGroup: entry.pracGroup || "", theoGroups: entry.theoGroups || "", repScope: entry.repScope || "" });
       if (!_tog.ok) { showToast("تعذّر تغيير حالة الحساب في السحابة — " + timGoogleAdminRpcErrorText(_tog.error), "error"); return; }
       renderApp();
       showToast(entry.active === false ? "تم تفعيل الحساب." : "تم إيقاف الحساب.", "success");
@@ -31391,7 +31699,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
         <!-- Granular Permission Matrix -->
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 overflow-x-auto">
-          <h3 class="font-bold text-sm text-[#5B63F6] mb-2">مصفوفة الصلاحيات التفصيلية (تُطبق فوراً على هذا الجهاز فقط — لا تنتقل للأجهزة الأخرى)</h3>
+          <h3 class="font-bold text-sm text-[#5B63F6] mb-2">مصفوفة الصلاحيات التفصيلية — مرآة للقراءة فقط من قوالب السحابة</h3>
+          <p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-2">التحرير من «قوالب الصلاحيات» في الإعدادات فقط — هذه المصفوفة تعرض القالب السحابي كما هو ولا تغيّره، حتى لا تختلف الأجهزة. صلاحية الإعدادات مقفلة للنظام: للسوبر أدمن وحده.</p>
           <table class="w-full text-center text-xs">
             <thead class="bg-[#5B63F6] text-white">
               <tr>
@@ -31407,7 +31716,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 return `
                   <tr>
                     <td class="p-2 text-right font-extrabold text-[#5B63F6]">${r}</td>
-                    ${keys.map(k => k === "canAccessSettings" ? `<td class="p-2"><input type="checkbox" data-perm-role="${r}" data-perm-key="${k}" ${p[k] ? "checked" : ""} disabled title="صلاحية الإعدادات للنظام — لا تُغيَّر من هنا" /><span class="block text-[9px] font-bold text-slate-400 mt-0.5">🔒 نظام</span></td>` : `<td class="p-2"><input type="checkbox" data-perm-role="${r}" data-perm-key="${k}" ${p[k] ? "checked" : ""} ${(!canManage || r === "Super Admin") ? "disabled" : ""} /></td>`).join("")}
+                    ${keys.map(k => k === "canAccessSettings" ? `<td class="p-2"><input type="checkbox" data-perm-role="${r}" data-perm-key="${k}" ${p[k] ? "checked" : ""} disabled title="صلاحية الإعدادات للنظام — لا تُغيَّر من هنا" /><span class="block text-[9px] font-bold text-slate-400 mt-0.5">🔒 نظام</span></td>` : `<td class="p-2"><input type="checkbox" data-perm-role="${r}" data-perm-key="${k}" ${p[k] ? "checked" : ""} disabled title="للقراءة فقط — التحرير من قوالب الصلاحيات" /></td>`).join("")}
                   </tr>
                 `;
               }).join("")}
@@ -34446,8 +34755,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
       const otherKind = mine ? m.recipient_kind : m.sender_kind;
       const otherRef = mine ? m.recipient_ref : m.sender_ref;
-      const otherName = mine ? (otherKind === "rep" ? "المندوب" : String(m.recipient_ref)) : String(m.sender_name || m.sender_ref);
-      const key = otherKind + "|" + String(otherRef) + "|" + String(m.subject || "");
+      const otherName = mine ? (otherKind === "rep" ? "المندوب" : String(m.recipient_name || m.recipient_ref)) : String(m.sender_name || m.sender_ref);
+      // FIX 23 cell 64: same-name doctors are separate threads —
+      // the server ref_key (hash of proven email) is part of the key.
+      const key = (typeof timFix23ThreadKey23 === "function")
+        ? timFix23ThreadKey23(m, meKind, meRef)
+        : otherKind + "|" + String(otherRef) + "|" + String(m.subject || "");
       if (!byKey[key]) { byKey[key] = { key: key, otherKind: otherKind, otherRef: String(otherRef), otherName: otherName, subject: String(m.subject || ""), items: [], unread: 0, lastAt: "" }; order.push(byKey[key]); }
       byKey[key].items.push(m);
       if (typeof timFix23MsgUnread23 === "function" ? timFix23MsgUnread23(m, meKind, meRef) : (!mine && !m.read_at)) byKey[key].unread++; // FIX 23 cell 36
@@ -34458,7 +34771,41 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return order;
   }
   function timFix12StudentCode() {
-    try { return (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : ""; } catch (e) { return ""; }
+    // FIX 23 cells 61/62: a saved student session proves itself by
+    // its device token when the personal code is not retained —
+    // the student is NEVER asked to re-type it.
+    try {
+      if (typeof window !== "undefined" && window.__timStudentPersonalCode) return String(window.__timStudentPersonalCode);
+      const rec = (typeof timFix23DeviceLoad23 === "function") ? timFix23DeviceLoad23() : null;
+      if (rec && rec.token) return String(rec.token);
+    } catch (e) {}
+    return "";
+  }
+  // FIX 23 cells 62/63/65: one proof picker for messaging — doctor
+  // job/private token, Rep/Admin/SA device token or session code,
+  // empty = Google JWT proves it server-side. Never a prompt.
+  function timFix23MsgProof23(role) {
+    if (role === "student") return timFix12StudentCode() || "";
+    if (typeof timFix23ActorCode23 === "function")
+      return timFix23ActorCode23(role === "doctor" ? "doctor" : "admin") || "";
+    return "";
+  }
+  // FIX 23 cell 65: drafts survive re-render, refresh and send
+  // failure. Capture before any DOM swap; clear only on verified send.
+  function timFix23MsgDraftCapture23() {
+    try {
+      const st = timFix12MsgState;
+      const g = id => { const el = document.getElementById(id); return el ? el.value : null; };
+      const to = g("tim-fix12-msg-to"), topic = g("tim-fix12-msg-topic"), body = g("tim-fix12-msg-body");
+      if (to != null || topic != null || body != null)
+        st.drafts.compose = { to: to || "", topic: topic || "", body: body || "" };
+      const sto = g("tim-fix23-staff-to"), ssub = g("tim-fix23-staff-subject"),
+            stopic = g("tim-fix23-staff-topic"), sbody = g("tim-fix23-staff-body");
+      if (sto != null || ssub != null || stopic != null || sbody != null)
+        st.drafts.staff = { to: sto || "", subject: ssub || "", topic: stopic || "", body: sbody || "" };
+      const reply = g("tim-fix12-msg-reply-body");
+      if (reply != null && st.openThread) st.drafts.reply[st.openThread] = reply;
+    } catch (e) {}
   }
   // In-place refresh (Fix 9 §86 pattern): replace one card's HTML
   // and re-bind its buttons — never a full renderApp here, so a
@@ -34587,9 +34934,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // ---- (d) messaging state + loaders --------------------------------------
-  const timFix12MsgState = { contacts: null, msgs: null, kind: "", loading: false, openThread: null, role: "" };
+  const timFix12MsgState = { contacts: null, contactsKind: "", msgs: null, kind: "", loading: false, openThread: null, role: "",
+    recipients: null, subjects: [], oversight: false, recipientsKind: "",
+    reports: null, reportsKind: "", total: 0,
+    drafts: { compose: null, staff: null, reply: {} } }; // FIX 23 cells 61-65
   async function timFix12MsgLoad(role, force) {
     if (timFix12MsgState.loading) return;
+    try { timFix23MsgDraftCapture23(); } catch (e) {}
     timFix12MsgState.role = role;
     if (!force && timFix12MsgState.msgs) return;
     timFix12MsgState.loading = true;
@@ -34598,84 +34949,139 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
         if (!prof.studentId) { timFix12MsgState.kind = "nolink"; timFix12MsgState.loading = false; return; }
         const c = await timLfRpc("tim_list_my_contacts", { p_reg_id: String(prof.studentId), p_code: timFix12StudentCode() || "" }, 10000);
-        if (c && c.ok && Array.isArray(c.data)) timFix12MsgState.contacts = c.data;
+        if (c && c.ok && Array.isArray(c.data)) { timFix12MsgState.contacts = c.data; timFix12MsgState.contactsKind = "ok"; }
         else if (c && c.kind === "missing") { timFix12MsgState.kind = "missing"; timFix12MsgState.loading = false; return; }
+        else { timFix12MsgState.contacts = null; timFix12MsgState.contactsKind = "error"; }
         const m = await timLfRpc("tim_list_my_messages", { p_kind: "student", p_ref: String(prof.studentId), p_code: timFix12StudentCode() || "", p_reg_id: String(prof.studentId) }, 10000);
-        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
+        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; timFix12MsgState.total = m.data.length && m.data[0].total_count != null ? Number(m.data[0].total_count) : m.data.length; }
+        else if (m && m.kind === "missing") timFix12MsgState.kind = "missing";
         else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = "auth";
         else timFix12MsgState.kind = "error";
-      } else if (role === "doctor") {
-        const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
-        if (!b || !b.name) { timFix12MsgState.kind = "nobind"; timFix12MsgState.loading = false; return; }
-        const code = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "";
-        const m = await timLfRpc("tim_list_my_messages", { p_kind: "doctor", p_ref: String(b.name), p_code: code || "", p_reg_id: "" }, 10000);
-        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
+      } else if (role === "doctor" || role === "rep") {
+        // FIX 23 cell 62: staff compose recipients + reports load
+        // with the inbox; each failure is its own honest state.
+        if (role === "doctor") {
+          const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+          if (!b || !b.name) { timFix12MsgState.kind = "nobind"; timFix12MsgState.loading = false; return; }
+        }
+        const code = timFix23MsgProof23(role);
+        const meRef = role === "doctor" ? String((((typeof timBoundDoctor === "function") ? timBoundDoctor() : null) || {}).name || "") : "rep";
+        const m = await timLfRpc("tim_list_my_messages", { p_kind: role, p_ref: meRef, p_code: code || "", p_reg_id: "" }, 10000);
+        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; timFix12MsgState.total = m.data.length && m.data[0].total_count != null ? Number(m.data[0].total_count) : m.data.length; }
         else if (m && m.kind === "missing") timFix12MsgState.kind = "missing";
-        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = (String(m.data.error || "").indexOf("doctor_identity") !== -1 || String(m.data.error || "").indexOf("private_code") !== -1) ? "privatecode" : "auth"; // FIX 23 cell 35
+        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind =
+          (String(m.data.error || "").indexOf("doctor_identity") !== -1 || String(m.data.error || "").indexOf("private_code") !== -1) ? "privatecode"
+          : (m.data.error === "rep_scope_required") ? "noscope" : "auth";
         else timFix12MsgState.kind = "error";
-      } else if (role === "rep") {
-        // FIX 23 cell 34: a Rep is proven by his Google JWT
-        // (server reads role+rep_scope); NO code is asked, ever.
-        // Admin/SA pass their session code = labelled oversight.
-        const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
-        const m = await timLfRpc("tim_list_my_messages", { p_kind: "rep", p_ref: "rep", p_code: code || "", p_reg_id: "" }, 10000);
-        if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
-        else if (m && m.kind === "missing") timFix12MsgState.kind = "missing";
-        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = (m.data.error === "rep_scope_required") ? "noscope" : "auth";
-        else timFix12MsgState.kind = "error";
+        const rc = await timLfRpc("tim_list_message_recipients23", { p_kind: role, p_code: code || "" }, 10000);
+        if (rc && rc.ok && rc.data && rc.data.ok) {
+          timFix12MsgState.recipients = Array.isArray(rc.data.students) ? rc.data.students : [];
+          timFix12MsgState.subjects = Array.isArray(rc.data.subjects) ? rc.data.subjects : [];
+          timFix12MsgState.oversight = !!rc.data.oversight;
+          timFix12MsgState.recipientsKind = "ok";
+        } else if (rc && rc.kind === "missing") timFix12MsgState.recipientsKind = "missing";
+        else if (rc && rc.data && rc.data.ok === false)
+          timFix12MsgState.recipientsKind = rc.data.error === "rep_scope_required" ? "noscope" : "auth";
+        else timFix12MsgState.recipientsKind = "error";
+        if (role === "rep") {
+          const rp = await timLfRpc("tim_list_message_reports23", { p_code: code || "" }, 10000);
+          if (rp && rp.ok && rp.data && rp.data.ok) { timFix12MsgState.reports = Array.isArray(rp.data.reports) ? rp.data.reports : []; timFix12MsgState.reportsKind = "ok"; }
+          else if (rp && rp.kind === "missing") timFix12MsgState.reportsKind = "missing";
+          else timFix12MsgState.reportsKind = "error";
+        }
       }
     } catch (e) { timFix12MsgState.kind = "error"; }
     timFix12MsgState.loading = false;
     timFix12RefreshDom("tim-fix12-msg-wrap-" + role, () => '<div id="tim-fix12-msg-wrap-' + role + '">' + timFix12MsgCardHtml(role) + "</div>");
   }
   async function timFix12MsgSend(role, recipientKind, recipientRef, subject, body) {
-    const code = role === "student" ? timFix12StudentCode()
-      : role === "doctor" ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
-      : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+    const code = timFix23MsgProof23(role);
     let senderKind = role, senderRef = "";
     if (role === "student") senderRef = String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "");
     else if (role === "doctor") { const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null; senderRef = b ? String(b.name) : ""; }
     else senderRef = "rep";
-    if (!senderRef) { showToast("تعذّر تحديد هويتك — سجّل دخولك من جديد.", "error"); return false; }
+    if (!senderRef) { showToast("تعذّر تحديد هويتك من جلستك الحالية — لن نطلب منك رمزاً أبداً.", "error"); return false; }
     const r = await timLfRpc("tim_send_message", { p_sender_kind: senderKind, p_sender_ref: senderRef, p_code: code || "", p_recipient_kind: recipientKind, p_recipient_ref: recipientRef, p_subject: subject || "", p_body: body }, 10000);
-    if (r && r.kind === "missing") { showToast("المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql.", "error"); return false; }
+    if (r && r.kind === "missing") { showToast("المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل تحديث الخادم. نصك محفوظ.", "error"); return false; }
     if (!r || !r.ok || !r.data || r.data.ok === false) {
       const err = (r && r.data && r.data.error) || "error";
-      const msg = err === "recipient_not_in_scope" ? "هذا المستلم خارج نطاقك — تراسل مجموعتك/جنسك فقط."
-        : (err === "doctor_identity_required" || err === "doctor_private_code_required") ? "تعذّر إثبات هويتك كدكتور من جلستك الحالية — سجّل دخولك برقم الوظيفة أو رمزك الخاص ثم حاول."
-        : err === "rep_scope_required" ? "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (عيال/بنات) أولاً."
-        : err === "rep_mailbox_unknown" ? "تعذّر تحديد صندوق مندوب جنسك من بياناتك في السحابة — أخبر المندوب أو الإدارة لتصحيح مجموعتك."
-        : err === "auth_required" ? "انتهت الجلسة — سجّل دخولك من جديد."
-        : "تعذّر إرسال الرسالة — لم يُحفظ شيء، أعد المحاولة."; // FIX 23 cells 34-35
-      showToast(msg, "error");
-      return false;
+      showToast((typeof timFix23MsgErrorText23 === "function") ? timFix23MsgErrorText23(err)
+        : "تعذّر إرسال الرسالة — لم يُحفظ شيء في السحابة، ونصك محفوظ هنا.", "error");
+      return false; // FIX 23 cell 65: draft kept by the caller
     }
-    showToast("تم إرسال رسالتك وحفظها في السحابة.", "success");
+    showToast(r.data.verified ? "تم إرسال رسالتك وتأكدنا من حفظها في السحابة."
+      : "قبل الخادم رسالتك — حدّث القائمة للتأكد من ظهورها.", "success");
+    timFix12MsgState.msgs = null;
+    try { await timFix12MsgLoad(role, true); } catch (e) {}
+    return true;
+  }
+  // FIX 23 cell 63: delete own / staff moderate / report — all
+  // scoped + audited server-side; success only on verified_gone.
+  async function timFix23MsgDelete23(role, messageId) {
+    const reg = role === "student" ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "") : "";
+    const r = await timLfRpc("tim_delete_message23",
+      { p_kind: role, p_code: timFix23MsgProof23(role) || "", p_reg_id: reg, p_message_id: messageId }, 10000);
+    if (r && r.kind === "missing") { showToast("حذف الرسائل ينتظر تحديث الخادم (SQL #35) — لم يُحذف شيء.", "error"); return false; }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      showToast(timFix23MsgErrorText23((r && r.data && r.data.error) || "error"), "error"); return false;
+    }
+    if (r.data.verified_gone !== true) { showToast("⚠️ الخادم قبل الحذف لكن الرسالة ما زالت ظاهرة — حدّث القائمة.", "error"); return false; }
+    showToast(r.data.moderated ? "حُذفت الرسالة (إشراف) وتأكدنا من اختفائها." : "حُذفت رسالتك وتأكدنا من اختفائها.", "success");
+    timFix12MsgState.msgs = (timFix12MsgState.msgs || []).filter(m => String(m.id) !== String(messageId));
+    timFix12MsgState.total = Math.max(0, (timFix12MsgState.total || 1) - 1);
+    try { await timFix12MsgLoad(role, true); } catch (e) {}
+    return true;
+  }
+  async function timFix23MsgReport23(role, messageId) {
+    let reason = "";
+    try { reason = window.prompt("سبب البلاغ (اختياري) — يصل الإدارة فقط ولا يراه المرسل:", "") || ""; } catch (e) {}
+    const reg = role === "student" ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "") : "";
+    const r = await timLfRpc("tim_report_message23",
+      { p_kind: role, p_code: timFix23MsgProof23(role) || "", p_reg_id: reg, p_message_id: messageId, p_reason: reason }, 10000);
+    if (r && r.kind === "missing") { showToast("البلاغات تنتظر تحديث الخادم (SQL #35) — لم يُرسل بلاغ.", "error"); return false; }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      showToast(timFix23MsgErrorText23((r && r.data && r.data.error) || "error"), "error"); return false;
+    }
+    showToast("وصل بلاغك إلى الإدارة — المرسل لا يرى البلاغ.", "success");
+    return true;
+  }
+  async function timFix23MsgResolveReport23(role, reportId, action) {
+    const r = await timLfRpc("tim_resolve_message_report23",
+      { p_code: timFix23MsgProof23(role) || "", p_report_id: reportId, p_action: action }, 10000);
+    if (r && r.kind === "missing") { showToast("معالجة البلاغات تنتظر تحديث الخادم (SQL #35).", "error"); return false; }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      showToast(timFix23MsgErrorText23((r && r.data && r.data.error) || "error"), "error"); return false;
+    }
+    if (action === "delete_message" && r.data.verified_gone !== true) {
+      showToast("⚠️ الخادم قبل الحذف لكن الرسالة ما زالت ظاهرة — حدّث القائمة.", "error"); return false;
+    }
+    showToast(action === "delete_message" ? "حُذفت الرسالة المبلّغ عنها وتأكدنا من اختفائها." : "أُغلق البلاغ دون حذف الرسالة.", "success");
+    timFix12MsgState.reports = (timFix12MsgState.reports || []).filter(x => String(x.id) !== String(reportId));
     timFix12MsgState.msgs = null;
     try { await timFix12MsgLoad(role, true); } catch (e) {}
     return true;
   }
   function timFix12MsgCardHtml(role) {
     const st = timFix12MsgState;
-    if (st.role && st.role !== role) { st.msgs = null; st.contacts = null; st.openThread = null; st.kind = ""; }
-    if (st.msgs === null && !st.loading) { try { timFix12MsgLoad(role, false); } catch (e) {} }
+    if (st.role && st.role !== role) { st.msgs = null; st.contacts = null; st.recipients = null; st.reports = null; st.openThread = null; st.kind = ""; }
+    if (st.msgs === null && !st.loading && !st.kind) { try { timFix12MsgLoad(role, false); } catch (e) {} }
+    const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"));
     const title = role === "student" ? "💬 راسل دكتورك / المندوب" : role === "doctor" ? "💬 رسائل طلابك" : "💬 رسائل الطلاب إلى المندوب";
     const hint = role === "student"
-      ? "تراسل دكتور مجموعتك فقط (حسب مادته ومجموعتك) أو المندوب — لا مراسلة بين الطلاب، ولا يرى رسالتك إلا من راسلته."
+      ? "تراسل دكتور مجموعتك فقط (حسب مادته ومجموعتك) أو مندوب جنسك — لا مراسلة بين الطلاب، ولا يرى رسالتك إلا من راسلته. يمكنك حذف رسالتك أنت، أو التبليغ عن رسالة وصلتك."
       : role === "doctor"
-      ? "رسائل طلاب مجموعتك فقط — كل رسالة من طالب في نطاقك. الرد يصل الطالب نفسه فقط."
-      : (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"))
-      ? "إشراف الإدارة: رسائل الطلاب إلى مندوب العيال ومندوبة البنات معاً — قراءتك هنا لا تُعلّم رسائل المندوب كمقروءة عنده."
-      : "رسائل طلاب جنسك إلى صندوقك فقط — رسائل الجنس الآخر ورسائل الدكاترة الخاصة لا تظهر هنا."; // FIX 23 cell 34
+      ? "رسائل طلاب مجموعتك فقط، وبدء محادثة جديدة لطالب في نطاقك بمادتك المعيّنة فقط. الرد يصل الطالب نفسه فقط."
+      : isAdminUi
+      ? "إشراف الإدارة: رسائل الطلاب إلى مندوب العيال ومندوبة البنات معاً، وبدء محادثة لأي طالب باسم «الإدارة (إشراف)». قراءتك هنا لا تُعلّم رسائل المندوب كمقروءة عنده."
+      : "رسائل طلاب جنسك إلى صندوقك فقط، وبدء محادثة جديدة لطالب من جنسك فقط — رسائل الجنس الآخر ورسائل الدكاترة الخاصة لا تظهر هنا."; // FIX 23 cells 61-63
     let body = "";
-    if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql في Supabase.</p>`;
+    if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل تحديث الخادم في Supabase.</p>`;
     else if (st.kind === "nolink") body = `<p class="text-[11px] text-slate-500">اربط رقم القيد أولاً للمراسلة.</p>`;
     else if (st.kind === "nobind") body = `<p class="text-[11px] text-slate-500">اختر بطاقتك أولاً لعرض رسائل طلابك.</p>`;
     else if (st.kind === "privatecode") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر إثبات هويتك كدكتور من جلستك الحالية — ادخل برقم الوظيفة أو رمزك الخاص (الرمز الموحّد للدكاترة لا يثبت هويتك).</p>`;
-    else if (st.kind === "noscope") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">حسابك بلا نطاق محدد — لا يظهر أي صندوق رسائل حتى يحدّد السوبر أدمن نطاقك (مندوب عيال / مندوبة بنات).</p>`; // FIX 23 cells 34-35
-    else if (st.kind === "auth" || st.kind === "nocode") body = (role === "rep" && typeof ui !== "undefined" && ui && ui.role === "Representative")
-      ? `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر فتح صندوق رسائلك بجلستك الحالية — إن استمر ذلك فتحديث الخادم (SQL #32) لم يُشغَّل بعد. لن نطلب منك رمزاً أبداً.</p>`
-      : `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك أولاً لعرض الرسائل.</p>`; // FIX 23 cell 34
+    else if (st.kind === "noscope") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">حسابك بلا نطاق محدد — لا يظهر أي صندوق رسائل حتى يحدّد السوبر أدمن نطاقك (مندوب عيال / مندوبة بنات).</p>`;
+    else if (st.kind === "auth") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر فتح صندوق رسائلك بجلستك الحالية — إن استمر ذلك فتحديث الخادم (SQL #35) لم يُشغَّل بعد. لن نطلب منك رمزاً أبداً.</p>`;
+    else if (st.kind === "error") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر جلب الرسائل من السحابة — هذا خطأ اتصال، وليس صندوقاً فارغاً. اضغط «تحديث» للمحاولة من جديد.</p>`;
     else if (!st.msgs) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب الرسائل من السحابة…</p>`;
     else {
       const meKind = role === "rep" ? "rep" : role;
@@ -34684,42 +35090,116 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         : "rep";
       const threads = timFix12GroupThreads(st.msgs, meKind, meRef);
       const open = threads.find(t => t.key === st.openThread) || null;
+      const truncHtml = (st.total > st.msgs.length)
+        ? `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ تظهر أحدث ${st.msgs.length} رسالة من ${st.total} — توجد رسائل أقدم غير معروضة هنا.</p>` : "";
       let listHtml = "";
-      if (!threads.length) listHtml = `<p class="text-[11px] text-slate-500">لا توجد رسائل بعد.</p>`;
+      if (!threads.length) listHtml = `<p class="text-[11px] text-slate-500">لا توجد رسائل بعد — صندوقك فارغ فعلاً (تم الجلب من السحابة).</p>`;
       else listHtml = `<div class="space-y-1.5">` + threads.map(t => `<button data-fix12-thread="${escapeHtml(t.key)}" data-fix12-role="${role}" type="button" class="w-full text-right p-2.5 rounded-xl border ${open && open.key === t.key ? "border-[#5B63F6] bg-indigo-50" : "border-slate-200 bg-white"} hover:border-[#5B63F6]/60">
         <span class="flex items-center justify-between gap-2"><span class="font-extrabold text-xs text-slate-800">${escapeHtml(t.otherName)}${t.subject ? " — " + escapeHtml(t.subject) : ""}</span>${t.unread ? `<span class="text-[10px] font-extrabold text-white bg-rose-600 px-2 py-0.5 rounded-full">${t.unread} جديدة</span>` : ""}</span>
         <span class="block text-[11px] text-slate-500 truncate">${escapeHtml((t.items[t.items.length - 1] || {}).body || "")}</span>
       </button>`).join("") + `</div>`;
       let threadHtml = "";
       if (open) {
+        const replyDraft = (st.drafts.reply && st.drafts.reply[open.key]) || "";
         threadHtml = `<div class="border-t border-slate-200 pt-3 space-y-2">
           <div class="flex items-center justify-between"><div class="font-extrabold text-xs text-[#5B63F6]">محادثة: ${escapeHtml(open.otherName)}${open.subject ? " — " + escapeHtml(open.subject) : ""}</div>
           <button data-fix12-thread-close type="button" class="text-[11px] font-bold text-slate-500 underline">إغلاق</button></div>
           <div class="space-y-1.5 max-h-64 overflow-y-auto">${open.items.map(m => {
             const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
-            return `<div class="p-2.5 rounded-xl text-xs ${mine ? "bg-indigo-50 border border-indigo-200 mr-6" : "bg-slate-50 border border-slate-200 ml-6"}"><div class="font-extrabold text-slate-700">${escapeHtml(mine ? "أنت" : (m.sender_name || m.sender_ref))} <span class="text-[10px] text-slate-400 font-normal">${escapeHtml(String(m.created_at || "").slice(0, 16).replace("T", " "))}</span></div><div class="text-slate-700 leading-relaxed">${escapeHtml(m.body)}</div></div>`;
+            const canDelete = mine || role !== "student";
+            const canReport = !mine && !(role === "rep" && isAdminUi);
+            return `<div class="p-2.5 rounded-xl text-xs ${mine ? "bg-indigo-50 border border-indigo-200 mr-6" : "bg-slate-50 border border-slate-200 ml-6"}"><div class="font-extrabold text-slate-700">${escapeHtml(mine ? "أنت" : (m.sender_name || m.sender_ref))} <span class="text-[10px] text-slate-400 font-normal">${escapeHtml(String(m.created_at || "").slice(0, 16).replace("T", " "))}</span></div><div class="text-slate-700 leading-relaxed">${escapeHtml(m.body)}</div>
+            <div class="flex gap-3 mt-1">${canDelete ? `<button data-fix23-msg-delete="${escapeHtml(String(m.id))}" data-fix23-msg-role="${role}" type="button" class="text-[10px] font-bold text-rose-700 underline">${mine ? "حذف رسالتي" : "حذف (إشراف)"}</button>` : ""}${canReport ? `<button data-fix23-msg-report="${escapeHtml(String(m.id))}" data-fix23-msg-role="${role}" type="button" class="text-[10px] font-bold text-amber-700 underline">تبليغ الإدارة</button>` : ""}</div></div>`;
           }).join("")}</div>
           <form id="tim-fix12-msg-reply-form" class="flex gap-2">
-            <input id="tim-fix12-msg-reply-body" type="text" placeholder="اكتب ردك…" class="flex-1 p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+            <input id="tim-fix12-msg-reply-body" type="text" placeholder="اكتب ردك…" value="${escapeHtml(replyDraft)}" class="flex-1 p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
             <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold px-4 py-2 rounded-xl">إرسال</button>
           </form>
         </div>`;
       }
       let composeHtml = "";
       if (role === "student") {
-        const contacts = st.contacts || [];
-        composeHtml = `<form id="tim-fix12-msg-form" class="border-t border-slate-200 pt-3 space-y-2">
+        const d = st.drafts.compose || { to: "", topic: "", body: "" };
+        if (st.contactsKind === "error") {
+          composeHtml = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر جلب قائمة الدكاترة/المندوب من السحابة — اضغط «تحديث». رسائلك الحالية ظاهرة أعلاه.</p>`;
+        } else {
+          const contacts = st.contacts || [];
+          const usable = contacts.filter(c => c.kind !== "rep" || c.available !== false);
+          composeHtml = `<form id="tim-fix12-msg-form" class="border-t border-slate-200 pt-3 space-y-2">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <select id="tim-fix12-msg-to" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
-              ${contacts.length ? contacts.map(c => `<option value="${c.kind}|${escapeHtml(c.name)}|${escapeHtml(c.subject || "")}">${c.kind === "rep" ? "👤 المندوب" : "🩺 د. " + escapeHtml(c.name) + (c.subject ? " — " + escapeHtml(c.subject) : "")}</option>`).join("") : `<option value="">لا يوجد دكاترة لمجموعتك بعد</option>`}
+              ${contacts.length ? contacts.map(c => {
+                const val = c.kind + "|" + (c.ref || c.name) + "|" + (c.subject || "");
+                const label = c.kind === "rep"
+                  ? (c.available === false ? "👤 المندوب — غير متاح (تعذّر تحديد جنسك من السجل)" : "👤 " + escapeHtml(c.name || "المندوب"))
+                  : "🩺 د. " + escapeHtml(c.name) + (c.subject ? " — " + escapeHtml(c.subject) : "") + (c.ambiguous_name ? " (رمز " + escapeHtml(c.ref_suffix || "") + ")" : "");
+                return `<option value="${escapeHtml(val)}" ${d.to === val ? "selected" : ""} ${c.kind === "rep" && c.available === false ? "disabled" : ""}>${label}</option>`;
+              }).join("") : `<option value="">لا يوجد دكاترة لمجموعتك بعد</option>`}
             </select>
-            <input id="tim-fix12-msg-topic" type="text" placeholder="موضوع الرسالة (اختياري)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+            <input id="tim-fix12-msg-topic" type="text" placeholder="موضوع الرسالة (اختياري — يُحفظ مع المادة)" value="${escapeHtml(d.topic || "")}" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
           </div>
-          <div class="flex gap-2"><input id="tim-fix12-msg-body" type="text" placeholder="اكتب رسالتك…" class="flex-1 p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
-          <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold px-4 py-2 rounded-xl">إرسال</button></div>
+          <div class="flex gap-2"><input id="tim-fix12-msg-body" type="text" placeholder="اكتب رسالتك…" value="${escapeHtml(d.body || "")}" class="flex-1 p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+          <button type="submit" ${usable.length ? "" : "disabled"} class="bg-[#5B63F6] hover:bg-[#7C83FD] disabled:opacity-40 text-white text-xs font-bold px-4 py-2 rounded-xl">إرسال</button></div>
+          ${usable.length ? "" : `<p class="text-[11px] text-slate-500">لا يوجد مستلم متاح لك الآن — الدكاترة يظهرون بعد تعيين مادتهم ومجموعاتهم.</p>`}
         </form>`;
+        }
+      } else {
+        // FIX 23 cell 62: real staff compose — scoped recipients
+        // from the server, doctor subject from his assignment,
+        // Admin/SA labelled oversight. No dead buttons: an empty
+        // scope disables send with the reason beside it.
+        const d = st.drafts.staff || { to: "", subject: "", topic: "", body: "" };
+        if (st.recipientsKind === "missing") {
+          composeHtml = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">بدء محادثة جديدة ينتظر تحديث الخادم (SQL #35) — الرد على المحادثات الحالية يعمل أعلاه.</p>`;
+        } else if (st.recipientsKind === "noscope") {
+          composeHtml = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">حسابك بلا نطاق — لا بدء محادثات حتى يحدّد السوبر أدمن نطاقك.</p>`;
+        } else if (st.recipientsKind === "error" || st.recipientsKind === "auth") {
+          composeHtml = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر جلب قائمة الطلاب الذين يمكنك مراسلتهم — اضغط «تحديث».</p>`;
+        } else if (st.recipients === null) {
+          composeHtml = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب الطلاب الذين يمكنك مراسلتهم…</p>`;
+        } else {
+          const recips = st.recipients || [];
+          const subjects = st.subjects || [];
+          const noSubject = role === "doctor" && !subjects.length;
+          composeHtml = `<form id="tim-fix23-staff-msg-form" class="border-t border-slate-200 pt-3 space-y-2">
+          <div class="font-extrabold text-xs text-[#5B63F6]">✉️ بدء محادثة جديدة${st.oversight ? " — باسم الإدارة (إشراف)" : role === "doctor" ? " — لطالب في مجموعتك بمادتك" : " — لطالب من جنسك"}</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <select id="tim-fix23-staff-to" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              ${recips.length ? recips.map(r => `<option value="${escapeHtml(String(r.reg_id))}" ${d.to === String(r.reg_id) ? "selected" : ""}>${escapeHtml(r.name || "")} — عملي ${escapeHtml(String(r.prac || ""))}${st.oversight && r.mailbox ? (r.mailbox === "boys" ? " (عيال)" : r.mailbox === "girls" ? " (بنات)" : "") : ""}</option>`).join("") : `<option value="">لا يوجد طالب في نطاقك</option>`}
+            </select>
+            ${role === "doctor" ? `<select id="tim-fix23-staff-subject" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              ${subjects.length ? subjects.map(x => `<option value="${escapeHtml(x)}" ${d.subject === x ? "selected" : ""}>${escapeHtml(x)}</option>`).join("") : `<option value="">لا مادة معيّنة لك</option>`}
+            </select>` : `<input id="tim-fix23-staff-topic" type="text" placeholder="موضوع الرسالة (اختياري)" value="${escapeHtml(d.topic || "")}" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />`}
+          </div>
+          ${role === "doctor" ? `<input id="tim-fix23-staff-topic" type="text" placeholder="موضوع إضافي (اختياري — يُحفظ بعد المادة)" value="${escapeHtml(d.topic || "")}" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />` : ""}
+          <div class="flex gap-2"><input id="tim-fix23-staff-body" type="text" placeholder="اكتب رسالتك…" value="${escapeHtml(d.body || "")}" class="flex-1 p-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+          <button type="submit" ${recips.length && !noSubject ? "" : "disabled"} class="bg-[#5B63F6] hover:bg-[#7C83FD] disabled:opacity-40 text-white text-xs font-bold px-4 py-2 rounded-xl">إرسال</button></div>
+          ${!recips.length ? `<p class="text-[11px] text-slate-500">${role === "doctor" ? "لا طالب في مجموعاتك المعيّنة — اطلب من السوبر أدمن تعيين مجموعاتك ومادتك." : "لا طالب في نطاقك حالياً."}</p>` : ""}
+          ${noSubject ? `<p class="text-[11px] text-slate-500">لا مادة معيّنة لك في السحابة — المراسلة موقوفة حتى يعيّنها السوبر أدمن.</p>` : ""}
+        </form>`;
+        }
       }
-      body = listHtml + threadHtml + composeHtml;
+      let reportsHtml = "";
+      if (role === "rep") {
+        if (st.reportsKind === "missing") {
+          reportsHtml = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">صندوق البلاغات ينتظر تحديث الخادم (SQL #35).</p>`;
+        } else if (st.reportsKind === "error") {
+          reportsHtml = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر جلب البلاغات — اضغط «تحديث».</p>`;
+        } else if (st.reports && st.reports.length) {
+          reportsHtml = `<div class="border-t border-slate-200 pt-3 space-y-2">
+          <div class="font-extrabold text-xs text-rose-700">🚩 بلاغات مفتوحة (${st.reports.length})${isAdminUi ? " — إشراف الإدارة" : " — بلاغات الدكاترة عن طلاب جنسك"}</div>
+          ${st.reports.map(rp => `<div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs space-y-1">
+            <div class="font-extrabold text-slate-800">${escapeHtml(rp.sender_name || rp.sender_kind)}${rp.subject ? " — " + escapeHtml(rp.subject) : ""} <span class="text-[10px] text-slate-400 font-normal">بلّغ: ${rp.reporter_kind === "doctor" ? "دكتور" : rp.reporter_kind === "student" ? "طالب" : "مندوب"}${rp.reason ? " — " + escapeHtml(rp.reason) : ""}</span></div>
+            <div class="text-slate-700">${escapeHtml(rp.body || "")}</div>
+            <div class="flex gap-2"><button data-fix23-report-delete="${escapeHtml(String(rp.id))}" data-fix23-msg-role="${role}" type="button" class="text-[10px] font-bold text-white bg-rose-600 px-3 py-1 rounded-lg">حذف الرسالة</button>
+            <button data-fix23-report-dismiss="${escapeHtml(String(rp.id))}" data-fix23-msg-role="${role}" type="button" class="text-[10px] font-bold text-slate-600 bg-white border border-slate-300 px-3 py-1 rounded-lg">إغلاق البلاغ دون حذف</button></div>
+          </div>`).join("")}
+        </div>`;
+        } else if (st.reports) {
+          reportsHtml = `<p class="text-[11px] text-slate-500 border-t border-slate-200 pt-3">🚩 لا بلاغات مفتوحة.</p>`;
+        }
+      }
+      body = truncHtml + listHtml + threadHtml + composeHtml + reportsHtml;
     }
     return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -35359,7 +35839,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       await timFix12QuizPublish(who);
     });
     const mr = document.getElementById("tim-fix12-msg-refresh");
-    if (mr) mr.addEventListener("click", async () => { timFix12MsgState.msgs = null; timFix12MsgState.contacts = null; await timFix12MsgLoad(mr.getAttribute("data-fix12-role") || "student", true); renderApp(); });
+    if (mr) mr.addEventListener("click", async () => {
+      // FIX 23 cell 65: refresh never wipes a typed draft.
+      try { timFix23MsgDraftCapture23(); } catch (e) {}
+      await timFix12MsgLoad(mr.getAttribute("data-fix12-role") || "student", true); renderApp();
+    });
+    ["tim-fix12-msg-form", "tim-fix23-staff-msg-form", "tim-fix12-msg-reply-form"].forEach(fid => {
+      const f = document.getElementById(fid);
+      if (f && !f.dataset.timDraftBound23) {
+        f.dataset.timDraftBound23 = "1";
+        f.addEventListener("input", () => { try { timFix23MsgDraftCapture23(); } catch (e) {} });
+        f.addEventListener("change", () => { try { timFix23MsgDraftCapture23(); } catch (e) {} });
+      }
+    });
     document.querySelectorAll("[data-fix12-thread]").forEach(b => b.addEventListener("click", async () => {
       timFix12MsgState.openThread = b.getAttribute("data-fix12-thread");
       renderApp();
@@ -35374,9 +35866,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const open36 = timFix12GroupThreads(timFix12MsgState.msgs || [], role36 === "rep" ? "rep" : role36, meRef36)
           .find(t => t.key === timFix12MsgState.openThread);
         if (open36 && open36.unread) {
-          const code36 = role36 === "student" ? timFix12StudentCode()
-            : role36 === "doctor" ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
-            : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+          const code36 = timFix23MsgProof23(role36); // FIX 23 cell 65
           const r36 = await timLfRpc("tim_mark_my_messages_read", {
             p_kind: role36, p_ref: meRef36, p_code: code36 || "",
             p_reg_id: role36 === "student" ? meRef36 : "",
@@ -35400,15 +35890,62 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const mf = document.getElementById("tim-fix12-msg-form");
     if (mf) mf.addEventListener("submit", async e => {
       e.preventDefault();
+      try { timFix23MsgDraftCapture23(); } catch (err) {}
       const to = (document.getElementById("tim-fix12-msg-to") || {}).value || "";
-      const topic = (document.getElementById("tim-fix12-msg-topic") || {}).value || "";
+      const topic = ((document.getElementById("tim-fix12-msg-topic") || {}).value || "").trim();
       const bodyEl = document.getElementById("tim-fix12-msg-body");
       const body = bodyEl ? bodyEl.value : "";
       if (!to || !String(body).trim()) { showToast("اختر المستلم واكتب رسالتك.", "warning"); return; }
       const parts = to.split("|");
-      const ok = await timFix12MsgSend("student", parts[0], parts[1], parts[0] === "doctor" ? (parts[2] || topic) : topic, String(body).trim());
-      if (ok) renderApp();
+      // FIX 23 cell 61: the typed topic is KEPT after the assigned
+      // subject ("Subject — topic"), never discarded.
+      const subject = parts[0] === "doctor"
+        ? (parts[2] ? (topic ? parts[2] + " — " + topic : parts[2]) : topic)
+        : topic;
+      const ok = await timFix12MsgSend("student", parts[0], parts[1], subject, String(body).trim());
+      if (ok) { timFix12MsgState.drafts.compose = null; renderApp(); }
     });
+    const sf = document.getElementById("tim-fix23-staff-msg-form");
+    if (sf) sf.addEventListener("submit", async e => {
+      e.preventDefault();
+      try { timFix23MsgDraftCapture23(); } catch (err) {}
+      const role = timFix12MsgState.role || "rep";
+      const to = (document.getElementById("tim-fix23-staff-to") || {}).value || "";
+      const topic = ((document.getElementById("tim-fix23-staff-topic") || {}).value || "").trim();
+      const subjEl = document.getElementById("tim-fix23-staff-subject");
+      const subject = role === "doctor"
+        ? ((subjEl && subjEl.value) ? (topic ? subjEl.value + " — " + topic : subjEl.value) : "")
+        : topic;
+      const bodyEl = document.getElementById("tim-fix23-staff-body");
+      const body = bodyEl ? bodyEl.value : "";
+      if (!to || !String(body).trim()) { showToast("اختر الطالب واكتب رسالتك.", "warning"); return; }
+      if (role === "doctor" && !subject) { showToast("اختر مادتك المعيّنة أولاً.", "warning"); return; }
+      const ok = await timFix12MsgSend(role, "student", to, subject, String(body).trim());
+      if (ok) { timFix12MsgState.drafts.staff = null; renderApp(); }
+    });
+    document.querySelectorAll("[data-fix23-msg-delete]").forEach(b => b.addEventListener("click", async () => {
+      const role = b.getAttribute("data-fix23-msg-role") || timFix12MsgState.role || "student";
+      let yes = false;
+      try { yes = window.confirm("حذف هذه الرسالة نهائياً من السحابة؟ لا يمكن التراجع."); } catch (e) {}
+      if (!yes) return;
+      try { timFix23MsgDraftCapture23(); } catch (e) {}
+      if (await timFix23MsgDelete23(role, b.getAttribute("data-fix23-msg-delete"))) renderApp();
+    }));
+    document.querySelectorAll("[data-fix23-msg-report]").forEach(b => b.addEventListener("click", async () => {
+      const role = b.getAttribute("data-fix23-msg-role") || timFix12MsgState.role || "student";
+      await timFix23MsgReport23(role, b.getAttribute("data-fix23-msg-report"));
+    }));
+    document.querySelectorAll("[data-fix23-report-delete]").forEach(b => b.addEventListener("click", async () => {
+      const role = b.getAttribute("data-fix23-msg-role") || "rep";
+      let yes = false;
+      try { yes = window.confirm("حذف الرسالة المبلّغ عنها نهائياً؟"); } catch (e) {}
+      if (!yes) return;
+      if (await timFix23MsgResolveReport23(role, b.getAttribute("data-fix23-report-delete"), "delete_message")) renderApp();
+    }));
+    document.querySelectorAll("[data-fix23-report-dismiss]").forEach(b => b.addEventListener("click", async () => {
+      const role = b.getAttribute("data-fix23-msg-role") || "rep";
+      if (await timFix23MsgResolveReport23(role, b.getAttribute("data-fix23-report-dismiss"), "dismiss")) renderApp();
+    }));
     const rf = document.getElementById("tim-fix12-msg-reply-form");
     if (rf) rf.addEventListener("submit", async e => {
       e.preventDefault();
@@ -35418,8 +35955,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const bodyEl = document.getElementById("tim-fix12-msg-reply-body");
       const body = bodyEl ? bodyEl.value : "";
       if (!String(body).trim()) { showToast("اكتب ردك أولاً.", "warning"); return; }
+      try { timFix23MsgDraftCapture23(); } catch (err) {}
       const ok = await timFix12MsgSend(role, open.otherKind, open.otherRef, open.subject, String(body).trim());
-      if (ok) renderApp();
+      if (ok) { delete timFix12MsgState.drafts.reply[open.key]; renderApp(); }
     });
     const icsBtn = document.getElementById("tim-fix12-ics-btn");
     if (icsBtn) icsBtn.addEventListener("click", timFix12DownloadIcs);
