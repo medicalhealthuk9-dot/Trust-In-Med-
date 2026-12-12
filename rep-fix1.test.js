@@ -168,9 +168,9 @@ check("Rep RPC-missing error names the Fix 1 files", /rpc_missing_rep/.test(html
 check("code-list fallback skipped for Rep", /Representative[\s\S]{0,300}?code-list|code-list[\s\S]{0,300}?Representative/.test(html) || /skip.*Rep|Rep.*skip/i.test(html));
 
 section("12. Wiring — doctor-assignment panel honest UI (flow 25)");
-check("repNoCode sentinel is set when a Rep has no session code", /st\.repNoCode = true/.test(html));
-check("assignment panel explains itself instead of loading forever", /تعيينات الدكاترة غير متاحة للمندوب حالياً/.test(html));
-check("assignment save/add toasts are Rep-specific", /تعيينات الدكاترة غير متاحة للمندوب/.test(html));
+check("cell80: Rep assignment needs no session code (JWT/device proof)", /tim_rep_doctor_assignments23/.test(html));
+check("cell80: assignment panel is live, not dead", /حفظ تعيين مجموعاتي/.test(html) && !/تعيينات الدكاترة غير متاحة للمندوب حالياً/.test(html));
+check("cell80: assignment save verified toast", /tim_rep_set_doctor_assignment23/.test(html));
 
 // ================= 3. SQL SHAPE =================
 section("13. SQL — files exist, JWT-only, Rep-checked, granted");

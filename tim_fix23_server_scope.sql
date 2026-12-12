@@ -183,7 +183,7 @@ declare
   v_scope text := nullif(btrim(coalesce(p_scope, '')), '');
   v_prac int;
 begin
-  if p_rep_scope not in ('boys', 'girls') then return false; end if;
+  if coalesce(p_rep_scope, '') not in ('boys', 'girls') then return false; end if;
   if v_scope is null or v_scope = 'ALL' then
     return coalesce(p_allow_all, false);
   end if;
@@ -967,7 +967,7 @@ begin
       v_sender_email := v_rep ->> 'email';
     else
       v_role := public.tim_validate_code(btrim(coalesce(p_code, '')));
-      if v_role not in ('Super Admin', 'Admin') then
+      if coalesce(v_role, '') not in ('Super Admin', 'Admin') then
         return jsonb_build_object('ok', false, 'error', 'forbidden');
       end if;
       v_mailbox := public.tim_fix23_student_gender_scope(btrim(p_recipient_ref));
@@ -1113,7 +1113,7 @@ begin
     -- Admin / Super Admin oversight: both mailboxes + legacy rows,
     -- labelled oversight; per-reader state is the admin's own.
     v_role := public.tim_validate_code(btrim(coalesce(p_code, '')));
-    if v_role not in ('Super Admin', 'Admin') then
+    if coalesce(v_role, '') not in ('Super Admin', 'Admin') then
       return jsonb_build_object('ok', false, 'error', 'forbidden');
     end if;
     v_reader := 'admin-oversight';
@@ -1207,7 +1207,7 @@ begin
       on conflict (message_id, reader_key) do nothing;
     else
       v_role := public.tim_validate_code(btrim(coalesce(p_code, '')));
-      if v_role not in ('Super Admin', 'Admin') then
+      if coalesce(v_role, '') not in ('Super Admin', 'Admin') then
         return jsonb_build_object('ok', false, 'error', 'forbidden');
       end if;
       v_reader := 'admin-oversight';
@@ -1494,7 +1494,7 @@ begin
   if p_code is null or btrim(p_code) = '' then
     return jsonb_build_object('ok', false, 'error', 'code_required');
   end if;
-  if public.tim_validate_code(btrim(p_code)) <> 'Super Admin' then
+  if public.tim_validate_code(btrim(p_code)) is distinct from 'Super Admin' then
     return jsonb_build_object('ok', false, 'error', 'forbidden: Super Admin code required');
   end if;
   if p_id is null or btrim(p_id) = '' then

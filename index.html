@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "179a8317e894";
+  const TIM_BUILD_ID = "c3ff439f08e2";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1790,6 +1790,174 @@
       return { ok: targetRole === "Student" && (!newRole || newRole === "Student"), settings: false };
     }
     return { ok: false, settings: false };
+  }
+
+
+  // =====================================================================
+  // FIX 23 BATCH 8 (cells 71-80) — users/templates/doctors.
+  // Server truth is SQL #36 (tim_fix23_users_doctors.sql, parent runs
+  // after #32->#33->#34->#35 + NULL-gate patch). Until #36 runs the
+  // client degrades honestly: named missing-RPC errors, drafts kept,
+  // no fake success, never a code prompt for a saved session.
+  // =====================================================================
+  // Cell 71: spreadsheet formula-injection guard + truthful groups.
+  // A student row's groups come from the ROSTER (theo/prac), never
+  // from doctor fields; a duplicate reg_id is labelled, not guessed.
+  function timFix23CsvCell23(v) {
+    let t = String(v == null ? "" : v);
+    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    return '"' + t.replace(/"/g, '""') + '"';
+  }
+  function timFix23UsersCsv23(users, roster) {
+    const byReg = {};
+    (Array.isArray(roster) ? roster : []).forEach(st => {
+      const id = String((st && (st.studentCode || st.reg_id || st.regId || st.id)) || "").trim();
+      if (!id) return;
+      (byReg[id] = byReg[id] || []).push(st);
+    });
+    const rows = [["email", "name", "role", "reg_id", "groups", "first_seen", "last_seen"]];
+    (Array.isArray(users) ? users : []).forEach(u => {
+      const reg = String(u.linkedStudentId || u.regId || "").trim();
+      let groups = "";
+      if ((u.role || "Student") === "Student" && reg) {
+        const m = byReg[reg] || [];
+        if (m.length > 1) groups = "رقم قيد مكرر — يحتاج حسم الإدارة";
+        else if (m.length === 1) {
+          const theo = String(m[0].theoGroup || m[0].theo_group || "").trim();
+          const prac = m[0].pracGroup != null ? m[0].pracGroup : (m[0].prac_group != null ? m[0].prac_group : m[0].group);
+          groups = [theo ? "نظري " + theo : "", prac != null && String(prac) !== "" ? "عملي " + prac : ""].filter(Boolean).join(" / ");
+        }
+      } else if (u.role === "Doctor") {
+        groups = [u.subject || "", u.doctorType === "prac" ? "عملي " + (u.pracGroup || "") : u.doctorType === "theo" ? "نظري " + (u.theoGroups || "") : ""].filter(x => String(x).trim() && !/^(عملي|نظري)\s*$/.test(String(x).trim())).join(" / ");
+      }
+      rows.push([u.email || "", u.name || "", u.role || "", reg, groups, u.firstSeen || "", u.lastSeen || ""]);
+    });
+    return rows.map(r => r.map(timFix23CsvCell23).join(",")).join("\r\n");
+  }
+  // Cell 72: which matrix is in force + which permissions the SERVER
+  // enforces (SQL #36 helper) vs system-fixed / UI-only. Preview must
+  // never claim "exactly these" for a permission no server checks.
+  function timFix23TemplateSource23(cloudOk, cloudKind, hasLocal) {
+    if (cloudOk) return { source: "cloud", label: "سحابة — هي المعتمدة، وتصل لكل جهاز عند جلبه القوالب" };
+    if (hasLocal) return { source: "local-cache", label: "نسخة محفوظة على هذا الجهاز فقط (احتياط دون اتصال) — ليست معتمدة حتى تصل السحابة" };
+    return { source: "canonical", label: "القالب الافتراضي للنظام — لم تصل قوالب السحابة بعد" };
+  }
+  function timFix23PermEnforcement23(key) {
+    if (key === "canAccessSettings") return "system";
+    if (["canAdd", "canEdit", "canDelete", "canUploadFiles"].indexOf(key) !== -1) return "server";
+    return "ui";
+  }
+  // Cell 73: duplicate reg_id list with exact names (never merged).
+  function timFix23DupRegList23(roster) {
+    const byId = {};
+    (Array.isArray(roster) ? roster : []).forEach(st => {
+      const id = String((st && (st.studentCode || st.reg_id || st.regId || st.id)) || "").trim();
+      if (!id) return;
+      (byId[id] = byId[id] || []).push({
+        name: String((st && st.name) || "").trim(),
+        theo: String((st && (st.theoGroup || st.theo_group)) || "").trim(),
+        prac: String((st && (st.pracGroup != null ? st.pracGroup : (st.prac_group != null ? st.prac_group : st.group))) || "").trim(),
+        gender: String((st && st.gender) || "").trim()
+      });
+    });
+    return Object.keys(byId).filter(id => byId[id].length > 1).sort()
+      .map(id => ({ regId: id, students: byId[id] }));
+  }
+  // Cells 74-76: ONE doctor validation for every surface. Required:
+  // name, subject(s), job, email, type, groups for that type (both =
+  // prac+theo groups). Canonical groups; errors named, never guessed.
+  function timFix23DoctorValid23(d) {
+    const x = d || {};
+    const subjects = (Array.isArray(x.subjects) ? x.subjects : [x.subject])
+      .map(v => String(v || "").trim().replace(/\s+/g, " ")).filter(Boolean);
+    const uniqSubjects = subjects.filter((v, i) => subjects.indexOf(v) === i);
+    if (!String(x.name || "").trim()) return { ok: false, error: "doctor_name_required" };
+    if (!uniqSubjects.length) return { ok: false, error: "doctor_subject_required" };
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x.email || "").trim().toLowerCase())) return { ok: false, error: "doctor_email_required" };
+    const job = String(x.jobNumber || "").replace(/[\s-]/g, "");
+    if (!job) return { ok: false, error: "job_number_required" };
+    const type = String(x.doctorType || x.division || "").trim();
+    if (["prac", "theo", "both"].indexOf(type) === -1) return { ok: false, error: "doctor_type_required" };
+    let prac = { ok: true, value: "", tokens: [] }, theo = { ok: true, value: "", tokens: [] };
+    if (type === "prac" || type === "both") {
+      prac = timFix23CanonGroups23("prac", x.pracGroup);
+      if (!prac.ok) return { ok: false, error: "doctor_groups_required" };
+    }
+    if (type === "theo" || type === "both") {
+      theo = timFix23CanonGroups23("theo", x.theoGroups);
+      if (!theo.ok) return { ok: false, error: "doctor_groups_required" };
+    }
+    return { ok: true, error: "", subjects: uniqSubjects, jobNumber: job,
+      doctorType: type, pracGroup: prac.value, theoGroups: theo.value };
+  }
+  function timFix23DoctorErrorText23(err) {
+    const e = String(err || "");
+    const map = {
+      doctor_name_required: "اكتب اسم الدكتور أولاً.",
+      doctor_subject_required: "حدّد مادة الدكتور أولاً — بلا مادة لا تفتح صفحته.",
+      doctor_email_required: "أدخل إيميل Google صحيحاً للدكتور.",
+      job_number_required: "أدخل رقم الوظيفة — به يدخل الدكتور إلى مادته.",
+      doctor_type_required: "حدّد نوع الدكتور: عملي أو نظري أو كلاهما.",
+      doctor_groups_required: "اختر مجموعات الدكتور لنوعه — بلا مجموعات لا يرى طلاباً (لن نخمّن).",
+      duplicate_job_number: "رقم الوظيفة هذا مسجّل لدكتور آخر — أدخل رقماً مختلفاً. لم يُحفظ شيء.",
+      duplicate_email: "هذا الإيميل مكرر في السحابة — الحفظ موقوف حتى يحسم السوبر أدمن الصف الصحيح.",
+      doctor_name_ambiguous: "يوجد أكثر من دكتور بهذا الاسم — الحفظ موقوف حتى يحسم السوبر أدمن الحساب الصحيح.",
+      role_conversion_requires_confirm: "هذا الإيميل حساب قائم بدور آخر — التحويل إلى دكتور يحتاج تأكيداً صريحاً.",
+      template_forbidden: "قالب صلاحيات دورك الحالي يمنع هذه العملية في الخادم — راجع السوبر أدمن.",
+      rpc_missing: "تحديث الخادم (SQL #36) لم يُشغَّل بعد — لم يُحفظ شيء في السحابة، وبياناتك محفوظة في النموذج.",
+      forbidden: "تعذّر إثبات صلاحيتك من جلستك الحالية — لن نطلب منك رمزاً أبداً."
+    };
+    return map[e] || "تعذّر الحفظ في السحابة — لم يُحفظ شيء، وبياناتك محفوظة في النموذج. تحقق من الإنترنت وأعد المحاولة.";
+  }
+  // Cell 74: divergence between Google row / catalog / §67 account.
+  function timFix23DoctorDivergence23(google, catalog, acct) {
+    const out = [];
+    const norm = v => String(v || "").trim().toLowerCase();
+    const subs = v => (Array.isArray(v) ? v : [v]).map(x => String(x || "").trim()).filter(Boolean).sort().join("|");
+    if (!google) out.push("no_google_row");
+    if (!catalog) out.push("no_catalog");
+    if (!acct) out.push("no_account67");
+    if (google && catalog) {
+      if (norm(google.name) !== norm(catalog.name)) out.push("name_mismatch");
+      if (subs(google.subject) !== subs(catalog.subjects)) out.push("subjects_mismatch");
+      if (String(google.jobNumber || "").replace(/[\s-]/g, "") !== String(catalog.jobNumber || "").replace(/[\s-]/g, "")) out.push("job_mismatch");
+    }
+    if (google && acct) {
+      if (norm(google.name) !== norm(acct.name)) out.push("account_name_mismatch");
+      if ((google.active === false) !== (acct.active === false)) out.push("active_mismatch");
+      if (subs(google.subject) !== subs(acct.subjects)) out.push("account_subjects_mismatch");
+    }
+    return out;
+  }
+  // Cell 77: normalized job number (spaces/dashes folded).
+  function timFix23NormJob23(v) { return String(v || "").replace(/[\s-]/g, "").trim(); }
+  // Cell 79: weak personal codes refused client-side (server cannot
+  // see plaintext length from a hash; it enforces hash format +
+  // uniqueness + current proof + audit).
+  function timFix23WeakCode23(code) {
+    const c = String(code || "").trim();
+    if (c.length < 8) return true;
+    if (/^(.)\1+$/.test(c)) return true;
+    if (/^(01234567|12345678|87654321|password|qwerty|letmein|trust|doctor|student)/i.test(c)) return true;
+    if (/^\d+$/.test(c) && /^(1234|0000|1111|2024|2025|2026)/.test(c)) return true;
+    return false;
+  }
+  // Cell 80: Rep edits ONLY own-gender groups; other gender preserved.
+  function timFix23RepAssignMerge23(scope, currentPrac, currentTheo, chosenPrac, chosenTheo) {
+    const curP = timFix23CanonGroups23("prac", currentPrac || "0");
+    const curT = timFix23CanonGroups23("theo", currentTheo || "A");
+    const curPrac = currentPrac ? (curP.ok ? curP.tokens : []) : [];
+    const curTheo = currentTheo ? (curT.ok ? curT.tokens : []) : [];
+    const ownPrac = scope === "girls" ? [1,2,3,4,5,6,7,8,9] : scope === "boys" ? [10,11,12,13,14,15,16,17,18,19] : [];
+    const ownTheo = scope === "girls" ? "A" : scope === "boys" ? "B" : "";
+    if (!ownTheo) return { ok: false, error: "rep_scope_required" };
+    const chosen = (Array.isArray(chosenPrac) ? chosenPrac : []).map(Number);
+    if (chosen.some(n => ownPrac.indexOf(n) === -1)) return { ok: false, error: "group_out_of_scope" };
+    const keptPrac = curPrac.map(Number).filter(n => ownPrac.indexOf(n) === -1);
+    const prac = keptPrac.concat(chosen).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+    const keptTheo = curTheo.filter(t => t !== ownTheo);
+    const theo = keptTheo.concat(chosenTheo ? [ownTheo] : []).sort();
+    return { ok: true, pracGroup: prac.join(","), theoGroups: theo.join(",") };
   }
 
   // ---- history runtime (cells 41-42) --------------------------------
@@ -5927,6 +6095,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // BTN-FIX 2026-12-07: was a silent return — now tells the user the record is gone.
     if (!d) { showToast("تعذّر العثور على بيانات الدكتور.", "error"); return; }
     const subs = Array.isArray(d.subjects) ? d.subjects : [];
+    const _prevDoc23 = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(d.googleEmail || "")) : null;
     openModal("تعديل الدكتور", `
       <div class="space-y-3">
         <div>
@@ -5953,6 +6122,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </select>
         </div>
         <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">إيميل Google (إجباري)</label>
+          <input id="te-doc-email" type="email" dir="ltr" value="${escapeHtml(d.googleEmail || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">رقم الوظيفة (إجباري، فريد)</label>
+          <input id="te-doc-jobnum" type="text" dir="ltr" value="${escapeHtml(d.jobNumber || (_prevDoc23 && _prevDoc23.jobNumber) || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المجموعات العملية (مثال: 1,2,3)</label>
+          <input id="te-doc-prac" type="text" dir="ltr" value="${escapeHtml(d.pracGroup || (_prevDoc23 && _prevDoc23.pracGroup) || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المجموعات النظرية (A و/أو B)</label>
+          <input id="te-doc-theo" type="text" dir="ltr" value="${escapeHtml(d.theoGroups || (_prevDoc23 && _prevDoc23.theoGroups) || "")}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
+        </div>
+        <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الرمز الخاص للدكتور</label>
           <input id="te-doc-code" type="text" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الرمز الحالي" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" />
           <p class="text-[10px] text-slate-400 mt-1">يُحفظ مشفّراً في السحابة ولا يظهر لأحد بعد الحفظ. إدخال رمز جديد يستبدل القديم فوراً.</p>
@@ -5962,33 +6147,33 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         </div>
       </div>
     `, async () => {
-      const name = (document.getElementById("te-doc-name").value || "").trim();
-      if (!name) { showToast("اسم الدكتور مطلوب.", "error"); return true; }
-      d.name = name;
-      d.subjects = Array.from(document.querySelectorAll("input[name='te-doc-sub']:checked")).map(cb => cb.value);
-      d.notes = (document.getElementById("te-doc-notes").value || "").trim();
-      d.division = (document.getElementById("te-doc-division") || {}).value || d.division || "both"; // DOCTOR_ACCOUNTS67 (§67)
-      d.active = !document.getElementById("te-doc-active") || document.getElementById("te-doc-active").checked; // DOCTOR_ACCOUNTS67 (§67)
-      saveState();
-      // PHASE 2 FIX 6: no success toast after a warning — the final
-      // message reflects BOTH the catalog publish and the Google-row
-      // sync, and says local-only when either leg failed.
-      const _pubD = (typeof timCatalogsAfterSave === "function") ? timCatalogsAfterSave() : false; // CATALOG_SYNC (§64)
-      if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(d, (document.getElementById("te-doc-code") || {}).value || ""); // DOCTOR_ACCOUNTS67 (§67): mirror the account (+ a typed new code) to the cloud
-      // FIX 2 (A9): the doctor's Google row must follow the catalog
-      // edit (subject / type / active) — the old code left the row
-      // stale, so the portal subject diverged from the catalog.
-      let _syncD = { ok: true };
-      if (d.googleEmail) {
-        try {
-          const _prev = (typeof timGoogleLoadUsers === "function") ? timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(d.googleEmail)) : null;
-          _syncD = await timGoogleAdminSaveUser({ email: d.googleEmail, name: d.name, role: "Doctor", subject: (d.subjects && d.subjects[0]) || ((_prev && _prev.subject) || ""), jobNumber: (_prev && _prev.jobNumber) || d.jobNumber || "", doctorType: (d.division === "theo" || d.division === "prac") ? d.division : ((_prev && _prev.doctorType) || ""), pracGroup: (_prev && _prev.pracGroup) || "", theoGroups: (_prev && _prev.theoGroups) || "", active: d.active !== false });
-        } catch (e) { _syncD = { ok: false, error: "cloud_unavailable" }; }
+      // FIX 23 cells 74-76/78: one authoritative save, all subjects,
+      // rename migrates §67 (old_name), active explicit from checkbox,
+      // modal stays open (draft preserved) on any refusal.
+      const entry = {
+        name: (document.getElementById("te-doc-name").value || "").trim(),
+        oldName: d.name,
+        subjects: Array.from(document.querySelectorAll("input[name='te-doc-sub']:checked")).map(cb => cb.value),
+        notes: (document.getElementById("te-doc-notes").value || "").trim(),
+        doctorType: (document.getElementById("te-doc-division") || {}).value || d.division || "both",
+        email: ((document.getElementById("te-doc-email") || {}).value || "").trim(),
+        jobNumber: ((document.getElementById("te-doc-jobnum") || {}).value || "").trim(),
+        pracGroup: ((document.getElementById("te-doc-prac") || {}).value || "").trim(),
+        theoGroups: ((document.getElementById("te-doc-theo") || {}).value || "").trim(),
+        active: !document.getElementById("te-doc-active") || document.getElementById("te-doc-active").checked
+      };
+      const typedCode = ((document.getElementById("te-doc-code") || {}).value || "").trim();
+      if (typedCode && typeof timFix23WeakCode23 === "function" && timFix23WeakCode23(typedCode)) {
+        showToast("الرمز الخاص ضعيف — اختر رمزاً أقوى (8+ وليس متوقعاً). لم يُحفظ شيء.", "error"); return true;
+      }
+      const saved = await timFix23DoctorSaveAll23(entry);
+      if (!saved.ok) { showToast(timFix23DoctorErrorText23(saved.error), "error"); return true; }
+      if (typedCode && typeof timDoctorAcctSyncFromForm === "function") {
+        const cat = (state.doctors || []).find(x => timGoogleNormEmail(x.googleEmail || "") === timGoogleNormEmail(entry.email));
+        if (cat) await timDoctorAcctSyncFromForm(cat, typedCode);
       }
       renderApp();
-      if (_syncD.ok && _pubD) showToast("✅ تم تحديث بيانات الدكتور — وحُفظت محلياً وأُرسلت للنشر للسحابة.", "success");
-      else if (_syncD.ok) showToast("تم تحديث بيانات الدكتور — لكن النشر للسحابة لم يتم (حُفظت على هذا الجهاز فقط) — اضغط «نشر» ليصل لكل الأجهزة.", "warning");
-      else showToast("تم تحديث الدكتور محلياً — تعذّرت مزامنة حسابه السحابي: " + timGoogleAdminRpcErrorText(_syncD.error), "warning");
+      showToast("✅ تم تحديث الدكتور وتأكدنا من حسابه في السحابة (Google + حساب الدكتور + الكتالوج).", "success");
     }, "حفظ التعديل");
   }
 
@@ -6339,7 +6524,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const em = timGoogleNormEmail(d.googleEmail);
       const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
       if (!prev || prev.role !== "Doctor") return false;
-      const _syncS = await timGoogleAdminSaveUser({ email: em, name: prev.name || d.name || "", role: "Doctor", subject: subjectName, jobNumber: prev.jobNumber || d.jobNumber || "", doctorType: prev.doctorType || d.division || "", pracGroup: prev.pracGroup || "", theoGroups: prev.theoGroups || "", active: true });
+      // FIX 23 cells 74/78: authoritative save, active PRESERVED
+      // (the old active:true silently reactivated disabled doctors).
+      const _syncS23 = await timFix23DoctorSaveAll23({ email: em, name: prev.name || d.name || "", subjects: Array.from(new Set([].concat(d.subjects || [], [subjectName]))), jobNumber: prev.jobNumber || d.jobNumber || "", doctorType: prev.doctorType || d.division || "", pracGroup: prev.pracGroup || d.pracGroup || "", theoGroups: prev.theoGroups || d.theoGroups || "", active: prev.active !== false, notes: d.notes || "" });
+      const _syncS = _syncS23.ok ? { ok: true } : { ok: false, error: _syncS23.error };
       if (!_syncS.ok) return false;
       return true;
     } catch (e) { return false; }
@@ -6680,49 +6868,34 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _hubSubject = ((document.getElementById("tim-addhub-doc-subject") || {}).value || "").trim();
       const _hubPrac = Array.from(document.querySelectorAll("[data-tim-addhub-prac]:checked") || []).map(o => String(o.getAttribute("data-tim-addhub-prac") || "")).filter(Boolean).join(",");
       const _hubTheo = Array.from(document.querySelectorAll("[data-tim-addhub-theo]:checked") || []).map(o => String(o.getAttribute("data-tim-addhub-theo") || "")).filter(Boolean).join(",");
-      const d = timAddHubAddDoctor(name, kind, email, jobNumber, (document.getElementById("tim-addhub-doc-notes") || {}).value || "", !document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked, { subject: _hubSubject, pracGroup: _hubPrac, theoGroups: _hubTheo });
-      if (!d) return;
-      // FIX1-B1 (2026-12-09, job-number bug 222222): the cloud sync
-      // result is HONOURED now — a failed sync used to fall through
-      // to the success toast below while the cloud row (the one the
-      // job-number lookup reads) never existed. No success is claimed
-      // unless the row is in the cloud AND findable by job number.
-      // (The sync itself already toasts the reason on failure.)
-      const _synced = await timAddHubDoctorGoogleSync(d);
-      if (!_synced) {
-        timAddHubUi.lastPlaced = null;
-        timAddHubUi.action = null;
-        renderApp();
-        return;
+      // FIX 23 cells 74-76: Add Hub routes to the ONE authoritative
+      // save; catalog is mirrored only from the verified cloud row,
+      // draft stays in the form on refusal, active preserved.
+      const _prevHub = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(email));
+      const _entryHub = {
+        name: String(name || "").trim(), subjects: _hubSubject ? [_hubSubject] : [],
+        email: String(email || "").trim(), jobNumber: String(jobNumber || "").trim(),
+        doctorType: kind, pracGroup: _hubPrac, theoGroups: _hubTheo,
+        notes: (document.getElementById("tim-addhub-doc-notes") || {}).value || "",
+        active: _prevHub ? _prevHub.active !== false : (!document.getElementById("tim-addhub-doc-active") || document.getElementById("tim-addhub-doc-active").checked)
+      };
+      if (_prevHub && _prevHub.role !== "Doctor") {
+        if (!window.confirm("هذا الإيميل حساب قائم بدور «" + _prevHub.role + "». تحويله إلى دكتور؟")) return;
+        _entryHub.confirmConversion = true;
       }
-      // Re-read verification through the EXACT path the doctor will
-      // use: job-number-only lookup. A definitive miss means the row
-      // is not findable by its number — report it NOW, at add time,
-      // instead of letting the doctor discover it at the gate.
+      const _savedHub = await timFix23DoctorSaveAll23(_entryHub);
+      if (!_savedHub.ok) { showToast(timFix23DoctorErrorText23(_savedHub.error), "error"); return; }
+      const d = (state.doctors || []).find(x => timGoogleNormEmail(x.googleEmail || "") === timGoogleNormEmail(email)) || { jobNumber: _entryHub.jobNumber, googleEmail: email };
       try {
         const _chk = await timGoogleLookupDoctorByJobNumber(d.jobNumber);
-        if (_chk && _chk.ok === false) {
-          timAddHubUi.lastPlaced = null;
-          timAddHubUi.action = null;
-          renderApp();
-          showToast("⚠️ حُفظ حساب الدكتور لكن تعذّر العثور عليه برقم الوظيفة " + d.jobNumber + " في السحابة — لن يستطيع الدخول به حتى تُحل المشكلة. أعد المحاولة أو راجع لوحة «المستخدمون (Google)» للتأكد من ظهور الحساب ورقم الوظيفة.", "error");
-          return;
-        }
         if (_chk && _chk.ok === true && _chk.entry && timGoogleNormEmail(_chk.entry.email) !== timGoogleNormEmail(d.googleEmail)) {
-          timAddHubUi.lastPlaced = null;
-          timAddHubUi.action = null;
-          renderApp();
-          showToast("⚠️ رقم الوظيفة " + d.jobNumber + " مسجَّل في السحابة لإيميل آخر (" + _chk.entry.email + ") — لن يفتح هذا الدكتور. غيّر رقم الوظيفة إلى رقم غير مستخدم.", "error");
-          return;
+          showToast("⚠️ رقم الوظيفة مسجَّل في السحابة لإيميل آخر — أخبر السوبر أدمن.", "error"); return;
         }
       } catch (e) {}
       timAddHubUi.lastPlaced = null;
       timAddHubUi.action = null;
       renderApp();
-      // PHASE2-C4: no subject = cannot enter yet — say so plainly
-      // (the old toast implied he was ready; that was the E2 trap).
-      if (_hubSubject) showToast("تمت إضافة الدكتور — مادته «" + _hubSubject + "» ومجموعاته محفوظة، ويمكنه الدخول برقم وظيفته الآن.", "success");
-      else showToast("تمت إضافة الدكتور — لكنه لا يستطيع الدخول بعد حتى تُضاف مادته من بطاقة «إضافة مادة» واختيار اسمه.", "warning");
+      showToast("✓ تمت إضافة الدكتور وتأكدنا من حسابه في السحابة — مادته «" + _hubSubject + "» ومجموعاته محفوظة، ويمكنه الدخول برقم وظيفته.", "success");
     });
     const subForm = document.getElementById("tim-addhub-sub-form");
     if (subForm) subForm.addEventListener("submit", async e => {
@@ -15604,7 +15777,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <p class="text-[11px] leading-relaxed ${cloudOk ? "text-emerald-700 bg-emerald-50 border border-emerald-200" : "text-amber-700 bg-amber-50 border border-amber-200"} rounded-xl px-3 py-2">${cloudLabel}</p>
       <div class="overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">الدور</th>${TIM_FIX16_PERM_KEYS16.map(k => `<th class="p-2.5 text-center">${escapeHtml(TIM_FIX16_PERM_LABELS16[k] || k)}${k === "canAccessSettings" ? " 🔒 نظام" : ""}</th>`).join("")}</tr></thead>
+        <thead class="bg-[#5B63F6] text-white"><tr><th class="p-2.5">الدور</th>${TIM_FIX16_PERM_KEYS16.map(k => `<th class="p-2.5 text-center">${escapeHtml(TIM_FIX16_PERM_LABELS16[k] || k)}${k === "canAccessSettings" ? " 🔒 نظام" : (typeof timFix23PermEnforcement23 === "function" && timFix23PermEnforcement23(k) === "server") ? " ☁️ خادم" : " واجهة"}</th>`).join("")}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           ${TIM_FIX16_ALL_ROLES16.map(r => {
             const p = timFix16ResolvePerms16(r, stored, cloud);
@@ -15626,7 +15799,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </select>
           <span class="text-[11px] text-slate-600">${TIM_FIX16_PERM_KEYS16.filter(k => previewPerms[k]).map(k => escapeHtml(TIM_FIX16_PERM_LABELS16[k] || k)).join(" • ") || "لا صلاحيات"}</span>
         </div>
-        <p class="text-[11px] text-slate-500">أي ${escapeHtml(previewRole)} جديد — بأي إيميل — يحصل على هذه الصلاحيات بالضبط، دون أي إعداد لكل حساب.</p>
+        <p class="text-[11px] text-slate-500">أي ${escapeHtml(previewRole)} جديد — بأي إيميل — يحصل على صلاحيات قالب دوره من ${cloudOk ? "السحابة (المعتمدة)" : "النسخة المعروضة هنا فقط حتى تصل السحابة"}، دون إعداد لكل حساب. «دخول الإعدادات» صلاحية نظام ثابتة للسوبر أدمن وحده ولا يغيّرها القالب. إضافة/تعديل/حذف/رفع ملفات يفرضها الخادم (SQL #36)؛ اعتماد/عرض المكتبة/تنزيل/تصدير بوابات واجهة فقط — لا تدّعي المعاينة أكثر من ذلك.</p>
+        <p class="text-[11px] font-bold ${cloudOk ? "text-emerald-700" : "text-amber-700"}">مصدر القالب المعروض: ${escapeHtml((typeof timFix23TemplateSource23 === "function") ? timFix23TemplateSource23(cloudOk, cloudKind, !!stored).label : "")}</p>
       </div>
     </div>`;
     } catch (e) { return ""; }
@@ -20654,6 +20828,75 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
   }
 
+  // FIX 23 cells 74-76: THE authoritative doctor write. One RPC
+  // (SQL #36 tim_doctor_save_all23) writes Google row + §67 account
+  // together and returns both read back; the caller then mirrors the
+  // catalog from the VERIFIED row and publishes it. Pre-#36 this
+  // refuses honestly (rpc_missing) — no surface half-saves anymore.
+  async function timFix23DoctorSaveAll23(entry) {
+    const v = (typeof timFix23DoctorValid23 === "function") ? timFix23DoctorValid23(entry) : { ok: false, error: "doctor_type_required" };
+    if (!v.ok) return { ok: false, error: v.error };
+    try {
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : "";
+      const row = {
+        email: timGoogleNormEmail(entry.email), name: String(entry.name || "").trim(),
+        subjects: v.subjects, subject: v.subjects[0], job_number: v.jobNumber,
+        doctor_type: v.doctorType, prac_group: v.pracGroup, theo_groups: v.theoGroups,
+        notes: String(entry.notes || "").trim()
+      };
+      if (typeof entry.active === "boolean") row.active = entry.active;
+      if (entry.confirmConversion) row.confirm_conversion = true;
+      if (entry.oldName) row.old_name = String(entry.oldName).trim();
+      const r = await timWithTimeout(supabaseClient.rpc("tim_doctor_save_all23", { p_code: code, p_row: row }), 12000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      if (!d.verified || !d.google || !d.account) return { ok: false, error: "verify_failed" };
+      // Mirror catalog from the verified cloud row (all subjects).
+      try {
+        const g = d.google;
+        let cat = (state.doctors || []).find(x => x && timGoogleNormEmail(x.googleEmail || "") === timGoogleNormEmail(g.email));
+        if (!cat && entry.oldName) cat = (state.doctors || []).find(x => x && String(x.name || "").trim() === String(entry.oldName).trim() && !x.googleEmail);
+        if (!cat) { cat = { id: "doc_" + Date.now() }; if (!Array.isArray(state.doctors)) state.doctors = []; state.doctors.push(cat); }
+        cat.name = g.name; cat.subjects = v.subjects.slice();
+        cat.division = v.doctorType; cat.jobNumber = v.jobNumber;
+        cat.googleEmail = timGoogleNormEmail(g.email); cat.active = g.active !== false;
+        cat.pracGroup = v.pracGroup; cat.theoGroups = v.theoGroups;
+        if (entry.notes != null) cat.notes = String(entry.notes || "").trim();
+        saveState();
+        if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
+      } catch (e) {}
+      try { if (typeof timGoogleFetchCloudUsers === "function") timGoogleFetchCloudUsers({ manual: true }); } catch (e) {}
+      return { ok: true, google: d.google, account: d.account, verified: true };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+  // Cell 74: divergence detector/repair (SA/Admin). Repair = re-save
+  // through the authoritative path from the Google row (cloud truth).
+  async function timFix23DoctorDivergenceFetch23() {
+    try {
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
+      const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : "";
+      const r = await timWithTimeout(supabaseClient.rpc("tim_doctor_divergence23", { p_code: code }), 12000);
+      if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
+      if (r.error) {
+        const m = String((r.error && r.error.message) || "");
+        if (m.indexOf("PGRST202") !== -1 || r.error.code === "PGRST202" || /does not exist/i.test(m)) return { ok: false, error: "rpc_missing" };
+        return { ok: false, error: "cloud_unavailable" };
+      }
+      const d = r.data || {};
+      if (!d.ok) return { ok: false, error: String(d.error || "forbidden") };
+      return { ok: true, rows: Array.isArray(d.rows) ? d.rows : [] };
+    } catch (e) { return { ok: false, error: "cloud_unavailable" }; }
+  }
+
   // FIX 2 (A9/A16): delete a doctor EVERYWHERE — Google row + §67
   // private-code account via the checked RPC
   // tim_admin_delete_doctor_all (SA only for the cloud legs).
@@ -20663,8 +20906,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const em = timGoogleNormEmail(email || "");
       const nm = String(name || "").trim();
       if (!em && !nm) return { ok: false, note: "لا يوجد إيميل أو اسم للدكتور." };
-      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-      if (!code || !supabaseClient) return { ok: false, note: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
+      const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : ((typeof timGetSessionCode === "function") ? timGetSessionCode() : null);
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      if (!supabaseClient) return { ok: false, note: "تعذّر الوصول إلى السحابة." };
+      // FIX 23 cell 75: authoritative delete (Google+§67+sessions,
+      // verified_gone, messages/quizzes policy stated server-side).
+      try {
+        const r23 = await timWithTimeout(supabaseClient.rpc("tim_doctor_delete_all23", { p_code: code || "", p_email: em, p_name: nm }), 12000);
+        if (r23 && !r23.__timTimeout && !r23.error) {
+          const d23 = r23.data || {};
+          if (d23.ok && d23.verified_gone) return { ok: true, note: "", counts: d23.counts || {} };
+          if (!d23.ok) return { ok: false, note: (typeof timFix23DoctorErrorText23 === "function") ? timFix23DoctorErrorText23(d23.error) : "تعذّر حذف الحساب السحابي." };
+          return { ok: false, note: "الخادم قبل الحذف لكن الدكتور ما زال ظاهراً في السحابة — أعد المحاولة." };
+        }
+        const m23 = String((r23 && r23.error && r23.error.message) || "");
+        if (!(m23.indexOf("PGRST202") !== -1 || (r23 && r23.error && r23.error.code === "PGRST202") || /does not exist/i.test(m23))) {
+          return { ok: false, note: "تعذّر حذف الحساب السحابي — لم يُحذف شيء." };
+        }
+        // Pre-#36: fall through to the old checked delete, labelled.
+      } catch (e) { return { ok: false, note: "تعذّر حذف الحساب السحابي — لم يُحذف شيء." }; }
+      if (!code) return { ok: false, note: "حذف الدكتور يحتاج جلسة إدارة أو تحديث الخادم (SQL #36) — لن نطلب رمزاً." };
       const r = await timWithTimeout(supabaseClient.rpc("tim_admin_delete_doctor_all", { p_code: code, p_email: em, p_name: nm }), 8000);
       if (!r || r.__timTimeout) return { ok: false, note: "تعذّر الوصول إلى السحابة." };
       if (r.error) {
@@ -22500,6 +22761,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           }
         }
       }
+      try { window.__timUsersCloudAt = new Date().toISOString(); window.__timUsersCloudCount = rows.length; } catch (e) {}
       timGoogleUsersSetStatus("", "");
       return true;
     } catch (e) {
@@ -22524,7 +22786,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const name = (b && b.name) ? String(b.name).trim() : "";
     if (!name) return { ok: false, msg: "هذا الخيار متاح فقط بعد الدخول بحساب دكتور مربوط." };
     const a = String(newCode || "").trim(), c = String(confirmCode || "").trim(), cur = String(currentCode || "").trim();
-    if (a.length < 8) return { ok: false, msg: "الرمز الجديد قصير — أدخل 8 أحرف أو أرقام على الأقل." };
+    if (a.length < 8 || (typeof timFix23WeakCode23 === "function" && timFix23WeakCode23(a))) return { ok: false, msg: "الرمز الجديد ضعيف — اختر رمزاً من 8 أحرف أو أكثر وليس متوقعاً." };
     if (a !== c) return { ok: false, msg: "الرمزان غير متطابقين — أعد كتابة الرمز الجديد في الخانتين." };
     try {
       if (cur) {
@@ -22544,6 +22806,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // account yet says so plainly — the caller may then fall
         // through to the job-number flow instead of a generic
         // "could not save" dead end.
+        else if (sr && sr.data && sr.data.error === "duplicate_code") return { ok: false, msg: "هذا الرمز مستخدم لدكتور آخر — اختر رمزاً مختلفاً. لم يُحفظ شيء." };
+        else if (sr && sr.data && sr.data.error === "weak_or_bad_hash") return { ok: false, msg: "الرمز الجديد ضعيف — اختر رمزاً أقوى." };
         else if (sr && sr.data && sr.data.error === "not_found") return { ok: false, msg: "لا يوجد حساب دكتور خاص بهذا الاسم — اطلب من الأدمن إنشاء حساب خاص لك، أو ادخل برقم الوظيفة لتحديد رمزك." };
       }
     } catch (e) {}
@@ -22665,7 +22929,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const job = b && b.jobNumber ? String(b.jobNumber).trim() : "";
     if (!job) return { ok: false, msg: "هذا الخيار يحتاج رقم وظيفة مربوط — أعد الدخول برقم الوظيفة أولاً." };
     const a = String(newCode || "").trim(), c = String(confirmCode || "").trim(), cur = String(currentCode || "").trim();
-    if (a.length < 8) return { ok: false, msg: "الرمز الجديد قصير — أدخل 8 أحرف أو أرقام على الأقل." };
+    if (a.length < 8 || (typeof timFix23WeakCode23 === "function" && timFix23WeakCode23(a))) return { ok: false, msg: "الرمز الجديد ضعيف — اختر رمزاً من 8 أحرف أو أكثر وليس متوقعاً." };
     if (a !== c) return { ok: false, msg: "الرمزان غير متطابقين — أعد كتابة الرمز الجديد في الخانتين." };
     let sess = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : null;
     if (!sess) {
@@ -22683,6 +22947,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (d.error === "session_invalid") return { ok: false, msg: "انتهت الجلسة — أعد الدخول برقم الوظيفة ثم غيّر رمزك." };
       if (d.error === "not_found") return { ok: false, msg: "رقم الوظيفة غير موجود في السحابة — اطلب من المشرف العام إعادة إضافة حسابك." };
       if (d.error === "duplicate") return { ok: false, msg: "رقم الوظيفة مكرر في السحابة — أخبر المشرف العام ليصحح التكرار." };
+      if (d.error === "duplicate_code") return { ok: false, msg: "هذا الرمز مستخدم لدكتور آخر — اختر رمزاً مختلفاً. لم يُحفظ شيء." };
+      if (d.error === "weak_or_bad_hash") return { ok: false, msg: "الرمز الجديد ضعيف — اختر رمزاً أقوى." };
       return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — لم يُحفظ." };
     }
     // Verify the new code actually opens the portal (re-login),
@@ -23120,15 +23386,30 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const oldName = String(prof.googleSubject || "").trim();
     const so = (state.subjects || []).find(s => s.name === oldName);
     if (!so) return false;
-    const name = (document.getElementById("tim-doc-subject-name").value || "").trim();
+    const name = (document.getElementById("tim-doc-subject-name").value || "").trim().replace(/\s+/g, " ");
     const labId = (document.getElementById("tim-doc-subject-lab").value || "");
     if (!name) { showToast("عنوان المادة مطلوب.", "error"); return false; }
     if (name !== oldName && (state.subjects || []).some(x => x !== so && x.name === name)) { showToast("توجد مادة أخرى بهذا الاسم.", "error"); return false; }
+    // FIX 23 cell 75: rename is cloud-first through the proven
+    // doctor identity (Google row + §67 subjects together, verified
+    // read-back) — the old local-first rename reverted on re-login.
+    if (name !== oldName) {
+      try {
+        if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+        const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("doctor") || "") : "";
+        const r = supabaseClient ? await timWithTimeout(supabaseClient.rpc("tim_doctor_rename_my_subject23", { p_code: code, p_old_subject: oldName, p_new_subject: name }), 12000) : null;
+        if (!r || r.__timTimeout || r.error || !r.data || !r.data.ok || !r.data.verified) {
+          const m = String((r && r.error && r.error.message) || "");
+          const missing = m.indexOf("PGRST202") !== -1 || /does not exist/i.test(m);
+          showToast(missing ? "تحديث الخادم (SQL #36) لم يُشغَّل بعد — لم يُغيَّر اسم المادة." : "تعذّر تغيير اسم المادة في السحابة — لم يُغيَّر شيء.", "error");
+          return false;
+        }
+      } catch (e) { showToast("تعذّر تغيير اسم المادة في السحابة — لم يُغيَّر شيء.", "error"); return false; }
+    }
     const myCat = (state.doctors || []).find(d => d && d.name === prof.doctorName) || null;
     so.name = name;
     so.defaultLabId = labId;
     if (myCat) so.defaultDoctorId = myCat.id;
-    // Keep the doctor's own records pointing at the renamed subject.
     if (name !== oldName) {
       if (myCat && Array.isArray(myCat.subjects)) myCat.subjects = myCat.subjects.map(x => x === oldName ? name : x);
       prof.googleSubject = name;
@@ -23139,8 +23420,6 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
     saveState();
     if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
-    // Cloud: update the Google entry's subject (best-effort, local first).
-    try { const em = timGoogleNormEmail(prof.googleEmail || ""); if (em) { const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em); if (prev) await timGoogleSaveUser({ email: em, name: prev.name, role: "Doctor", subject: name, jobNumber: prev.jobNumber || "", doctorType: prev.doctorType || "", pracGroup: prev.pracGroup || "", active: true }, true); } } catch (e) {}
     if (typeof saveExtState === "function") saveExtState();
     return true;
   }
@@ -25882,6 +26161,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       ? [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"]]
       : [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"]];
     const subjects = (state.subjects || []).map(x => x.name);
+    // FIX 23 cell 73: duplicate reg_id surfaced to SA/Admin with
+    // exact numbers + names + groups; no silent merge, entry/results/
+    // quiz/messages/announcements/attendance fail closed server-side
+    // (SQL #36) until the owner resolves which student owns the number.
+    let dupPanel23 = "";
+    if ((isSA || isAdmin) && typeof timFix23DupRegList23 === "function") {
+      try {
+        let _roster23 = [];
+        try { _roster23 = (typeof timAttRoster === "function" && timAttRoster().students) || []; } catch (e) {}
+        if (!_roster23.length) _roster23 = (state && state.students) || [];
+        const _dups23 = timFix23DupRegList23(_roster23);
+        if (_dups23.length) {
+          dupPanel23 = `<div class="rounded-xl border-2 border-rose-300 bg-rose-50 p-3 space-y-2">
+            <p class="text-xs font-extrabold text-rose-800">⚠️ أرقام قيد مكررة (${_dups23.length}) — تحتاج حسمك، لا تُدمج تلقائياً</p>
+            <p class="text-[11px] text-rose-700">الدخول والنتائج والكويز والرسائل والتعاميم والحضور موقوفة لهذه الأرقام حتى تحدّد الطالب الصحيح لكل رقم.</p>
+            ${_dups23.map(d => `<div class="text-[11px] bg-white border border-rose-200 rounded-lg p-2"><span class="font-extrabold" dir="ltr">${escapeHtml(d.regId)}</span>: ${d.students.map(st => escapeHtml(st.name || "بدون اسم") + (st.theo ? " (نظري " + escapeHtml(st.theo) + (st.prac ? "، عملي " + escapeHtml(st.prac) : "") + ")" : st.prac ? " (عملي " + escapeHtml(st.prac) + ")" : "")).join(" — ")}</div>`).join("")}
+          </div>`;
+        }
+      } catch (e) {}
+    }
     const groupOptions = [...((extState.settings && extState.settings.groups && extState.settings.groups.theoretical) || []).filter(g => g.enabled).map(g => g.name), ...Array.from({ length: 19 }, (_, i) => "Practical Group " + String(i + 1).padStart(2, "0"))];
     return `
       <div class="space-y-4">
@@ -25896,6 +26195,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <button id="tim-gu-export-csv" type="button" class="text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-2 rounded-xl">⬇️ تصدير CSV</button>
           </div>
           <p id="tim-gu-list-status" class="hidden text-xs font-bold p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800"></p>
+          ${dupPanel23}
           <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
             <div class="sm:col-span-2">
               <h3 class="font-extrabold text-[#5B63F6]">✏️ إدارة حساب — تغيير الدور أو رقم القيد</h3>
@@ -26437,20 +26737,36 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // Exports exactly the VISIBLE (role-filtered) list, so a Rep
     // exports Students only, never other roles.
     const csvBtn = document.getElementById("tim-gu-export-csv");
-    if (csvBtn) csvBtn.addEventListener("click", () => {
+    if (csvBtn) csvBtn.addEventListener("click", async () => {
+      // FIX 23 cell 71: force a cloud refresh BEFORE export; on
+      // failure the export is labelled stale with its as-of time and
+      // needs explicit confirmation — never a silent stale file.
       try {
+        csvBtn.disabled = true;
+        let fresh = false;
+        try { fresh = await timGoogleFetchCloudUsers({ manual: true }); } catch (e) {}
+        try { await timGoogleFetchCloudStudentsList(); } catch (e) {}
+        const asOf = (typeof window !== "undefined" && window.__timUsersCloudAt) || "";
+        if (!fresh) {
+          const okStale = window.confirm("تعذّر تحديث القائمة من السحابة الآن.\nالتصدير سيكون من نسخة هذا الجهاز" + (asOf ? " (آخر تحديث سحابي: " + asOf.slice(0, 16).replace("T", " ") + ")" : " (لا يوجد تحديث سحابي مسجل)") + " — قد لا تطابق السحابة.\nمتابعة التصدير القديم؟");
+          if (!okStale) { csvBtn.disabled = false; showToast("أُلغي التصدير — لم يُنشأ ملف.", "warning"); return; }
+        }
         const all = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
-        // FIX 19 (B-5): the CSV exports exactly the VISIBLE list — a
-        // Rep exports Students of his own gender only, never the
-        // other gender or other roles.
         const visible = (ui.role === "Representative") ? all.filter(u => (u.role || "Student") === "Student" && (typeof timFix19RepCanSeeStudent19 === "function") && timFix19RepCanSeeStudent19(timFix19MyRepScope19(), timFix19StudentGender19(u.linkedStudentId || ""))) : all;
-        const text = (typeof timFix18UsersCsv18 === "function") ? timFix18UsersCsv18(visible) : "";
-        if (!text) { showToast("لا توجد بيانات للتصدير.", "warning"); return; }
+        if (!visible.length) { csvBtn.disabled = false; showToast("لا توجد بيانات للتصدير — القائمة المرئية فارغة.", "warning"); return; }
+        let roster = [];
+        try { roster = (typeof timAttRoster === "function" && timAttRoster().students) || []; } catch (e) {}
+        if (!roster.length) { try { roster = (state && state.students) || []; } catch (e) {} }
+        const text = timFix18UsersCsv18(visible, roster);
         const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" });
-        timShareOrDownload20(blob, "Trust-in-Med-Users.csv", "قائمة المستخدمين").then(how => {
-          if (how !== "cancelled") showToast("✓ تم تصدير قائمة المستخدمين CSV (" + visible.length + ").", "success");
-        });
-      } catch (e) { showToast("تعذّر تصدير CSV.", "error"); }
+        const cloudCount = (typeof window !== "undefined" && typeof window.__timUsersCloudCount === "number") ? window.__timUsersCloudCount : null;
+        const how = await timShareOrDownload20(blob, "Trust-in-Med-Users.csv", "قائمة المستخدمين");
+        csvBtn.disabled = false;
+        const out = (typeof timFix23Outcome23 === "function") ? timFix23Outcome23(how) : { ok: how !== "cancelled", text: "" };
+        if (how === "cancelled") showToast("أُلغي الحفظ — لم يُحفظ ملف CSV.", "warning");
+        else if (out.ok || how === "started") showToast((how === "started" ? "بدأ تنزيل CSV — تحقق من مجلد التنزيلات. " : "") + (fresh ? "✓ قائمة السحابة" : "⚠️ نسخة الجهاز القديمة") + " CSV: " + visible.length + " صفاً مرئياً" + (cloudCount != null && ui.role !== "Representative" ? " (السحابة: " + cloudCount + ")" : "") + (asOf ? " — كما في " + asOf.slice(0, 16).replace("T", " ") : "") + ".", (fresh && out.ok) ? "success" : "warning");
+        else showToast("تعذّر حفظ ملف CSV على هذا الجهاز — جرّب المشاركة من الزر الذي يظهر.", "error");
+      } catch (e) { try { csvBtn.disabled = false; } catch (e2) {} showToast("تعذّر تصدير CSV.", "error"); }
     });
     const fillName = () => {
       const emEl = document.getElementById("tim-gu-email");
@@ -26783,8 +27099,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // (_newJobNum already falls back to the stored number, so this
       // only fires when the doctor has no number at all.)
       if (finalRole === "Doctor" && !_newJobNum) { showToast("أدخل رقم الوظيفة للدكتور — به يدخل الدكتور إلى مادته.", "error"); return; }
-      const _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: finalRole === "Doctor" ? subject : "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: _activeVal, jobNumber: _newJobNum, doctorType: _finalDt, pracGroup: (finalRole === "Doctor" && _finalDt === "prac") ? _pgSel : "", theoGroups: (finalRole === "Doctor" && _finalDt === "theo") ? _tgSel : "", repScope: _repScope, studentPracGroup: _stuPrac, studentTheoGroup: _stuTheo });
-      if (!_savedP.ok) { _promoteMsg("error", timGoogleAdminRpcErrorText(_savedP.error)); showToast("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(_savedP.error), "error"); return; }
+      // FIX 23 cells 74-76: Doctor saves go through the ONE
+      // authoritative path (Google+§67+catalog, verified); other
+      // roles keep the validated upsert. Groups required, active
+      // preserved unless explicitly toggled, draft kept on refusal.
+      let _savedP;
+      if (finalRole === "Doctor") {
+        const _catSubs = ((state.doctors || []).find(d => timGoogleNormEmail(d.googleEmail || "") === email) || {}).subjects || [];
+        const _entryP = { email: email, name: name || (prev && prev.name) || "", oldName: (prev && prev.name) || "",
+          subjects: Array.from(new Set([subject].concat(_catSubs.filter(x => x !== subject)))),
+          jobNumber: _newJobNum, doctorType: _finalDt,
+          pracGroup: _pgSel || ((prev && prev.pracGroup) || ""), theoGroups: _tgSel || ((prev && prev.theoGroups) || ""),
+          active: _activeVal };
+        if (prev && prev.role !== "Doctor") {
+          if (!window.confirm("هذا الإيميل حساب قائم بدور «" + prev.role + "». تحويله إلى دكتور؟")) return;
+          _entryP.confirmConversion = true;
+        }
+        const _rP = await timFix23DoctorSaveAll23(_entryP);
+        _savedP = _rP.ok ? { ok: true } : { ok: false, error: _rP.error };
+        if (!_savedP.ok) { _promoteMsg("error", timFix23DoctorErrorText23(_savedP.error)); showToast(timFix23DoctorErrorText23(_savedP.error), "error"); return; }
+      } else {
+        _savedP = await timGoogleAdminSaveUser({ email: email, name: name || (prev && prev.name) || "", role: finalRole, subject: "", linkedStudentId: newLink, group: (prev && prev.group) || "", active: _activeVal, jobNumber: "", doctorType: "", pracGroup: "", theoGroups: "", repScope: _repScope, studentPracGroup: _stuPrac, studentTheoGroup: _stuTheo });
+        if (!_savedP.ok) { _promoteMsg("error", timGoogleAdminRpcErrorText(_savedP.error)); showToast("تعذّر حفظ التعديلات في السحابة — " + timGoogleAdminRpcErrorText(_savedP.error), "error"); return; }
+      }
       // FIX 2 (A9/A16): demoting a Doctor to any other role revokes
       // his §67 private doctor code — the old code left the account
       // alive, so the "demoted" doctor could still enter with it.
@@ -27105,32 +27442,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // nothing (fail closed).
       const _tgScope = ((document.getElementById("tg-repscope") || {}).value || "");
       if (role === "Representative" && !_tgScope) { showToast("اختر نطاق المندوب أولاً: مندوب العيال (نظري B + عملي 10–19) أو مندوبة البنات (نظري A + عملي 1–9).", "error"); return; }
-      const _addEntry = { email: email, name: name, role: role, subject: subject, jobNumber: role === "Doctor" ? jobNumber : "", doctorType: role === "Doctor" ? doctorType : "", pracGroup: (role === "Doctor" && doctorType === "prac") ? pracGroup : "", theoGroups: (role === "Doctor" && doctorType === "theo") ? theoGroups : "", repScope: role === "Representative" ? _tgScope : "", active: true };
-      if (role === "Doctor") _addEntry.linkedStudentId = "";
-      const _savedD = await timGoogleAdminSaveUser(_addEntry);
-      if (!_savedD.ok) { showToast("تعذّر إضافة الحساب في السحابة — " + timGoogleAdminRpcErrorText(_savedD.error), "error"); return; }
-      // CLOUD-SAVE 2026-12-08: the row is already verified in the
-      // cloud by timGoogleAdminSaveUser (the RPC returns the saved
-      // row). The old anon re-read below could never see the row
-      // (authenticated-only SELECT policy), so it always reported
-      // failure — deleted.
-      // Mirror the doctor into the ONE doctors list (state.doctors), so
-      // the subject's default-doctor resolution and the doctors view
-      // know him — no third list is created.
+      // FIX 23 cells 74-76/78: Doctor = authoritative save (groups
+      // required, active preserved on re-add, conversion confirmed,
+      // catalog mirrored from verified row); draft kept on refusal.
       if (role === "Doctor") {
+        const _prevSA = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === email);
+        const _entrySA = { email: email, name: name, subjects: [subject], jobNumber: jobNumber,
+          doctorType: doctorType, pracGroup: pracGroup, theoGroups: theoGroups,
+          active: _prevSA ? _prevSA.active !== false : true };
+        if (_prevSA && _prevSA.role !== "Doctor") {
+          if (!window.confirm("هذا الإيميل حساب قائم بدور «" + _prevSA.role + "». تحويله إلى دكتور؟")) return;
+          _entrySA.confirmConversion = true;
+        }
+        const _savedSA = await timFix23DoctorSaveAll23(_entrySA);
+        if (!_savedSA.ok) { showToast(timFix23DoctorErrorText23(_savedSA.error), "error"); return; }
         try {
-          // DOCTOR-EMAIL-LINK FIX 2026-12-07: mirror by Google email
-          // ONLY. Matching by name could merge this doctor into a
-          // different same-name doctor's record and steal his subject
-          // and job number; a new email always creates a new record.
-          let cat = (state.doctors || []).find(d => d && timGoogleNormEmail(d.googleEmail || "") === email);
-          if (!cat) { cat = { id: "doc_" + Date.now(), name: name || email, subjects: [subject], division: doctorType, jobNumber: jobNumber, googleEmail: email }; state.doctors.push(cat); }
-          else { cat.name = name || cat.name; cat.subjects = [subject]; cat.division = doctorType; cat.jobNumber = jobNumber; cat.googleEmail = email; }
-          const so = (state.subjects || []).find(s => s.name === subject);
-          if (so && !so.defaultDoctorId) so.defaultDoctorId = cat.id;
-          saveState();
-          if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave();
+          const cat = (state.doctors || []).find(d => timGoogleNormEmail(d.googleEmail || "") === email);
+          const so = (state.subjects || []).find(x => x.name === subject);
+          if (cat && so && !so.defaultDoctorId) { so.defaultDoctorId = cat.id; saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); }
         } catch (e2) {}
+      } else {
+        const _addEntry = { email: email, name: name, role: role, subject: "", jobNumber: "", doctorType: "", pracGroup: "", theoGroups: "", repScope: role === "Representative" ? _tgScope : "", active: true };
+        const _savedD = await timGoogleAdminSaveUser(_addEntry);
+        if (!_savedD.ok) { showToast("تعذّر إضافة الحساب في السحابة — " + timGoogleAdminRpcErrorText(_savedD.error), "error"); return; }
       }
       renderApp();
       showToast("☁️ تم رفع " + email + (role === "Doctor" ? " كدكتور " + (doctorType === "theo" ? "نظري" : "عملي") + " لمادة " + subject + " (رقم الوظيفة " + jobNumber + ")" : " كـ" + role) + " إلى السحابة ✓.", "success");
@@ -27195,7 +27529,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _tog = await timGoogleAdminSaveUser({ email: entry.email, name: entry.name, role: entry.role, subject: entry.subject, active: entry.active === false ? true : false, linkedStudentId: entry.linkedStudentId || "", jobNumber: entry.jobNumber || "", doctorType: entry.doctorType || "", pracGroup: entry.pracGroup || "", theoGroups: entry.theoGroups || "", repScope: entry.repScope || "" });
       if (!_tog.ok) { showToast("تعذّر تغيير حالة الحساب في السحابة — " + timGoogleAdminRpcErrorText(_tog.error), "error"); return; }
       renderApp();
-      showToast(entry.active === false ? "تم تفعيل الحساب." : "تم إيقاف الحساب.", "success");
+      showToast(entry.active === false ? "تم تفعيل الحساب صراحةً — يدخل من جديد برقم وظيفته/حسابه." : "تم إيقاف الحساب — أُلغيت جلساته فوراً (رقم الوظيفة والجهاز وGoogle) ولا يستطيع النشر أو المراسلة أو الكويز حتى تعيد تفعيله صراحةً.", "success");
     }));
     const gBtn = document.getElementById("tim-google-signin-btn");
     if (gBtn && !gBtn.dataset.timGoogleBound) { gBtn.dataset.timGoogleBound = "1"; gBtn.addEventListener("click", () => { timGoogleSignIn(); }); }
@@ -29327,6 +29661,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               </select>
             </div>
             <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">إيميل Google للدكتور (إجباري)</label>
+              <input id="new-doc-email" type="email" dir="ltr" required placeholder="doctor@gmail.com" class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">رقم الوظيفة (إجباري، فريد)</label>
+              <input id="new-doc-jobnum" type="text" dir="ltr" required placeholder="رقم الوظيفة" class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">المجموعات العملية (مثال: 1,2,3)</label>
+              <input id="new-doc-prac" type="text" dir="ltr" placeholder="1,2,3" class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">المجموعات النظرية (A و/أو B)</label>
+              <input id="new-doc-theo" type="text" dir="ltr" placeholder="A,B" class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
+              <p class="text-[10px] text-slate-400 mt-1">كل الأسطح تحفظ من نفس المسار المعتمد: حساب Google + حساب الدكتور + الكتالوج معاً، ولا نجاح قبل التحقق من السحابة.</p>
+            </div>
+            <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">الرمز الخاص للدكتور (اختياري)</label>
               <input id="new-doc-code" type="text" dir="ltr" placeholder="مثال: رقمه الوظيفي" class="w-full text-xs p-2.5 rounded-xl border border-slate-300" />
               <p class="text-[10px] text-slate-400 mt-1">برمزه الخاص يدخل الدكتور إلى حسابه المقيد بمواده وقسمه فقط. يُحفظ مشفّراً في السحابة ولا يظهر لأحد بعد الحفظ.</p>
@@ -29387,6 +29738,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <p class="text-[10px] text-slate-400 flex-1 min-w-[220px]">اكتب لكل مادة إجمالي محاضراتها النهائي (حتى النهائي) مرة واحدة — يحسب التطبيق منها المتبقي لكل مجموعة ولكل الدفعة ولكلا القسمين، والحفظ يُنشر تلقائياً للطلاب.</p>
           </div>
         </div>` : ''}
+        ${editable ? `<div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2">
+          <h3 class="text-sm font-extrabold text-[#5B63F6]">🔎 فحص تطابق حسابات الدكاترة</h3>
+          <p class="text-[11px] text-slate-500">يقارن حساب Google وحساب الدكتور الخاص والكتالوج في السحابة، ويعرض أي اختلاف باسمه — الإصلاح يعيد الحفظ من المسار المعتمد.</p>
+          <button id="tim-doc-divergence-btn" type="button" class="text-xs font-extrabold text-white bg-[#5B63F6] rounded-xl px-3 py-2">فحص التطابق من السحابة</button>
+          <div id="tim-doc-divergence-out" class="text-[11px] font-bold text-slate-600"></div>
+        </div>` : ""}
         ${typeof timDoctorCard69AssignmentsHtml === "function" ? timDoctorCard69AssignmentsHtml() : ""}
       </div>
     `;
@@ -29878,22 +30235,51 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
 
     const addDocForm = document.getElementById("add-doctor-form");
-    if (addDocForm) addDocForm.addEventListener("submit", e => {
+    if (addDocForm) addDocForm.addEventListener("submit", async e => {
       e.preventDefault();
-      // PHASE2-D (P9): catalog mutation — admin only.
       if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
-      const name = document.getElementById("new-doc-name").value.trim();
-      if (!name) return;
-      const nd67 = { id: "doc_" + Date.now(), name, subjects: Array.from(document.querySelectorAll("input[name='new-doc-sub']:checked")).map(cb => cb.value), notes: document.getElementById("new-doc-notes").value.trim(), division: (document.getElementById("new-doc-division") || {}).value || "both", active: !document.getElementById("new-doc-active") || document.getElementById("new-doc-active").checked }; // DOCTOR_ACCOUNTS67 (§67)
-      state.doctors.push(nd67);
-      if (typeof timDoctorAcctSyncFromForm === "function") timDoctorAcctSyncFromForm(nd67, (document.getElementById("new-doc-code") || {}).value || ""); // DOCTOR_ACCOUNTS67 (§67): mirror the account (+ private code) to the cloud
-      saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); showToast("تمت إضافة الدكتور.", "success");
+      // FIX 23 cells 74-76: legacy surface routes to the ONE
+      // authoritative save; draft stays in the form on any refusal.
+      const entry = {
+        name: document.getElementById("new-doc-name").value.trim(),
+        subjects: Array.from(document.querySelectorAll("input[name='new-doc-sub']:checked")).map(cb => cb.value),
+        notes: document.getElementById("new-doc-notes").value.trim(),
+        doctorType: (document.getElementById("new-doc-division") || {}).value || "both",
+        email: ((document.getElementById("new-doc-email") || {}).value || "").trim(),
+        jobNumber: ((document.getElementById("new-doc-jobnum") || {}).value || "").trim(),
+        pracGroup: ((document.getElementById("new-doc-prac") || {}).value || "").trim(),
+        theoGroups: ((document.getElementById("new-doc-theo") || {}).value || "").trim(),
+        active: !document.getElementById("new-doc-active") || document.getElementById("new-doc-active").checked
+      };
+      const prev = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === timGoogleNormEmail(entry.email));
+      if (prev && prev.role !== "Doctor") {
+        if (!window.confirm("هذا الإيميل حساب قائم بدور «" + prev.role + "». تحويله إلى دكتور؟")) return;
+        entry.confirmConversion = true;
+      }
+      if (prev && prev.role === "Doctor") entry.active = prev.active !== false;
+      const saved = await timFix23DoctorSaveAll23(entry);
+      if (!saved.ok) { showToast(timFix23DoctorErrorText23(saved.error), "error"); return; }
+      const typedCode = ((document.getElementById("new-doc-code") || {}).value || "").trim();
+      if (typedCode) {
+        if (typeof timFix23WeakCode23 === "function" && timFix23WeakCode23(typedCode)) { showToast("حُفظ الدكتور، لكن الرمز الخاص ضعيف ولم يُحفظ — اختر رمزاً أقوى (8+ وليس متوقعاً).", "warning"); renderApp(); return; }
+        const cat = (state.doctors || []).find(x => timGoogleNormEmail(x.googleEmail || "") === timGoogleNormEmail(entry.email));
+        if (cat && typeof timDoctorAcctSyncFromForm === "function") await timDoctorAcctSyncFromForm(cat, typedCode);
+      }
+      renderApp(); showToast("✓ تمت إضافة الدكتور وتأكدنا من حسابه في السحابة (Google + حساب الدكتور + الكتالوج).", "success");
     });
     document.querySelectorAll("[data-action='delete-doc']").forEach(btn => {
-      btn.addEventListener("click", () => {
-        // PHASE2-D (P9): catalog mutation — admin only.
+      btn.addEventListener("click", async () => {
         if (!timCanManageCatalog()) { showToast("إدارة الكتالوج للأدمن والسوبر أدمن فقط.", "error"); return; }
-        state.doctors = state.doctors.filter(d => d.id !== btn.dataset.id); saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp(); });
+        const d = (state.doctors || []).find(x => x.id === btn.dataset.id);
+        if (!d) { showToast("تعذّر العثور على بيانات الدكتور.", "error"); return; }
+        if (!window.confirm("حذف الدكتور «" + d.name + "» نهائياً؟\nسيُحذف في عملية واحدة: حساب Google، حساب الدكتور الخاص، جلساته، رسائله وكويزاته. نتائج الطلاب تبقى. لا يمكن التراجع.")) return;
+        // FIX 23 cell 75: catalog moves only after verified cloud delete.
+        const gone = await timDeleteDoctorEverywhere(d.googleEmail || "", d.name);
+        if (!gone || !gone.ok) { showToast("لم يُحذف الدكتور — " + ((gone && gone.note) || "تعذّر الحذف السحابي."), "error"); return; }
+        state.doctors = (state.doctors || []).filter(x => x.id !== btn.dataset.id);
+        saveState(); if (typeof timCatalogsAfterSave === "function") timCatalogsAfterSave(); renderApp();
+        showToast("✓ حُذف الدكتور من السحابة والكتالوج وتأكدنا من اختفائه.", "success");
+      });
     });
 
     // Print & Export
@@ -33049,12 +33435,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // Every field is quoted (quotes doubled) so commas and Arabic
   // text survive Excel. The caller passes the VISIBLE (role-filtered)
   // list — a Rep exports Students only, never other roles.
-  function timFix18UsersCsv18(users) {
-    const esc = v => "\"" + String(v == null ? "" : v).replace(/"/g, "\"\"") + "\"";
+  function timFix18UsersCsv18(users, roster) {
+    // FIX 23 cell 71: roster-true groups + formula-injection guard.
+    if (typeof timFix23UsersCsv23 === "function") return timFix23UsersCsv23(users, roster);
+    const esc = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
     const rows = [["email", "name", "role", "reg_id", "groups", "first_seen", "last_seen"]];
     (Array.isArray(users) ? users : []).forEach(u => {
-      const groups = [u.theoGroups, u.theoGroup, u.pracGroup, u.group].filter(x => x !== undefined && x !== null && String(x) !== "").join(" / ");
-      rows.push([u.email || "", u.name || "", u.role || "", u.linkedStudentId || u.regId || "", groups, u.firstSeen || "", u.lastSeen || ""]);
+      rows.push([u.email || "", u.name || "", u.role || "", u.linkedStudentId || u.regId || "", "", u.firstSeen || "", u.lastSeen || ""]);
     });
     return rows.map(r => r.map(esc).join(",")).join("\r\n");
   }
@@ -44217,100 +44604,74 @@ async function timCodesPollCheck() {
     };
   }
 
+  // FIX 23 cell 80: REAL Rep assignment panel. Proof = Rep JWT or
+  // device token (never a code prompt); server (SQL #36) scopes to
+  // own-gender groups only, preserves the other gender, verifies
+  // read-back. Scopeless Rep sees nothing. Pre-#36: named refusal.
   async function timDoctorCardFetchRepList(force) {
     const st = timDoctorCard69State;
     if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return;
-    let code = null;
-    try { code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null; } catch (e) {}
-    // PHASE 2 FIX 1: a Google-only Representative holds no session
-    // code, so the §67/§69 card RPCs can never serve him — the old
-    // silent return left the panel on "جارٍ التحميل…" forever. Mark
-    // it so the panel explains itself instead of hanging (flow 25
-    // still needs Rep-scoped card RPCs — a follow-up, not this fix).
-    if (!code) { st.repNoCode = true; if (ui.activeView === "doctors") { try { renderApp(); } catch (e2) {} } return; }
     if (st.repFetching) return;
     const now = Date.now();
     if (!force && st.repList && now - st.repFetchAt < 30000) return;
     st.repFetching = true; st.repFetchAt = now;
     try {
-      const res = await timAttRpc("tim_admin_list_doctors", { p_code: code }, 10000);
-      if (res && res.ok) {
-        const list = (typeof timDoctorAcctNormalizeAdminList === "function") ? timDoctorAcctNormalizeAdminList(res.data) : null;
-        if (list) {
-          const sig = JSON.stringify(list);
-          if (sig !== st.repSig) {
-            st.repSig = sig; st.repList = list;
-            if (ui.activeView === "doctors") { try { renderApp(); } catch (e) {} }
-          }
-        }
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("rep") || "") : "";
+      const r = supabaseClient ? await timWithTimeout(supabaseClient.rpc("tim_rep_doctor_assignments23", { p_code: code }), 12000) : null;
+      if (!r || r.__timTimeout || r.error) {
+        const m = String((r && r.error && r.error.message) || "");
+        st.repError23 = (m.indexOf("PGRST202") !== -1 || /does not exist/i.test(m)) ? "rpc_missing" : "cloud_unavailable";
+        st.repList = [];
+      } else {
+        const d = r.data || {};
+        if (!d.ok) { st.repError23 = String(d.error || "forbidden"); st.repList = []; st.repScope23 = d.scope || ""; }
+        else { st.repError23 = ""; st.repScope23 = d.scope || ""; st.repList = Array.isArray(d.rows) ? d.rows : []; }
       }
-    } catch (e) {}
+      const sig = JSON.stringify([st.repList, st.repError23, st.repScope23]);
+      if (sig !== st.repSig) { st.repSig = sig; if (ui.activeView === "doctors") { try { renderApp(); } catch (e) {} } }
+    } catch (e) { st.repError23 = "cloud_unavailable"; st.repList = []; }
     st.repFetching = false;
   }
 
   function timDoctorCard69AssignmentsHtml() {
     if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return "";
     const st = timDoctorCard69State;
-    const catalogSubjects = (typeof state !== "undefined" && state && Array.isArray(state.subjects))
-      ? state.subjects.map(s => (s && typeof s === "object") ? String(s.name || "") : String(s || "")).filter(Boolean) : [];
     const head = `<div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
       <div>
-        <h3 class="text-sm font-extrabold text-[#5B63F6]">🪪 بطاقات الدكاترة — تعيينات المندوب</h3>
-        <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">هنا تضبط بطاقة كل دكتور: المواد والقسم (عملي/نظري) وتفعيل البطاقة أو إيقافها. الدكتور يدخل برمز الدكاترة الموحّد ثم يختار بطاقته، فتنفتح له أقسام مواده فقط ويُحضّر ويخطّط باسم بطاقته. البطاقة لا تحتاج رمزاً خاصاً — الرمز الخاص اختياري ويضبطه الأدمن من نموذج الدكاترة أعلاه عند الحاجة.</p>
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">🪪 تعيينات الدكاترة — مجموعات جنسك فقط</h3>
+        <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">تضبط هنا مجموعات كل دكتور لطلاب جنسك فقط (بنات: نظري A + عملي 1–9، عيال: نظري B + عملي 10–19). مجموعات الجنس الآخر تبقى كما هي، والدكتور يرى بالضبط ما عيّنته له. المادة والنوع والتفعيل للإدارة.</p>
       </div>`;
-    if (!st.repList) {
-      // PHASE 2 FIX 1: no silent eternal loader — when the Rep cannot
-      // load the cards (no Admin-code session), say so plainly and
-      // say who can do it instead.
-      if (st.repNoCode) {
-        return head + `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-1">
-          <p class="text-[11px] font-extrabold text-amber-800">⚠️ تعيينات الدكاترة غير متاحة للمندوب حالياً</p>
-          <p class="text-[11px] text-amber-700 leading-relaxed">بطاقات الدكاترة تُدار برمز الإدارة، والمندوب يدخل بإيميل Google فقط (بدون رمز) — لذلك لا تظهر القائمة هنا بعد. لإضافة دكتور أو تغيير تعيينه، اطلب من السوبر أدمن أو الأدمن ذلك من «المستخدمون (Google)» أو مركز الإضافة. (تفعيل تعيينات المندوب يحتاج خطوة لاحقة في السحابة.)</p>
-        </div></div>`;
-      }
-      timDoctorCardFetchRepList(false);
-      return head + `<p class="text-[11px] text-slate-400">جارٍ تحميل التعيينات من السحابة…</p></div>`;
+    if (!st.repList) { timDoctorCardFetchRepList(false); return head + `<p class="text-[11px] text-slate-400">جارٍ تحميل التعيينات من السحابة…</p></div>`; }
+    if (st.repError23) {
+      const msg = st.repError23 === "rpc_missing" ? "تحديث الخادم (SQL #36) لم يُشغَّل بعد — تعيينات المندوب تنتظر تشغيله، ولن نطلب منك رمزاً."
+        : st.repError23 === "rep_scope_required" ? "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (عيال/بنات) أولاً. بلا نطاق لا ترى شيئاً."
+        : "تعذّر جلب التعيينات من السحابة — تحقق من الإنترنت وأعد فتح الصفحة.";
+      return head + `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3"><p class="text-[11px] font-extrabold text-amber-800">⚠️ ${msg}</p></div></div>`;
     }
-    const subChecks = (prefix, selected) => catalogSubjects.length
-      ? catalogSubjects.map(sn => `<label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-full px-2.5 py-1 cursor-pointer"><input type="checkbox" ${prefix} value="${escapeHtml(sn)}" ${(selected || []).includes(sn) ? "checked" : ""} class="accent-[#5B63F6]"><span class="text-[11px] font-bold text-slate-700">${escapeHtml(sn)}</span></label>`).join(" ")
-      : '<span class="text-[11px] text-slate-400">لا مواد في الكتالوج بعد</span>';
-    const divSelect = (attr, val) => `<select ${attr} class="text-xs font-bold border border-slate-200 rounded-xl px-2 py-1.5 bg-white">
-        <option value="prac" ${val === "prac" ? "selected" : ""}>عملي</option>
-        <option value="theo" ${val === "theo" ? "selected" : ""}>نظري</option>
-        <option value="both" ${val === "both" ? "selected" : ""}>عملي + نظري</option>
-      </select>`;
-    const rows = st.repList.map((a, i) => `
-      <div data-doc69-row="${i}" class="border border-slate-200 rounded-2xl p-3 space-y-2 bg-slate-50/50">
+    const scope = st.repScope23 || ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "");
+    if (scope !== "boys" && scope !== "girls") return head + `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3"><p class="text-[11px] font-extrabold text-amber-800">⚠️ حسابك بلا نطاق — لا تعيينات ظاهرة.</p></div></div>`;
+    const ownPrac = scope === "girls" ? [1,2,3,4,5,6,7,8,9] : [10,11,12,13,14,15,16,17,18,19];
+    const ownTheo = scope === "girls" ? "A" : "B";
+    if (!st.repList.length) return head + `<p class="text-[11px] text-slate-400">لا دكاترة مسجلون في السحابة بعد — الإدارة تضيفهم أولاً.</p></div>`;
+    const rows = st.repList.map((a, i) => {
+      const prac = String(a.prac_group || "").split(",").map(x => parseInt(x, 10)).filter(Boolean);
+      const theo = String(a.theo_groups || "").split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
+      return `<div data-doc69-row="${i}" class="border border-slate-200 rounded-2xl p-3 space-y-2 bg-slate-50/50">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="text-sm font-extrabold text-[#5B63F6]">👨‍⚕️ ${escapeHtml(a.name)}</span>
-          <span class="inline-block bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded-full text-[10px]">${escapeHtml(timDoctorCardDivisionLabel(a.division))}</span>
-          ${a.has_code ? '<span class="inline-block bg-emerald-50 text-emerald-600 font-bold px-2 py-0.5 rounded-full text-[10px]">له رمز خاص ✓</span>' : '<span class="inline-block bg-amber-50 text-amber-600 font-bold px-2 py-0.5 rounded-full text-[10px]">بدون رمز خاص — الدخول بالبطاقة</span>'}
-          ${a.active ? "" : '<span class="inline-block bg-red-50 text-red-500 font-bold px-2 py-0.5 rounded-full text-[10px]">موقوف</span>'}
+          <span class="text-sm font-extrabold text-[#5B63F6]">👨‍⚕️ ${escapeHtml(a.name || "")}</span>
+          <span class="inline-block bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded-full text-[10px]">${escapeHtml(a.subject || "")} — ${a.doctor_type === "theo" ? "نظري" : a.doctor_type === "both" ? "عملي + نظري" : "عملي"}</span>
+          ${a.active === false ? '<span class="inline-block bg-red-50 text-red-500 font-bold px-2 py-0.5 rounded-full text-[10px]">موقوف</span>' : ""}
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-[11px] font-bold text-slate-500">القسم:</span>${divSelect("data-doc69-div", a.division)}
-          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-doc69-active ${a.active ? "checked" : ""} class="accent-[#5B63F6]"><span class="text-[11px] font-bold text-slate-700">البطاقة مفعّلة</span></label>
+        <div class="flex flex-wrap gap-1.5 items-center">
+          <span class="text-[11px] font-bold text-slate-500">عملي:</span>
+          ${ownPrac.map(n => `<label class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-full px-2 py-1 cursor-pointer"><input type="checkbox" data-doc69-prac value="${n}" ${prac.indexOf(n) !== -1 ? "checked" : ""} class="accent-[#5B63F6]"><span class="text-[11px] font-bold">${n}</span></label>`).join(" ")}
+          <label class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-full px-2 py-1 cursor-pointer"><input type="checkbox" data-doc69-theo ${theo.indexOf(ownTheo) !== -1 ? "checked" : ""} class="accent-[#5B63F6]"><span class="text-[11px] font-bold">نظري ${ownTheo}</span></label>
         </div>
-        <div class="flex flex-wrap gap-1.5">${subChecks("data-doc69-sub", a.subjects)}</div>
-        <button data-doc69-save="${i}" type="button" class="text-[11px] font-extrabold text-white bg-[#5B63F6] rounded-xl px-3 py-1.5 hover:opacity-90">💾 حفظ التعيين</button>
-      </div>`).join("");
-    const accounted = new Set(st.repList.map(a => a.name));
-    const catalogDoctors = (typeof state !== "undefined" && state && Array.isArray(state.doctors))
-      ? state.doctors.map(d => (d && typeof d === "object") ? String(d.name || "") : String(d || "")).filter(Boolean) : [];
-    const fresh = catalogDoctors.filter(n => !accounted.has(n));
-    const addBlock = fresh.length ? `
-      <div data-doc69-addbox class="border-2 border-dashed border-indigo-200 rounded-2xl p-3 space-y-2">
-        <p class="text-xs font-extrabold text-[#5B63F6]">+ بطاقة جديدة (من كتالوج الدكاترة)</p>
-        <div class="flex flex-wrap items-center gap-2">
-          <select data-doc69-new-name class="text-xs font-bold border border-slate-200 rounded-xl px-2 py-1.5 bg-white">${fresh.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")}</select>
-          <span class="text-[11px] font-bold text-slate-500">القسم:</span>${divSelect("data-doc69-new-div", "prac")}
-          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-doc69-new-active checked class="accent-[#5B63F6]"><span class="text-[11px] font-bold text-slate-700">البطاقة مفعّلة</span></label>
-        </div>
-        <div class="flex flex-wrap gap-1.5">${subChecks("data-doc69-new-sub", [])}</div>
-        <button data-doc69-add type="button" class="text-[11px] font-extrabold text-white bg-emerald-500 rounded-xl px-3 py-1.5 hover:opacity-90">+ إضافة البطاقة</button>
-      </div>`
-      : `<p class="text-[11px] text-slate-400">كل الدكاترة في الكتالوج لديهم بطاقات. لإضافة دكتور جديد إلى الكتالوج استخدم نموذج الدكاترة (الأدمن) أولاً.</p>`;
-    return head + rows + addBlock + `</div>`;
+        <button data-doc69-save="${i}" type="button" class="text-[11px] font-extrabold text-white bg-[#5B63F6] rounded-xl px-3 py-1.5 hover:opacity-90">💾 حفظ تعيين مجموعاتي</button>
+      </div>`;
+    }).join("");
+    return head + rows + `</div>`;
   }
 
   async function timDoctorCardSaveAssignment(idx) {
@@ -44319,46 +44680,38 @@ async function timCodesPollCheck() {
     if (!row) return;
     const box = document.querySelector('[data-doc69-row="' + idx + '"]');
     if (!box) return;
-    const divEl = box.querySelector("[data-doc69-div]");
-    const actEl = box.querySelector("[data-doc69-active]");
-    const subjects = Array.from(box.querySelectorAll("input[data-doc69-sub]:checked")).map(cb => cb.value);
-    let code = null;
-    try { code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null; } catch (e) {}
-    if (!code) { showToast((typeof ui !== "undefined" && ui && ui.role === "Representative") ? "تعيينات الدكاترة غير متاحة للمندوب حالياً — اطلب من السوبر أدمن أو الأدمن تحديث التعيينات." : "تعذر الحفظ: لا توجد جلسة إدارة صالحة.", "warning"); return; }
-    const args = timDoctorCardAssignmentArgs(code, row.name, subjects, divEl ? divEl.value : row.division, actEl ? !!actEl.checked : row.active);
-    const res = await timAttRpc("tim_admin_set_doctor", args, 10000);
-    if (res && res.ok && res.data && res.data.ok === true) {
-      showToast("💾 تم حفظ تعيين «" + row.name + "» في السحابة.", "success");
+    const chosenPrac = Array.from(box.querySelectorAll("input[data-doc69-prac]:checked")).map(cb => Number(cb.value));
+    const chosenTheo = !!(box.querySelector("[data-doc69-theo]") || {}).checked;
+    const scope = st.repScope23 || ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "");
+    const merged = (typeof timFix23RepAssignMerge23 === "function")
+      ? timFix23RepAssignMerge23(scope, row.prac_group || "", row.theo_groups || "", chosenPrac, chosenTheo)
+      : { ok: false, error: "rep_scope_required" };
+    if (!merged.ok) { showToast("تعيين خارج نطاق جنسك — لم يُحفظ شيء.", "error"); return; }
+    try {
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("rep") || "") : "";
+      const r = supabaseClient ? await timWithTimeout(supabaseClient.rpc("tim_rep_set_doctor_assignment23", {
+        p_code: code, p_email: row.email, p_prac_group: merged.pracGroup, p_theo_groups: merged.theoGroups
+      }), 12000) : null;
+      if (!r || r.__timTimeout || r.error) {
+        const m = String((r && r.error && r.error.message) || "");
+        showToast((m.indexOf("PGRST202") !== -1 || /does not exist/i.test(m)) ? "تحديث الخادم (SQL #36) لم يُشغَّل بعد — لم يُحفظ التعيين." : "تعذّر حفظ التعيين في السحابة — لم يُحفظ شيء.", "error");
+        return;
+      }
+      const d = r.data || {};
+      if (!d.ok || !d.verified) { showToast("رفض الخادم التعيين (" + (d.error || "غير معروف") + ") — لم يُحفظ شيء.", "error"); return; }
+      showToast("💾 حُفظ تعيين «" + (row.name || "") + "» لمجموعات جنسك وتأكدنا منه في السحابة.", "success");
       st.repSig = ""; timDoctorCardFetchRepList(true);
-    } else {
-      showToast("تعذر حفظ التعيين: " + ((res && res.data && res.data.error) ? timAttReasonText(res.data.error) : "خطأ غير معروف") + " — أعد المحاولة.", "warning");
-    }
+    } catch (e) { showToast("تعذّر حفظ التعيين في السحابة — لم يُحفظ شيء.", "error"); }
   }
 
   async function timDoctorCardAddAssignment() {
-    const box = document.querySelector("[data-doc69-addbox]");
-    if (!box) return;
-    const nameEl = box.querySelector("[data-doc69-new-name]");
-    const divEl = box.querySelector("[data-doc69-new-div]");
-    const actEl = box.querySelector("[data-doc69-new-active]");
-    const name = nameEl ? String(nameEl.value || "").trim() : "";
-    if (!name) { showToast("اختر اسم الدكتور أولاً.", "warning"); return; }
-    const subjects = Array.from(box.querySelectorAll("input[data-doc69-new-sub]:checked")).map(cb => cb.value);
-    let code = null;
-    try { code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null; } catch (e) {}
-    if (!code) { showToast((typeof ui !== "undefined" && ui && ui.role === "Representative") ? "تعيينات الدكاترة غير متاحة للمندوب حالياً — اطلب من السوبر أدمن أو الأدمن إضافة البطاقة." : "تعذر الإضافة: لا توجد جلسة إدارة صالحة.", "warning"); return; }
-    const args = timDoctorCardAssignmentArgs(code, name, subjects, divEl ? divEl.value : "prac", actEl ? !!actEl.checked : true);
-    const res = await timAttRpc("tim_admin_set_doctor", args, 10000);
-    if (res && res.ok && res.data && res.data.ok === true) {
-      showToast("🪪 تمت إضافة بطاقة «" + name + "» في السحابة.", "success");
-      timDoctorCard69State.repSig = ""; timDoctorCardFetchRepList(true);
-    } else {
-      showToast("تعذر إضافة البطاقة: " + ((res && res.data && res.data.error) ? timAttReasonText(res.data.error) : "خطأ غير معروف") + " — أعد المحاولة.", "warning");
-    }
+    showToast("إضافة دكتور جديد للإدارة من «المستخدمون (Google)» أو مركز الإضافة — المندوب يضبط مجموعات جنسه فقط.", "warning");
   }
 
   function bindDoctorCards69Events() {
     if (typeof ui === "undefined" || !ui) return;
+    try { bindDoctorDivergence23(); } catch (e) {}
     // Keep the card list fresh for an unbound Doctor session (the
     // portal gate fetches lazily too; this makes the picker instant).
     if (ui.role === "Doctor" && !(typeof timBoundDoctor === "function" && timBoundDoctor())) {

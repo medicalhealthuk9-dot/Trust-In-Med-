@@ -556,8 +556,8 @@ test("cell 40: vault delete SA-only verified_gone, JWT list/get, client wiring m
   assert.ok(sql23.includes("create or replace function public.tim_delete_vault_file(\n  p_code text, p_id text)"),
     "signature matches client {p_code, p_id}");
   assert.ok(sql23.includes("'verified_gone'"), "verified gone returned");
-  assert.ok(sql23.includes("tim_validate_code(btrim(p_code)) <> 'Super Admin'"),
-    "SA-proven caller only");
+  assert.ok(sql23.includes("is distinct from 'Super Admin'"),
+    "SA-proven caller only, NULL-safe (bogus code refuses)");
   assert.ok(sql23.includes("tim_fix23_vault_reader_ok"), "list/get permission server-side");
   assert.ok(html.includes("_r23.data.verified_gone === true"),
     "client cloud outcome requires proof");
@@ -1106,4 +1106,110 @@ test("cell 70: SA student page summary + atomic save, counts verified", () => {
   const save = extractFn("timSaSaveStudentEdits");
   assert.ok(save.includes("tim_sa_save_student23"), "client atomic save");
   assert.ok(save.includes("لم يُحفظ شيء"), "refusal saves nothing, said plainly");
+});
+
+// ---- Batch 8, cells 71-80 (users/templates/doctors) -----------------
+const sqlUsersDoctors23 = fs.readFileSync(path.join(__dirname, "tim_fix23_users_doctors.sql"), "utf8");
+const sqlNullPatch23 = fs.readFileSync(path.join(__dirname, "tim_fix23_null_gate_patch.sql"), "utf8");
+const F8 = load([
+  "timFix23CsvCell23", "timFix23UsersCsv23", "timFix23TemplateSource23",
+  "timFix23PermEnforcement23", "timFix23DupRegList23", "timFix23DoctorValid23",
+  "timFix23DoctorErrorText23", "timFix23DoctorDivergence23", "timFix23NormJob23",
+  "timFix23WeakCode23", "timFix23RepAssignMerge23", "timFix23CanonGroups23",
+]);
+test("cell 71: CSV cloud-fresh or stale-labelled, scoped, formula-safe, honest outcome", () => {
+  const csv = F8.timFix23UsersCsv23(
+    [{ email: "s@x.com", name: "=SUM(A1)", role: "Student", linkedStudentId: "100" },
+     { email: "d@x.com", name: "Dr", role: "Doctor", subject: "Path", doctorType: "prac", pracGroup: "17" }],
+    [{ reg_id: "100", name: "طالب", theo_group: "Group B", prac_group: "17" }]);
+  assert.ok(csv.startsWith('"email","name","role","reg_id","groups"'), "header kept");
+  assert.ok(csv.includes("\"'=SUM(A1)\""), "formula injection neutralised");
+  assert.ok(csv.includes("نظري Group B") && csv.includes("عملي 17"), "student groups from roster");
+  assert.ok(html.includes("timGoogleFetchCloudUsers({ manual: true })"), "export forces cloud refresh");
+  assert.ok(html.includes("__timUsersCloudAt"), "as-of stamp recorded");
+  assert.ok(html.includes("قديمة"), "stale warning before stale export");
+  assert.ok(html.includes("timFix23Outcome23"), "honest download outcome");
+});
+test("cell 72: templates cloud-wins labelled, server-enforced perms, settings system", () => {
+  assert.equal(F8.timFix23TemplateSource23(true, "cloud", true).source, "cloud");
+  assert.equal(F8.timFix23TemplateSource23(false, "", true).source, "local-cache");
+  assert.equal(F8.timFix23PermEnforcement23("canAccessSettings"), "system");
+  assert.equal(F8.timFix23PermEnforcement23("canDelete"), "server");
+  assert.equal(F8.timFix23PermEnforcement23("canExportReports"), "ui");
+  assert.ok(sqlUsersDoctors23.includes("tim_fix23_template_allows23"), "server helper");
+  assert.ok(sqlUsersDoctors23.includes("'template_forbidden'"), "RPCs enforce template");
+  assert.ok(!html.includes("يحصل على هذه الصلاحيات بالضبط"), "preview no longer overclaims");
+});
+test("cell 73: duplicate reg_id fail-closed + exact list, no merge", () => {
+  const dups = F8.timFix23DupRegList23([
+    { reg_id: "300", name: "أ", theo_group: "B", prac_group: "17" },
+    { reg_id: "300", name: "ب", theo_group: "A", prac_group: "5" },
+    { reg_id: "100", name: "ج" }]);
+  assert.equal(dups.length, 1); assert.equal(dups[0].students.length, 2);
+  for (const e of ["duplicate_reg_id", "student_not_found", "tim_duplicate_reg_ids23"])
+    assert.ok(sqlUsersDoctors23.includes(e), e + " in SQL #36");
+  assert.ok(html.includes("رقم قيد مكرر"), "SA/Admin panel surfaces duplicates");
+  assert.ok(html.includes("لا تُدمج تلقائياً"), "no silent merge stated");
+});
+test("cell 74: one authoritative doctor path + divergence detector", () => {
+  assert.ok(html.includes("tim_doctor_save_all23"), "authoritative RPC wired");
+  assert.ok(sqlUsersDoctors23.includes("'verified'"), "read-back verified");
+  assert.ok(sqlUsersDoctors23.includes("tim_doctor_divergence23"), "divergence RPC");
+  const div = F8.timFix23DoctorDivergence23(null, null, { name: "x" });
+  assert.ok(div.includes("no_google_row"), "client divergence names issue");
+  assert.ok(html.includes("tim-doc-divergence-btn"), "detector surface in doctors view");
+});
+test("cell 75: legacy add/delete via authoritative path, policy explicit", () => {
+  assert.ok(html.includes("timFix23DoctorSaveAll23"), "legacy routes to save-all");
+  assert.ok(sqlUsersDoctors23.includes("tim_doctor_delete_all23"), "atomic doctor delete");
+  assert.ok(sqlUsersDoctors23.includes("'verified_gone'"), "delete verified");
+  assert.ok(html.includes("tim_doctor_rename_my_subject23"), "own subject rename cloud-first");
+});
+test("cell 76: add-doctor verification all surfaces, named errors, draft kept", () => {
+  assert.equal(F8.timFix23DoctorValid23({ name: "د", subjects: ["P"], email: "d@x.com", jobNumber: "1", doctorType: "prac", pracGroup: "" }).error, "doctor_groups_required");
+  assert.equal(F8.timFix23DoctorValid23({ name: "د", subjects: ["P"], email: "bad", jobNumber: "1", doctorType: "prac", pracGroup: "17" }).error, "doctor_email_required");
+  const ok = F8.timFix23DoctorValid23({ name: "د", subjects: ["P", "A"], email: "d@x.com", jobNumber: "12-3", doctorType: "both", pracGroup: "05,17", theoGroups: "b" });
+  assert.equal(ok.ok, true); assert.equal(ok.jobNumber, "123"); assert.equal(ok.pracGroup, "5,17");
+  assert.ok(F8.timFix23DoctorErrorText23("duplicate_job_number").includes("الوظيفة"));
+  assert.ok(sqlUsersDoctors23.includes("role_conversion_requires_confirm"), "conversion needs confirm");
+});
+test("cell 77: job uniqueness normalized server-side, ambiguous entry refused", () => {
+  assert.equal(F8.timFix23NormJob23(" 12-34 "), "1234");
+  assert.ok(sqlUsersDoctors23.includes("tim_fix23_job_unique23"), "trigger backstop every path");
+  assert.ok(sqlUsersDoctors23.includes("tim_google_users_job_norm_uidx23"), "unique index attempted");
+  assert.ok(sqlUsersDoctors23.includes("if v_n <> 1 then return; end if;"), "ambiguous lookup empty");
+});
+test("cell 78: disable revokes sessions, re-enable explicit, audit", () => {
+  assert.ok(sqlUsersDoctors23.includes("tim_fix23_doctor_disable23"), "disable trigger");
+  assert.ok(sqlUsersDoctors23.includes("tim_doctor_session_valid"), "session checks active");
+  assert.ok(!html.includes("active: true, jobNumber: _newJobNum"), "edits do not force active");
+  assert.ok(html.includes("أُلغيت جلساته فوراً"), "honest disable toast");
+});
+test("cell 79: doctor code proven, hash-only, duplicate/weak refused, date only", () => {
+  assert.equal(F8.timFix23WeakCode23("password"), true);
+  assert.equal(F8.timFix23WeakCode23("Str0ng-Doctor-99"), false);
+  for (const e of ["weak_or_bad_hash", "duplicate_code", "DOCTOR_CODE_CHANGED", "code_changed_at"])
+    assert.ok(sqlUsersDoctors23.includes(e), e + " in SQL #36");
+  assert.ok(!sqlUsersDoctors23.includes("'code_hash', a.code_hash"), "hash never returned");
+});
+test("cell 80: Rep assignment own-gender merge, scopeless nothing, verified", () => {
+  const m = F8.timFix23RepAssignMerge23("boys", "5,17", "A", [17, 18], true);
+  assert.equal(m.ok, true); assert.equal(m.pracGroup, "5,17,18"); assert.equal(m.theoGroups, "A,B");
+  assert.equal(F8.timFix23RepAssignMerge23("", "5", "A", [17], true).ok, false);
+  assert.equal(F8.timFix23RepAssignMerge23("boys", "5", "A", [3], false).ok, false);
+  assert.ok(sqlUsersDoctors23.includes("tim_rep_set_doctor_assignment23"), "server assignment RPC");
+  assert.ok(sqlUsersDoctors23.includes("rep_scope_violation"), "server scope guard");
+  assert.ok(!html.includes("تعيينات الدكاترة غير متاحة للمندوب حالياً"), "dead panel gone");
+});
+test("NULL-gate addendum: bogus code refuses send/list/mark/vault + note_unlink/delete", () => {
+  const gates = (sql23.match(/coalesce\(v_role, ''\) not in \('Super Admin', 'Admin'\)/g) || []).length;
+  assert.ok(gates >= 3, "send/list/mark oversight coalesce gates: " + gates);
+  assert.ok(sql23.includes("is distinct from 'Super Admin'"), "vault delete NULL-safe");
+  assert.ok(!/v_role not in \('Super Admin', 'Admin'\)/.test(sql23.replace(/coalesce\(v_role, ''\) not in/g, "")),
+    "no bare v_role not-in gate left in server_scope");
+  assert.ok(sqlNullPatch23.includes("coalesce(v_role, '')"), "parent patch preserved with fix");
+  assert.ok(sqlUsersDoctors23.includes("coalesce(v_role, '') not in ('Super Admin', 'Admin')"),
+    "note_unlink fixed in #36");
+  assert.ok(sqlUsersDoctors23.includes("coalesce(btrim(coalesce(p_role, '')), '') not in"),
+    "template setter null role fixed");
 });
