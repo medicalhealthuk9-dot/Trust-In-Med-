@@ -89,7 +89,11 @@ function esc(s) { return String(s == null ? "" : s); }
 // ================= 1. UNIT TESTS =====================================
 section("1. Unit — announcement normalizer + scope visibility (A2)");
 {
-  const fns = loadFns(["timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timFix3ScopeLabel"], {
+  // FIX 23 cells 24-27: visibility delegates to the Fix 23 helpers
+  // and fails CLOSED (unknown/missing scope hidden, no ALL default
+  // for readers) — expectations below updated from the old
+  // fail-open pins for that reason.
+  const fns = loadFns(["timFix23AnnScopeParse23", "timFix23AnnVisibleForStudent23", "timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timFix3ScopeLabel"], {
     timLinkedStudentGroups: () => ({ prac: "17", theo: "B", batch: "Batch 11" })
   });
   const norm = fns.timAnnNormalize84([
@@ -97,21 +101,21 @@ section("1. Unit — announcement normalizer + scope visibility (A2)");
     { id: "8", title: "t2", body: "b2" }
   ]);
   check("A2: normalizer keeps target_scope + created_by_email", norm.length === 2 && norm[0].target_scope === "prac-9" && norm[0].created_by_email === "a@x");
-  check("A2: normalizer defaults a missing scope to ALL", norm[1].target_scope === "ALL");
+  check("A2: normalizer missing scope stays empty for readers (Fix 23 fail-closed)", norm[1].target_scope === "");
   check("A2: ALL visible to a boy (prac 17 / theo B)", fns.timAnnScopeVisibleForStudent84("ALL") === true);
   check("A2: theo-B visible to a boy", fns.timAnnScopeVisibleForStudent84("theo-B") === true);
   check("A2: theo-A HIDDEN from a boy (girls-only leak = fail)", fns.timAnnScopeVisibleForStudent84("theo-A") === false);
   check("A2: prac-17 visible to group 17", fns.timAnnScopeVisibleForStudent84("prac-17") === true);
   check("A2: prac-9 HIDDEN from group 17", fns.timAnnScopeVisibleForStudent84("prac-9") === false);
   check("A2: prac-5 HIDDEN from group 17", fns.timAnnScopeVisibleForStudent84("prac-5") === false);
-  const girlFns = loadFns(["timAnnScopeVisibleForStudent84"], {
+  const girlFns = loadFns(["timFix23AnnScopeParse23", "timFix23AnnVisibleForStudent23", "timAnnScopeVisibleForStudent84"], {
     timLinkedStudentGroups: () => ({ prac: "3", theo: "A", batch: "Batch 11" })
   });
   check("A2: theo-A visible to a girl", girlFns.timAnnScopeVisibleForStudent84("theo-A") === true);
   check("A2: theo-B HIDDEN from a girl", girlFns.timAnnScopeVisibleForStudent84("theo-B") === false);
   check("A2: prac-3 visible to group 3", girlFns.timAnnScopeVisibleForStudent84("prac-3") === true);
-  check("A2: unknown scope trusts the server list (do not hide)", fns.timAnnScopeVisibleForStudent84("weird-scope") === true);
-  check("A2: missing scope treated as ALL", fns.timAnnScopeVisibleForStudent84("") === true && fns.timAnnScopeVisibleForStudent84(null) === true);
+  check("A2: unknown scope hidden (Fix 23 fail-closed)", fns.timAnnScopeVisibleForStudent84("weird-scope") === false);
+  check("A2: missing scope hidden (Fix 23 fail-closed)", fns.timAnnScopeVisibleForStudent84("") === false && fns.timAnnScopeVisibleForStudent84(null) === false);
 }
 
 section("1a. Unit — scope ids from targets + labels (S1)");
@@ -229,7 +233,7 @@ async function sectionAnnouncements() {
       return { ok: false, kind: "missing" };
     };
     const fns = loadFns(
-      ["timAnnFetch84", "timAnnFetchMy84", "timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timAnnOnFetch84", "timAnnUnread84", "timAnnSeenMarker84", "timAnnSetSeenMarker84", "timAnnInitMarker84", "timAnnSetInitMarker84", "timAnnBadgeSync84", "timAnnSessionCode84", "timAnnPost84", "timAnnMarkSeen84", "timFix3ScopeLabel"],
+      ["timFix23AnnScopeParse23", "timFix23RepTheo23", "timFix23AnnVisibleForRep23", "timFix23AnnVisibleForDoctor23", "timFix23AnnVisibleForStudent23", "timFix23AnnVisibleItems23", "timFix23AnnScopeValuesForRep23", "timAnnFetch84", "timAnnFetchMy84", "timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timAnnOnFetch84", "timAnnUnread84", "timAnnSeenMarker84", "timAnnSetSeenMarker84", "timAnnInitMarker84", "timAnnSetInitMarker84", "timAnnBadgeSync84", "timAnnSessionCode84", "timAnnPost84", "timAnnMarkSeen84", "timFix3ScopeLabel"],
       {
         ui: ui, extState: extState, timAnn84State: annState,
         timLinkedStudentGroups: () => (regId && GROUPS[String(regId)] ? { prac: String(GROUPS[String(regId)].prac), theo: GROUPS[String(regId)].theo, batch: "Batch 11" } : null),
@@ -238,6 +242,8 @@ async function sectionAnnouncements() {
         timAnnRpc84: rpc, renderApp: () => {},
         showToast: (t) => { toasts.push(String(t)); },
         timSessionActorEmail: () => (role === "Representative" ? "rep@test" : ""),
+        timFix19MyRepScope19: () => "girls",
+        timBoundDoctor: () => null,
         saveExtState: () => {}
       }
     );
@@ -283,7 +289,9 @@ async function sectionAnnouncements() {
     // Representative keeps his JWT list (Fix 12 branch preserved).
     const s = makeSandbox("Representative", null, { code: null });
     const items = await s.fns.timAnnFetch84(true);
-    check("A2: Representative still reads via his JWT Rep list", items.length === 5 && s.calls.filter(c => c.name === "tim_rep_list_announcements").length === 1, JSON.stringify(s.calls.map(c => c.name)));
+    // FIX 23 cells 24/31: girls' Rep list is gender-scoped
+    // (ALL + theo-A + prac-9 = 3 of the 5 mock rows).
+    check("A2: Representative reads via JWT Rep list, gender-scoped", items.length === 3 && s.calls.filter(c => c.name === "tim_rep_list_announcements").length === 1, JSON.stringify(items.map(a => a.id)));
   }
   {
     // A1: posting with a scope forwards it to the server, and the

@@ -256,8 +256,10 @@ test("cell 18: analytics wrap + watchdog, Rep-scoped groups/sheets, honest messa
   assert.equal(F2.timFix23FilterSheetsForScope23(sheets, "boys").length, 2, "boys Rep: prac17+theoB only");
   assert.equal(F2.timFix23FilterSheetsForScope23(sheets, "").length, 0, "scopeless fail-closed");
   assert.ok(extractFn("renderDashboard").includes("_dashGroups23"), "dashboard map scoped");
-  assert.ok(html.includes("جلستك كمـندوب مفعّلة"), "message no longer contradicts Rep session");
-  assert.ok(html.includes("لن نطلب منك رمزاً"), "enter-once honoured");
+  // Batch 4 cell 34 superseded the "messaging not yet on server"
+  // wording: the Rep mailbox now works by Google JWT (SQL #32).
+  assert.ok(html.includes("لن نطلب منك رمزاً أبداً"), "enter-once honoured");
+  assert.ok(!html.includes("لا يعمل بعد بجلسة Google"), "stale not-yet wording gone");
 });
 test("cell 19: per-student counts follow عملي/نظري filter", () => {
   const sheets = [{ kind: "theo", grp: "B", subject: "Pathology" }];
@@ -423,4 +425,142 @@ test("cell 30: analytics at-risk label, dead HTML/loader removed, honest rename"
   assert.ok(!/function ensureOfflineOrCdnPdfLibs/.test(html), "dead jsPDF loader removed");
   assert.ok(!/function exportCustomHtmlToPdf/.test(html), "misnomer gone");
   assert.ok(/function timOpenCustomHtmlPrintDoc23/.test(html), "honest print-doc name");
+});
+
+// ---- Batch 4, cell by cell (cells 31-40: server scope/identity I) ----
+// SQL assertions read tim_fix23_server_scope.sql (SQL #32); the SQL
+// itself was also run in pglite simulation (40/40 probes) — that
+// script lives outside the repo, results in the Batch 4 report.
+const sql23 = fs.readFileSync(path.join(path.dirname(htmlPath),
+  "tim_fix23_server_scope.sql"), "utf8");
+const F4 = load(["timFix23MsgUnread23", "timFix23RepPurgeLocalUsers23",
+                 "timFix23RpcMissing23"]);
+test("cell 31: Rep announcements server-scoped by rep_scope, scopeless empty/refused", () => {
+  assert.ok(sql23.includes("tim_fix23_ann_scope_in_rep(v_scope, v_rep ->> 'scope', false)"),
+    "post constrained, ALL never allowed");
+  assert.ok(sql23.includes("rep_scope_required"), "scopeless post refused");
+  assert.ok(sql23.includes("if coalesce(v_rep ->> 'scope', '') = '' then\n    return '[]'::jsonb;"),
+    "scopeless list empty");
+  assert.ok(sql23.includes("created_by_email, '')) = (v_rep ->> 'email')"),
+    "delete own-post only");
+  assert.ok(!sql23.includes("returns every active announcement"), "unscoped rep list gone");
+});
+test("cell 32: Doctor staff list ALL+assigned only, student refusal unchanged", () => {
+  assert.ok(sql23.includes("tim_fix23_doctor_ann_scopes(trim(p_code))"), "assigned scopes resolved server-side");
+  assert.ok(sql23.includes("student_use_scoped_list"), "student refusal kept");
+  assert.ok(sql23.includes("v_role in ('Admin', 'Super Admin')"), "admin/SA unchanged branch");
+  assert.ok(sql23.includes("(v_scopes -> 'prac') @>"), "prac assignment filter");
+  assert.ok(sql23.includes("(v_scopes -> 'theo') @>"), "theo assignment filter");
+});
+test("cell 33: gender fold انثى, unknown=no theo, oracle EXECUTE revoked, client never calls helpers", () => {
+  assert.ok(!/gender\s*=\s*'أنثى'/.test(sql23), "no direct hamza gender compare in new SQL");
+  assert.ok(sql23.includes("translate(lower(btrim(coalesce(p_gender, ''))), 'أإآىة', 'ااايه')"),
+    "fold helper");
+  assert.ok(sql23.includes("else public.tim_fix23_gender_theo(v_row.gender)"),
+    "unknown gender falls to fold '' — no default A, no prac fallback");
+  ["tim_ann_my_scopes(text)", "tim_ann_my_proof(text, text)",
+   "tim_fix12_student_proof(text, text)", "tim_fix12_student_scope(text)",
+   "tim_fix12_doctor_may_reach(text, text, text, text)"].forEach(fn =>
+    assert.ok(sql23.includes("revoke execute on function public." + fn),
+      "revoked: " + fn));
+  ["tim_ann_my_scopes", "tim_ann_my_proof", "tim_fix12_student_proof",
+   "tim_fix12_student_scope", "tim_fix12_doctor_may_reach"].forEach(fn =>
+    assert.ok(!html.includes('rpc("' + fn + '"'), "client never calls " + fn));
+});
+test("cell 34: Rep messaging JWT identity, gender mailbox, oversight labelled", () => {
+  assert.ok(sql23.includes("tim_fix23_rep_identity()"), "JWT rep identity server-side");
+  assert.ok(sql23.includes("add column if not exists mailbox"), "mailbox split column");
+  assert.ok(sql23.includes("v_mailbox := public.tim_fix23_student_gender_scope(btrim(p_sender_ref))"),
+    "student routes to own-gender mailbox");
+  assert.ok(sql23.includes("'oversight', true"), "admin oversight labelled in rows");
+  assert.ok(sql23.includes("الإدارة (إشراف)"), "oversight sender stamped");
+  const loadFn = extractFn("timFix12MsgLoad");
+  assert.ok(!loadFn.includes('timFix12MsgState.kind = "nocode"; timFix12MsgState.loading = false; return;'),
+    "rep load no longer demands a code");
+  assert.ok(html.includes("إشراف الإدارة"), "client oversight label");
+  assert.ok(html.includes("رسائل طلاب جنسك إلى صندوقك فقط"), "client gender mailbox label");
+});
+test("cell 35: doctor messaging token+private code, bound identity, honest error", () => {
+  assert.ok(sql23.includes("tim_doctor_sessions"), "job-session token accepted");
+  assert.ok(sql23.includes("doctor_identity_required"), "new honest error");
+  assert.ok(sql23.includes("v_sender_ref := v_doc ->> 'name'"),
+    "identity bound from proof, not name claim");
+  assert.ok(!sql23.includes("doctor_private_code_required"),
+    "old misleading error gone from server");
+  assert.ok(html.includes("تعذّر إثبات هويتك كدكتور"), "client error text fixed");
+  assert.ok(!html.includes("المراسلة للدكتور تحتاج رمزه الخاص"), "old client text gone");
+});
+test("cell 36: unread per-reader, list never marks, explicit mark-read", () => {
+  assert.ok(sql23.includes("create table if not exists public.tim_message_reads"),
+    "per-reader read table");
+  assert.ok(sql23.includes("tim_mark_my_messages_read"), "explicit mark-read RPC");
+  assert.ok(!/update public\.tim_messages set read_at/.test(sql23),
+    "list no longer marks read before selecting");
+  assert.ok(sql23.includes("'admin-oversight'"), "admin reader key separate from rep");
+  assert.equal(F4.timFix23MsgUnread23({ sender_kind: "student", sender_ref: "1", unread: true, read_at: "x" }, "rep", "rep"), true,
+    "server unread wins over legacy read_at");
+  assert.equal(F4.timFix23MsgUnread23({ sender_kind: "rep", sender_ref: "rep", unread: true }, "rep", "rep"), false,
+    "own message never unread");
+  assert.equal(F4.timFix23MsgUnread23({ sender_kind: "student", sender_ref: "1", read_at: null }, "rep", "rep"), true,
+    "legacy fallback");
+  assert.ok(html.includes('timLfRpc("tim_mark_my_messages_read"'), "client marks on thread open");
+  assert.ok(extractFn("timFix12GroupThreads").includes("timFix23MsgUnread23"),
+    "badge count from per-reader truth");
+});
+test("cell 37: users list Rep own-gender linked only, rep_scope returned, client merge+purge", () => {
+  assert.ok((sql23.match(/tim_fix23_student_gender_scope\(g\.linked_student_id\)/g) || []).length >= 2,
+    "both list RPCs gender-filter linked students");
+  assert.ok(sql23.includes("theo_groups text, rep_scope text"), "rep_scope in return shape");
+  const fetchFn = extractFn("timGoogleFetchCloudUsers");
+  assert.ok(fetchFn.includes('"rep_scope" in r'), "client merges repScope from cloud");
+  assert.ok(fetchFn.includes("timFix23RepPurgeLocalUsers23"), "client purges stored cross-gender rows");
+  const local = [
+    { email: "boy@x", role: "Student", linkedStudentId: "1001", lastSeen: "t" },
+    { email: "girl@x", role: "Student", linkedStudentId: "1002", lastSeen: "t" },
+    { email: "pre@x", role: "Student", linkedStudentId: "1004" },
+    { email: "staff@x", role: "Doctor" },
+  ];
+  const kept = F4.timFix23RepPurgeLocalUsers23(local, { "boy@x": true }, "boys",
+    id => id === "1002" || id === "1004" ? "انثى" : "ذكر");
+  assert.deepEqual(kept.map(u => u.email), ["boy@x", "staff@x"],
+    "cross-gender synced + never-synced girl purged, cloud boy + pre-added staff kept");
+  assert.deepEqual(F4.timFix23RepPurgeLocalUsers23(local, { "boy@x": true }, "", () => "ذكر")
+    .map(u => u.email), ["boy@x"], "scopeless keeps cloud rows only");
+});
+test("cell 38: tim_doctors policies dropped, client never touches table directly", () => {
+  assert.ok(sql23.includes("drop policy if exists %I on public.tim_doctors"),
+    "all tim_doctors policies dropped incl. tim_doctors_write_auth");
+  assert.ok(!html.includes('from("tim_doctors")') && !html.includes("from('tim_doctors')"),
+    "no direct client read/write to break");
+  assert.ok(sql23.includes("tablename in ('tim_doctors', 'tim_students')"),
+    "verification query pg_policies");
+});
+test("cell 39: roster RPCs before read-all drop, client RPC-first honest degrade", () => {
+  const rpcAt = sql23.indexOf("create or replace function public.tim_list_students_roster");
+  const dropAt = sql23.indexOf("drop policy if exists %I on public.tim_students");
+  assert.ok(rpcAt > 0 && dropAt > rpcAt, "RPCs created before policies dropped");
+  assert.ok(sql23.includes("tim_lookup_student_by_reg_id"), "reg-id lookup RPC");
+  assert.ok(sql23.includes("roster-not-authorized") === false, "server error is forbidden (client labels)");
+  assert.ok(html.includes('rpc("tim_lookup_student_by_reg_id"'), "client lookup via RPC");
+  assert.ok(html.includes('rpc("tim_list_students_roster"'), "client roster via RPC");
+  assert.ok(html.includes('"roster-not-authorized"'), "refusal merges nothing, cache kept");
+  assert.equal(F4.timFix23RpcMissing23({ message: "Could not find the function", code: "PGRST202" }), true,
+    "pre-SQL missing detected");
+  assert.equal(F4.timFix23RpcMissing23({ message: "permission denied" }), false,
+    "refusal is not missing");
+  const lookup = extractFn("timGoogleCloudStudentByRegId");
+  assert.ok(lookup.indexOf("tim_lookup_student_by_reg_id") < lookup.indexOf('from("tim_students")'),
+    "RPC first, direct read only as pre-SQL fallback");
+});
+test("cell 40: vault delete SA-only verified_gone, JWT list/get, client wiring matches", () => {
+  assert.ok(sql23.includes("create or replace function public.tim_delete_vault_file(\n  p_code text, p_id text)"),
+    "signature matches client {p_code, p_id}");
+  assert.ok(sql23.includes("'verified_gone'"), "verified gone returned");
+  assert.ok(sql23.includes("tim_validate_code(btrim(p_code)) <> 'Super Admin'"),
+    "SA-proven caller only");
+  assert.ok(sql23.includes("tim_fix23_vault_reader_ok"), "list/get permission server-side");
+  assert.ok(html.includes("_r23.data.verified_gone === true"),
+    "client cloud outcome requires proof");
+  assert.ok(html.includes('rpc("tim_list_vault_files", { p_code: _vCode || "" })'),
+    "no-code JWT sync wired");
 });

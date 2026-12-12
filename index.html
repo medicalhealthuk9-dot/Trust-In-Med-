@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "eb8790ea8ab1";
+  const TIM_BUILD_ID = "3d9f2b72fc12";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1242,6 +1242,46 @@
     if (rpcKind === "ok") return "cloud";
     if (rpcKind === "missing") return "local-only";
     return "failed";
+  }
+  // Batch 4 cell 36: unread is the server's per-reader truth when
+  // present (m.unread), else the legacy read_at. Listing never
+  // marks read; only opening a thread does (explicit RPC).
+  function timFix23MsgUnread23(m, meKind, meRef) {
+    if (!m) return false;
+    const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
+    if (mine) return false;
+    if (typeof m.unread === "boolean") return m.unread;
+    return !m.read_at;
+  }
+  // Batch 4 cell 37: after a successful Rep users fetch, purge
+  // cross-gender / unlinked Student rows already stored on this
+  // device. Cloud rows stay; never-synced rows stay only when
+  // their gender resolves inside the Rep scope; non-student
+  // never-synced rows stay (pre-added staff), synced ones the
+  // cloud no longer returns are dropped by the caller merge.
+  function timFix23RepPurgeLocalUsers23(local, cloudEmails, scope, genderOf) {
+    const list = Array.isArray(local) ? local : [];
+    if (scope !== "boys" && scope !== "girls") {
+      return list.filter(u => u && cloudEmails[String(u.email || "").trim().toLowerCase()]);
+    }
+    return list.filter(u => {
+      if (!u) return false;
+      if (cloudEmails[String(u.email || "").trim().toLowerCase()]) return true;
+      if (u.lastSeen || u.firstSeen) return false;
+      if ((u.role || "Student") !== "Student") return true;
+      const g = typeof genderOf === "function" ? genderOf(u.linkedStudentId || "") : "";
+      const t = String(g || "").trim().toLowerCase()
+        .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+      if (scope === "girls") return ["انثي", "f", "female"].indexOf(t) !== -1;
+      return ["ذكر", "m", "male"].indexOf(t) !== -1;
+    });
+  }
+  // Batch 4 cell 39: an RPC that does not exist yet (pre-SQL #32)
+  // is distinguishable from a refusal — only then may the client
+  // use the old direct read, which the SQL then closes.
+  function timFix23RpcMissing23(err) {
+    const t = String((err && (err.message || err.code)) || err || "");
+    return /PGRST202|Could not find the function|does not exist/i.test(t);
   }
   // Announcement items visible to THIS session (cells 24/26/27),
   // applied at fetch AND render (a cached list from another role
@@ -21442,6 +21482,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         return true; // never synced -> keep
       });
       if (keptLocal.length !== local.length) { local = keptLocal; changed = true; }
+      // FIX 23 cell 37: a Rep device must not KEEP cross-gender /
+      // unlinked student rows an older server sent it. The cloud
+      // list is now gender-scoped; purge what it no longer returns.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative" &&
+          typeof timFix23RepPurgeLocalUsers23 === "function") {
+        const _scope37 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+        const _purged37 = timFix23RepPurgeLocalUsers23(local, cloudEmails, _scope37,
+          function (regId) { return (typeof timFix19StudentGender19 === "function") ? timFix19StudentGender19(regId) : ""; });
+        if (_purged37.length !== local.length) { local = _purged37; changed = true; }
+      }
       rows.forEach(r => {
         const em = timGoogleNormEmail(r.email);
         if (!em) return;
@@ -21461,7 +21511,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           jobVerifiedAt: ("job_verified_at" in r) ? (r.job_verified_at || "") : ((prev && prev.jobVerifiedAt) || ""),
           doctorType: r.doctor_type || (prev && prev.doctorType) || "",
           pracGroup: r.prac_group || (prev && prev.pracGroup) || "",
-          theoGroups: r.theo_groups || (prev && prev.theoGroups) || ""
+          theoGroups: r.theo_groups || (prev && prev.theoGroups) || "",
+          // FIX 23 cell 37: rep_scope rides the list RPCs now; a
+          // cloud value (incl. null = scopeless) is authoritative.
+          repScope: ("rep_scope" in r) ? (r.rep_scope || "") : ((prev && prev.repScope) || "")
         };
         // USERS-HANG FIX 2026-12-07 — ROOT CAUSE: the old code stamped
         // updated_at: new Date().toISOString() onto EVERY merged row
@@ -21474,14 +21527,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // text being typed into its forms on each cycle). Compare only
         // the stable cloud fields, field by field; stamp updated_at
         // only when a stable field really changed.
-        const stableKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "firstSeen", "lastSeen", "codeChangedAt", "personalCodeHash", "hasPersonalCode", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup", "theoGroups"];
+        const stableKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "firstSeen", "lastSeen", "codeChangedAt", "personalCodeHash", "hasPersonalCode", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup", "theoGroups", "repScope"]; // FIX 23 cell 37
         // USERS-HANG FIX 2 2026-12-07 — firstSeen/lastSeen are
         // VOLATILE: every student sign-in rewrites last_seen in the
         // cloud, so counting them as a "change" rebuilt the whole
         // panel (and wiped its forms) on every fetch while the batch
         // was signing in. They are still saved locally, silently —
         // they just never trigger a re-render on their own.
-        const renderKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "codeChangedAt", "personalCodeHash", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup", "theoGroups"];
+        const renderKeys = ["email", "role", "subject", "name", "active", "linkedStudentId", "codeChangedAt", "personalCodeHash", "jobNumber", "jobVerifiedAt", "doctorType", "pracGroup", "theoGroups", "repScope"]; // FIX 23 cell 37
         if (!prev) { merged.updated_at = new Date().toISOString(); local.push(merged); changed = true; }
         else {
           const sameRender = renderKeys.every(function (k) { return String(prev[k] == null ? "" : prev[k]) === String(merged[k] == null ? "" : merged[k]); });
@@ -22748,6 +22801,25 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) return { match: null, cloudError: true };
+      // FIX 23 cell 39: proven RPC first (Google JWT / staff code).
+      // The old direct tim_students read runs ONLY while SQL #32
+      // has not run yet (RPC missing) — the SQL drops the read-all
+      // policies, after which this fallback can never succeed.
+      try {
+        const _code39 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
+        const _rpc39 = await timWithTimeout(supabaseClient.rpc("tim_lookup_student_by_reg_id", { p_reg_id: norm, p_code: _code39 || "" }), 6000);
+        if (_rpc39 && !_rpc39.__timTimeout && !_rpc39.error && _rpc39.data && typeof _rpc39.data === "object") {
+          if (_rpc39.data.ok === false) return { match: null, cloudError: true };
+          if (!_rpc39.data.found) return { match: null, cloudError: false };
+          const d = _rpc39.data.student || {};
+          if (d.active === false) return { match: null, cloudError: false, disabled: true, disabledName: d.name || "" };
+          return { match: { source: "cloud", name: d.name || "", id: String(d.reg_id), group: d.group_name || "", theoGroup: d.theo_group || "", pracGroup: d.prac_group || "", batch: d.batch || "", gender: d.gender || "" }, cloudError: false };
+        }
+        if (_rpc39 && _rpc39.error && !(typeof timFix23RpcMissing23 === "function" && timFix23RpcMissing23(_rpc39.error))) {
+          return { match: null, cloudError: true };
+        }
+        if (_rpc39 && _rpc39.__timTimeout) return { match: null, cloudError: true };
+      } catch (e) { return { match: null, cloudError: true }; }
       const variants = [norm];
       const noZero = norm.replace(/^0+/, "") || "0";
       if (noZero !== norm) variants.push(noZero);
@@ -23090,13 +23162,32 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) return { ok: false, msg: "no-supabase" };
-      let rows = [];
-      for (let from = 0; from < 5000; from += 1000) {
-        const res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender,active").order("reg_id").range(from, from + 999), 6000);
-        if (!res || res.__timTimeout || res.error) return { ok: false, msg: "cloud-error" };
-        const page = res.data || [];
-        rows = rows.concat(page);
-        if (page.length < 1000) break;
+      let rows = null;
+      // FIX 23 cell 39: roster via proven RPC (staff all / Rep
+      // gender-scoped / student refused). A refusal merges NOTHING
+      // and keeps the local cache — never a wipe. Direct read only
+      // while SQL #32 has not run yet (RPC missing).
+      try {
+        const _code39 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
+        const _rpc39 = await timWithTimeout(supabaseClient.rpc("tim_list_students_roster", { p_code: _code39 || "" }), 12000);
+        if (_rpc39 && !_rpc39.__timTimeout && !_rpc39.error && _rpc39.data && typeof _rpc39.data === "object") {
+          if (_rpc39.data.ok === false) return { ok: false, msg: "roster-not-authorized" };
+          if (Array.isArray(_rpc39.data.rows)) rows = _rpc39.data.rows;
+        } else if (_rpc39 && _rpc39.error && !(typeof timFix23RpcMissing23 === "function" && timFix23RpcMissing23(_rpc39.error))) {
+          return { ok: false, msg: "cloud-error" };
+        } else if (_rpc39 && _rpc39.__timTimeout) {
+          return { ok: false, msg: "cloud-error" };
+        }
+      } catch (e) { return { ok: false, msg: "cloud-error" }; }
+      if (!rows) {
+        rows = [];
+        for (let from = 0; from < 5000; from += 1000) {
+          const res = await timWithTimeout(supabaseClient.from("tim_students").select("reg_id,name,group_name,theo_group,prac_group,batch,gender,active").order("reg_id").range(from, from + 999), 6000);
+          if (!res || res.__timTimeout || res.error) return { ok: false, msg: "cloud-error" };
+          const page = res.data || [];
+          rows = rows.concat(page);
+          if (page.length < 1000) break;
+        }
       }
       // FIX 23 cell 16: previous complete cloud list (cache) is the
       // tombstone baseline — read it BEFORE overwriting the cache.
@@ -33375,7 +33466,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const key = otherKind + "|" + String(otherRef) + "|" + String(m.subject || "");
       if (!byKey[key]) { byKey[key] = { key: key, otherKind: otherKind, otherRef: String(otherRef), otherName: otherName, subject: String(m.subject || ""), items: [], unread: 0, lastAt: "" }; order.push(byKey[key]); }
       byKey[key].items.push(m);
-      if (!mine && !m.read_at) byKey[key].unread++;
+      if (typeof timFix23MsgUnread23 === "function" ? timFix23MsgUnread23(m, meKind, meRef) : (!mine && !m.read_at)) byKey[key].unread++; // FIX 23 cell 36
       if (!byKey[key].lastAt || String(m.created_at || "") > byKey[key].lastAt) byKey[key].lastAt = String(m.created_at || "");
     });
     order.forEach(t => t.items.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || ""))));
@@ -33520,15 +33611,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const m = await timLfRpc("tim_list_my_messages", { p_kind: "doctor", p_ref: String(b.name), p_code: code || "", p_reg_id: "" }, 10000);
         if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
         else if (m && m.kind === "missing") timFix12MsgState.kind = "missing";
-        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = (String(m.data.error || "").indexOf("private_code") !== -1) ? "privatecode" : "auth";
+        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = (String(m.data.error || "").indexOf("doctor_identity") !== -1 || String(m.data.error || "").indexOf("private_code") !== -1) ? "privatecode" : "auth"; // FIX 23 cell 35
         else timFix12MsgState.kind = "error";
       } else if (role === "rep") {
+        // FIX 23 cell 34: a Rep is proven by his Google JWT
+        // (server reads role+rep_scope); NO code is asked, ever.
+        // Admin/SA pass their session code = labelled oversight.
         const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
-        if (!code) { timFix12MsgState.kind = "nocode"; timFix12MsgState.loading = false; return; }
-        const m = await timLfRpc("tim_list_my_messages", { p_kind: "rep", p_ref: "rep", p_code: code, p_reg_id: "" }, 10000);
+        const m = await timLfRpc("tim_list_my_messages", { p_kind: "rep", p_ref: "rep", p_code: code || "", p_reg_id: "" }, 10000);
         if (m && m.ok && Array.isArray(m.data)) { timFix12MsgState.msgs = m.data; timFix12MsgState.kind = "ok"; }
         else if (m && m.kind === "missing") timFix12MsgState.kind = "missing";
-        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = "auth";
+        else if (m && m.data && m.data.ok === false) timFix12MsgState.kind = (m.data.error === "rep_scope_required") ? "noscope" : "auth";
         else timFix12MsgState.kind = "error";
       }
     } catch (e) { timFix12MsgState.kind = "error"; }
@@ -33548,10 +33641,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (r && r.kind === "missing") { showToast("المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql.", "error"); return false; }
     if (!r || !r.ok || !r.data || r.data.ok === false) {
       const err = (r && r.data && r.data.error) || "error";
-      const msg = err === "recipient_not_in_scope" ? "هذا الدكتور ليس دكتور مجموعتك — اختر دكتوراً من مجموعتك فقط."
-        : err === "doctor_private_code_required" ? "المراسلة للدكتور تحتاج رمزه الخاص — ادخل برمزك الخاص أولاً."
+      const msg = err === "recipient_not_in_scope" ? "هذا المستلم خارج نطاقك — تراسل مجموعتك/جنسك فقط."
+        : (err === "doctor_identity_required" || err === "doctor_private_code_required") ? "تعذّر إثبات هويتك كدكتور من جلستك الحالية — سجّل دخولك برقم الوظيفة أو رمزك الخاص ثم حاول."
+        : err === "rep_scope_required" ? "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (عيال/بنات) أولاً."
+        : err === "rep_mailbox_unknown" ? "تعذّر تحديد صندوق مندوب جنسك من بياناتك في السحابة — أخبر المندوب أو الإدارة لتصحيح مجموعتك."
         : err === "auth_required" ? "انتهت الجلسة — سجّل دخولك من جديد."
-        : "تعذّر إرسال الرسالة — لم يُحفظ شيء، أعد المحاولة.";
+        : "تعذّر إرسال الرسالة — لم يُحفظ شيء، أعد المحاولة."; // FIX 23 cells 34-35
       showToast(msg, "error");
       return false;
     }
@@ -33569,15 +33664,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       ? "تراسل دكتور مجموعتك فقط (حسب مادته ومجموعتك) أو المندوب — لا مراسلة بين الطلاب، ولا يرى رسالتك إلا من راسلته."
       : role === "doctor"
       ? "رسائل طلاب مجموعتك فقط — كل رسالة من طالب في نطاقك. الرد يصل الطالب نفسه فقط."
-      : "رسائل الطلاب الموجّهة إلى المندوب فقط — رسائل الدكاترة الخاصة لا تظهر هنا.";
+      : (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"))
+      ? "إشراف الإدارة: رسائل الطلاب إلى مندوب العيال ومندوبة البنات معاً — قراءتك هنا لا تُعلّم رسائل المندوب كمقروءة عنده."
+      : "رسائل طلاب جنسك إلى صندوقك فقط — رسائل الجنس الآخر ورسائل الدكاترة الخاصة لا تظهر هنا."; // FIX 23 cell 34
     let body = "";
     if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ المراسلة غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql في Supabase.</p>`;
     else if (st.kind === "nolink") body = `<p class="text-[11px] text-slate-500">اربط رقم القيد أولاً للمراسلة.</p>`;
     else if (st.kind === "nobind") body = `<p class="text-[11px] text-slate-500">اختر بطاقتك أولاً لعرض رسائل طلابك.</p>`;
-    else if (st.kind === "privatecode") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">صندوق رسائلك يحتاج رمزك الخاص — دخلت بالرمز الموحّد للدكاترة، وهو لا يثبت هويتك. ادخل برمزك الخاص من صفحة الدخول.</p>`;
+    else if (st.kind === "privatecode") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر إثبات هويتك كدكتور من جلستك الحالية — ادخل برقم الوظيفة أو رمزك الخاص (الرمز الموحّد للدكاترة لا يثبت هويتك).</p>`;
+    else if (st.kind === "noscope") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">حسابك بلا نطاق محدد — لا يظهر أي صندوق رسائل حتى يحدّد السوبر أدمن نطاقك (مندوب عيال / مندوبة بنات).</p>`; // FIX 23 cells 34-35
     else if (st.kind === "auth" || st.kind === "nocode") body = (role === "rep" && typeof ui !== "undefined" && ui && ui.role === "Representative")
-      ? `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">جلستك كمـندوب مفعّلة — صندوق الرسائل لا يعمل بعد بجلسة Google المحفوظة (يحتاج تحديثاً من الخادم). لن نطلب منك رمزاً؛ بقية أدوات المندوب تعمل بجلستك الحالية.</p>`
-      : `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك أولاً لعرض الرسائل.</p>`;
+      ? `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر فتح صندوق رسائلك بجلستك الحالية — إن استمر ذلك فتحديث الخادم (SQL #32) لم يُشغَّل بعد. لن نطلب منك رمزاً أبداً.</p>`
+      : `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك أولاً لعرض الرسائل.</p>`; // FIX 23 cell 34
     else if (!st.msgs) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب الرسائل من السحابة…</p>`;
     else {
       const meKind = role === "rep" ? "rep" : role;
@@ -34038,9 +34136,41 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
     const mr = document.getElementById("tim-fix12-msg-refresh");
     if (mr) mr.addEventListener("click", async () => { timFix12MsgState.msgs = null; timFix12MsgState.contacts = null; await timFix12MsgLoad(mr.getAttribute("data-fix12-role") || "student", true); renderApp(); });
-    document.querySelectorAll("[data-fix12-thread]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-fix12-thread]").forEach(b => b.addEventListener("click", async () => {
       timFix12MsgState.openThread = b.getAttribute("data-fix12-thread");
       renderApp();
+      // FIX 23 cell 36: opening a thread is the explicit mark-read
+      // (listing alone never marks). Per-reader on the server, so
+      // Admin oversight reading cannot clear a Rep's unread.
+      try {
+        const role36 = b.getAttribute("data-fix12-role") || timFix12MsgState.role || "student";
+        const meRef36 = role36 === "student" ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "")
+          : role36 === "doctor" ? String((((typeof timBoundDoctor === "function") ? timBoundDoctor() : null) || {}).name || "")
+          : "rep";
+        const open36 = timFix12GroupThreads(timFix12MsgState.msgs || [], role36 === "rep" ? "rep" : role36, meRef36)
+          .find(t => t.key === timFix12MsgState.openThread);
+        if (open36 && open36.unread) {
+          const code36 = role36 === "student" ? timFix12StudentCode()
+            : role36 === "doctor" ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
+            : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+          const r36 = await timLfRpc("tim_mark_my_messages_read", {
+            p_kind: role36, p_ref: meRef36, p_code: code36 || "",
+            p_reg_id: role36 === "student" ? meRef36 : "",
+            p_other_kind: open36.otherKind, p_other_ref: open36.otherRef,
+            p_subject: open36.subject || ""
+          }, 10000);
+          if (r36 && r36.ok && r36.data && r36.data.ok) {
+            (timFix12MsgState.msgs || []).forEach(m => {
+              if (m && m.sender_kind === open36.otherKind &&
+                  String(m.sender_ref) === String(open36.otherRef) &&
+                  String(m.subject || "") === String(open36.subject || "")) {
+                m.unread = false; m.read_at = m.read_at || new Date().toISOString();
+              }
+            });
+            renderApp();
+          }
+        }
+      } catch (e) {}
     }));
     document.querySelectorAll("[data-fix12-thread-close]").forEach(b => b.addEventListener("click", () => { timFix12MsgState.openThread = null; renderApp(); }));
     const mf = document.getElementById("tim-fix12-msg-form");
@@ -35045,9 +35175,10 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
       return;
     }
     try {
+      // FIX 23 cell 40: no-code roles (Rep/Admin Google) sync via
+      // their proven JWT — the server accepts it; never ask a code.
       const _vCode = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
-      if (!_vCode) { if (!silent) showToast("انتهت الجلسة — سجّل دخولك من جديد لمزامنة ملفات الدفعة.", "warning"); return; }
-      const _vr = await supabaseClient.rpc("tim_list_vault_files", { p_code: _vCode });
+      const _vr = await supabaseClient.rpc("tim_list_vault_files", { p_code: _vCode || "" });
       if (!_vr || _vr.error) throw (_vr && _vr.error) || new Error("rpc failed");
       const data = _vr.data;
       if (data && data.ok === false) throw new Error(data.error || "refused");
@@ -35471,7 +35602,8 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
         const _code23 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
         if (supabaseClient && _code23) {
           const _r23 = await supabaseClient.rpc("tim_delete_vault_file", { p_code: _code23, p_id: id });
-          if (_r23 && !_r23.error && !(_r23.data && _r23.data.ok === false)) _kind23 = "ok";
+          // FIX 23 cell 40: cloud only on verified_gone proof.
+          if (_r23 && !_r23.error && _r23.data && _r23.data.ok === true && _r23.data.verified_gone === true) _kind23 = "ok";
           else if (_r23 && _r23.error && /PGRST202|does not exist|Could not find the function/i.test((_r23.error.message || "") + " " + (_r23.error.code || ""))) _kind23 = "missing";
           else _kind23 = "error";
         }
