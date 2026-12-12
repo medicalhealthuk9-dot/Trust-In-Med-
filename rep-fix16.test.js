@@ -474,9 +474,13 @@ section("12. Static wiring — the features are actually connected");
   })());
   check("L: doctor «تحضير سريع» (mark-all-present) exists — not rebuilt", html.indexOf("timatt-all-present") !== -1 && html.indexOf("✓✓ الكل حاضر") !== -1);
   check("L: rotation UI calls the existing tim_set_codes (no new RPC)", html.indexOf('timLfRpc("tim_set_codes"') !== -1);
-  check("L: rotation UI never renders a code value (password fields only)", (function () {
-    const src = extractFn(html, "timFix16RotationHtml16");
-    return src.indexOf('type="password"') !== -1 && src.indexOf("value=") === -1;
+  check("L: rotation UI password fields by default (A4 wizard show-toggle only)", (function () {
+    // Bundle A4 superseded the all-fields form with a guided wizard:
+    // inputs are password unless the SA taps show; typed values live
+    // in memory only so step navigation does not lose them.
+    const src = extractFn(html, "timA4WizardHtml");
+    return src.indexOf('"password"') !== -1 && src.indexOf("tim-a4-show") !== -1
+      && extractFn(html, "timFix16RotationHtml16").indexOf("timA4WizardHtml") !== -1;
   })());
   check("L: the templates page offers a new-holder preview per role", html.indexOf("tim-fix16-templates-preview-role") !== -1);
   // Session code untouched by Fix 16 (hard constraint).

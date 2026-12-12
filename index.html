@@ -466,6 +466,9 @@
     <button id="switch-to-rep-quick" type="button" class="text-[#7C83FD] underline font-bold hover:text-[#5B63F6]">تغيير الصلاحية</button>
   </div>
 
+  <!-- BUNDLE A4: rotation reminder (SA/Admin only, dismiss per session) -->
+  <div id="tim-a4-banner" role="status" class="hidden bg-amber-50 border-b border-amber-300 px-4 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2"></div>
+
   <!-- WORKSPACE BODY -->
   <div class="flex flex-1 min-h-0 relative">
 
@@ -915,7 +918,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "9ba5414ee1f5";
+  const TIM_BUILD_ID = "9a9248f1cd17";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -2409,6 +2412,485 @@
     (Array.isArray(rotatedRoles) ? rotatedRoles : []).forEach(r => { have[String(r)] = 1; });
     return !(["student", "doctor", "admin", "superNew"].every(r => have[r] || have[r.replace("superNew", "super")]));
   }
+
+  // ============================================================ BUNDLE A4
+  // Rotation wizard polish (2026-12-13, owner approved Bundle A).
+  // Guided SA-only wizard over the EXISTING tim_set_codes RPC
+  // (bcrypt after SQL #43): Super Admin first, then Admin, Doctor,
+  // Student; current SA proof once; strength meter; generate-strong
+  // suggestion (crypto random, editable, memory-only — never stored
+  // or logged); summary before one atomic apply; verified version
+  // result. Reminder banner for SA/Admin until the cloud proves all
+  // four roles rotated (SQL #44 tim_a4_rotation_status; before #44
+  // the tim_codes_info version is the fallback and anything it
+  // cannot prove is labelled unknown, never claimed). Session
+  // survival: this device keeps working (in-memory session code
+  // refreshed + fresh device token issued against the new
+  // fingerprint); other shared-code device sessions are revoked by
+  // the fingerprint change and need the new code once; Google and
+  // personal codes are unaffected. No code/hash value is ever
+  // rendered, persisted, or logged by this block.
+  const TIM_A4_ORDER = ["superNew", "admin", "doctor", "student"];
+  const TIM_A4_LABELS = { superNew: "السوبر أدمن", admin: "الآدمن", doctor: "الدكتور", student: "الطالب" };
+  const timA4State = { open: false, step: 0, values: {}, keep: {}, show: {},
+    status: null, statusFetched: false, fetching: false, dismissed: false,
+    busy: false, msg: "", msgKind: "", done: null, listeners: false };
+  function timA4Strength(code) {
+    const c = String(code || "").trim();
+    let classes = 0;
+    if (/[a-z]/.test(c)) classes++;
+    if (/[A-Z]/.test(c)) classes++;
+    if (/[0-9]/.test(c)) classes++;
+    if (/[^A-Za-z0-9]/.test(c)) classes++;
+    const weak = (typeof timFix23WeakCode23 === "function") ? timFix23WeakCode23(c) : c.length < 8;
+    const reasons = [];
+    if (c.length < 8) reasons.push("8 أحرف على الأقل");
+    else if (c.length < 12) reasons.push("الأطول أقوى (12+ أفضل)");
+    if (classes < 3) reasons.push("اخلط حروفاً وأرقاماً ورمزاً");
+    if (weak && c.length >= 8) reasons.push("رمز متوقّع أو متكرر — غيّره");
+    let score = 0;
+    if (!weak) {
+      score = 1;
+      if (c.length >= 10) score++;
+      if (c.length >= 14) score++;
+      if (classes >= 3) score++;
+      if (classes >= 4 && c.length >= 12) score++;
+      if (score > 4) score = 4;
+    }
+    const labels = ["ضعيف", "مقبول", "جيد", "قوي", "ممتاز"];
+    return { weak: weak, score: score, label: labels[score], classes: classes,
+      length: c.length, reasons: reasons };
+  }
+  function timA4Generate() {
+    const pools = ["abcdefghjkmnpqrstuvwxyz", "ABCDEFGHJKMNPQRSTUVWXYZ", "23456789", "!@#$%&*?"];
+    const all = pools.join("");
+    const pick = function (pool) {
+      const buf = new Uint32Array(1);
+      const limit = Math.floor(4294967296 / pool.length) * pool.length;
+      do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+      return pool[buf[0] % pool.length];
+    };
+    const chars = [];
+    pools.forEach(p => { chars.push(pick(p)); chars.push(pick(p)); });
+    while (chars.length < 16) chars.push(pick(all));
+    for (let i = chars.length - 1; i > 0; i--) {
+      const buf = new Uint32Array(1); crypto.getRandomValues(buf);
+      const j = buf[0] % (i + 1);
+      const t = chars[i]; chars[i] = chars[j]; chars[j] = t;
+    }
+    return chars.join("");
+  }
+  function timA4WizardValid(input) {
+    const inp = Object.assign({}, input || {});
+    TIM_A4_ORDER.forEach(r => { if (inp["keep_" + r]) { inp[r] = ""; inp[r + "2"] = ""; } });
+    const v = timFix23RotationValid23(inp);
+    return { ok: v.ok, errors: v.errors, toSend: v.toSend,
+      changedRoles: v.changedRoles, order: TIM_A4_ORDER.slice(),
+      allFour: v.changedRoles.length === 4 };
+  }
+  function timA4StatusDecision(status, role, dismissed) {
+    const hide = { show: false, kind: "none", text: "" };
+    if (role !== "Super Admin" && role !== "Admin") return hide;
+    if (dismissed) return hide;
+    const st = status || {};
+    if (st.known && st.allRotated) return hide;
+    if (!st.known && st.localAllFour) return hide;
+    if (st.known) return { show: true, kind: "needs",
+      text: "سجل السحابة لا يثبت تدوير رموز الدخول الأربعة كلها بعد — أكمل التدوير من الإعدادات (السوبر أدمن أولاً) حتى تتوقف الرموز القديمة." };
+    if (Number(st.version) === 1) return { show: true, kind: "needs",
+      text: "رموز الدخول ما زالت على نسخة البداية ولم تُدوَّر بعد — دوّرها من الإعدادات (السوبر أدمن أولاً)." };
+    return { show: true, kind: "unknown",
+      text: "حالة تدوير رموز الدخول غير معروف من السحابة بعد — تعذّر التحقق الكامل، فراجع بطاقة التدوير في الإعدادات ولا تعتبر الرموز مُدوَّرة حتى يثبت ذلك." };
+  }
+  function timA4ErrorText(err, kind) {
+    const e = String(err || "");
+    if (/weak_code/i.test(e)) return "رفض الخادم رمزاً ضعيفاً — اختر رمزاً أقوى (8+ وليس متوقعاً). لم يتغيّر أي رمز.";
+    if (/duplicate_code/i.test(e)) return "رفض الخادم التدوير: لا يجوز أن يتساوى رمز دور مع رمز آخر — اختر رمزاً مختلفاً لكل دور. لم يتغيّر أي رمز.";
+    if (/incorrect|current super/i.test(e)) return "رمز السوبر أدمن الحالي غير صحيح — لم يتغيّر أي رمز.";
+    if (kind === "missing" || /PGRST202|does not exist|schema cache/i.test(e))
+      return "وظيفة تدوير الرموز غير مهيأة في السحابة بعد (SQL) — لم يتغيّر أي رمز.";
+    return "تعذّر التدوير من السحابة — لم يتم تغيير أي شيء، تحقق من الاتصال وحاول مجدداً.";
+  }
+  function timA4Role() {
+    try { return (typeof ui !== "undefined" && ui && ui.role) ? String(ui.role) : ""; } catch (e) { return ""; }
+  }
+  function timA4LocalAllFour() {
+    try {
+      const roles = JSON.parse(localStorage.getItem("tim_codes_rotated_roles90") || "[]");
+      return !(typeof timFix23HealthWeak23 === "function" && timFix23HealthWeak23(roles));
+    } catch (e) { return false; }
+  }
+  async function timA4FetchStatus(force) {
+    const role = timA4Role();
+    if (role !== "Super Admin" && role !== "Admin") return null;
+    if (timA4State.fetching) return timA4State.status;
+    if (timA4State.statusFetched && !force) return timA4State.status;
+    timA4State.fetching = true;
+    try {
+      let status = null;
+      try {
+        const code = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+        const r = await timLfRpc("tim_a4_rotation_status", { p_code: code }, 8000);
+        if (r && r.ok && r.data && r.data.ok) {
+          status = { known: true, version: Number(r.data.codes_version) || 0,
+            updatedAt: r.data.updated_at || null,
+            lastRotatedAt: r.data.last_rotated_at || null,
+            rotatedRoles: Array.isArray(r.data.rotated_roles) ? r.data.rotated_roles : [],
+            allRotated: !!r.data.all_rotated };
+        }
+      } catch (e) { status = null; }
+      if (!status) {
+        // SQL #44 not run yet (or cloud unreachable): fall back to
+        // the version-only tim_codes_info. It can prove "never
+        // rotated" (bootstrap version 1) but never "all four
+        // rotated" — that stays honestly unknown.
+        let info = null;
+        try { if (typeof timCodesInfo === "function") info = await timCodesInfo(); } catch (e) { info = null; }
+        status = { known: false, version: info ? Number(info.version) : null,
+          updatedAt: info ? (info.updatedAt || null) : null,
+          lastRotatedAt: null, rotatedRoles: [], allRotated: false,
+          localAllFour: timA4LocalAllFour() };
+      }
+      timA4State.status = status;
+      timA4State.statusFetched = true;
+      try { timA4BannerRender(); } catch (e) {}
+      try {
+        const line = document.getElementById("tim-a4-status-line");
+        if (line) line.textContent = timA4StatusLine();
+      } catch (e) {}
+      return status;
+    } finally { timA4State.fetching = false; }
+  }
+  function timA4FmtDate(iso) {
+    try {
+      const t = Date.parse(String(iso || ""));
+      if (!isFinite(t)) return "";
+      return new Date(t).toLocaleDateString("ar", { year: "numeric", month: "long", day: "numeric" });
+    } catch (e) { return ""; }
+  }
+  function timA4StatusLine() {
+    const st = timA4State.status;
+    if (!st) return "حالة التدوير: جارٍ التحقق من السحابة…";
+    if (st.known) {
+      const when = timA4FmtDate(st.lastRotatedAt);
+      return "آخر تدوير مسجل في السحابة: " + (when || "لا يوجد بعد")
+        + " — نسخة الرموز " + String(st.version || "—")
+        + " — الأدوار المُدوَّرة: " + String((st.rotatedRoles || []).length) + " من 4"
+        + (st.allRotated ? " ✓ اكتمل تدوير الأربعة" : " — لم يكتمل تدوير الأربعة بعد");
+    }
+    if (Number(st.version) === 1) return "آخر تدوير: لا يوجد — الرموز على نسخة البداية (النسخة 1) ولم تُدوَّر بعد.";
+    if (st.version) return "نسخة الرموز في السحابة: " + String(st.version)
+      + (timA4FmtDate(st.updatedAt) ? " — آخر تحديث: " + timA4FmtDate(st.updatedAt) : "")
+      + " — إثبات تدوير الأربعة كلها غير متاح قبل SQL #44، فلا نعتبره مكتملاً إلا بسجل هذا الجهاز.";
+    return "حالة التدوير غير معروف — تعذّر الوصول إلى السحابة للتحقق.";
+  }
+  function timA4BannerRender() {
+    try {
+      const el = document.getElementById("tim-a4-banner");
+      if (!el) return;
+      const role = timA4Role();
+      if (role !== "Super Admin" && role !== "Admin") { el.classList.add("hidden"); return; }
+      if (!timA4State.statusFetched && !timA4State.fetching) {
+        el.classList.add("hidden");
+        timA4FetchStatus(false);
+        return;
+      }
+      const d = timA4StatusDecision(timA4State.status, role, timA4State.dismissed);
+      if (!d.show) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+      el.innerHTML = '<span class="font-semibold">🔑 ' + escapeHtml(d.text) + "</span>"
+        + '<span class="flex items-center gap-2 shrink-0">'
+        + (role === "Super Admin"
+          ? '<button id="tim-a4-banner-open" type="button" class="bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1 rounded-lg text-xs">دوّر الآن</button>'
+          : '<span class="text-[11px] font-bold">التدوير بيد السوبر أدمن وحده</span>')
+        + '<button id="tim-a4-banner-dismiss" type="button" aria-label="إخفاء التنبيه لهذه الجلسة" class="underline font-bold text-xs">إخفاء لهذه الجلسة</button>'
+        + "</span>";
+      el.classList.remove("hidden");
+    } catch (e) {}
+  }
+  function timA4Capture() {
+    try {
+      const get = id => { const el = document.getElementById(id); return el ? el.value : null; };
+      const cur = get("tim-a4-current");
+      if (cur !== null) timA4State.values.currentSuper = cur;
+      TIM_A4_ORDER.forEach(r => {
+        const a = get("tim-a4-" + r), b = get("tim-a4-" + r + "2");
+        if (a !== null) timA4State.values[r] = a;
+        if (b !== null) timA4State.values[r + "2"] = b;
+        const keep = document.getElementById("tim-a4-keep-" + r);
+        if (keep) timA4State.keep[r] = !!keep.checked;
+      });
+    } catch (e) {}
+  }
+  function timA4InputValues() {
+    const v = Object.assign({}, timA4State.values);
+    TIM_A4_ORDER.forEach(r => { v["keep_" + r] = !!timA4State.keep[r]; });
+    return v;
+  }
+  function timA4StepError(step) {
+    const v = timA4InputValues();
+    if (step === 0) return String(v.currentSuper || "").trim() ? "" : "اكتب رمز السوبر أدمن الحالي أولاً (للتأكيد مرة واحدة).";
+    if (step >= 1 && step <= 4) {
+      const r = TIM_A4_ORDER[step - 1];
+      if (timA4State.keep[r]) return "";
+      const a = String(v[r] || "").trim(), b = String(v[r + "2"] || "").trim();
+      if (!a && !b) return "اكتب رمزاً جديداً لـ" + TIM_A4_LABELS[r] + " أو اختر «إبقاء الحالي».";
+      if (timA4Strength(a).weak) return "رمز " + TIM_A4_LABELS[r] + " ضعيف أو قصير — اختر رمزاً أقوى (8+ وليس متوقعاً) أو استخدم «اقترح رمزاً قوياً».";
+      if (a !== b) return "تأكيد رمز " + TIM_A4_LABELS[r] + " غير مطابق.";
+      if (a === String(v.currentSuper || "").trim() && r !== "superNew")
+        return "لا يجوز أن يساوي رمز " + TIM_A4_LABELS[r] + " رمز السوبر أدمن الحالي.";
+      if (r === "superNew" && a === String(v.currentSuper || "").trim())
+        return "الرمز الجديد للسوبر أدمن هو نفسه الحالي — اختر رمزاً مختلفاً أو «إبقاء الحالي».";
+      for (const other of TIM_A4_ORDER) {
+        if (other === r || timA4State.keep[other]) continue;
+        if (a && a === String(v[other] || "").trim())
+          return "لا يجوز أن يتساوى رمز " + TIM_A4_LABELS[r] + " مع رمز " + TIM_A4_LABELS[other] + " — رمز مختلف لكل دور.";
+      }
+      return "";
+    }
+    return "";
+  }
+  function timA4MeterHtml(role) {
+    const code = String(timA4State.values[role] || "");
+    if (!code) return '<div id="tim-a4-meter" class="text-[11px] text-slate-400" aria-live="polite">مقياس القوة يظهر أثناء الكتابة.</div>';
+    const s = timA4Strength(code);
+    const bars = [1, 2, 3, 4].map(i =>
+      '<span class="inline-block h-2 flex-1 rounded ' + (i <= s.score ? (s.score <= 1 ? "bg-rose-500" : s.score === 2 ? "bg-amber-500" : "bg-emerald-500") : "bg-slate-200") + '"></span>').join("");
+    return '<div id="tim-a4-meter" aria-live="polite"><div class="flex gap-1" role="img" aria-label="قوة الرمز: '
+      + escapeHtml(s.label) + '">' + bars + '</div><div class="text-[11px] font-bold '
+      + (s.weak ? "text-rose-600" : "text-emerald-700") + '">القوة: ' + escapeHtml(s.label)
+      + " (" + s.length + " حرفاً، " + s.classes + " أنواع)"
+      + (s.reasons.length ? " — " + escapeHtml(s.reasons.join("، ")) : "") + "</div></div>";
+  }
+  function timA4WizardHtml() {
+    if (timA4Role() !== "Super Admin") return "";
+    const st = timA4State;
+    if (st.done) {
+      return '<div dir="rtl" class="space-y-2" id="tim-a4-summary">'
+        + '<p class="text-sm font-extrabold text-emerald-700" tabindex="-1" data-a4-focus>✓ تم التدوير وتأكد من السحابة — نسخة الرموز الجديدة: ' + escapeHtml(String(st.done.version)) + "</p>"
+        + '<p class="text-[11px] leading-relaxed text-slate-600">' + escapeHtml(st.done.note) + "</p>"
+        + '<button id="tim-a4-done-close" type="button" class="text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-xl">تم</button></div>';
+    }
+    if (!st.open) {
+      return '<div dir="rtl" class="space-y-2">'
+        + '<p class="text-[11px] leading-relaxed text-slate-600">معالج موجّه خطوة بخطوة: <strong>ابدأ بالسوبر أدمن أولاً</strong> ثم الآدمن ثم الدكتور ثم الطالب. الرموز لا تظهر أبداً وتُحفظ مشفّرة فقط في السحابة، والجديد يعمل فوراً والقديم يتوقف فوراً. جلستك على هذا الجهاز تستمر دون إعادة إدخال؛ من يدخل بالرمز المشترك المُغيَّر من جهاز آخر سيُطلب منه الرمز الجديد مرة واحدة، وجلسات Google والرمز الشخصي لا تتأثر.</p>'
+        + '<button id="tim-a4-open" type="button" class="text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 px-4 py-2 rounded-xl">🔄 بدء معالج تدوير الرموز</button></div>';
+    }
+    const stepNames = ["التأكيد", "السوبر أدمن", "الآدمن", "الدكتور", "الطالب", "الملخص والتطبيق"];
+    let body = "";
+    if (st.step === 0) {
+      body = '<label for="tim-a4-current" class="block text-[11px] font-bold text-slate-600 mb-1">رمز السوبر أدمن الحالي (للتأكيد مرة واحدة — لن يظهر)</label>'
+        + '<input id="tim-a4-current" type="' + (st.show.current ? "text" : "password") + '" autocomplete="current-password" data-a4-focus aria-label="رمز السوبر أدمن الحالي" placeholder="اكتب رمز السوبر أدمن الحالي" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-en" value="' + escapeHtml(String(st.values.currentSuper || "")) + '" />'
+        + '<button id="tim-a4-show" data-role="current" type="button" aria-label="إظهار أو إخفاء الرمز الحالي" class="text-[11px] font-bold text-[#5B63F6] underline mt-1">' + (st.show.current ? "🙈 إخفاء" : "👁 إظهار") + "</button>"
+        + '<p class="text-[11px] text-slate-500 mt-1">الترتيب: السوبر أدمن أولاً، ثم الآدمن، ثم الدكتور، ثم الطالب. يمكنك إبقاء أي رمز كما هو، لكن التنبيه يبقى حتى تُدوَّر الأربعة كلها.</p>';
+    } else if (st.step >= 1 && st.step <= 4) {
+      const r = TIM_A4_ORDER[st.step - 1];
+      const keep = !!st.keep[r];
+      body = '<div class="flex items-center justify-between gap-2"><label for="tim-a4-' + r + '" class="block text-[11px] font-bold text-slate-600">رمز ' + TIM_A4_LABELS[r] + ' الجديد</label>'
+        + '<label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600"><input id="tim-a4-keep-' + r + '" type="checkbox" ' + (keep ? "checked" : "") + ' /> إبقاء الحالي</label></div>'
+        + '<input id="tim-a4-' + r + '" type="' + (st.show[r] ? "text" : "password") + '" autocomplete="new-password" data-a4-focus aria-label="رمز ' + TIM_A4_LABELS[r] + ' الجديد" placeholder="الرمز الجديد (8 أحرف فأكثر)" ' + (keep ? "disabled" : "") + ' class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-en disabled:opacity-40" value="' + escapeHtml(String(st.values[r] || "")) + '" />'
+        + timA4MeterHtml(r)
+        + '<label for="tim-a4-' + r + '2" class="block text-[11px] font-bold text-slate-600 mt-2 mb-1">تأكيد رمز ' + TIM_A4_LABELS[r] + '</label>'
+        + '<input id="tim-a4-' + r + '2" type="' + (st.show[r] ? "text" : "password") + '" autocomplete="new-password" aria-label="تأكيد رمز ' + TIM_A4_LABELS[r] + '" placeholder="أعد كتابة الرمز الجديد" ' + (keep ? "disabled" : "") + ' class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-en disabled:opacity-40" value="' + escapeHtml(String(st.values[r + "2"] || "")) + '" />'
+        + '<div class="flex flex-wrap gap-3 mt-1.5">'
+        + '<button id="tim-a4-show" data-role="' + r + '" type="button" aria-label="إظهار أو إخفاء رمز ' + TIM_A4_LABELS[r] + '" class="text-[11px] font-bold text-[#5B63F6] underline">' + (st.show[r] ? "🙈 إخفاء" : "👁 إظهار") + "</button>"
+        + '<button id="tim-a4-generate" data-role="' + r + '" type="button" aria-label="اقتراح رمز قوي لـ' + TIM_A4_LABELS[r] + '" class="text-[11px] font-bold text-emerald-700 underline">🎲 اقترح رمزاً قوياً (يمكنك تعديله)</button></div>'
+        + '<p class="text-[11px] text-slate-500">الرمز المقترح يُولَّد على جهازك فقط ولا يُحفظ في أي مكان — انسخه واحفظه عندك قبل التطبيق إن استخدمته.</p>'
+        + (r === "superNew" ? '<p class="text-[11px] font-bold text-amber-800">تنبيه: إن غيّرت رمز السوبر أدمن فسيصبح هو رمزك الجديد فوراً — احفظه قبل التطبيق. جلستك هنا تستمر دون إعادة إدخال.</p>' : "");
+    } else {
+      const v = timA4WizardValid(timA4InputValues());
+      const rows = TIM_A4_ORDER.map(r => {
+        const changed = v.changedRoles.indexOf(r) !== -1;
+        const s = changed ? timA4Strength(String(st.values[r] || "")) : null;
+        return '<li class="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2"><span class="text-[11px] font-bold text-slate-700">' + TIM_A4_LABELS[r] + '</span><span class="text-[11px] font-bold ' + (changed ? "text-emerald-700" : "text-slate-400") + '">'
+          + (changed ? "سيتغيّر — القوة: " + escapeHtml(s.label) : "يبقى كما هو") + "</span></li>";
+      }).join("");
+      body = '<div id="tim-a4-summary" class="space-y-2"><p class="text-[11px] font-bold text-slate-700" tabindex="-1" data-a4-focus>ملخص قبل التطبيق — لا تظهر الرموز نفسها هنا أبداً:</p>'
+        + '<ul class="space-y-1.5">' + rows + "</ul>"
+        + (v.allFour ? '<p class="text-[11px] font-bold text-emerald-700">الأربعة كلها ستتغيّر — بهذا يكتمل التدوير ويختفي التنبيه.</p>'
+          : '<p class="text-[11px] font-bold text-amber-800">تنبيه: لن تتغيّر الرموز الأربعة كلها — يبقى تنبيه التدوير حتى تكتمل.</p>')
+        + '<p class="text-[11px] leading-relaxed text-slate-600">عند التطبيق: الرموز الجديدة تعمل فوراً على كل الأجهزة والقديمة تتوقف. جلستك على هذا الجهاز تستمر دون إعادة إدخال. جلسات الأجهزة الأخرى بالرمز المشترك المُغيَّر تنتهي وسيُطلب الرمز الجديد مرة واحدة عند الدخول التالي؛ جلسات Google والرمز الشخصي ورقم وظيفة الدكتور لا تتأثر. التطبيق عملية سحابية واحدة: إما تنجح كلها أو لا يتغيّر شيء.</p></div>';
+    }
+    const isSummary = st.step === 5;
+    return '<div dir="rtl" class="space-y-2.5">'
+      + '<ol class="flex flex-wrap gap-1" aria-label="خطوات المعالج">'
+      + stepNames.map((n, i) => '<li aria-current="' + (i === st.step ? "step" : "false") + '" class="text-[10px] font-bold px-2 py-1 rounded-full ' + (i === st.step ? "bg-amber-600 text-white" : i < st.step ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500") + '">' + (i + 1) + ". " + n + "</li>").join("")
+      + "</ol>" + body
+      + (st.msg ? '<p id="tim-a4-msg" role="alert" aria-live="assertive" class="text-[11px] font-bold ' + (st.msgKind === "ok" ? "text-emerald-700" : "text-rose-600") + '">' + escapeHtml(st.msg) + "</p>" : '<p id="tim-a4-msg" aria-live="polite" class="text-[11px] font-bold text-slate-400"></p>')
+      + '<div class="flex flex-wrap gap-2 items-center">'
+      + (st.step > 0 ? '<button id="tim-a4-back" type="button" class="text-xs font-bold text-slate-700 bg-slate-100 border border-slate-300 px-4 py-2 rounded-xl">رجوع</button>' : "")
+      + (!isSummary ? '<button id="tim-a4-next" type="button" class="text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 px-4 py-2 rounded-xl">التالي ←</button>'
+        : '<button id="tim-a4-apply" type="button" ' + (st.busy ? "disabled" : "") + ' class="text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-xl disabled:opacity-50">' + (st.busy ? "جارٍ التدوير…" : "✓ تطبيق التدوير الآن") + "</button>")
+      + '<button id="tim-a4-cancel" type="button" class="text-xs font-bold text-rose-600 underline px-2 py-2">إلغاء ومسح ما كتبته</button>'
+      + "</div></div>";
+  }
+  function timA4Rerender(focus) {
+    try {
+      const wrap = document.getElementById("tim-a4-wizard-wrap");
+      if (wrap) wrap.innerHTML = timA4WizardHtml();
+      if (focus !== false) {
+        const f = document.querySelector("[data-a4-focus]");
+        if (f && f.focus) f.focus();
+      }
+    } catch (e) {}
+  }
+  function timA4ClearSecrets() {
+    timA4State.values = {}; timA4State.keep = {}; timA4State.show = {};
+  }
+  async function timA4Apply() {
+    if (timA4Role() !== "Super Admin") { timA4State.msg = "التدوير للسوبر أدمن وحده."; timA4State.msgKind = "err"; timA4Rerender(false); return; }
+    timA4Capture();
+    const v = timA4WizardValid(timA4InputValues());
+    if (!v.ok) {
+      timA4State.msg = v.errors.indexOf("currentSuper") !== -1 ? "اكتب رمز السوبر أدمن الحالي أولاً."
+        : v.errors.indexOf("no_change") !== -1 ? "لم تغيّر أي رمز — غيّر رمزاً واحداً على الأقل أو ألغِ المعالج."
+        : v.errors.some(e => /_weak$/.test(e)) ? "أحد الرموز الجديدة ضعيف — قوِّه قبل التطبيق. لم يُرسل شيء."
+        : v.errors.some(e => /_duplicate$|_same/.test(e)) ? "لا يجوز تساوي رمزي دورين — اختر رمزاً مختلفاً لكل دور. لم يُرسل شيء."
+        : "تحقق من الحقول: التأكيد مطابق والرمز 8 أحرف فأكثر. لم يُرسل شيء.";
+      timA4State.msgKind = "err"; timA4Rerender(false); return;
+    }
+    timA4State.busy = true; timA4State.msg = "جارٍ التدوير…"; timA4State.msgKind = "";
+    timA4Rerender(false);
+    try {
+      const r = await timLfRpc("tim_set_codes", {
+        p_current_super: String(timA4State.values.currentSuper || "").trim(),
+        p_student: v.toSend.p_student, p_doctor: v.toSend.p_doctor,
+        p_admin: v.toSend.p_admin, p_new_super: v.toSend.p_new_super }, 15000);
+      if (!r || !r.ok) {
+        const errTxt = String((r && r.data && r.data.error) || (r && r.error) || "");
+        timA4State.busy = false;
+        timA4State.msg = timA4ErrorText(errTxt, r && r.kind);
+        timA4State.msgKind = "err";
+        if (/incorrect|current super/i.test(errTxt)) timA4State.step = 0;
+        timA4Rerender(false);
+        return;
+      }
+      const version = Number((r.data && (r.data.version !== undefined ? r.data.version : r.data)) || 0);
+      if (!version) {
+        timA4State.busy = false;
+        timA4State.msg = "ردّت السحابة دون رقم نسخة — لا نعتبر التدوير مؤكداً. تحقق من حالة التدوير قبل إعادة المحاولة.";
+        timA4State.msgKind = "err"; timA4Rerender(false); return;
+      }
+      // Session survival on THIS device: refresh the in-memory
+      // session code, then issue a fresh device token bound to the
+      // new fingerprint so reopening never demands re-entry here.
+      try { if (v.toSend.p_new_super && typeof window !== "undefined") window.__timSessionCode = v.toSend.p_new_super; } catch (e) {}
+      let deviceOk = true;
+      try {
+        if (typeof timFix23DeviceIssue23 === "function")
+          deviceOk = await timFix23DeviceIssue23("Super Admin");
+      } catch (e) { deviceOk = false; }
+      try {
+        localStorage.setItem("tim_codes_rotated_at23", new Date().toISOString());
+        const prev = JSON.parse(localStorage.getItem("tim_codes_rotated_roles90") || "[]");
+        (v.changedRoles || []).forEach(r90 => { if (prev.indexOf(r90) === -1) prev.push(r90); });
+        localStorage.setItem("tim_codes_rotated_roles90", JSON.stringify(prev));
+      } catch (e) {}
+      try { if (typeof logAudit === "function") logAudit("ACCESS_CODES_ROTATED", "تم تدوير رموز الدخول — النسخة الجديدة: " + String(version)); } catch (e) {}
+      try { if (typeof timCodesNoteSelfChange === "function") timCodesNoteSelfChange(version); } catch (e) {}
+      const changedLabels = (v.changedRoles || []).map(r90 => TIM_A4_LABELS[r90] || r90).join("، ");
+      timA4ClearSecrets();
+      timA4State.busy = false; timA4State.open = false; timA4State.step = 0;
+      timA4State.msg = ""; timA4State.dismissed = false;
+      timA4State.done = { version: version,
+        note: "تغيّرت رموز: " + changedLabels + ". الرموز الجديدة تعمل فوراً والقديمة توقفت. جلستك على هذا الجهاز مستمرة دون إعادة إدخال"
+          + (deviceOk ? "، وجُدّدت جلسة هذا الجهاز المحفوظة أيضاً." : " — لكن تجديد جلسة هذا الجهاز المحفوظة لم يتأكد، فقد يُطلب الرمز الجديد مرة واحدة عند إعادة الفتح.")
+          + " أجهزة أخرى بالرمز المشترك المُغيَّر ستحتاج الرمز الجديد مرة واحدة؛ Google والرمز الشخصي لا يتأثران."
+          + (v.allFour ? "" : " لم تتغيّر الأربعة كلها، فيبقى تنبيه التدوير حتى تكتمل.") };
+      timA4State.statusFetched = false;
+      await timA4FetchStatus(true);
+      timA4Rerender();
+      try { if (typeof showToast === "function") showToast("✓ تم تدوير رموز الدخول بنجاح.", "success"); } catch (e) {}
+    } catch (err) {
+      timA4State.busy = false;
+      timA4State.msg = timA4ErrorText(String((err && err.message) || err || ""), "");
+      timA4State.msgKind = "err"; timA4Rerender(false);
+    }
+  }
+  function timA4InstallListeners() {
+    try {
+      if (timA4State.listeners || typeof document === "undefined" || !document.addEventListener) return;
+      timA4State.listeners = true;
+      document.addEventListener("click", function (e) {
+        try {
+          const t = e && e.target;
+          if (!t || typeof t.closest !== "function") return;
+          if (t.closest("#tim-a4-banner-dismiss")) {
+            timA4State.dismissed = true; timA4BannerRender(); return;
+          }
+          if (t.closest("#tim-a4-banner-open")) {
+            try { ui.activeView = "settings"; } catch (err) {}
+            try { if (typeof renderApp === "function") renderApp(); } catch (err) {}
+            timA4State.open = true; timA4State.step = 0; timA4State.done = null;
+            timA4Rerender();
+            try { const w = document.getElementById("tim-a4-wizard-wrap"); if (w && w.scrollIntoView) w.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (err) {}
+            return;
+          }
+          if (t.closest("#tim-a4-open")) {
+            if (timA4Role() !== "Super Admin") return;
+            timA4State.open = true; timA4State.step = 0; timA4State.done = null; timA4State.msg = "";
+            timA4Rerender(); return;
+          }
+          if (t.closest("#tim-a4-done-close")) { timA4State.done = null; timA4Rerender(false); return; }
+          if (t.closest("#tim-a4-cancel")) {
+            timA4ClearSecrets(); timA4State.open = false; timA4State.step = 0; timA4State.msg = "";
+            timA4Rerender(false); return;
+          }
+          if (t.closest("#tim-a4-next")) {
+            timA4Capture();
+            const err = timA4StepError(timA4State.step);
+            if (err) { timA4State.msg = err; timA4State.msgKind = "err"; timA4Rerender(false); return; }
+            timA4State.msg = ""; timA4State.step = Math.min(5, timA4State.step + 1);
+            timA4Rerender(); return;
+          }
+          if (t.closest("#tim-a4-back")) {
+            timA4Capture(); timA4State.msg = "";
+            timA4State.step = Math.max(0, timA4State.step - 1);
+            timA4Rerender(); return;
+          }
+          const showBtn = t.closest("#tim-a4-show");
+          if (showBtn) {
+            timA4Capture();
+            const role = showBtn.getAttribute("data-role") || "";
+            timA4State.show[role] = !timA4State.show[role];
+            timA4Rerender(false); return;
+          }
+          const genBtn = t.closest("#tim-a4-generate");
+          if (genBtn) {
+            timA4Capture();
+            const role = genBtn.getAttribute("data-role") || "";
+            if (TIM_A4_ORDER.indexOf(role) === -1) return;
+            const code = timA4Generate();
+            timA4State.values[role] = code; timA4State.values[role + "2"] = code;
+            timA4State.keep[role] = false; timA4State.show[role] = true;
+            timA4State.msg = "اقترحنا رمزاً قوياً وملأنا التأكيد — انسخه واحفظه عندك، ويمكنك تعديله قبل التالي.";
+            timA4State.msgKind = "ok"; timA4Rerender(false); return;
+          }
+          if (t.closest("#tim-a4-apply")) { timA4Apply(); return; }
+        } catch (err) { /* an A4 hook must never break a click */ }
+      }, true);
+      document.addEventListener("input", function (e) {
+        try {
+          const t = e && e.target;
+          if (!t || !t.id || String(t.id).indexOf("tim-a4-") !== 0) return;
+          timA4Capture();
+          const role = TIM_A4_ORDER[timA4State.step - 1];
+          if (role && (t.id === "tim-a4-" + role)) {
+            const meter = document.getElementById("tim-a4-meter");
+            if (meter) meter.outerHTML = timA4MeterHtml(role);
+          }
+        } catch (err) {}
+      }, true);
+      document.addEventListener("change", function (e) {
+        try {
+          const t = e && e.target;
+          if (!t || !t.id || String(t.id).indexOf("tim-a4-keep-") !== 0) return;
+          timA4Capture(); timA4State.msg = ""; timA4Rerender(false);
+        } catch (err) {}
+      }, true);
+    } catch (e) {}
+  }
+  try { timA4InstallListeners(); } catch (e) {}
+  // BUNDLE A4 END
 
   // ---- history runtime (cells 41-42) --------------------------------
   const timHist23 = { seq: 0, current: null, overlays: {}, suppress: false, inited: false, epoch: 0 };
@@ -17048,33 +17530,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix16RotationHtml16() {
     try {
       if (typeof ui === "undefined" || !ui || ui.role !== "Super Admin") return "";
-      const field = (id, label) => `
-        <div>
-          <label class="block text-[11px] font-bold text-slate-600 mb-1">${escapeHtml(label)}</label>
-          <input id="${id}" type="password" autocomplete="new-password" placeholder="الرمز الجديد (8 أحرف فأكثر)" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-en" />
-        </div>
-        <div>
-          <label class="block text-[11px] font-bold text-slate-600 mb-1">تأكيد ${escapeHtml(label)}</label>
-          <input id="${id}2" type="password" autocomplete="new-password" placeholder="أعد كتابة الرمز الجديد" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-en" />
-        </div>`;
+      // BUNDLE A4: guided wizard (timA4WizardHtml) replaces the old
+      // all-fields-at-once form. Same card, same tim_set_codes RPC.
+      try { if (typeof timA4FetchStatus === "function") timA4FetchStatus(false); } catch (e) {}
       return `
-    <div class="tim-gloss-card rounded-2xl border-2 border-amber-300 p-4 space-y-3">
-      <h3 class="text-sm font-extrabold text-amber-800">🔑 تدوير رموز الدخول الأربعة <span class="text-[11px] font-bold text-slate-400">${(() => { let _rr90 = []; try { _rr90 = JSON.parse(localStorage.getItem("tim_codes_rotated_roles90") || "[]"); } catch (e) {} const _weak90 = (typeof timFix23HealthWeak23 === "function") ? timFix23HealthWeak23(_rr90) : true; return _weak90 ? "(لم تُدوَّر الرموز الأربعة كلها بعد — غيّرها من هنا)" : "(دُوّرت الرموز الأربعة — يمكنك تدويرها مجدداً أي وقت)"; })()}</span></h3>
-      <p class="text-[11px] leading-relaxed text-slate-600">الرموز لا تظهر أبداً — لا الحالية ولا الجديدة — وتُحفظ مشفّرة فقط في السحابة. الرمز الجديد يعمل فوراً على كل الأجهزة، والقديم يتوقف فوراً. اترك حقلاً فارغاً ليبقى رمزه كما هو. <strong>تنبيه:</strong> إن غيّرت رمز السوبر أدمن فسيصبح هو رمزك الجديد فوراً — احفظه قبل الضغط. <strong>تنبيه للأدوار الأخرى:</strong> من يدخل بالرمز المشترك الذي غيّرته (طالب/دكتور/آدمن) سيُطلب منه إدخال الرمز الجديد مرة واحدة عند دخوله التالي؛ جلسات Google والرمز الشخصي لا تتأثر، وجلستك أنت كسوبر أدمن تستمر دون إعادة إدخال.</p>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <div class="sm:col-span-2">
-          <label class="block text-[11px] font-bold text-slate-600 mb-1">رمز السوبر أدمن الحالي (للتأكيد — لن يظهر)</label>
-          <input id="tim-fix16-rot-current" type="password" autocomplete="current-password" placeholder="اكتب رمز السوبر أدمن الحالي" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white font-en" />
-        </div>
-        ${field("tim-fix16-rot-student", "رمز الطالب الجديد")}
-        ${field("tim-fix16-rot-doctor", "رمز الدكتور الجديد")}
-        ${field("tim-fix16-rot-admin", "رمز الآدمن الجديد")}
-        ${field("tim-fix16-rot-super", "رمز السوبر أدمن الجديد")}
-      </div>
-      <div class="flex flex-wrap gap-2 items-center">
-        <button id="tim-fix16-rotation-btn" type="button" class="text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 px-4 py-2 rounded-xl">🔄 تدوير الرموز المحددة</button>
-        <span id="tim-fix16-rotation-msg" class="text-[11px] font-bold text-slate-400"></span>
-      </div>
+    <div class="tim-gloss-card rounded-2xl border-2 border-amber-300 p-4 space-y-3" dir="rtl">
+      <h3 class="text-sm font-extrabold text-amber-800">🔑 تدوير رموز الدخول الأربعة</h3>
+      <p id="tim-a4-status-line" class="text-[11px] font-bold text-slate-600" aria-live="polite">${escapeHtml((typeof timA4StatusLine === "function") ? timA4StatusLine() : "")}</p>
+      <div id="tim-a4-wizard-wrap">${(typeof timA4WizardHtml === "function") ? timA4WizardHtml() : ""}</div>
     </div>`;
     } catch (e) { return ""; }
   }
@@ -51404,6 +51867,7 @@ async function timCodesPollCheck() {
     if (demoBanner) demoBanner.classList.toggle("hidden", !state.isDemoMode);
     const roBanner = document.getElementById("readonly-banner");
     if (roBanner) roBanner.classList.toggle("hidden", ui.role !== "Student");
+    try { if (typeof timA4BannerRender === "function") timA4BannerRender(); } catch (e) {} // BUNDLE A4 rotation reminder
 
     applyGlobalSettingsToDom();
     const roleLabels = { "Super Admin": "المشرف الأعلى", Admin: "مسؤول النظام", Doctor: "دكتور", Representative: "المندوب", Student: "طالب (قراءة)" };
