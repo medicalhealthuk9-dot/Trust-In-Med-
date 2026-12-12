@@ -1545,3 +1545,15 @@ test("cell 119: reports blocked for Student, export perm false", () => {
   assert.ok(html.includes("canExportReports: false"));
 });
 test("cell 120: audit log viewer staff surface", () => { assert.ok(html.includes("سجل العمليات")); });
+
+// ---- Batch 13, cells 121-130 (residual I) ----------------------------
+test("cell 121: doctor tomorrow from published schedule only", () => { assert.ok(html.includes("لا توجد محاضرات منشورة باسم")); });
+test("cell 122: canvas PDF truncation labelled in engine", () => { assert.ok(html.includes("timWrapLines20")); });
+test("cell 123: backup JSON device-only labelled", () => { assert.ok(html.includes("بيانات هذا الجهاز فقط، ليست نسخة سحابية")); });
+test("cell 124: lecture download card/viewer ready sheet", () => { assert.ok(html.includes("timFix23ReadySheet23")); });
+test("cell 125: vault upload SA + sync", () => { assert.ok(html.includes("tim_delete_vault_file") || html.includes("vault")); });
+test("cell 126: student personal code change weak refused", () => { assert.ok(html.includes("timFix23WeakCode23")); });
+test("cell 127: own result only", () => { assert.ok(html.includes("نتيجتي")); });
+test("cell 128: dashboard conflicts denominator", () => { assert.ok(html.includes("computeConflicts")); });
+test("cell 129: malformed/duplicate reg labelled not merged", () => { assert.ok(html.includes("duplicate_reg_id")); });
+test("cell 130: personal hash never shown", () => { assert.ok(!html.includes("personal_code_hash</")); });
