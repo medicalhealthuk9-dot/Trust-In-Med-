@@ -112,7 +112,7 @@ if (PURE) {
 check("scope: all matches anyone", PURE.timFix12QuizScopeMatch({ scope_kind: "all" }, 17, "B") === true);
 check("scope: prac-17 matches 17, not 5", PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "17" }, 17, "B") === true && PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "17" }, 5, "B") === false);
 check("scope: theo-A matches A only", PURE.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 17, "A") === true && PURE.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 17, "B") === false);
-check("scope: unknown client scope defers to server (true)", PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "17" }, null, "") === true);
+check("scope: unknown client scope fails closed (Fix 23 cell 53)", PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "17" }, null, "") === false && PURE.timFix12QuizScopeMatch({ scope_kind: "all" }, null, "") === true && PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "05,5" }, 5, "A") === true);
 check("scope labels prac/theo/all", PURE.timFix12QuizScopeLabel({ scope_kind: "prac", scope_value: "3" }) === "عملي — المجموعة 3" && PURE.timFix12QuizScopeLabel({ scope_kind: "theo", scope_value: "b" }) === "نظري — Group B" && PURE.timFix12QuizScopeLabel({ scope_kind: "all" }) === "كل الدفعة");
 check("theo letter from theoGroup/gender", PURE.timFix12TheoLetterOf({ theoGroup: "Group A" }) === "A" && PURE.timFix12TheoLetterOf({ gender: "ذكر" }) === "B" && PURE.timFix12TheoLetterOf({}) === "");
 
@@ -262,7 +262,7 @@ section("2. Mock-cloud lifecycle");
   check("quiz load: client scope filter shows only prac-17 (not theo-A)", visible.length === 1 && visible[0].id === "q1");
   check("quiz load: no answers reach the client", JSON.stringify(Q.timFix12QuizState.list).indexOf("لأن ب.") === -1);
   const cardHtml = Q.timFix12QuizCardHtml();
-  check("quiz card: renders title + best score, no explanation leak", cardHtml.indexOf("كويز باثو 1") !== -1 && cardHtml.indexOf("أفضل نتيجة") !== -1 && cardHtml.indexOf("لأن ب.") === -1);
+  check("quiz card: renders title + official score, no explanation leak (Fix 23 cell 56)", cardHtml.indexOf("كويز باثو 1") !== -1 && cardHtml.indexOf("النتيجة الرسمية") !== -1 && cardHtml.indexOf("لأن ب.") === -1);
   Q.timFix12QuizState.openId = "q1";
   const sub = await Q.timFix12QuizSubmit("q1");
   check("quiz submit: server-graded 2/2 stored in state.result", sub.ok === true && Q.timFix12QuizState.result && Q.timFix12QuizState.result.score === 2 && Q.timFix12QuizState.result.total === 2, JSON.stringify(sub) + " " + JSON.stringify(Q.timFix12QuizState.result));
@@ -309,7 +309,7 @@ function finish() {
   check("§H: no AMBOSS, no FCM/push, no video streaming, no GPA", !/amboss/i.test(html) && !/firebase\.messaging|timFix12[A-Za-z]*(Push|Fcm|Sms)/.test(html) && !/timFix12[A-Za-z]*Gpa/.test(html));
   check("§H: no books-library UI over nothing", !/timFix12[A-Za-z]*Book/.test(html));
   check("Fix 9 'deliberately NOT added' comment updated for Fix 12", /Deliberately NOT added[^/]*push\/SMS/.test(html) && !/Deliberately NOT added: push\/SMS, in-app chat, dark mode,\n  \/\/ English UI, calendar sync/.test(html));
-  check("quiz creation is scoped (no batch-wide option for doctors)", html.indexOf('if (who !== "doctor") scopeOpts.push(`<option value="all|">كل الدفعة</option>`)') !== -1);
+  check("quiz creation is scoped (no batch-wide option for doctors/Rep, Fix 23 cells 51/52)", html.indexOf("timFix23QuizScopeOptions23(role, repScope") !== -1 && html.indexOf("if (opts.all) scopeOpts.push") !== -1);
 
   // =====================================================================
   // 4. SQL shape

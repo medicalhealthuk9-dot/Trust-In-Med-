@@ -711,3 +711,251 @@ test("cell 50: session expiry/refresh handled, honest re-auth", () => {
   assert.ok(extractFn("timFix23ReauthPrompt23").includes("انتهت جلستك في السحابة"),
     "honest re-auth prompt instead of dead tools");
 });
+
+// ---- Batch 6, cells 51-60 (quizzes + results) ----------------------
+// SQL assertions read tim_fix23_quiz_results.sql (SQL #34); the SQL
+// itself is also run in pglite simulation (results in Batch 6
+// notes). Simulation != phone proof.
+const sqlQuiz23 = fs.readFileSync(path.join(path.dirname(htmlPath),
+  "tim_fix23_quiz_results.sql"), "utf8");
+const F6 = load([
+  "timGenderNorm", "timTheoLetterFor", "timFix23QuizScopeCanon23",
+  "timFix23QuizScopeInRep23", "timFix23QuizScopeOptions23",
+  "timFix23QuizDraftValid23", "timFix23QuizScoreLabel23",
+  "timFix23ResultsCanonName23", "timFix23ResultsDedupe23",
+  "timFix23ResultsDiff23", "timFix12TheoLetterOf", "timFix12QuizScopeMatch",
+  "timFix12ResultsTrend", "timFix12ResultsTrendHtml",
+  "timResultsNormDigits", "timResultsExtractFromText",
+  "timResultsNormAr", "timResultsSubjectNames", "timResultsDetectSubject",
+  "timFix23ResultsCanonSubject23", "timResultsParseLines",
+  "timResultsParseTable",
+], { escapeHtml: s => String(s == null ? "" : s), state: { subjects: [] } });
+
+test("cell 51: Rep quiz create/list/delete proven JWT/device, own gender, scopeless refused", () => {
+  assert.deepEqual([...F6.timFix23QuizScopeOptions23("Representative", "boys", [], []).prac],
+    [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+  assert.deepEqual([...F6.timFix23QuizScopeOptions23("Representative", "girls", [], []).theo], ["A"]);
+  const noOpts = F6.timFix23QuizScopeOptions23("Representative", "", [], []);
+  assert.equal(noOpts.prac.length + noOpts.theo.length, 0, "scopeless Rep: no scope options");
+  assert.equal(noOpts.all, false);
+  assert.equal(F6.timFix23QuizScopeInRep23("prac", "17", "boys"), true);
+  assert.equal(F6.timFix23QuizScopeInRep23("prac", "3", "boys"), false);
+  assert.equal(F6.timFix23QuizScopeInRep23("all", "", "boys"), false, "never batch-wide");
+  assert.ok(sqlQuiz23.includes("tim_fix23_actor23(p_code)"), "proven actor server-side");
+  assert.ok(sqlQuiz23.includes("auth.jwt() ->> 'email'"), "Rep JWT proof");
+  assert.ok(sqlQuiz23.includes("tim_device_sessions"), "device-session proof");
+  assert.ok(sqlQuiz23.includes("scope_not_in_rep_gender"), "cross-gender publish refused");
+  assert.ok(sqlQuiz23.includes("rep_scope_required"), "scopeless refused");
+  const create = extractFn("timFix12CreateQuizHtml");
+  assert.ok(create.includes("timFix19MyRepScope19"), "client scope from cloud Rep seat");
+  assert.ok(create.includes("لن يُطلب منك رمز أبداً"), "enter-once honoured");
+  assert.ok(extractFn("timFix12QuizLoadCreated").includes('createdKind = "error"'),
+    "created-list failure is an error state, not empty");
+  assert.ok(create.includes("ليست فارغة بالضرورة"), "empty-vs-failed honest");
+  assert.ok(extractFn("timFix12QuizDelete").includes("verified_gone"), "delete verified gone");
+});
+
+test("cell 52: doctor publish fail-closed assignment, shared code no identity", () => {
+  const docOpts = F6.timFix23QuizScopeOptions23("Doctor", "", [], []);
+  assert.equal(docOpts.prac.length + docOpts.theo.length, 0, "unassigned doctor: no options");
+  assert.equal(docOpts.all, false);
+  assert.deepEqual([...F6.timFix23QuizScopeOptions23("Doctor", "", ["05", 5, 9], []).prac], [5, 9],
+    "assigned prac canonicalised + deduped");
+  assert.ok(sqlQuiz23.includes("doctor_subject_not_assigned"), "empty subjects fail closed");
+  assert.ok(sqlQuiz23.includes("doctor_assignment_required"), "no/ambiguous cloud row fail closed");
+  assert.ok(!sqlQuiz23.includes("legacy allow"), "legacy fail-open removed");
+  assert.ok(sqlQuiz23.includes("'doctor-shared'"), "shared Doctor code = no identity");
+  assert.ok(sqlQuiz23.includes("doctor_identity_required"), "shared code cannot publish");
+  assert.ok(sqlQuiz23.includes("v_count <> 1"), "same-name doctors cannot impersonate");
+  const create = extractFn("timFix12CreateQuizHtml");
+  assert.ok(create.includes("لا مجموعات معيّنة لك بعد"), "client fail-closed banner");
+  assert.ok(create.includes("disabled"), "publish disabled without assignment");
+});
+
+test("cell 53: student scope gender fold, unknown fail-closed, duplicate reg refused", () => {
+  assert.equal(F6.timFix12TheoLetterOf({ gender: "انثى" }), "A", "cloud bare-alif girl -> A");
+  assert.equal(F6.timFix12TheoLetterOf({ gender: "ذكر", theoGroup: "A" }), "B", "gender wins over stale letter");
+  assert.equal(F6.timFix12TheoLetterOf({}), "", "unknown never defaults to A");
+  assert.equal(F6.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 3, ""), false);
+  assert.equal(F6.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "3" }, "", "A"), false);
+  assert.equal(F6.timFix12QuizScopeMatch({ scope_kind: "all" }, "", ""), true, "batch-wide only");
+  assert.ok(sqlQuiz23.includes("tim_fix23_gender_theo(v_student.gender)"), "server gender fold");
+  assert.ok(!/else v_theo := 'A'/.test(sqlQuiz23), "no default-A in new SQL");
+  assert.ok(sqlQuiz23.includes("duplicate reg_id: no aliasing"), "roster duplicate fail closed");
+  assert.ok(sqlQuiz23.includes("v_count <> 1"), "linked-account duplicate fail closed");
+});
+
+test("cell 54: scope canonicalisation 05=5 dedupe theo invalid refused everywhere", () => {
+  assert.equal(F6.timFix23QuizScopeCanon23("prac", "05,5,9").value, "5,9");
+  assert.equal(F6.timFix23QuizScopeCanon23("theo", "a,A,b").value, "A,B");
+  assert.equal(F6.timFix23QuizScopeCanon23("prac", "5,25").ok, false);
+  assert.equal(F6.timFix23QuizScopeCanon23("prac", "5,x").ok, false);
+  assert.equal(F6.timFix23QuizScopeCanon23("theo", "A,C").ok, false);
+  assert.equal(F6.timFix23QuizScopeCanon23("prac", "").ok, false);
+  assert.equal(F6.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "05" }, 5, "A"), true,
+    "05-scoped quiz reaches group 5");
+  assert.ok(sqlQuiz23.includes("tim_fix23_canon_scope23"), "server canonicaliser");
+  assert.ok(sqlQuiz23.includes("noncanonical_quiz_scopes_expect_0"), "existing rows canonicalised + verified");
+  assert.ok(extractFn("timFix16QuizScopeForLecture16").includes("dropped"),
+    "mixed prac+theo prefill names what was dropped");
+  assert.ok(extractFn("timFix12QuizPublish").includes("لا يمكن خلطهما في كويز واحد"),
+    "manual mixed multi-group refused explicitly");
+});
+
+test("cell 55: staff results + edit preserving attempts, answers never to students", () => {
+  assert.ok(sqlQuiz23.includes("tim_quiz_staff_results"), "staff results RPC");
+  assert.ok(sqlQuiz23.includes("official_score") && sqlQuiz23.includes("practice_best"),
+    "per-student official/last/practice");
+  assert.ok(sqlQuiz23.includes("tim_edit_quiz"), "edit RPC");
+  assert.ok(sqlQuiz23.includes("attempts_preserved"), "edit preserves attempts");
+  assert.ok(sqlQuiz23.includes("quiz_version"), "attempts keep answered version");
+  const list = sqlQuiz23.slice(sqlQuiz23.indexOf("tim_list_quizzes(p_reg_id"));
+  assert.ok(!list.slice(0, 2600).includes("'answer'"), "student list strips answers");
+  const create = extractFn("timFix12CreateQuizHtml");
+  assert.ok(create.includes("نتائج الطلاب") && create.includes("data-fix12-quiz-edit"),
+    "staff results + edit buttons real");
+  assert.ok(extractFn("timFix12QuizStaffResults").includes("tim_quiz_staff_results"),
+    "staff results wired to RPC");
+  assert.ok(sqlQuiz23.includes("p_rep_read"), "Rep staff read own-gender scoped");
+});
+
+test("cell 56: first attempt official, retakes practice, disclosure cannot inflate", () => {
+  assert.ok(sqlQuiz23.includes("official boolean"), "official flag server-side");
+  assert.ok(sqlQuiz23.includes("tim_quiz_attempts_official_uniq"), "one official enforced");
+  assert.ok(sqlQuiz23.includes("pg_advisory_xact_lock"), "simultaneous submits serialised");
+  assert.ok(sqlQuiz23.includes("'practice', not v_official"), "later attempts labelled practice");
+  assert.ok(sqlQuiz23.includes("never a post-disclosure practice maximum"),
+    "best = official, not max");
+  assert.equal(F6.timFix23QuizScoreLabel23(
+    { official_score: 1, official_total: 2, practice_best: 2, attempts: 3 }),
+    "النتيجة الرسمية (أول محاولة): 1/2 • أفضل تدريب: 2/2 • المحاولات: 3");
+  const card = extractFn("timFix12QuizCardHtml");
+  assert.ok(card.includes("أول محاولة هي نتيجتك الرسمية"), "policy stated before taking");
+  assert.ok(card.includes("إعادة كتدريب"), "retake labelled practice");
+  assert.ok(!html.includes("أفضل نتيجة:"), "old best-score claim gone");
+});
+
+test("cell 57: authoring no default answer, validation, draft/selection preserved", () => {
+  const base = { title: "t", subject: "Pathology", scope_kind: "prac", scope_value: "17",
+    questions: [{ q: "q", choices: ["a", "b", "c", "d"], answer: null, explain: "" }] };
+  assert.equal(F6.timFix23QuizDraftValid23(base).error, "answer_not_chosen",
+    "no default correct answer");
+  base.questions[0].answer = 2;
+  assert.equal(F6.timFix23QuizDraftValid23(base).ok, true);
+  base.questions[0].choices = ["a", "a", "b", "c"];
+  assert.equal(F6.timFix23QuizDraftValid23(base).error, "choices_duplicate");
+  const qhtml = extractFn("timFix12CqQuestionHtml");
+  assert.ok(!qhtml.includes('ci === 0 ? "checked"'), "choice 1 not pre-checked");
+  assert.ok(qhtml.includes("لا توجد إجابة افتراضية"), "explicit choice demanded");
+  assert.ok(extractFn("timFix12QuizDraftCapture").includes("timFix12QuizState.draft"),
+    "draft captured");
+  assert.ok(extractFn("timFix12QuizLoadCreated").includes("timFix12QuizDraftCapture"),
+    "created-list refresh preserves draft");
+  assert.ok(html.includes("data-fix12-quiz-answer"), "student selections captured");
+  assert.ok(extractFn("timFix12QuizPublish").includes("مسودتك محفوظة"),
+    "publish error keeps draft");
+  assert.ok(sqlQuiz23.includes("choices_duplicate"), "server duplicate-choice belt");
+});
+
+test("cell 58: Rep results upload/delete-own scoped, cross-gender/other uploader refused", () => {
+  const repCard = extractFn("timExamResultsDeleteCardHtmlRep");
+  assert.ok(repCard.includes("tim-results-parse-btn") && repCard.includes("tim-results-save-btn"),
+    "Rep upload card real");
+  assert.ok(repCard.includes("لطلاب جنسك"), "own-gender claim matches capability");
+  assert.ok(sqlQuiz23.includes("skipped_cross_gender"), "server refuses cross-gender rows");
+  assert.ok(sqlQuiz23.includes("uploaded_by_email"), "uploader stamp proven email only");
+  assert.ok(sqlQuiz23.includes("'not_found'"), "delete of nothing is honest not_found");
+  assert.ok(extractFn("timResultsSavePending").includes('ui.role !== "Representative"'),
+    "Rep save path allowed client-side");
+  assert.ok(html.includes("طالب من الجنس الآخر — خارج نطاقك"), "preview excludes other gender");
+  assert.ok(extractFn("timResultsDeleteRpc").includes("timFix23ActorCode23"),
+    "delete proof without code prompt");
+});
+
+test("cell 59: results save cloud-first read-back, diff confirm, duplicates explicit, canon names", () => {
+  const save = extractFn("timResultsSavePending");
+  assert.ok(save.indexOf('rpc("tim_save_results"') < save.indexOf("timResultsSaveLocal(prev"),
+    "cloud write before local mirror");
+  assert.ok(save.includes("tim_results_existing23"), "overwrite diff fetched");
+  assert.ok(save.includes("استبدال نتائج موجودة"), "changed rows confirm");
+  assert.ok(save.includes("d.verified !== true"), "success requires read-back verification");
+  assert.ok(!save.includes("timAdminEnsureCode"), "never prompts for a code");
+  assert.ok(save.includes("data-tim-results-include"), "preview row exclude");
+  assert.ok(save.includes("data-tim-results-edit"), "preview row edit");
+  const dd = F6.timFix23ResultsDedupe23([
+    { reg_id: "1", subject: "Pathology", result: "85", score: 85 },
+    { reg_id: "1", subject: "Pathology", result: "85", score: 85 },
+    { reg_id: "2", subject: "Pathology", result: "70", score: 70 },
+    { reg_id: "2", subject: "Pathology", result: "90", score: 90 },
+  ]);
+  assert.equal(dd.identical, 1);
+  assert.equal(dd.conflicts.length, 1, "conflict explicit, neither kept");
+  assert.equal(dd.rows.length, 1);
+  const diff = F6.timFix23ResultsDiff23(
+    [{ reg_id: "1", subject: "P", result: "90", score: 90 },
+     { reg_id: "2", subject: "P", result: "70", score: 70 },
+     { reg_id: "3", subject: "P", result: "60", score: 60 }],
+    [{ reg_id: "1", subject: "P", result: "85", score: 85 },
+     { reg_id: "2", subject: "P", result: "70", score: 70 }]);
+  assert.deepEqual({ added: diff.added, changed: diff.changed, unchanged: diff.unchanged },
+    { added: 1, changed: 1, unchanged: 1 });
+  assert.equal(F6.timFix23ResultsCanonName23("  اختبار  ٢٠٢٦ "), "اختبار 2026");
+  assert.equal(F6.timFix23ResultsCanonSubject23("باثولوجي"), "علم الأمراض");
+  assert.ok(sqlQuiz23.includes("duplicate_conflict"), "server refuses conflicting duplicates");
+  assert.ok(sqlQuiz23.includes("'verified', v_verified = v_saved"), "server read-back verified");
+});
+
+test("cell 60: parser invents nothing, analytics denominators, trend chronological/comparable", () => {
+  const roster = {
+    "27120001": { regId: "27120001", name: "أحمد", gender: "ذكر", pracGroup: 17 },
+    "27120002": { regId: "27120002", name: "سارة", gender: "انثى", pracGroup: 3 },
+  };
+  // group + score on one line = ambiguous, never the group as score
+  let r = F6.timResultsParseLines(["27120001 أحمد مجموعة 17 85"], roster);
+  assert.equal(r.matched.length, 0); assert.equal(r.unmatched.length, 1);
+  // rank/year beside score = ambiguous
+  r = F6.timResultsParseLines(["27120001 أحمد 2026 85"], roster);
+  assert.equal(r.matched.length, 0);
+  // no next-line borrowing
+  r = F6.timResultsParseLines(["27120001 أحمد", "27120002 سارة 90"], roster);
+  assert.equal(r.matched.length, 1);
+  assert.equal(r.matched[0].reg_id, "27120002");
+  // explicit labelled / percentage / sole number still parse
+  r = F6.timResultsParseLines(["27120001 أحمد الدرجة: 85", "27120002 سارة 92%"], roster);
+  assert.equal(r.matched.length, 2);
+  // junk table cell not published; absent marker is a result
+  const t = F6.timResultsParseTable(
+    [["رقم القيد", "المادة", "النتيجة"],
+     ["27120001", "Pathology", "حاضر"],
+     ["27120002", "Pathology", "غائب"]], roster, "");
+  assert.equal(t.matched.length, 1);
+  assert.equal(t.matched[0].result, "غائب");
+  assert.equal(t.unmatched.length, 1);
+  // conflicting duplicates in a file: neither saved
+  const t2 = F6.timResultsParseTable(
+    [["رقم القيد", "المادة", "النتيجة"],
+     ["27120001", "Pathology", "70"],
+     ["27120001", "Pathology", "90"]], roster, "");
+  assert.equal(t2.matched.length, 0);
+  assert.equal(t2.conflicts, 1);
+  // trend chronological + non-comparable labelled + denominators
+  const trend = F6.timFix12ResultsTrend([
+    { exam_name: "ثانٍ", subject: "Pathology", score: 90, uploaded_at: "2026-12-10" },
+    { exam_name: "أول", subject: "Pathology", score: 80, uploaded_at: "2026-11-01" },
+    { exam_name: "أول", subject: "Micro", score: null, uploaded_at: "2026-11-01" },
+  ]);
+  assert.equal(trend.exams[0].exam, "أول", "chronological, not alphabetical");
+  assert.equal(trend.exams[0].n, 2); assert.equal(trend.exams[0].scored, 1);
+  assert.equal(trend.comparable, false);
+  const thtml = F6.timFix12ResultsTrendHtml([
+    { exam_name: "أول", subject: "Pathology", score: 80, uploaded_at: "2026-11-01" },
+    { exam_name: "ثانٍ", subject: "Micro", score: 90, uploaded_at: "2026-12-10" },
+  ]);
+  assert.ok(thtml.includes("غير قابلة للمقارنة المباشرة"), "non-comparable labelled");
+  assert.ok(thtml.includes("درجة رقمية من"), "denominators shown");
+  const summary = extractFn("timFix12ResultsSummaryHtml");
+  assert.ok(summary.includes("n_scored"), "analytics scored denominator shown");
+  assert.ok(sqlQuiz23.includes("'n_scored', count(r.score)"), "server denominators honest");
+  assert.ok(sqlQuiz23.includes("tim_fix23_student_gender_scope(r.reg_id) = v_actor ->> 'scope'"),
+    "Rep analytics own-gender only");
+});

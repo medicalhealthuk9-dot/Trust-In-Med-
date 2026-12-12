@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "49cef4807fb6";
+  const TIM_BUILD_ID = "f4f980bc3ee3";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1471,6 +1471,206 @@
       : { action: "explain", reason: "rep-google-only" };
     if (target === "Student") return { action: "downgrade", reason: "drop-staff-session" };
     return { action: "code-gate", reason: "proof-required" };
+  }
+
+
+  // =====================================================================
+  // FIX 23 BATCH 6 (cells 51-60) — quizzes + results, pure helpers.
+  // Server truth is SQL #34 (tim_fix23_quiz_results.sql): proven Rep
+  // JWT/device token own-gender only, doctor assignment fail-closed,
+  // first attempt official + later practice, results read-back
+  // verified. Until #34 runs, the client degrades honestly: Rep quiz
+  // publish / Rep results save are refused by the old server and the
+  // UI says the server update is pending — never fake success, and
+  // never a code prompt (enter-once rule).
+  // =====================================================================
+  // Canonical quiz scope (cell 54): 05 = 5, duplicates removed,
+  // theo upper-cased; invalid token / empty / unknown kind = not ok.
+  function timFix23QuizScopeCanon23(kind, value) {
+    const k = String(kind || "").trim().toLowerCase();
+    if (k === "all") return { ok: true, kind: "all", value: "", tokens: [] };
+    if (k !== "prac" && k !== "theo") return { ok: false, kind: k, value: "", tokens: [] };
+    const raw = String(value == null ? "" : value).trim();
+    if (!raw) return { ok: false, kind: k, value: "", tokens: [] };
+    const tokens = [];
+    for (const part of raw.split(",")) {
+      const t = part.trim();
+      if (k === "prac") {
+        if (!/^\d{1,2}$/.test(t)) return { ok: false, kind: k, value: "", tokens: [] };
+        const n = parseInt(t, 10);
+        if (n < 1 || n > 19) return { ok: false, kind: k, value: "", tokens: [] };
+        if (tokens.indexOf(String(n)) === -1) tokens.push(String(n));
+      } else {
+        const u = t.toUpperCase();
+        if (u !== "A" && u !== "B") return { ok: false, kind: k, value: "", tokens: [] };
+        if (tokens.indexOf(u) === -1) tokens.push(u);
+      }
+    }
+    if (!tokens.length) return { ok: false, kind: k, value: "", tokens: [] };
+    return { ok: true, kind: k, value: tokens.join(","), tokens: tokens };
+  }
+  // Quiz scope inside a Rep's gender (cells 51/55): batch-wide never,
+  // scopeless never, every token must be own-gender.
+  function timFix23QuizScopeInRep23(kind, value, repScope) {
+    if (repScope !== "boys" && repScope !== "girls") return false;
+    const c = timFix23QuizScopeCanon23(kind, value);
+    if (!c.ok || c.kind === "all") return false;
+    return c.tokens.every(t => c.kind === "theo"
+      ? t === (repScope === "girls" ? "A" : "B")
+      : (repScope === "girls" ? (Number(t) >= 1 && Number(t) <= 9)
+                              : (Number(t) >= 10 && Number(t) <= 19)));
+  }
+  // Scope options a role may pick (cells 51/52 client belt; server
+  // enforces). Doctor: assigned groups only — empty assignment =
+  // no options (fail closed, never the whole batch).
+  function timFix23QuizScopeOptions23(role, repScope, pracGroups, theoGroups) {
+    const prac = [], theo = [];
+    let all = false;
+    if (role === "Admin" || role === "Super Admin") {
+      for (let g = 1; g <= 19; g++) prac.push(g);
+      theo.push("A", "B"); all = true;
+    } else if (role === "Representative") {
+      if (repScope === "girls") { for (let g = 1; g <= 9; g++) prac.push(g); theo.push("A"); }
+      else if (repScope === "boys") { for (let g = 10; g <= 19; g++) prac.push(g); theo.push("B"); }
+    } else if (role === "Doctor") {
+      (Array.isArray(pracGroups) ? pracGroups : []).forEach(g => {
+        const n = parseInt(String(g).replace(/\D/g, ""), 10);
+        if (n >= 1 && n <= 19 && prac.indexOf(n) === -1) prac.push(n);
+      });
+      (Array.isArray(theoGroups) ? theoGroups : []).forEach(g => {
+        const u = String(g).trim().toUpperCase();
+        if ((u === "A" || u === "B") && theo.indexOf(u) === -1) theo.push(u);
+      });
+      prac.sort((a, b) => a - b);
+    }
+    return { prac: prac, theo: theo, all: all };
+  }
+  // Quiz draft validation (cell 57): mirrors the server. The correct
+  // answer must be EXPLICITLY chosen (answer null = not chosen —
+  // there is no default-choice-1 trap), choices distinct + non-empty.
+  function timFix23QuizDraftValid23(quiz) {
+    const q = quiz || {};
+    if (!String(q.title || "").trim()) return { ok: false, error: "title_required" };
+    if (!String(q.subject || "").trim()) return { ok: false, error: "subject_required" };
+    const c = timFix23QuizScopeCanon23(q.scope_kind, q.scope_value);
+    if (!c.ok) return { ok: false, error: "scope_value_required" };
+    const qs = Array.isArray(q.questions) ? q.questions : [];
+    if (qs.length < 1 || qs.length > 10) return { ok: false, error: "questions_1_to_10" };
+    for (let i = 0; i < qs.length; i++) {
+      const item = qs[i] || {};
+      if (!String(item.q || "").trim()) return { ok: false, error: "question_text_required", index: i };
+      const choices = Array.isArray(item.choices) ? item.choices : [];
+      if (choices.length !== 4) return { ok: false, error: "choices_4_required", index: i };
+      const seen = {};
+      for (const ch of choices) {
+        const t = String(ch || "").trim();
+        if (!t) return { ok: false, error: "choice_text_required", index: i };
+        const key = t.toLowerCase();
+        if (seen[key]) return { ok: false, error: "choices_duplicate", index: i };
+        seen[key] = 1;
+      }
+      if (item.answer == null || item.answer === "" ||
+          [0, 1, 2, 3].indexOf(Number(item.answer)) === -1 ||
+          String(item.answer).trim() !== String(Number(item.answer))) {
+        return { ok: false, error: "answer_not_chosen", index: i };
+      }
+    }
+    return { ok: true, error: "", scope: c };
+  }
+  // Retake policy label (cell 56): first attempt official, later
+  // practice — the practice score never replaces the official one.
+  function timFix23QuizScoreLabel23(row) {
+    if (!row) return "";
+    const off = (row.official_score != null ? row.official_score : row.best);
+    const tot = (row.official_total != null ? row.official_total : row.total);
+    let s = "النتيجة الرسمية (أول محاولة): " + off + "/" + tot;
+    if (row.practice_best != null) s += " • أفضل تدريب: " + row.practice_best + "/" + tot;
+    if (row.attempts) s += " • المحاولات: " + row.attempts;
+    return s;
+  }
+  // Canonical exam/subject name (cell 59): digits westernised,
+  // tatweel removed, whitespace collapsed. Subject synonyms fold to
+  // the known-subject label when the detector is available.
+  function timFix23ResultsCanonName23(name) {
+    let t = String(name == null ? "" : name)
+      .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+      .replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+      .replace(/ـ/g, "").replace(/\s+/g, " ").trim();
+    return t.slice(0, 80);
+  }
+  function timFix23ResultsCanonSubject23(name) {
+    const t = timFix23ResultsCanonName23(name);
+    if (!t) return "";
+    try {
+      if (typeof timResultsDetectSubject === "function") {
+        const known = timResultsDetectSubject(t);
+        if (known) return known;
+      }
+    } catch (e) {}
+    return t.slice(0, 60);
+  }
+  // Duplicate rows inside one file (cell 59): identical duplicates
+  // are counted and collapsed; CONFLICTING duplicates (same student
+  // + subject, different result) are explicit conflicts — neither
+  // row is silently kept.
+  function timFix23ResultsDedupe23(rows) {
+    const byKey = {}, out = [], conflicts = [];
+    let identical = 0;
+    (Array.isArray(rows) ? rows : []).forEach(r => {
+      if (!r) return;
+      const key = String(r.reg_id || "") + "|" + String(r.subject || "");
+      const sig = String(r.result || "") + "|" + (r.score == null ? "" : String(r.score));
+      if (!byKey[key]) { byKey[key] = { row: r, sig: sig }; out.push(r); return; }
+      if (byKey[key].sig === sig) { identical++; return; }
+      if (!conflicts.some(c => c.key === key)) {
+        conflicts.push({ key: key, reg_id: String(r.reg_id || ""),
+          subject: String(r.subject || ""), first: byKey[key].row, second: r });
+      }
+    });
+    const conflictKeys = {};
+    conflicts.forEach(c => { conflictKeys[c.key] = 1; });
+    return {
+      rows: out.filter(r => !conflictKeys[String(r.reg_id || "") + "|" + String(r.subject || "")]),
+      identical: identical, conflicts: conflicts
+    };
+  }
+  // Overwrite diff vs the cloud (cell 59): added / changed /
+  // unchanged, with the changed rows named for the confirm dialog.
+  function timFix23ResultsDiff23(newRows, existingRows) {
+    const existing = {};
+    (Array.isArray(existingRows) ? existingRows : []).forEach(r => {
+      if (r) existing[String(r.reg_id || "") + "|" + String(r.subject || "")] = r;
+    });
+    let added = 0, unchanged = 0;
+    const changedRows = [];
+    (Array.isArray(newRows) ? newRows : []).forEach(r => {
+      if (!r) return;
+      const old = existing[String(r.reg_id || "") + "|" + String(r.subject || "")];
+      if (!old) { added++; return; }
+      const sameScore = (old.score == null && r.score == null) ||
+        (old.score != null && r.score != null && Number(old.score) === Number(r.score));
+      if (String(old.result || "") === String(r.result || "") && sameScore) unchanged++;
+      else changedRows.push({ reg_id: String(r.reg_id || ""), subject: String(r.subject || ""),
+        from: String(old.result || ""), to: String(r.result || "") });
+    });
+    return { added: added, changed: changedRows.length, unchanged: unchanged,
+             changedRows: changedRows };
+  }
+  // Actor proof for quiz/results RPCs (cells 51/52/58): retained
+  // session code, doctor bound code, or the Batch-5 device token.
+  // Empty string = server proves by Google JWT. NEVER prompts.
+  function timFix23ActorCode23(who) {
+    try {
+      if (who === "doctor") {
+        const dc = (typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "";
+        if (dc) return String(dc);
+      }
+      const sc = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
+      if (sc) return sc;
+      const rec = (typeof timFix23DeviceLoad23 === "function") ? timFix23DeviceLoad23() : null;
+      if (rec && rec.token) return String(rec.token);
+    } catch (e) {}
+    return "";
   }
 
   // ---- history runtime (cells 41-42) --------------------------------
@@ -9756,12 +9956,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try {
         if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
         if (!supabaseClient) return { ok: false, kind: "offline", error: "لا يوجد اتصال بالسحابة." };
-        const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-        // PHASE 2 FIX 6: a Representative holds no staff code — pass
-        // "" so the server proves him by Google JWT (uploader-only).
-        if (!code && ui.role !== "Representative") return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
-        const args = { p_code: code || "", p_reg_id: String(regId || "").trim(), p_exam_name: String(examName || "").trim(),
-          p_subject: subject ? String(subject) : null, p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" };
+        // FIX 23 cell 58: proof = retained code / device token /
+        // Google JWT (empty code). Never prompt for a code here.
+        const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23("admin") : "";
+        const args = { p_code: code || "", p_reg_id: String(regId || "").trim(),
+          p_exam_name: (typeof timFix23ResultsCanonName23 === "function") ? timFix23ResultsCanonName23(examName) : String(examName || "").trim(),
+          p_subject: subject ? ((typeof timFix23ResultsCanonSubject23 === "function") ? timFix23ResultsCanonSubject23(subject) : String(subject)) : null,
+          p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "" };
         const r = await timWithTimeout(supabaseClient.rpc("tim_delete_student_results", args), 12000);
         if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "انتهت مهلة الاتصال بالسحابة." };
         if (r.error) {
@@ -9770,7 +9971,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           return { ok: false, kind: "error", error: r.error.message || "خطأ غير معروف من الخادم" };
         }
         const d = r.data || {};
-        if (!d.ok) return { ok: false, kind: "rejected", error: String(d.error || "رفض الخادم الحذف.") };
+        if (!d.ok) return { ok: false, kind: "rejected", error: d.error === "not_found"
+          ? "لا توجد نتيجة مطابقة في السحابة بهذا الاسم/المادة — لم يُحذف شيء. تأكد من اسم الاختبار والمادة كما رُفعا."
+          : d.error === "forbidden"
+          ? "لا تستطيع حذف هذه النتيجة — يحذفها من رفعها أو الإدارة فقط (والمندوب لجنسه فقط). لم يتغير شيء."
+          : String(d.error || "رفض الخادم الحذف.") };
         return { ok: true, data: d };
       } catch (e) { return { ok: false, kind: "error", error: String((e && e.message) || e) }; }
     })();
@@ -9781,12 +9986,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try {
         if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
         if (!supabaseClient) return { ok: false, kind: "offline", error: "لا يوجد اتصال بالسحابة." };
-        const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
-        // PHASE 2 FIX 6: a Representative holds no staff code — pass
-        // "" so the server proves him by Google JWT (uploader-only).
-        if (!code && ui.role !== "Representative") return { ok: false, kind: "no-code", error: "انتهت جلسة الإدارة — أعد الدخول ثم أعد المحاولة." };
+        // FIX 23 cell 58: proof = retained code / device token /
+        // Google JWT (empty code). Never prompt for a code here.
+        const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23("admin") : "";
         const r = await timWithTimeout(supabaseClient.rpc("tim_delete_student_exam", {
-          p_code: code || "", p_exam_name: String(examName || "").trim(),
+          p_code: code || "", p_exam_name: (typeof timFix23ResultsCanonName23 === "function") ? timFix23ResultsCanonName23(examName) : String(examName || "").trim(),
           p_actor_email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : ""
         }), 15000);
         if (!r || r.__timTimeout) return { ok: false, kind: "offline", error: "انتهت مهلة الاتصال بالسحابة." };
@@ -9796,7 +10000,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           return { ok: false, kind: "error", error: r.error.message || "خطأ غير معروف من الخادم" };
         }
         const d = r.data || {};
-        if (!d.ok) return { ok: false, kind: "rejected", error: String(d.error || "رفض الخادم الحذف.") };
+        if (!d.ok) return { ok: false, kind: "rejected", error: d.error === "not_found"
+          ? "لا توجد نتيجة مطابقة في السحابة بهذا الاسم/المادة — لم يُحذف شيء. تأكد من اسم الاختبار والمادة كما رُفعا."
+          : d.error === "forbidden"
+          ? "لا تستطيع حذف هذه النتيجة — يحذفها من رفعها أو الإدارة فقط (والمندوب لجنسه فقط). لم يتغير شيء."
+          : String(d.error || "رفض الخادم الحذف.") };
         return { ok: true, data: d };
       } catch (e) { return { ok: false, kind: "error", error: String((e && e.message) || e) }; }
     })();
@@ -14975,10 +15183,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const div = String((lecture && lecture.division) || "");
     const firstIsTheo = /Group A|Group B|البنات|العيال/.test(parts[0] || "");
     if (prac.length && (!theo.length || div === "prac" || (div !== "theo" && !firstIsTheo))) {
-      return { scope_kind: "prac", scope_value: prac.join(","), multi: parts.length > 1, label: "عملي — " + (prac.length > 1 ? "المجموعات " : "المجموعة ") + prac.join("، ") };
+      // FIX 23 cell 54: a mixed prac+theo lecture cannot fit one quiz
+      // scope — say what was dropped instead of silently narrowing.
+      return { scope_kind: "prac", scope_value: prac.join(","), multi: parts.length > 1,
+        dropped: theo.length ? ("نظري " + theo.join("،")) : "",
+        label: "عملي — " + (prac.length > 1 ? "المجموعات " : "المجموعة ") + prac.join("، ") };
     }
     if (theo.length) {
-      return { scope_kind: "theo", scope_value: theo.join(","), multi: parts.length > 1, label: "نظري — Group " + theo.join("، ") + (theo.length === 1 ? (theo[0] === "A" ? " (البنات)" : " (العيال)") : "") };
+      return { scope_kind: "theo", scope_value: theo.join(","), multi: parts.length > 1,
+        dropped: prac.length ? ("عملي " + prac.join("،")) : "",
+        label: "نظري — Group " + theo.join("، ") + (theo.length === 1 ? (theo[0] === "A" ? " (البنات)" : " (العيال)") : "") };
     }
     return { scope_kind: "unknown", scope_value: "", multi: parts.length > 1, label: tg };
   }
@@ -15483,7 +15697,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         setVal("tim-fix12-cq-scope", scopeVal);
       }
       try { const f = document.getElementById("tim-fix12-cq-form"); if (f) f.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
-      return { ok: true, scopeUnknown: scopeUnknown };
+      return { ok: true, scopeUnknown: scopeUnknown, dropped: sc.dropped || "" };
     } catch (e) { return { ok: false, reason: "error" }; }
   }
   var timFix16ListenersInstalled = false;
@@ -15529,7 +15743,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             if (lec) {
               const pf = timFix16PrefillQuizFromLecture16(lec);
               try {
-                if (pf && pf.ok && pf.scopeUnknown) showToast("تم تجهيز الكويز من محاضرة «" + (lec.title || lec.subject || "") + "» — لم أستطع تحديد مجموعتها، حدّد المجموعة يدوياً في نموذج الكويز قبل النشر.", "warning");
+                if (pf && pf.ok && pf.dropped) showToast("تم تجهيز الكويز من محاضرة «" + (lec.title || lec.subject || "") + "» — المحاضرة مختلطة (عملي + نظري) والكويز يقبل نوعاً واحداً، فلم يشمل: " + pf.dropped + ". راجع النطاق قبل النشر.", "warning");
+                else if (pf && pf.ok && pf.scopeUnknown) showToast("تم تجهيز الكويز من محاضرة «" + (lec.title || lec.subject || "") + "» — لم أستطع تحديد مجموعتها، حدّد المجموعة يدوياً في نموذج الكويز قبل النشر.", "warning");
                 else if (pf && pf.ok) showToast("تم تجهيز الكويز من محاضرة «" + (lec.title || lec.subject || "") + "» — أكمل الأسئلة وانشره.", "success");
                 else showToast("تعذّر تجهيز الكويز — نموذج الكويز غير ظاهر في هذه الصفحة، افتح بوابة الدكتور وحاول مجدداً.", "error");
               } catch (err2) {}
@@ -18006,7 +18221,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }, 3000);
   }
 
-  function openModal(title, bodyHtml, onConfirm, confirmLabel, confirmClass) {
+  function openModal(title, bodyHtml, onConfirm, confirmLabel, confirmClass, onCancel) {
     const backdrop = document.getElementById("modal-backdrop");
     const box = document.getElementById("modal-box");
     box.innerHTML = `
@@ -18022,7 +18237,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     `;
     backdrop.classList.remove("hidden");
     backdrop.classList.add("flex");
-    const close = () => { backdrop.classList.add("hidden"); backdrop.classList.remove("flex"); };
+    let _modalSettled = false;
+    const close = () => {
+      backdrop.classList.add("hidden"); backdrop.classList.remove("flex");
+      if (!_modalSettled) { _modalSettled = true; if (typeof onCancel === "function") { try { onCancel(); } catch (e) {} } }
+    };
     // FIX23 cell 41: modal = history entry; phone back closes it first.
     try { if (typeof timFix23HistPushOverlay23 === "function") timFix23HistPushOverlay23("modal", close); } catch (e) {}
     const closeViaHist = () => { try { if (typeof timFix23HistCloseOverlay23 === "function") { timFix23HistCloseOverlay23("modal", close); return; } } catch (e) {} close(); };
@@ -18030,6 +18249,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     document.getElementById("modal-cancel-btn").addEventListener("click", closeViaHist);
     if (onConfirm) {
       document.getElementById("modal-confirm-btn").addEventListener("click", () => {
+        _modalSettled = true;
         const keepOpen = onConfirm(close);
         if (keepOpen !== true) closeViaHist();
       });
@@ -26727,66 +26947,102 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try { localStorage.setItem(TIM_STUDENT_RESULTS_KEY, JSON.stringify({ at: new Date().toISOString(), rows: rows || [] })); } catch (e) {}
   }
 
-  // Roster map: normalized رقم القيد -> { regId, name }.
-  // Cloud rows first (a fresh fetch merges into extState.students),
-  // then local list, roster, and cached cloud list.
+  // Roster map: normalized رقم القيد -> { regId, name, gender,
+  // pracGroup, ambiguous }. FIX 23 cells 58/60: a reg_id carried by
+  // two DIFFERENT names is ambiguous (duplicate رقم قيد) and the
+  // parser refuses it instead of aliasing one student; gender/prac
+  // ride along so a Rep preview can exclude the other gender.
   function timResultsRosterMap() {
     const map = {};
-    const put = (id, name) => {
+    const normName = s => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const put = (id, name, gender, prac) => {
       const n = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(id) : String(id == null ? "" : id).trim();
-      if (!n || map[n]) return;
-      map[n] = { regId: n, name: String(name || "").trim() };
+      if (!n) return;
+      const nm = String(name || "").trim();
+      if (map[n]) {
+        if (nm && map[n].name && normName(nm) !== normName(map[n].name)) map[n].ambiguous = true;
+        if (!map[n].gender && gender) map[n].gender = gender;
+        if (!map[n].pracGroup && prac != null && String(prac) !== "") map[n].pracGroup = prac;
+        return;
+      }
+      map[n] = { regId: n, name: nm, gender: gender || "", pracGroup: prac == null ? "" : prac, ambiguous: false };
       const nz = n.replace(/^0+/, "") || "0";
       if (nz !== n && !map[nz]) map[nz] = map[n];
     };
     try {
       const cached = (typeof timGoogleLoadCachedCloudStudents === "function") ? timGoogleLoadCachedCloudStudents() : [];
-      cached.forEach(r => { if (r) put(r.reg_id, r.name); });
+      cached.forEach(r => { if (r) put(r.reg_id, r.name, r.gender, r.prac_group); });
     } catch (e) {}
     try {
       if (typeof timAttRoster === "function") {
         const r = timAttRoster();
-        if (r && Array.isArray(r.students)) r.students.forEach(s2 => { if (s2) put(s2.id, s2.name); });
+        if (r && Array.isArray(r.students)) r.students.forEach(s2 => { if (s2) put(s2.id, s2.name, s2.gender, s2.group); });
       }
     } catch (e) {}
     try {
       const list = (typeof extState !== "undefined" && extState && Array.isArray(extState.students)) ? extState.students : [];
-      list.forEach(s2 => { if (s2 && s2.active !== false) put(s2.studentCode, s2.name); });
+      list.forEach(s2 => { if (s2 && s2.active !== false) put(s2.studentCode, s2.name, s2.gender, s2.pracGroup); });
     } catch (e) {}
     return map;
   }
 
-  // Extract the result token from text that remains AFTER the
-  // رقم القيد itself was removed. Returns { result, score } or null.
-  // Priority: percentage, then fraction x/y, then a number right
-  // after an explicit label (الدرجة / النتيجة / ...), then a grade
-  // word, then the LAST standalone 0–100 number on the line
-  // (results usually sit at the end of a row). Numbers with more
-  // than 3 digits (years, long codes) are ignored.
+  // Extract the result token from text AFTER the رقم القيد was
+  // removed (FIX 23 cell 60 — strict, never invents a score):
+  //  * percentage / fraction (denominator <= 100) / labelled number
+  //    / grade word / absent marker are explicit results;
+  //  * a bare number counts ONLY when it is the SOLE standalone
+  //    number and no group/year/rank keyword is present — a line
+  //    carrying group + score, a year, or a rank is AMBIGUOUS and
+  //    goes to needs-review, never guessed;
+  //  * two different explicit values = ambiguous;
+  //  * junk text is not a result.
+  // Returns { result, score } | { ambiguous: true } | null.
   function timResultsExtractFromText(text) {
     const t = timResultsNormDigits(String(text || ""));
     if (!t.trim()) return null;
-    let m = t.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
-    if (m) { const v = parseFloat(m[1]); if (isFinite(v) && v >= 0 && v <= 100) return { result: m[1] + "%", score: v }; }
-    m = t.match(/(\d{1,3}(?:\.\d+)?)\s*\/\s*(\d{1,3}(?:\.\d+)?)/);
-    if (m) {
+    const found = [];
+    let m;
+    const pctRe = /(\d{1,3}(?:\.\d+)?)\s*%/g;
+    while ((m = pctRe.exec(t)) !== null) {
+      const v = parseFloat(m[1]);
+      if (isFinite(v) && v >= 0 && v <= 100) found.push({ result: m[1] + "%", score: v });
+    }
+    const fracRe = /(\d{1,3}(?:\.\d+)?)\s*\/\s*(\d{1,3}(?:\.\d+)?)/g;
+    while ((m = fracRe.exec(t)) !== null) {
       const a = parseFloat(m[1]), b = parseFloat(m[2]);
-      if (isFinite(a) && isFinite(b) && b > 0 && a >= 0 && a <= b) {
-        return { result: m[1] + "/" + m[2], score: Math.round((a / b) * 1000) / 10 };
+      if (isFinite(a) && isFinite(b) && b > 0 && b <= 100 && a >= 0 && a <= b) {
+        found.push({ result: m[1] + "/" + m[2], score: Math.round((a / b) * 1000) / 10 });
       }
     }
     m = t.match(/(?:الدرجة|النتيجة|المعدل|العلامة|المجموع|Score|Result|Grade|Mark)\s*[:：=]?\s*(\d{1,3}(?:\.\d+)?)/i);
-    if (m) { const v = parseFloat(m[1]); if (isFinite(v) && v >= 0 && v <= 100) return { result: m[1], score: v }; }
-    const arGrades = ["ممتاز", "جيد جداً", "جيد جدا", "جيد", "مقبول", "ضعيف", "ناجح", "راسب"];
+    if (m) {
+      const v = parseFloat(m[1]);
+      if (isFinite(v) && v >= 0 && v <= 100) found.push({ result: m[1], score: v });
+    }
+    if (found.length) {
+      const sigs = {};
+      found.forEach(f => { sigs[String(f.score)] = 1; });
+      if (Object.keys(sigs).length > 1) return { ambiguous: true };
+      return found[0];
+    }
+    const arGrades = ["جيد جداً", "جيد جدا", "ممتاز", "جيد", "مقبول", "ضعيف", "ناجح", "راسب"];
     for (const w of arGrades) { if (t.indexOf(w) >= 0) return { result: w, score: null }; }
+    if (/(?:^|[\s,;:()\[\]])(غائب|غياب|absent)(?:$|[\s,;:().\]])/i.test(t)) {
+      return { result: "غائب", score: null };
+    }
     const enM = t.match(/(?:^|[\s,;:()\[\]])(A\+|A|B\+|B|C\+|C|D|F|Excellent|Very Good|Good|Pass|Fail)(?:$|[\s,;:().\]])/i);
     if (enM) return { result: enM[1], score: null };
-    const toks = t.split(/[\s,;]+/).map(x => x.replace(/^[(\[«"']+|[)\]»"'.:]+$/g, "").replace(/%$/, ""));
-    let lastNum = null;
-    toks.forEach(tok => {
-      if (/^\d{1,3}(\.\d+)?$/.test(tok)) { const v = parseFloat(tok); if (isFinite(v) && v >= 0 && v <= 100) lastNum = tok; }
-    });
-    if (lastNum != null) return { result: lastNum, score: parseFloat(lastNum) };
+    // Bare number: sole standalone number, no group/year/rank words.
+    if (/مجموعة|المجموعه|group|ترتيب|rank|قاعة|القاعه|دفعة|الدفعه|سنة|السنه|عام|level|المستوى/i.test(t)) {
+      return { ambiguous: true };
+    }
+    const toks = t.split(/[\s,;]+/).map(x => x.replace(/^[([«"']+|[)\]»"'.:]+$/g, "").replace(/%$/, ""));
+    const nums = toks.filter(tok => /^\d{1,3}(\.\d+)?$/.test(tok))
+      .map(tok => parseFloat(tok)).filter(v => isFinite(v) && v >= 0 && v <= 100);
+    const longNums = toks.filter(tok => /^\d{4,}$/.test(tok));
+    if (longNums.length) return { ambiguous: true }; // year/code beside a score
+    if (nums.length === 1) return { result: String(nums[0]), score: nums[0] };
+    if (nums.length > 1) return { ambiguous: true };
     return null;
   }
 
@@ -26827,22 +27083,29 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         continue;
       }
       const stu = roster[found.key];
+      if (stu.ambiguous) { pushUnmatched(line, "رقم قيد مكرر لطالبين مختلفين — يحتاج حسم الإدارة، لن يُحفظ"); continue; }
       const normLine = timResultsNormDigits(line);
       const rest = normLine.slice(0, found.idx) + " " + normLine.slice(found.idx + found.key.length);
-      let ext = timResultsExtractFromText(rest);
-      let nextLine = "";
-      if (!ext && i + 1 < lines.length) { nextLine = lines[i + 1]; ext = timResultsExtractFromText(nextLine); }
-      if (!ext) { pushUnmatched(line, "وجد رقم القيد لكن لم توجد نتيجة بجانبه"); continue; }
+      // FIX 23 cell 60: NO next-line borrowing — a result must sit
+      // on the student's own line, never stolen from the next one.
+      const ext = timResultsExtractFromText(rest);
+      if (!ext) { pushUnmatched(line, "وجد رقم القيد لكن لم توجد نتيجة بجانبه في نفس السطر"); continue; }
+      if (ext.ambiguous) { pushUnmatched(line, "نتيجة غامضة (أرقام متعددة/مجموعة/سنة/ترتيب) — تحتاج مراجعة يدوية، لن تُحفظ"); continue; }
       // Per-subject: a line may carry a subject name before the
       // score ("الكيمياء: 85"); without one the result is general
       // (subject "") for this exam.
-      const subject = timResultsDetectSubject(rest) || timResultsDetectSubject(nextLine) || "";
-      const mKey = stu.regId + "|" + subject;
-      if (matchedIds[mKey]) continue; // keep first occurrence
-      matchedIds[mKey] = 1;
+      const subject = timResultsDetectSubject(rest) || "";
       matched.push({ reg_id: stu.regId, name: stu.name || "", subject: subject, result: ext.result, score: (ext.score == null ? null : ext.score), raw: line.slice(0, 200) });
     }
-    return { matched: matched, unmatched: unmatched };
+    // FIX 23 cell 59: duplicates explicit — identical collapsed and
+    // counted, conflicting moved to needs-review (neither saved).
+    const dd = (typeof timFix23ResultsDedupe23 === "function")
+      ? timFix23ResultsDedupe23(matched) : { rows: matched, identical: 0, conflicts: [] };
+    dd.conflicts.forEach(c => pushUnmatched(
+      (c.first.raw || c.reg_id) + " ⨯ " + (c.second.raw || ""),
+      "نتيجتان متعارضتان لنفس الطالب والمادة — تحتاج مراجعة، لن تُحفظ أي منهما"));
+    return { matched: dd.rows, unmatched: unmatched,
+             duplicatesIdentical: dd.identical, conflicts: dd.conflicts.length };
   }
 
   // ---- EXAM RESULTS, PER SUBJECT (2026-12-07, v2) ----
@@ -27012,7 +27275,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!hasHeader) { regCol = 0; resCol = 1; }
     else if (regCol < 0) regCol = 0;
     const start = hasHeader ? headerIdx + 1 : 0;
-    const defSubj = String(defaultSubject || "").trim().slice(0, 60);
+    const defSubj = (typeof timFix23ResultsCanonSubject23 === "function")
+      ? timFix23ResultsCanonSubject23(defaultSubject || "")
+      : String(defaultSubject || "").trim().slice(0, 60);
     // Wide layout: no subject column, no single result column, and
     // more than one data column besides رقم القيد / name — every
     // extra column is one subject, its header is the subject name.
@@ -27023,17 +27288,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (j === regCol || j === nameCol) continue;
         const h = String(clean[headerIdx][j] || "").trim();
         if (!h || isNoteCol(h)) continue;
-        cols.push({ col: j, subject: h.slice(0, 60) });
+        cols.push({ col: j, subject: (typeof timFix23ResultsCanonSubject23 === "function" ? timFix23ResultsCanonSubject23(h) : h.slice(0, 60)) });
       }
       if (cols.length > 1) wideCols = cols;
     }
     const addMatched = (stu, subject, resText, raw) => {
-      const ext = timResultsExtractFromText(resText) || (String(resText || "").trim() ? { result: String(resText).trim().slice(0, 50), score: null } : null);
-      if (!ext) { pushUnmatched(raw, "لا توجد نتيجة في هذا الصف"); return false; }
-      const key = stu.regId + "|" + (subject || "");
-      if (matchedKeys[key]) return true; // first occurrence wins
-      matchedKeys[key] = 1;
-      matched.push({ reg_id: stu.regId, name: stu.name || "", subject: subject || "", result: ext.result, score: (ext.score == null ? null : ext.score), raw: String(raw || "").slice(0, 200) });
+      // FIX 23 cell 60: junk cells are NOT published as results —
+      // only an explicit score/grade/absent marker matches.
+      const ext = timResultsExtractFromText(resText);
+      if (!ext) { pushUnmatched(raw, "خلية النتيجة ليست درجة/تقديراً معروفاً — لن تُنشر كنتيجة"); return false; }
+      if (ext.ambiguous) { pushUnmatched(raw, "نتيجة غامضة في الخلية — تحتاج مراجعة يدوية، لن تُحفظ"); return false; }
+      const subj = (typeof timFix23ResultsCanonSubject23 === "function")
+        ? timFix23ResultsCanonSubject23(subject || "") : (subject || "");
+      matched.push({ reg_id: stu.regId, name: stu.name || "", subject: subj, result: ext.result, score: (ext.score == null ? null : ext.score), raw: String(raw || "").slice(0, 200) });
       return true;
     };
     for (let i = start; i < clean.length; i++) {
@@ -27041,6 +27308,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const rawLine = row.join(" | ");
       const stu = roster[normId(row[regCol])] || roster[normId(row[regCol]).replace(/^0+/, "") || "0"];
       if (!stu) { pushUnmatched(rawLine, "رقم غير معروف في قائمة الطلاب"); continue; }
+      if (stu.ambiguous) { pushUnmatched(rawLine, "رقم قيد مكرر لطالبين مختلفين — يحتاج حسم الإدارة، لن يُحفظ"); continue; }
       if (wideCols) {
         wideCols.forEach(w => {
           const cell = String(row[w.col] == null ? "" : row[w.col]).trim();
@@ -27052,7 +27320,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (subjCol >= 0) {
         // LONG layout: one row per (student, subject).
         const subjCell = String(row[subjCol] == null ? "" : row[subjCol]).trim();
-        const subject = subjCell ? (timResultsDetectSubject(subjCell) || subjCell.slice(0, 60)) : defSubj;
+        const subject = subjCell ? ((typeof timFix23ResultsCanonSubject23 === "function" ? timFix23ResultsCanonSubject23(subjCell) : "") || subjCell.slice(0, 60)) : defSubj;
         const resCell = resCol >= 0 ? String(row[resCol] == null ? "" : row[resCol]).trim() : String(row[row.length - 1] || "").trim();
         if (!resCell) { pushUnmatched(rawLine, "لا توجد نتيجة في هذا الصف"); continue; }
         addMatched(stu, subject, resCell, rawLine);
@@ -27073,7 +27341,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!resCell) { pushUnmatched(rawLine, "لا توجد نتيجة في هذا الصف"); continue; }
       addMatched(stu, subject, resCell, rawLine);
     }
-    return { matched: matched, unmatched: unmatched };
+    const dd = (typeof timFix23ResultsDedupe23 === "function")
+      ? timFix23ResultsDedupe23(matched) : { rows: matched, identical: 0, conflicts: [] };
+    dd.conflicts.forEach(c => pushUnmatched(
+      (c.first.raw || c.reg_id) + " ⨯ " + (c.second.raw || ""),
+      "نتيجتان متعارضتان لنفس الطالب والمادة — تحتاج مراجعة، لن تُحفظ أي منهما"));
+    return { matched: dd.rows, unmatched: unmatched,
+             duplicatesIdentical: dd.identical, conflicts: dd.conflicts.length };
   }
 
   // CSV: any of the table layouts above (wide / long / single).
@@ -27110,15 +27384,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const name = String(sn || "").trim();
       const generic = /^(sheet\d*|ورقه\d*|ورقة\d*|data|البيانات)$/i.test(name);
       const parsed = timResultsParseTable(rows, roster, generic ? "" : name);
-      parsed.matched.forEach(r => {
-        const k = r.reg_id + "|" + (r.subject || "");
-        if (matchedKeys[k]) return;
-        matchedKeys[k] = 1;
-        matched.push(r);
-      });
+      parsed.matched.forEach(r => matched.push(r));
       parsed.unmatched.forEach(u => unmatched.push(u));
     });
-    return { matched: matched, unmatched: unmatched };
+    const dd = (typeof timFix23ResultsDedupe23 === "function")
+      ? timFix23ResultsDedupe23(matched) : { rows: matched, identical: 0, conflicts: [] };
+    dd.conflicts.forEach(c => unmatched.push({
+      raw: ((c.first.raw || c.reg_id) + " ⨯ " + (c.second.raw || "")).slice(0, 200),
+      reason: "نتيجتان متعارضتان لنفس الطالب والمادة (ورقتان) — تحتاج مراجعة، لن تُحفظ أي منهما" }));
+    return { matched: dd.rows, unmatched: unmatched,
+             duplicatesIdentical: dd.identical, conflicts: dd.conflicts.length };
   }
 
   // Extract text lines from a PDF ArrayBuffer with the app's
@@ -27154,16 +27429,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timExamResultsPreviewHtml(p) {
     const groups = [];
     const byId = {};
-    p.matched.forEach(r => {
+    p.matched.forEach((r, idx) => {
       const k = r.reg_id;
       if (!byId[k]) { byId[k] = { reg_id: r.reg_id, name: r.name || "", items: [] }; groups.push(byId[k]); }
-      byId[k].items.push(r);
+      byId[k].items.push(Object.assign({ _idx: idx }, r));
     });
     const body = groups.map(g => `
       <div class="border border-slate-200 rounded-xl bg-white overflow-hidden">
         <div class="px-3 py-2 bg-slate-50 font-extrabold text-slate-700">${escapeHtml(g.name || "—")} <span class="font-en text-slate-500" dir="ltr">${escapeHtml(g.reg_id)}</span></div>
         <table class="w-full text-xs"><tbody>
-          ${g.items.map(it => `<tr class="border-t border-slate-100"><td class="p-2">${escapeHtml(it.subject || "النتيجة")}</td><td class="p-2 font-bold text-emerald-700">${escapeHtml(String(it.result))}${it.score != null ? ` <span class="text-slate-500 font-en" dir="ltr">(${escapeHtml(String(it.score))})</span>` : ""}</td></tr>`).join("")}
+          ${g.items.map(it => `<tr class="border-t border-slate-100"><td class="p-2"><label class="inline-flex items-center gap-1 cursor-pointer" title="إلغاء التحديد يستبعد هذا الصف من الحفظ"><input type="checkbox" data-tim-results-include="${it._idx}" checked /><span>${escapeHtml(it.subject || "النتيجة")}</span></label></td><td class="p-2"><input type="text" data-tim-results-edit="${it._idx}" value="${escapeHtml(String(it.result))}" class="w-24 p-1 rounded-lg border border-slate-200 font-bold text-emerald-700 text-center" title="يمكنك تصحيح النتيجة قبل الحفظ" />${it.score != null ? ` <span class="text-slate-500 font-en" dir="ltr">(${escapeHtml(String(it.score))})</span>` : ""}</td></tr>`).join("")}
         </tbody></table>
       </div>`).join("");
     const un = p.unmatched.map(u => `
@@ -27174,7 +27449,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return `
       <div class="space-y-2">
         <div class="text-sm font-extrabold text-emerald-700">المعاينة — اختبار «${escapeHtml(p.examName)}» (من ملف ${escapeHtml(p.fileName)} — ${escapeHtml(p.source)})</div>
-        <div class="text-xs font-bold">✓ مطابقة: ${p.matched.length} نتيجة لـ ${groups.length} طالب • ✗ غير مطابقة (لن تُحفظ): ${p.unmatched.length}</div>
+        <div class="text-xs font-bold">✓ مطابقة: ${p.matched.length} نتيجة لـ ${groups.length} طالب • ✗ غير مطابقة (لن تُحفظ): ${p.unmatched.length}${p.duplicatesIdentical ? ` • مكررة متطابقة دُمجت: ${p.duplicatesIdentical}` : ""}${p.conflicts ? ` • ⚠️ متعارضة تحتاج مراجعة: ${p.conflicts}` : ""}</div>
+        <div class="text-[11px] text-slate-500">ألغِ تحديد أي صف لاستبعاده من الحفظ، أو صحّح نتيجته في الخانة قبل الحفظ.</div>
         ${p.matched.length ? `<div class="space-y-2 max-h-96 overflow-y-auto pr-1">${body}</div>` : '<div class="text-xs text-rose-700 font-bold">لم تُطابَق أي نتيجة — تأكد أن الملف فيه أرقام قيد من قائمة الطلاب وأن النتيجة بجانب كل رقم.</div>'}
         ${p.unmatched.length ? `<div><div class="text-xs font-extrabold text-rose-700 mb-1">صفوف غير مطابقة (لن تُحفظ):</div><div class="overflow-x-auto max-h-48 overflow-y-auto border border-rose-200 rounded-xl"><table class="w-full text-xs bg-white"><thead><tr class="bg-rose-50 text-rose-700"><th class="p-2 text-right">السطر</th><th class="p-2 text-right">السبب</th></tr></thead><tbody>${un}</tbody></table></div></div>` : ""}
       </div>`;
@@ -27187,11 +27463,36 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // two cards ever renders), so the same binding + confirm flow work.
   function timExamResultsDeleteCardHtmlRep() {
     if (ui.role !== "Representative") return "";
+    const p = timExamResultsPending;
+    const repScope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
     return `
+      <div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3 text-xs">
+        <div>
+          <h2 class="text-base font-extrabold text-emerald-700">📊 رفع نتائج الاختبار لطلاب جنسك (PDF / Excel / CSV)</h2>
+          <p class="text-slate-500">ترفع نتائج <b>${repScope === "girls" ? "البنات فقط (نظري A + عملي 1–9)" : repScope === "boys" ? "العيال فقط (نظري B + عملي 10–19)" : "جنسك فقط"}</b> — صفوف الجنس الآخر تُستبعد في المعاينة ويرفضها الخادم. هويتك مثبتة بحساب Google، ولن يُطلب منك رمز أبداً. راجع المعاينة قبل الحفظ: تُحفظ الصفوف المطابقة فقط بعد تأكيد السحابة بإعادة القراءة.</p>
+          ${repScope ? "" : `<p class="text-[11px] text-amber-700 font-bold mt-1">⚠️ حسابك بلا نطاق محدد — لا يمكن الرفع حتى يحدّد السوبر أدمن نطاقك (عيال/بنات).</p>`}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="font-extrabold text-emerald-700 block mb-1">اسم الاختبار *</label>
+            <input id="tim-results-exam" type="text" placeholder="مثال: اختبار منتصف الفصل" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" value="${p ? escapeHtml(p.examName) : ""}" />
+          </div>
+          <div>
+            <label class="font-extrabold text-emerald-700 block mb-1">ملف النتائج (PDF أو Excel أو CSV)</label>
+            <input id="tim-results-file" type="file" accept=".pdf,.xlsx,.xls,.csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" />
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="tim-results-parse-btn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-5 py-2.5 rounded-xl shadow-md">🔍 قراءة الملف ومعاينة النتائج</button>
+          <button id="tim-results-save-btn" type="button" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-5 py-2.5 rounded-xl shadow-md ${p && p.matched.length ? "" : "hidden"}">💾 حفظ النتائج المطابقة (${p ? p.matched.length : 0})</button>
+        </div>
+        <div id="tim-results-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
+        <div id="tim-results-preview">${p ? timExamResultsPreviewHtml(p) : ""}</div>
+      </div>
       <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-5 space-y-3 text-xs">
         <div>
           <h2 class="text-base font-extrabold text-rose-700">🗑️ حذف نتيجة رفعتَها بالخطأ</h2>
-          <p class="text-slate-500">أنت تستطيع حذف <b>نتائجك التي رفعتها أنت فقط</b> — نتائج رفعها الأدمن أو السوبر أدمن لا يحذفها إلا هما. اكتب اسم الاختبار ورقم قيد الطالب والمادة — أو احذف الاختبار كاملاً إن كنت رافعه كله. الحذف نهائي من السحابة، ونعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك.</p>
+          <p class="text-slate-500">أنت تستطيع حذف <b>نتائجك التي رفعتها أنت فقط لطلاب جنسك</b> — نتائج رفعها الأدمن أو السوبر أدمن أو المندوب الآخر لا يحذفها إلا صاحبها أو الإدارة. اكتب اسم الاختبار ورقم قيد الطالب والمادة — أو احذف الاختبار كاملاً إن كنت رافعه كله. الحذف نهائي من السحابة، ونعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك.</p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div><label class="font-bold text-slate-600 block mb-1">اسم الاختبار *</label><input id="tim-results-del-exam" type="text" placeholder="مثال: اختبار منتصف الفصل" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-sm" /></div>
@@ -27315,8 +27616,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       statusEl.className = "text-xs font-bold p-2.5 rounded-xl border " + (kind === "error" ? "bg-rose-50 border-rose-200 text-rose-800" : kind === "ok" ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-sky-50 border-sky-200 text-sky-800");
     };
     parseBtn.addEventListener("click", async () => {
-      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("رفع النتائج للسوبر أدمن والأدمن فقط.", "error"); return; }
-      const examName = (examInp && examInp.value ? examInp.value : "").trim();
+      if (ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative") { showToast("رفع النتائج للسوبر أدمن والأدمن والمندوب (لجنسه فقط).", "error"); return; }
+      const examName = (typeof timFix23ResultsCanonName23 === "function")
+        ? timFix23ResultsCanonName23(examInp && examInp.value ? examInp.value : "")
+        : (examInp && examInp.value ? examInp.value : "").trim();
       if (!examName) { showToast("أدخل اسم الاختبار أولاً.", "error"); if (examInp) examInp.focus(); return; }
       const file = fileInp && fileInp.files && fileInp.files[0];
       if (!file) { showToast("اختر ملف PDF أو Excel أو CSV أولاً.", "error"); return; }
@@ -27360,7 +27663,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           parsed = timResultsParseLines(lines, roster);
           parsed.source = "PDF (PDF.js)";
         }
-        timExamResultsPending = { examName: examName, fileName: file.name, source: parsed.source, matched: parsed.matched, unmatched: parsed.unmatched, parsedAt: new Date().toISOString() };
+        // FIX 23 cell 58: a Rep preview excludes the other gender
+        // (server refuses those rows too); unknown gender excluded.
+        if (ui.role === "Representative") {
+          const repScope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+          const kept = [];
+          parsed.matched.forEach(r => {
+            const stu = roster[r.reg_id] || {};
+            const theo = (typeof timTheoLetterFor === "function")
+              ? timTheoLetterFor(stu.gender || "", stu.pracGroup || "") : "";
+            const mine = repScope === "girls" ? theo === "A" : repScope === "boys" ? theo === "B" : false;
+            if (mine) kept.push(r);
+            else parsed.unmatched.push({ raw: (r.raw || (r.reg_id + " " + (r.subject || ""))).slice(0, 200),
+              reason: repScope ? "طالب من الجنس الآخر — خارج نطاقك، لن يُحفظ" : "حسابك بلا نطاق — لن يُحفظ شيء" });
+          });
+          parsed.matched = kept;
+        }
+        timExamResultsPending = { examName: examName, fileName: file.name, source: parsed.source, matched: parsed.matched, unmatched: parsed.unmatched, duplicatesIdentical: parsed.duplicatesIdentical || 0, conflicts: parsed.conflicts || 0, parsedAt: new Date().toISOString() };
         if (previewEl) previewEl.innerHTML = timExamResultsPreviewHtml(timExamResultsPending);
         if (saveBtn) { saveBtn.classList.toggle("hidden", !parsed.matched.length); saveBtn.textContent = "💾 حفظ النتائج المطابقة (" + parsed.matched.length + ")"; }
         const stuCount = new Set(parsed.matched.map(r => r.reg_id)).size;
@@ -27372,13 +27691,48 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (saveBtn) saveBtn.addEventListener("click", () => { timResultsSavePending(); });
   }
 
+  // FIX 23 cells 58/59: cloud-FIRST save with overwrite diff +
+  // confirm and server read-back verification before any success.
+  // Actor proof = retained code / device token / Google JWT — a
+  // code is NEVER prompted here (enter-once rule). The local mirror
+  // is written only after the cloud confirms.
   async function timResultsSavePending() {
     if (!timExamResultsPending || !timExamResultsPending.matched.length) { showToast("لا توجد نتائج مطابقة للحفظ.", "warning"); return; }
-    if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("رفع النتائج للسوبر أدمن والأدمن فقط.", "error"); return; }
+    if (ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative") { showToast("رفع النتائج للسوبر أدمن والأدمن والمندوب (لجنسه فقط).", "error"); return; }
     if (timExamResultsSaving) return;
-    timExamResultsSaving = true;
-    const examName = timExamResultsPending.examName;
-    const rows = timExamResultsPending.matched.map(r => ({ reg_id: r.reg_id, exam_name: examName, subject: String(r.subject || ""), result: String(r.result), score: (r.score == null ? null : r.score) }));
+    const examName = (typeof timFix23ResultsCanonName23 === "function")
+      ? timFix23ResultsCanonName23(timExamResultsPending.examName)
+      : timExamResultsPending.examName;
+    // Preview exclude/edit (cell 59): unchecked rows are excluded;
+    // an edited result is re-parsed strictly (junk edit = refused).
+    const rows = [];
+    const editErrors = [];
+    timExamResultsPending.matched.forEach((r, idx) => {
+      const inc = document.querySelector('[data-tim-results-include="' + idx + '"]');
+      if (inc && !inc.checked) return;
+      const editEl = document.querySelector('[data-tim-results-edit="' + idx + '"]');
+      let result = String(r.result), score = (r.score == null ? null : r.score);
+      if (editEl && String(editEl.value || "").trim() !== result) {
+        const ext = timResultsExtractFromText(String(editEl.value || ""));
+        if (!ext || ext.ambiguous) { editErrors.push(r.reg_id); return; }
+        result = ext.result; score = (ext.score == null ? null : ext.score);
+      }
+      rows.push({ reg_id: r.reg_id, exam_name: examName,
+        subject: (typeof timFix23ResultsCanonSubject23 === "function")
+          ? timFix23ResultsCanonSubject23(r.subject || "") : String(r.subject || ""),
+        result: result, score: score });
+    });
+    if (editErrors.length) {
+      showToast("نتيجة معدّلة غير صالحة لرقم القيد " + editErrors[0] + " — صحّحها أو استبعد الصف. لم يُحفظ شيء.", "error");
+      return;
+    }
+    if (!rows.length) { showToast("كل الصفوف مستبعدة — لا شيء للحفظ.", "warning"); return; }
+    const dd = (typeof timFix23ResultsDedupe23 === "function")
+      ? timFix23ResultsDedupe23(rows) : { rows: rows, identical: 0, conflicts: [] };
+    if (dd.conflicts.length) {
+      showToast("توجد نتائج متعارضة لنفس الطالب والمادة بعد التحرير — راجع المعاينة. لم يُحفظ شيء.", "error");
+      return;
+    }
     const statusEl = document.getElementById("tim-results-status");
     const setStatus = (t, ok) => {
       if (!statusEl) return;
@@ -27386,93 +27740,104 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       statusEl.classList.remove("hidden");
       statusEl.className = "text-xs font-bold p-2.5 rounded-xl border " + (ok === false ? "bg-rose-50 border-rose-200 text-rose-800" : ok === true ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-sky-50 border-sky-200 text-sky-800");
     };
+    timExamResultsSaving = true;
     try {
-      setStatus("⏳ جارٍ الحفظ…", null);
-      // Local mirror first — always saved, even if the cloud is down.
-      const prev = timResultsLoadLocal().filter(r => !(r.exam_name === examName && rows.some(n => n.reg_id === r.reg_id && String(n.subject || "") === String(r.subject || ""))));
-      timResultsSaveLocal(prev.concat(rows.map(r => ({ reg_id: r.reg_id, exam_name: r.exam_name, subject: r.subject || "", result: r.result, score: r.score, uploaded_at: new Date().toISOString() }))));
-      let cloudMsg = "";
-      let cloudUploader = "";
-      // PHASE2-D (C6): hoisted so the tail below can tell a cloud
-      // success from a local-only save; cloudSaved/cloudSkipped carry
-      // the SERVER's counts (rows the server skipped for an unknown
-      // رقم القيد are never counted as saved).
-      let cloudOk = false, cloudErr = "";
-      let cloudSaved = null, cloudSkipped = null;
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
-      if (supabaseClient) {
-        // SECURITY AUDIT 2026-12-07 (F1/E1): results are saved through
-        // the server-side RPC tim_save_results (SA/Admin code required,
-        // checked server-side). Direct upsert stays only while the SQL
-        // is not run yet.
-        // PHASE2-D (C6): a Google-signed-in Admin has no retained
-        // session code — ask once for the admin code so the RPC can
-        // run at all instead of failing as "no code".
-        let saCode = (typeof window !== "undefined" && window.__timSessionCode) ? String(window.__timSessionCode) : "";
-        if (!saCode) { try { saCode = (await timAdminEnsureCode(true)) || ""; } catch (e) { saCode = ""; } }
-        let rpcTried = false, rpcMissing = false;
-        try {
-          rpcTried = true;
-          // FIX1 (U10): the actor email hint — the server records who
-          // uploaded the results. Pre-Fix-1 server (2-arg function):
-          // the 3-key call misses — retry ONCE with the old signature.
-          const _srArgs = { p_code: saCode, p_rows: rows, p_actor_email: timSessionActorEmail() };
-          let sr = await timWithTimeout(supabaseClient.rpc("tim_save_results", _srArgs), 30000);
-          if (sr && sr.error && /PGRST202|Could not find the function/i.test((sr.error.message || "") + " " + (sr.error.code || ""))) {
-            sr = await timWithTimeout(supabaseClient.rpc("tim_save_results", { p_code: saCode, p_rows: rows }), 30000);
-          }
-          if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) {
-            cloudOk = true;
-            if (typeof sr.data.saved === "number") cloudSaved = sr.data.saved;
-            if (typeof sr.data.skipped === "number") cloudSkipped = sr.data.skipped;
-            if (sr.data.uploaded_by_name) cloudUploader = sr.data.uploaded_by_name;
-          }
-          else if (sr && sr.error && /PGRST202|Could not find the function/i.test((sr.error.message || "") + " " + (sr.error.code || ""))) { rpcMissing = true; }
-          else { cloudOk = false; cloudErr = (sr && sr.error && sr.error.message) || "تعذّر الحفظ في السحابة"; }
-        } catch (e) { cloudOk = false; cloudErr = (e && e.message) || "تعذّر الحفظ في السحابة"; }
-        // AUDIT2 2026-12-07 (R-1): tim_save_results is live (Stage 1
-        // ran) — a missing RPC now FAILS loudly instead of silently
-        // falling back to a direct upsert. Run tim_student_results.sql
-        // + Stage 1 in Supabase to fix.
-        if (rpcTried && rpcMissing) { cloudOk = false; cloudErr = "لم تُنفَّذ دالة الحفظ في قاعدة البيانات بعد — شغّل ملف الحماية في Supabase"; }
-        cloudMsg = cloudOk ? " ✓ وحُفظت في السحابة (tim_student_results)." : " ⚠️ لم تُحفظ في السحابة (" + cloudErr + ") — تأكد أن ملفي tim_student_results.sql و tim_student_results_subjects.sql شُغّلا في Supabase. النتائج محفوظة محلياً على هذا الجهاز.";
-      } else {
-        cloudMsg = " ⚠️ لا يوجد اتصال بـ Supabase — النتائج محفوظة محلياً على هذا الجهاز فقط.";
+      if (!supabaseClient) {
+        setStatus("⚠️ لا يوجد اتصال بالسحابة — لم يُحفظ شيء. المعاينة محفوظة، أعد المحاولة بعد الاتصال.", false);
+        showToast("لا اتصال بالسحابة — لم تُحفظ النتائج.", "error");
+        return;
       }
-      const savedStu = new Set(rows.map(r => r.reg_id)).size;
-      // PHASE2-D (C6): report the SERVER's counts, and claim success
-      // ONLY when the cloud has the rows. On a cloud failure the
-      // pending preview is KEPT (not cleared) for retry, and the toast
-      // says local-only — the old code toasted success unconditionally
-      // and counted rows the server had skipped.
-      const serverSaved = (typeof cloudSaved === "number") ? cloudSaved : rows.length;
-      const serverSkipped = (typeof cloudSkipped === "number") ? cloudSkipped : 0;
-      if (cloudOk) {
-        setStatus("✓ تم حفظ " + serverSaved + " نتيجة لـ " + savedStu + " طالب لاختبار «" + examName + "»." + (serverSkipped > 0 ? " تخطّى الخادم " + serverSkipped + " نتيجة لعدم وجود رقم القيد." : "") + cloudMsg, true);
-        // FIX1 (U10): log who uploaded the results, and stamp the
-        // local mirror rows with the uploader name for "نتيجتي".
-        try { logAudit("RESULTS_UPLOAD", "رفع نتائج «" + examName + "» — " + serverSaved + " نتيجة لـ " + savedStu + " طالب" + (serverSkipped > 0 ? " — تخطّى الخادم " + serverSkipped : "") + (cloudUploader ? " — بواسطة: " + cloudUploader : "")); } catch (e) {}
-        try {
-          const _upName = cloudUploader || timSessionActorName() || "";
-          if (_upName) {
-            const _loc = timResultsLoadLocal();
-            let _changed = false;
-            _loc.forEach(r => { if (r && r.exam_name === examName && !r.uploadedByName) { r.uploadedByName = _upName; _changed = true; } });
-            if (_changed) timResultsSaveLocal(_loc);
-          }
-        } catch (e2) {}
-        showToast("✓ تم حفظ " + serverSaved + " نتيجة لـ " + savedStu + " طالب." + (serverSkipped > 0 ? " (تخطّى الخادم " + serverSkipped + " نتيجة)" : ""), "success");
-        timExamResultsPending = null;
-        const prevEl = document.getElementById("tim-results-preview");
-        if (prevEl) prevEl.innerHTML = "";
-        const svBtn = document.getElementById("tim-results-save-btn");
-        if (svBtn) svBtn.classList.add("hidden");
-        const fInp = document.getElementById("tim-results-file");
-        if (fInp) fInp.value = "";
-      } else {
-        setStatus("⚠️ حُفظت النتائج محلياً فقط — لم تصل إلى السحابة (" + (cloudErr || "لا يوجد اتصال") + "). أعد المحاولة بعد الاتصال.", false);
-        showToast("حُفظت النتائج محلياً فقط — لم تصل إلى السحابة.", "error");
+      const actorCode = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23("admin") : "";
+      // Overwrite diff (cell 59): read existing cloud rows first;
+      // changed rows need an explicit confirm naming the count.
+      setStatus("⏳ جارٍ مقارنة النتائج بما في السحابة…", null);
+      let diff = null, diffKnown = false;
+      try {
+        const ex = await timWithTimeout(supabaseClient.rpc("tim_results_existing23",
+          { p_code: actorCode, p_exam_name: examName }), 15000);
+        if (ex && !ex.__timTimeout && !ex.error && Array.isArray(ex.data)) {
+          diff = timFix23ResultsDiff23(dd.rows, ex.data);
+          diffKnown = true;
+        }
+      } catch (e) {}
+      if (diffKnown && diff.changed > 0) {
+        const sample = diff.changedRows.slice(0, 5)
+          .map(c => c.reg_id + " " + (c.subject || "") + ": " + c.from + " ← " + c.to).join("؛ ");
+        const proceed = await new Promise(resolve => {
+          if (typeof openModal === "function") {
+            openModal("⚠️ استبدال نتائج موجودة؟",
+              `<p class="text-xs font-bold text-amber-700 leading-relaxed">في السحابة نتائج مختلفة لـ <b>${diff.changed}</b> صف في اختبار «${escapeHtml(examName)}» وستُستبدل بالقيم الجديدة (جديد: ${diff.added}، بلا تغيير: ${diff.unchanged}).<br>${escapeHtml(sample)}${diff.changed > 5 ? " …" : ""}</p>`,
+              async () => resolve(true), "استبدال وحفظ", "bg-amber-600 hover:bg-amber-700",
+              () => resolve(false));
+          } else resolve(confirm("توجد " + diff.changed + " نتيجة مختلفة في السحابة وستُستبدل. متابعة؟"));
+        });
+        if (!proceed) {
+          setStatus("أُلغي الحفظ — لم يتغير شيء في السحابة، والمعاينة كما هي.", null);
+          return;
+        }
       }
+      setStatus("⏳ جارٍ الحفظ في السحابة أولاً…", null);
+      let sr = await timWithTimeout(supabaseClient.rpc("tim_save_results",
+        { p_code: actorCode, p_rows: dd.rows, p_actor_email: timSessionActorEmail() }), 30000);
+      if (!sr || sr.__timTimeout) {
+        setStatus("⚠️ انتهت مهلة الاتصال — لم نتأكد من الحفظ. المعاينة محفوظة، أعد المحاولة.", false);
+        showToast("انتهت مهلة الاتصال — لم نتأكد من حفظ النتائج.", "error");
+        return;
+      }
+      if (sr.error) {
+        const probe = ((sr.error.message || "") + " " + (sr.error.code || ""));
+        const missing = /PGRST202|Could not find the function/i.test(probe);
+        setStatus(missing
+          ? "⚠️ دالة حفظ النتائج غير مفعّلة على الخادم بعد — لم يُحفظ شيء."
+          : "⚠️ تعذّر الحفظ في السحابة (" + (sr.error.message || "خطأ") + ") — لم يُحفظ شيء، والمعاينة محفوظة.", false);
+        showToast("تعذّر حفظ النتائج في السحابة — لم يُحفظ شيء.", "error");
+        return;
+      }
+      const d = sr.data || {};
+      if (!d.ok) {
+        const map = {
+          forbidden: ui.role === "Representative"
+            ? "رفض الخادم الحفظ — إن كنت مندوباً فتحديث الخادم (SQL #34) قد لا يكون شُغِّل بعد. لن نطلب منك رمزاً."
+            : "رفض الخادم الحفظ — جلستك لا تثبت صلاحية الرفع. سجّل دخولك مرة واحدة ثم أعد المحاولة.",
+          rep_scope_required: "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (عيال/بنات) أولاً.",
+          duplicate_conflict: "توجد نتيجتان متعارضتان لنفس الطالب والمادة — راجع المعاينة. لم يُحفظ شيء.",
+          row_invalid: "صف غير صالح في الملف — راجع المعاينة. لم يُحفظ شيء.",
+          too_many_rows: "الملف أكبر من الحد (2000 صف) — قسّمه ثم ارفع كل جزء."
+        };
+        setStatus("⚠️ " + (map[d.error] || ("رفض الخادم الحفظ (" + (d.error || "خطأ") + ").")) + " المعاينة محفوظة.", false);
+        showToast(map[d.error] || "رفض الخادم حفظ النتائج.", "error");
+        return;
+      }
+      const saved = (typeof d.saved === "number") ? d.saved : dd.rows.length;
+      const skipped = (typeof d.skipped === "number") ? d.skipped : 0;
+      const cross = (typeof d.skipped_cross_gender === "number") ? d.skipped_cross_gender : 0;
+      // Read-back verification is part of success (cell 59). A
+      // pre-#34 server cannot verify — say so, keep the preview.
+      if (d.verified !== true) {
+        setStatus("⚠️ قبل الخادم " + saved + " نتيجة لكنه لم يؤكدها بإعادة القراءة (تحديث الخادم SQL #34 لم يُشغَّل بعد على الأرجح) — لا نعتبرها مؤكدة، والمعاينة محفوظة للتحقق/إعادة المحاولة.", false);
+        showToast("حُفظت النتائج دون تأكيد إعادة قراءة — تحقق قبل الاعتماد عليها.", "warning");
+        return;
+      }
+      // Cloud confirmed — only NOW mirror locally.
+      const prev = timResultsLoadLocal().filter(r => !(r.exam_name === examName && dd.rows.some(n => n.reg_id === r.reg_id && String(n.subject || "") === String(r.subject || ""))));
+      timResultsSaveLocal(prev.concat(dd.rows.map(r => ({ reg_id: r.reg_id, exam_name: r.exam_name, subject: r.subject || "", result: r.result, score: r.score, uploaded_at: new Date().toISOString(), uploadedByName: d.uploaded_by_name || "" }))));
+      const savedStu = new Set(dd.rows.map(r => r.reg_id)).size;
+      const diffTxt = diffKnown
+        ? " (جديد: " + diff.added + "، مستبدل: " + diff.changed + "، بلا تغيير: " + diff.unchanged + ")"
+        : (typeof d.added === "number" ? " (جديد: " + d.added + "، مستبدل: " + (d.changed || 0) + "، بلا تغيير: " + (d.unchanged || 0) + ")" : "");
+      setStatus("✓ حُفظت " + saved + " نتيجة لـ " + savedStu + " طالب لاختبار «" + examName + "» في السحابة وتأكدنا بإعادة قراءتها." + diffTxt +
+        (skipped ? " تخطّى الخادم " + skipped + " (رقم قيد غير معروف/مكرر)." : "") +
+        (cross ? " رفض الخادم " + cross + " صفاً من الجنس الآخر." : ""), true);
+      try { logAudit("RESULTS_UPLOAD", "رفع نتائج «" + examName + "» — " + saved + " نتيجة لـ " + savedStu + " طالب" + (skipped ? " — تخطّى الخادم " + skipped : "") + (cross ? " — رفض جنس آخر " + cross : "") + (d.uploaded_by_name ? " — بواسطة: " + d.uploaded_by_name : "")); } catch (e) {}
+      showToast("✓ حُفظت " + saved + " نتيجة في السحابة وتأكدنا منها." + (skipped || cross ? " (تخطّي/رفض: " + (skipped + cross) + ")" : ""), "success");
+      timExamResultsPending = null;
+      const prevEl = document.getElementById("tim-results-preview");
+      if (prevEl) prevEl.innerHTML = "";
+      const svBtn = document.getElementById("tim-results-save-btn");
+      if (svBtn) svBtn.classList.add("hidden");
+      const fInp = document.getElementById("tim-results-file");
+      if (fInp) fInp.value = "";
     } finally { timExamResultsSaving = false; }
   }
 
@@ -33803,6 +34168,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return String(s || "").replace(/\s+/g, " ").trim();
   }
   function timFix12TheoLetterOf(profile) {
+    // FIX 23 cell 53: gender fold FIRST (cloud bare-alif girl -> A via
+    // timGenderNorm/timTheoLetterFor); an explicit theo letter is
+    // only a fallback when gender is unknown; unknown = "" (the
+    // caller fails closed — never a default A).
+    const g0 = (profile && (profile.gender || profile.studentGender)) || "";
+    if (typeof timGenderNorm === "function" && timGenderNorm(g0)) {
+      return timTheoLetterFor(g0, "");
+    }
     const t = String((profile && (profile.theoGroup || profile.theo_group)) || "");
     const m = t.match(/[AB]/);
     if (m) return m[0];
@@ -33815,20 +34188,44 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof timTheoLetterFor === "function") return timTheoLetterFor(g, p);
     return "";
   }
-  // Client-side second belt only — the SERVER (tim_list_quizzes)
-  // is the enforcer. Unknown scope on this device => show what the
-  // server sent (it already filtered); never hide server data here.
+  // Client-side second belt (FIX 23 cells 53/54): canonical tokens
+  // (05 = 5, duplicates removed) and UNKNOWN own prac/theo fails
+  // CLOSED for scoped quizzes — only batch-wide shows. The server
+  // (tim_list_quizzes) remains the enforcer; this belt can only hide
+  // a quiz the server sent, never reveal one it withheld.
   function timFix12QuizScopeMatch(quiz, pracGroup, theoLetter) {
     if (!quiz) return false;
     if (quiz.scope_kind === "all") return true;
+    let c = (typeof timFix23QuizScopeCanon23 === "function")
+      ? timFix23QuizScopeCanon23(quiz.scope_kind, quiz.scope_value) : null;
+    if (!c) { // self-contained canonicalisation (harness sandboxes)
+      const toks = [];
+      let ok = true;
+      String(quiz.scope_value || "").split(",").forEach(part => {
+        const t = part.trim();
+        if (quiz.scope_kind === "prac") {
+          if (!/^\d{1,2}$/.test(t)) { ok = false; return; }
+          const n = parseInt(t, 10);
+          if (n < 1 || n > 19) { ok = false; return; }
+          if (toks.indexOf(String(n)) === -1) toks.push(String(n));
+        } else {
+          const u = t.toUpperCase();
+          if (u !== "A" && u !== "B") { ok = false; return; }
+          if (toks.indexOf(u) === -1) toks.push(u);
+        }
+      });
+      c = { ok: ok && toks.length > 0, tokens: toks };
+    }
+    if (!c.ok) return false;
     if (quiz.scope_kind === "prac") {
-      if (pracGroup == null || String(pracGroup) === "") return true;
-      // FIX 21: scope_value may be a comma list ("5,9").
-      return String(quiz.scope_value || "").split(",").map(s => s.trim()).indexOf(String(pracGroup)) !== -1;
+      const n = parseInt(String(pracGroup == null ? "" : pracGroup).replace(/\D/g, ""), 10);
+      if (!(n >= 1 && n <= 19)) return false;
+      return c.tokens.indexOf(String(n)) !== -1;
     }
     if (quiz.scope_kind === "theo") {
-      if (!theoLetter) return true;
-      return String(quiz.scope_value || "").toUpperCase().split(",").map(s => s.trim()).indexOf(String(theoLetter).toUpperCase()) !== -1;
+      const t = String(theoLetter || "").trim().toUpperCase();
+      if (t !== "A" && t !== "B") return false;
+      return c.tokens.indexOf(t) !== -1;
     }
     return false;
   }
@@ -33852,8 +34249,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (quiz.scope_kind === "theo") return "نظري — Group " + String(quiz.scope_value || "").toUpperCase().split(",").join("، ");
     return "";
   }
-  // (c) per-student trend: numeric scores only; result text without
-  // a score counts as "taken" but cannot move an average.
+  // (c) per-student trend (FIX 23 cell 60): exams in CHRONOLOGICAL
+  // order (earliest uploaded_at; undated exams last, labelled),
+  // averages over SCORED rows only with both denominators shown,
+  // and exam averages flagged non-comparable unless the subject set
+  // is identical and every row is scored.
   function timFix12ResultsTrend(rows) {
     const exams = {};
     const subjects = {};
@@ -33863,16 +34263,44 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const sc = (r.score == null || r.score === "") ? null : Number(r.score);
       const ex = String(r.exam_name || "اختبار");
       const sb = String(r.subject || "النتيجة");
-      if (!exams[ex]) exams[ex] = { exam: ex, n: 0, scored: 0, sum: 0 };
-      if (!subjects[sb]) subjects[sb] = { subject: sb, n: 0, scored: 0, sum: 0 };
+      const at = String(r.uploaded_at || "");
+      if (!exams[ex]) exams[ex] = { exam: ex, n: 0, scored: 0, sum: 0, date: "", subjects: {} };
+      if (!subjects[sb]) subjects[sb] = { subject: sb, n: 0, scored: 0, sum: 0, points: [] };
       exams[ex].n++; subjects[sb].n++;
-      if (sc != null && !isNaN(sc)) { exams[ex].scored++; exams[ex].sum += sc; subjects[sb].scored++; subjects[sb].sum += sc; tot += sc; n++; }
+      exams[ex].subjects[sb] = 1;
+      if (at && (!exams[ex].date || at < exams[ex].date)) exams[ex].date = at;
+      if (sc != null && !isNaN(sc)) {
+        exams[ex].scored++; exams[ex].sum += sc;
+        subjects[sb].scored++; subjects[sb].sum += sc; tot += sc; n++;
+        subjects[sb].points.push({ exam: ex, score: sc, date: at });
+      }
     });
     const avg = x => (x.scored ? Math.round((x.sum / x.scored) * 100) / 100 : null);
+    const examList = Object.keys(exams).map(k => ({
+      exam: k, n: exams[k].n, scored: exams[k].scored, avg: avg(exams[k]),
+      date: exams[k].date, subjectSet: Object.keys(exams[k].subjects).sort().join("|")
+    })).sort((a, b) => {
+      if (a.date && b.date) return a.date.localeCompare(b.date) || String(a.exam).localeCompare(String(b.exam));
+      if (a.date) return -1;
+      if (b.date) return 1;
+      return String(a.exam).localeCompare(String(b.exam));
+    });
+    const firstSet = examList.length ? examList[0].subjectSet : "";
+    examList.forEach(e => {
+      e.comparable = examList.length > 1 && e.subjectSet === firstSet && e.scored === e.n && e.n > 0;
+      delete e.subjectSet;
+    });
+    const comparable = examList.length > 1 && examList.every(e => e.comparable);
     return {
-      exams: Object.keys(exams).map(k => ({ exam: k, n: exams[k].n, scored: exams[k].scored, avg: avg(exams[k]) })).sort((a, b) => String(a.exam).localeCompare(String(b.exam))),
-      subjects: Object.keys(subjects).map(k => ({ subject: k, n: subjects[k].n, scored: subjects[k].scored, avg: avg(subjects[k]) })).sort((a, b) => (b.avg == null ? -1 : a.avg == null ? 1 : b.avg - a.avg)),
-      overall: n ? Math.round((tot / n) * 100) / 100 : null, scored: n
+      exams: examList,
+      subjects: Object.keys(subjects).map(k => ({
+        subject: k, n: subjects[k].n, scored: subjects[k].scored, avg: avg(subjects[k]),
+        points: subjects[k].points.sort((a, b) =>
+          (a.date || "9999").localeCompare(b.date || "9999") || String(a.exam).localeCompare(String(b.exam)))
+      })).sort((a, b) => (b.avg == null ? -1 : a.avg == null ? 1 : b.avg - a.avg)),
+      overall: n ? Math.round((tot / n) * 100) / 100 : null, scored: n,
+      comparable: comparable,
+      dated: examList.some(e => !!e.date)
     };
   }
   function timFix12ResultsTrendHtml(rows) {
@@ -33880,10 +34308,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!t.exams.length) return "";
     const avgTxt = v => (v == null ? "—" : String(v));
     return `<div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2">
-      <div class="font-extrabold text-[#5B63F6] text-xs">📈 تطوّر نتائجك عبر الاختبارات ${t.overall != null ? `— متوسطك العام: <span class="font-en" dir="ltr">${t.overall}</span>` : ""}</div>
-      <div class="space-y-1">${t.exams.map(e => `<div class="flex items-center justify-between text-[11px]"><span class="font-bold text-slate-700">${escapeHtml(e.exam)} <span class="text-slate-400">(${e.n} مادة)</span></span><span class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${avgTxt(e.avg)}</span></div>`).join("")}</div>
-      <div class="border-t border-indigo-200 pt-2 space-y-1"><div class="text-[11px] font-extrabold text-slate-600">متوسطك في كل مادة:</div>${t.subjects.map(s => `<div class="flex items-center justify-between text-[11px]"><span class="font-bold text-slate-700">${escapeHtml(s.subject)}</span><span class="font-extrabold text-emerald-700 font-en" dir="ltr">${avgTxt(s.avg)}</span></div>`).join("")}</div>
-      <div class="text-[10px] text-slate-500">المتوسطات من الدرجات الرقمية فقط — نتائج بلا درجة رقمية تُحسب كاختبار منجز دون أن تدخل المتوسط.</div>
+      <div class="font-extrabold text-[#5B63F6] text-xs">📈 نتائجك عبر الاختبارات (بالترتيب الزمني${t.dated ? "" : " — لا تواريخ رفع، فالترتيب تقريبي"})</div>
+      <div class="space-y-1">${t.exams.map(e => `<div class="flex items-center justify-between text-[11px]"><span class="font-bold text-slate-700">${escapeHtml(e.exam)}${e.date ? ` <span class="text-slate-400 font-en" dir="ltr">${escapeHtml(e.date.slice(0, 10))}</span>` : ""} <span class="text-slate-400">(${e.scored} درجة رقمية من ${e.n} نتيجة)</span></span><span class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${avgTxt(e.avg)}</span></div>`).join("")}</div>
+      ${t.exams.length > 1 && !t.comparable ? `<div class="text-[10px] text-amber-700 font-bold">⚠️ متوسطات الاختبارات غير قابلة للمقارنة المباشرة هنا (مواد مختلفة أو نتائج بلا درجة رقمية) — قارن المادة نفسها عبر الاختبارات أدناه.</div>` : ""}
+      <div class="border-t border-indigo-200 pt-2 space-y-1"><div class="text-[11px] font-extrabold text-slate-600">كل مادة عبر الاختبارات:</div>${t.subjects.map(s => `<div class="flex items-center justify-between text-[11px]"><span class="font-bold text-slate-700">${escapeHtml(s.subject)} <span class="text-slate-400">(${s.scored} من ${s.n})</span>${s.points.length > 1 ? ` <span class="text-slate-500 font-en" dir="ltr">${s.points.map(pt => pt.score).join(" ← ")}</span>` : ""}</span><span class="font-extrabold text-emerald-700 font-en" dir="ltr">${avgTxt(s.avg)}</span></div>`).join("")}</div>
+      <div class="text-[10px] text-slate-500">المتوسطات من الدرجات الرقمية فقط (يظهر عددها بجانب كل متوسط) — نتائج بلا درجة رقمية تُحسب كاختبار منجز دون أن تدخل المتوسط.${t.overall != null ? ` المتوسط العام التقريبي: <span class="font-en" dir="ltr">${t.overall}</span> من ${t.scored} درجة رقمية.` : ""}</div>
     </div>`;
   }
   // (b) analytics over tim_get_attendance sheets. Sheet payload
@@ -34045,7 +34474,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // ---- (a) quiz state + loaders -----------------------------------------
-  const timFix12QuizState = { list: null, scores: null, kind: "", loading: false, openId: null, result: null, created: null, createdKind: "" };
+  const timFix12QuizState = { list: null, scores: null, kind: "", loading: false, openId: null, result: null, created: null, createdKind: "", answers: {}, staff: {}, staffKind: {}, draft: null, editingId: null }; // FIX 23 cells 55-57: selection + draft preservation
   async function timFix12QuizLoad(force) {
     if (timFix12QuizState.loading) return;
     const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
@@ -34073,13 +34502,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!quiz) return { ok: false, error: "quiz_not_found" };
     const answers = (quiz.questions || []).map((q, i) => {
       const el = document.querySelector('input[name="tim-fix12-q-' + i + '"]:checked');
-      return el ? Number(el.value) : -1;
+      if (el) return Number(el.value);
+      const saved = (timFix12QuizState.answers[String(quizId)] || [])[i];
+      return (saved == null ? -1 : Number(saved));
     });
+    timFix12QuizState.answers[String(quizId)] = answers.slice(); // FIX 23 cell 57
     if (answers.indexOf(-1) !== -1) { showToast("أجب عن كل الأسئلة أولاً.", "warning"); return { ok: false, error: "incomplete" }; }
     const r = await timLfRpc("tim_submit_quiz", { p_reg_id: String(prof.studentId), p_code: timFix12StudentCode() || "", p_quiz_id: String(quizId), p_answers: answers }, 10000);
     if (r && r.kind === "missing") { showToast("ميزة الكويزات غير مفعّلة بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql.", "error"); return { ok: false, error: "missing" }; }
-    if (!r || !r.ok || !r.data || r.data.ok === false) { showToast("تعذّر حفظ إجابتك في السحابة — لم يُحفظ شيء، أعد المحاولة.", "error"); return { ok: false, error: (r && r.data && r.data.error) || "error" }; }
-    timFix12QuizState.result = { quizId: String(quizId), score: r.data.score, total: r.data.total, feedback: r.data.feedback || [] };
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      const err = (r && r.data && r.data.error) || "error";
+      showToast(err === "quiz_not_in_scope" ? "هذا الكويز ليس لمجموعتك — لم يُحفظ شيء."
+        : err === "auth_required" ? "تعذّر إثبات هويتك — سجّل دخولك برمزك الشخصي ثم أعد المحاولة. لم يُحفظ شيء."
+        : "تعذّر حفظ إجابتك في السحابة — لم يُحفظ شيء، أعد المحاولة.", "error");
+      return { ok: false, error: err };
+    }
+    // FIX 23 cell 56: first attempt official, later practice.
+    timFix12QuizState.result = { quizId: String(quizId), score: r.data.score, total: r.data.total,
+      feedback: r.data.feedback || [], official: r.data.official !== false && r.data.practice !== true,
+      officialScore: (r.data.official_score != null ? r.data.official_score : r.data.score),
+      officialTotal: (r.data.official_total != null ? r.data.official_total : r.data.total),
+      attempts: r.data.attempts || null };
     try { await timFix12QuizLoad(true); } catch (e) {}
     return { ok: true };
   }
@@ -34110,7 +34553,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div><div class="font-extrabold text-slate-800 text-xs">📝 ${escapeHtml(q.title)}</div>
             <div class="text-[11px] text-slate-500">${escapeHtml(q.subject)} • ${escapeHtml(timFix12QuizScopeLabel(q))}${q.lecture_title ? " • " + escapeHtml(q.lecture_title) : ""} • ${(q.questions || []).length} أسئلة • من: ${escapeHtml(q.created_by || "")}</div></div>
-            <div class="flex items-center gap-2">${best ? `<span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">أفضل نتيجة: <span class="font-en" dir="ltr">${best.best}/${best.total}</span></span>` : ""}
+            <div class="flex items-center gap-2">${best ? `<span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">${escapeHtml(typeof timFix23QuizScoreLabel23 === "function" ? timFix23QuizScoreLabel23(best) : ("النتيجة الرسمية: " + best.best + "/" + best.total))}</span>` : ""}
             <button data-fix12-quiz-open="${escapeHtml(String(q.id))}" type="button" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-3 py-1.5 rounded-xl">${open ? "إغلاق" : "ابدأ الكويز"}</button></div>
           </div>
           ${open ? `<div class="mt-3 space-y-3 border-t border-slate-100 pt-3">
@@ -34120,12 +34563,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <div class="space-y-1">${(qq.choices || []).map((c, ci) => {
                 let cls = "bg-slate-50 border-slate-200";
                 if (fb && ci === fb.answer) cls = "bg-emerald-50 border-emerald-300 text-emerald-800 font-extrabold";
-                return `<label class="flex items-center gap-2 p-2 rounded-xl border ${cls} cursor-pointer"><input type="radio" name="tim-fix12-q-${i}" value="${ci}" ${res ? "disabled" : ""} /><span>${escapeHtml(c)}</span></label>`;
+                const _savedAns = (st.answers[String(q.id)] || [])[i];
+                return `<label class="flex items-center gap-2 p-2 rounded-xl border ${cls} cursor-pointer"><input type="radio" name="tim-fix12-q-${i}" value="${ci}" data-fix12-quiz-answer="${escapeHtml(String(q.id))}" data-fix12-quiz-qidx="${i}" ${_savedAns != null && Number(_savedAns) === ci ? "checked" : ""} ${res ? "disabled" : ""} /><span>${escapeHtml(c)}</span></label>`;
               }).join("")}</div>
               ${fb ? `<div class="mt-1 text-[11px] font-bold ${fb.correct ? "text-emerald-700" : "text-rose-700"}">${fb.correct ? "✓ إجابة صحيحة" : "✗ إجابة خاطئة — الصحيحة مظللة بالأخضر"}${fb.explain ? " — " + escapeHtml(fb.explain) : ""}</div>` : ""}</div>`;
             }).join("")}
             ${res
-              ? `<div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-[#5B63F6]">نتيجتك: <span class="font-en" dir="ltr">${res.score}/${res.total}</span> — حُفظت في السحابة.</div>`
+              ? `<div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-[#5B63F6]">${res.official ? "نتيجتك الرسمية (أول محاولة)" : "نتيجة تدريب — لا تغيّر نتيجتك الرسمية"}: <span class="font-en" dir="ltr">${res.score}/${res.total}</span> — حُفظت في السحابة.${!res.official && res.officialScore != null ? ` نتيجتك الرسمية تبقى <span class="font-en" dir="ltr">${res.officialScore}/${res.officialTotal}</span>.` : ""}</div>
+                 <div class="flex justify-end"><button data-fix12-quiz-retake="${escapeHtml(String(q.id))}" type="button" class="text-xs font-bold text-[#5B63F6] bg-indigo-50 border border-indigo-200 px-4 py-2 rounded-xl">🔁 إعادة كتدريب (لا تغيّر النتيجة الرسمية)</button></div>`
               : `<div class="flex justify-end"><button data-fix12-quiz-submit="${escapeHtml(String(q.id))}" type="button" class="text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-xl">✅ تصحيح وإظهار النتيجة</button></div>`}
           </div>` : ""}
         </div>`;
@@ -34136,7 +34581,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <h3 class="text-sm font-extrabold text-[#5B63F6]">📝 بنك الأسئلة — كويزات قصيرة</h3>
         <button id="tim-fix12-quiz-refresh" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تحديث</button>
       </div>
-      <p class="text-[11px] text-slate-500">أسئلة من محاضرات موادك أنت فقط — الإجابة الصحيحة لا تظهر إلا بعد التصحيح، ونتيجتك تُحفظ في السحابة.</p>
+      <p class="text-[11px] text-slate-500">أسئلة من محاضرات موادك أنت فقط — الإجابة الصحيحة لا تظهر إلا بعد التصحيح. <b>أول محاولة هي نتيجتك الرسمية</b>، وأي إعادة بعدها تدريب فقط لا يغيّر الرسمية.${st.list && st.list.length >= 200 ? " ⚠️ تظهر أحدث 200 كويز فقط — قد توجد كويزات أقدم غير معروضة." : ""}</p>
       <div id="tim-fix12-quiz-box">${body}</div>
     </div>`;
   }
@@ -34423,7 +34868,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!force && timFix12ResSummaryState.rows) return;
     timFix12ResSummaryState.loading = true;
     try {
-      const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "";
+      const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23("admin") : "";
       const r = await timLfRpc("tim_admin_results_summary", { p_code: code || "" }, 10000);
       if (r && r.ok && Array.isArray(r.data)) { timFix12ResSummaryState.rows = r.data; timFix12ResSummaryState.kind = "ok"; }
       else if (r && r.kind === "missing") timFix12ResSummaryState.kind = "missing";
@@ -34434,20 +34879,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     timFix12RefreshDom("tim-fix12-res-wrap", () => '<div id="tim-fix12-res-wrap">' + timFix12ResultsSummaryHtml() + "</div>");
   }
   function timFix12ResultsSummaryHtml() {
-    if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin"].indexOf(ui.role) === -1) return "";
+    if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
     if (ui.activeView !== "reports") return "";
     if (timFix12ResSummaryState.rows === null && !timFix12ResSummaryState.loading) { try { timFix12ResSummaryLoad(false); } catch (e) {} }
     const st = timFix12ResSummaryState;
     let body = "";
     if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ ملخص النتائج غير مفعّل بعد على الخادم — أخبر المشرف العام بتشغيل ملف tim_fix12.sql في Supabase.</p>`;
-    else if (st.kind === "auth") body = `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك برمز الأدمن أولاً لعرض ملخص النتائج.</p>`;
+    else if (st.kind === "auth") body = `<p class="text-[11px] text-amber-700 font-bold">${ui.role === "Representative" ? "تعذّر عرض ملخص نتائج جنسك بهذه الجلسة — إن استمر ذلك فتحديث الخادم (SQL #34) لم يُشغَّل بعد. لن نطلب منك رمزاً." : "تعذّر عرض ملخص النتائج بهذه الجلسة — سجّل دخولك مرة واحدة ثم حدّث."}</p>`;
     else if (st.kind === "error") body = `<p class="text-[11px] text-amber-700 font-bold">تعذّر جلب ملخص النتائج — تحقق من الاتصال ثم حدّث.</p>`;
     else if (!st.rows) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب ملخص النتائج من السحابة…</p>`;
     else if (!st.rows.length) body = `<p class="text-[11px] text-slate-500">لا توجد نتائج منشورة بعد.</p>`;
     else {
       body = `<div class="space-y-1 max-h-72 overflow-y-auto">${st.rows.map(r => `<div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-white border border-slate-200 text-xs">
         <span class="font-bold text-slate-800">${escapeHtml(r.exam_name)} — ${escapeHtml(r.subject)}</span>
-        <span class="text-slate-600">عدد الطلاب: <b class="font-en" dir="ltr">${r.n}</b> • المتوسط: <b class="font-en text-[#5B63F6]" dir="ltr">${r.avg_score == null ? "—" : r.avg_score}</b> • الأدنى: <b class="font-en" dir="ltr">${r.min_score == null ? "—" : r.min_score}</b> • الأعلى: <b class="font-en" dir="ltr">${r.max_score == null ? "—" : r.max_score}</b></span>
+        <span class="text-slate-600">النتائج: <b class="font-en" dir="ltr">${r.n}</b> (درجات رقمية: <b class="font-en" dir="ltr">${r.n_scored != null ? r.n_scored : "—"}</b>) • متوسط الدرجات الرقمية: <b class="font-en text-[#5B63F6]" dir="ltr">${r.avg_score == null ? "—" : r.avg_score}</b> • الأدنى: <b class="font-en" dir="ltr">${r.min_score == null ? "—" : r.min_score}</b> • الأعلى: <b class="font-en" dir="ltr">${r.max_score == null ? "—" : r.max_score}</b>${r.n_scored != null && r.n_scored < r.n ? ` <span class="text-amber-700 font-bold">⚠️ ${r.n - r.n_scored} نتيجة بلا درجة رقمية لا تدخل المتوسط</span>` : ""}</span>
       </div>`).join("")}</div>
       <p class="text-[10px] text-slate-400">مجاميع فقط — لا أسماء ولا أرقام قيد ولا نتائج فردية تظهر هنا أبداً.</p>`;
     }
@@ -34459,7 +34904,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="tim-fix12-res-summary-refresh" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تحديث</button>
         </div>
       </div>
-      <p class="text-[11px] text-slate-500">متوسط كل اختبار في كل مادة — للإدارة فقط، وبدون أي نتيجة فردية.</p>
+      <p class="text-[11px] text-slate-500">متوسط الدرجات الرقمية لكل اختبار في كل مادة${ui.role === "Representative" ? " — لطلاب جنسك فقط" : " — للإدارة"}، وبدون أي نتيجة فردية. يظهر عدد الدرجات الرقمية بجانب كل متوسط.</p>
       <div id="tim-fix12-res-summary-box">${body}</div>
     </div>`;
   }
@@ -34468,7 +34913,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!st.rows || !st.rows.length) { showToast("لا توجد بيانات لتصديرها بعد.", "warning"); return; }
     // FIX 23 cell 30: dead HTML building removed — the PDF is
     // the table below only, and the button/title say so.
-    try { await timExportTablePdf20("ملخص نتائج الاختبارات — مجاميع فقط", ["الاختبار", "المادة", "عدد الطلاب", "المتوسط", "الأدنى", "الأعلى"], st.rows.map(r => [r.exam_name, r.subject, r.n, r.avg_score == null ? "—" : r.avg_score, r.min_score == null ? "—" : r.min_score, r.max_score == null ? "—" : r.max_score]), "TRUST_IN_MED_Results_Summary.pdf", "الدفعة 11"); }
+    try { await timExportTablePdf20("ملخص نتائج الاختبارات — مجاميع فقط", ["الاختبار", "المادة", "النتائج", "درجات رقمية", "متوسط الدرجات الرقمية", "الأدنى", "الأعلى"], st.rows.map(r => [r.exam_name, r.subject, r.n, r.n_scored != null ? r.n_scored : "—", r.avg_score == null ? "—" : r.avg_score, r.min_score == null ? "—" : r.min_score, r.max_score == null ? "—" : r.max_score]), "TRUST_IN_MED_Results_Summary.pdf", "الدفعة 11"); }
     catch (e) { showToast("تعذّر تصدير PDF — جرّب الطباعة من المتصفح.", "error"); }
   }
 
@@ -34526,106 +34971,298 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     try { (state.doctors || []).forEach(d => (Array.isArray(d.subjects) ? d.subjects : []).forEach(s => { if (s && out.indexOf(s) === -1) out.push(s); })); } catch (e) {}
     return out;
   }
+  // FIX 23 cells 51/52/54/55/57: scope options follow the proven
+  // role (Rep own gender only, doctor assigned groups only — empty
+  // assignment = no options, fail closed), multi-group checkboxes,
+  // draft preserved across re-renders, no default correct answer,
+  // created-list load failure shown honestly (never as "empty"),
+  // staff results + edit (attempts preserved) per created quiz.
+  function timFix12QuizDraftCapture() {
+    try {
+      const form = document.getElementById("tim-fix12-cq-form");
+      if (!form) return timFix12QuizState.draft;
+      const val = id => { const el = document.getElementById(id); return el ? String(el.value || "") : ""; };
+      const questions = [];
+      document.querySelectorAll("[data-fix12-cq-q]").forEach(box => {
+        const correct = box.querySelector("[data-fix12-cq-correct]:checked");
+        questions.push({
+          q: (box.querySelector("[data-fix12-cq-qtext]") || {}).value || "",
+          choices: Array.prototype.map.call(box.querySelectorAll("[data-fix12-cq-choice]"), el => el.value || ""),
+          answer: correct ? Number(correct.value) : null,
+          explain: (box.querySelector("[data-fix12-cq-explain]") || {}).value || ""
+        });
+      });
+      const multi = [];
+      document.querySelectorAll("[data-fix12-cq-multi]:checked").forEach(el => multi.push(el.value));
+      timFix12QuizState.draft = {
+        title: val("tim-fix12-cq-title"), subject: val("tim-fix12-cq-subject"),
+        lecture_title: val("tim-fix12-cq-lecture"), scope: val("tim-fix12-cq-scope"),
+        multi: multi, questions: questions.length ? questions : null
+      };
+    } catch (e) {}
+    return timFix12QuizState.draft;
+  }
   function timFix12CreateQuizHtml(who) {
+    let role = "";
     if (who === "doctor") {
       if (typeof ui === "undefined" || !ui || ui.role !== "Doctor") return "";
-      const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
-      if (!b || !b.name) return "";
+      const b0 = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      if (!b0 || !b0.name) return "";
+      role = "Doctor";
     } else {
       if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
+      role = ui.role;
     }
     if (timFix12QuizState.created === null && !timFix12QuizState.loading) { try { timFix12QuizLoadCreated(who); } catch (e) {} }
+    const bound = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+    const repScope = (role === "Representative" && typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+    const opts = (typeof timFix23QuizScopeOptions23 === "function")
+      ? timFix23QuizScopeOptions23(role, repScope,
+          bound ? bound.pracGroups : [], bound ? bound.theoGroups : [])
+      : { prac: [], theo: [], all: false };
     const subjects = timFix12QuizSubjectsFor(who);
+    const draft = timFix12QuizState.draft || {};
+    const editing = timFix12QuizState.editingId;
+    const noScope = !opts.prac.length && !opts.theo.length && !opts.all;
+    const noSubject = who === "doctor" && !subjects.length;
     const subjInput = who === "doctor"
-      ? `<select id="tim-fix12-cq-subject" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">${subjects.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("") || `<option value="">لا مواد مرتبطة — راجع المندوب</option>`}</select>`
-      : `<input id="tim-fix12-cq-subject" list="tim-fix12-cq-subjects" type="text" placeholder="اسم المادة" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" /><datalist id="tim-fix12-cq-subjects">${subjects.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>`;
+      ? `<select id="tim-fix12-cq-subject" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">${subjects.map(s => `<option value="${escapeHtml(s)}" ${draft.subject === s ? "selected" : ""}>${escapeHtml(s)}</option>`).join("") || `<option value="">لا مواد معيّنة لك — راجع الإدارة لتعيين مادتك</option>`}</select>`
+      : `<input id="tim-fix12-cq-subject" list="tim-fix12-cq-subjects" type="text" placeholder="اسم المادة" value="${escapeHtml(draft.subject || "")}" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" /><datalist id="tim-fix12-cq-subjects">${subjects.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>`;
     const scopeOpts = [];
-    for (let g = 1; g <= 19; g++) scopeOpts.push(`<option value="prac|${g}">عملي — المجموعة ${g}</option>`);
-    scopeOpts.push(`<option value="theo|A">نظري — Group A (البنات)</option>`);
-    scopeOpts.push(`<option value="theo|B">نظري — Group B (العيال)</option>`);
-    if (who !== "doctor") scopeOpts.push(`<option value="all|">كل الدفعة</option>`);
-    const created = timFix12QuizState.created || [];
+    opts.prac.forEach(g => scopeOpts.push(`<option value="prac|${g}" ${draft.scope === "prac|" + g ? "selected" : ""}>عملي — المجموعة ${g}</option>`));
+    opts.theo.forEach(t => scopeOpts.push(`<option value="theo|${t}" ${draft.scope === "theo|" + t ? "selected" : ""}>نظري — Group ${t}${t === "A" ? " (البنات)" : " (العيال)"}</option>`));
+    if (opts.all) scopeOpts.push(`<option value="all|" ${draft.scope === "all|" ? "selected" : ""}>كل الدفعة</option>`);
+    if (draft.scope && scopeOpts.join("").indexOf('value="' + escapeHtml(draft.scope) + '"') === -1) {
+      scopeOpts.push(`<option value="${escapeHtml(draft.scope)}" selected>${escapeHtml(draft.scope.replace("|", " — "))}</option>`);
+    }
+    const multiHtml = (opts.prac.length + opts.theo.length > 1)
+      ? `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="font-extrabold text-slate-700 mb-1">أو اختر مجموعات متعددة (نوع واحد فقط: عملي أو نظري):</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${opts.prac.map(g => `<label class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 cursor-pointer"><input type="checkbox" data-fix12-cq-multi value="prac|${g}" ${(draft.multi || []).indexOf("prac|" + g) !== -1 ? "checked" : ""} /><span>عملي ${g}</span></label>`).join("")}
+            ${opts.theo.map(t => `<label class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 cursor-pointer"><input type="checkbox" data-fix12-cq-multi value="theo|${t}" ${(draft.multi || []).indexOf("theo|" + t) !== -1 ? "checked" : ""} /><span>نظري ${t}</span></label>`).join("")}
+          </div>
+          <div class="text-[10px] text-slate-500 mt-1">إن اخترت مجموعات هنا فهي النطاق، وتُتجاهل القائمة أعلاه. خلط عملي مع نظري مرفوض صراحة.</div>
+        </div>` : "";
+    const draftQs = (draft.questions && draft.questions.length) ? draft.questions : [null, null];
+    const created = timFix12QuizState.created;
+    const createdKind = timFix12QuizState.createdKind;
+    let createdHtml = "";
+    if (created === null) {
+      createdHtml = `<div class="border-t border-slate-200 pt-2 text-[11px] text-slate-500 font-bold">⏳ جارٍ جلب الكويزات المنشورة من السحابة…</div>`;
+    } else if (createdKind === "missing") {
+      createdHtml = `<div class="border-t border-slate-200 pt-2 text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ قائمة الكويزات غير مفعّلة على الخادم بعد (SQL #34 لم يُشغَّل) — هذا لا يعني أنه لا توجد كويزات.</div>`;
+    } else if (createdKind === "noscope") {
+      createdHtml = `<div class="border-t border-slate-200 pt-2 text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (عيال/بنات) أولاً.</div>`;
+    } else if (createdKind !== "ok") {
+      createdHtml = `<div class="border-t border-slate-200 pt-2 text-[11px] text-rose-700 font-bold bg-rose-50 border border-rose-200 rounded-xl p-2.5">تعذّر جلب الكويزات المنشورة من السحابة — القائمة غير معروفة الآن (ليست فارغة بالضرورة). حدّث الصفحة أو تحقق من الاتصال.</div>`;
+    } else if (!created.length) {
+      createdHtml = `<div class="border-t border-slate-200 pt-2 text-[11px] text-slate-500 font-bold">لا توجد كويزات منشورة في نطاقك بعد.</div>`;
+    } else {
+      createdHtml = `<div class="border-t border-slate-200 pt-2 space-y-1.5">
+        <div class="font-extrabold text-xs text-slate-700">الكويزات المنشورة${created.length >= 200 ? " (أحدث 200 — قد توجد أقدم)" : ""}</div>
+        ${created.map(q => {
+          const staff = timFix12QuizState.staff[String(q.id)];
+          const staffKind = timFix12QuizState.staffKind[String(q.id)];
+          return `<div class="p-2 rounded-xl bg-white border border-slate-200 text-xs space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-bold text-slate-800">${escapeHtml(q.title)} <span class="text-slate-400">— ${escapeHtml(q.subject)} • ${escapeHtml(timFix12QuizScopeLabel(q))} • من: ${escapeHtml(q.created_by || "")} • محاولات: ${q.attempts != null ? q.attempts : "—"} (${q.students != null ? q.students : "—"} طالب)${q.version && q.version > 1 ? " • نسخة " + q.version : ""}</span></span>
+              <span class="flex gap-2">
+                <button data-fix12-quiz-staff="${escapeHtml(String(q.id))}" data-fix12-who="${who}" type="button" class="text-[#5B63F6] font-bold hover:underline">نتائج الطلاب</button>
+                ${q.mine ? `<button data-fix12-quiz-edit="${escapeHtml(String(q.id))}" data-fix12-who="${who}" type="button" class="text-emerald-700 font-bold hover:underline">تعديل</button>
+                <button data-fix12-quiz-del="${escapeHtml(String(q.id))}" data-fix12-who="${who}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button>` : ""}
+              </span>
+            </div>
+            ${staffKind === "loading" ? `<div class="text-[11px] text-slate-500 font-bold">⏳ جارٍ جلب نتائج الطلاب من السحابة…</div>`
+              : staffKind === "error" ? `<div class="text-[11px] text-rose-700 font-bold">تعذّر جلب نتائج هذا الكويز — لم تُعرض أرقام مخترعة. أعد المحاولة.</div>`
+              : staff ? `<div class="text-[11px] text-slate-600"><b>المحاولات: ${staff.attempts}</b> • طلاب حاولوا: ${staff.students_count} • النتيجة الرسمية = أول محاولة، وما بعدها تدريب.
+                  ${staff.students && staff.students.length ? `<div class="mt-1 space-y-0.5 max-h-48 overflow-y-auto">${staff.students.map(s => `<div class="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-0.5"><span class="font-bold text-slate-700">${escapeHtml(s.name || "—")} <span class="font-en text-slate-400" dir="ltr">${escapeHtml(s.reg_id)}</span></span><span>رسمية: <b class="font-en" dir="ltr">${s.official_score != null ? s.official_score + "/" + s.official_total : "—"}</b> • أخيرة: <span class="font-en" dir="ltr">${s.last_score}/${s.last_total}</span>${s.practice_best != null ? ` • أفضل تدريب: <span class="font-en" dir="ltr">${s.practice_best}</span>` : ""} • محاولات: ${s.attempts}</span></div>`).join("")}</div>` : `<div class="mt-1">لا محاولات بعد.</div>`}
+                </div>` : ""}
+          </div>`;
+        }).join("")}
+      </div>`;
+    }
     return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
-      <h3 class="text-sm font-extrabold text-[#5B63F6]">📝 إنشاء كويز قصير من محاضراتك</h3>
-      <p class="text-[11px] text-slate-500">الكويز من محتوى محاضراتك أنت فقط — يُنشر في السحابة ويظهر لطلاب مجموعتك فقط. الإجابات الصحيحة لا تظهر للطالب إلا بعد تصحيحه.</p>
+      <h3 class="text-sm font-extrabold text-[#5B63F6]">📝 ${editing ? "تعديل كويز منشور (المحاولات السابقة محفوظة)" : "إنشاء كويز قصير من محاضراتك"}</h3>
+      <p class="text-[11px] text-slate-500">${role === "Representative"
+        ? "تنشر لطلاب جنسك فقط (" + (repScope === "girls" ? "البنات: نظري A + عملي 1–9" : repScope === "boys" ? "العيال: نظري B + عملي 10–19" : "بلا نطاق") + ") — هويتك مثبتة بحساب Google، ولن يُطلب منك رمز أبداً."
+        : role === "Doctor"
+        ? "تنشر لمادتك ومجموعاتك المعيّنة فقط — بلا تعيين لا نشر (راجع الإدارة). الإجابات الصحيحة لا تظهر للطالب إلا بعد تصحيحه، وأول محاولة للطالب هي الرسمية."
+        : "يُنشر في السحابة ويظهر لطلاب النطاق المختار فقط. الإجابات الصحيحة لا تظهر للطالب إلا بعد تصحيحه، وأول محاولة للطالب هي الرسمية وما بعدها تدريب."}</p>
+      ${noScope ? `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">${role === "Representative" ? "حسابك بلا نطاق محدد — لا يمكن النشر حتى يحدّد السوبر أدمن نطاقك (عيال/بنات)." : "لا مجموعات معيّنة لك بعد — لا يمكن النشر حتى تعيّن الإدارة مجموعاتك. لن يُنشر شيء لكل الدفعة بالخطأ."}</p>` : ""}
+      ${noSubject ? `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">لا مادة معيّنة لك بعد — لا يمكن النشر حتى تعيّن الإدارة مادتك.</p>` : ""}
       <form id="tim-fix12-cq-form" class="space-y-2 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input id="tim-fix12-cq-title" type="text" placeholder="عنوان الكويز (مثال: كويز الباثولوجي — المحاضرة 1)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />
+          <input id="tim-fix12-cq-title" type="text" placeholder="عنوان الكويز (مثال: كويز الباثولوجي — المحاضرة 1)" value="${escapeHtml(draft.title || "")}" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />
           ${subjInput}
-          <input id="tim-fix12-cq-lecture" type="text" placeholder="اسم المحاضرة (اختياري)" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white" />
-          <select id="tim-fix12-cq-scope" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold">${scopeOpts.join("")}</select>
+          <input id="tim-fix12-cq-lecture" type="text" placeholder="اسم المحاضرة (اختياري)" value="${escapeHtml(draft.lecture_title || "")}" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white" />
+          <select id="tim-fix12-cq-scope" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold">${scopeOpts.join("") || `<option value="">لا نطاق متاح</option>`}</select>
         </div>
+        ${multiHtml}
         <div id="tim-fix12-cq-questions" class="space-y-2">
-          ${[0, 1].map(i => timFix12CqQuestionHtml(i)).join("")}
+          ${draftQs.map((q, i) => timFix12CqQuestionHtml(i, q)).join("")}
         </div>
         <div class="flex flex-wrap gap-2">
           <button id="tim-fix12-cq-add" type="button" class="text-[11px] font-bold text-[#5B63F6] bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-xl">+ إضافة سؤال (حتى 10)</button>
-          <button type="submit" class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-1.5 rounded-xl">☁️ نشر الكويز في السحابة</button>
+          <button type="submit" ${noScope || noSubject ? "disabled" : ""} class="text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-1.5 rounded-xl disabled:opacity-40">${editing ? "💾 حفظ التعديل في السحابة" : "☁️ نشر الكويز في السحابة"}</button>
+          ${editing ? `<button id="tim-fix12-cq-cancel-edit" type="button" class="text-[11px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl">إلغاء التعديل</button>` : ""}
         </div>
         <p id="tim-fix12-cq-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
       </form>
-      ${created.length ? `<div class="border-t border-slate-200 pt-2 space-y-1">
-        <div class="font-extrabold text-xs text-slate-700">كويزاتك المنشورة</div>
-        ${created.map(q => `<div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-slate-200 text-xs"><span class="font-bold text-slate-800">${escapeHtml(q.title)} <span class="text-slate-400">— ${escapeHtml(q.subject)} • ${escapeHtml(timFix12QuizScopeLabel(q))}</span></span><button data-fix12-quiz-del="${escapeHtml(String(q.id))}" data-fix12-who="${who}" type="button" class="text-rose-600 font-bold hover:underline">حذف</button></div>`).join("")}
-      </div>` : ""}
+      ${createdHtml}
     </div>`;
   }
-  function timFix12CqQuestionHtml(i) {
+  function timFix12CqQuestionHtml(i, draftQ) {
+    const q = draftQ || {};
+    const choices = Array.isArray(q.choices) ? q.choices : [];
     return `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5" data-fix12-cq-q="${i}">
-      <input data-fix12-cq-qtext type="text" placeholder="السؤال ${i + 1}" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold" />
+      <input data-fix12-cq-qtext type="text" placeholder="السؤال ${i + 1}" value="${escapeHtml(q.q || "")}" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold" />
+      <div class="text-[10px] font-bold text-slate-500">اختر الإجابة الصحيحة بنفسك (الدائرة بجانبها) — لا توجد إجابة افتراضية:</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-        ${[0, 1, 2, 3].map(ci => `<label class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1.5"><input data-fix12-cq-correct type="radio" name="tim-fix12-cq-correct-${i}" value="${ci}" ${ci === 0 ? "checked" : ""} /><input data-fix12-cq-choice type="text" placeholder="الاختيار ${ci + 1}" class="flex-1 min-w-0 p-1 rounded-lg border border-slate-200 text-xs" /></label>`).join("")}
+        ${[0, 1, 2, 3].map(ci => `<label class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1.5"><input data-fix12-cq-correct type="radio" name="tim-fix12-cq-correct-${i}" value="${ci}" ${q.answer != null && Number(q.answer) === ci ? "checked" : ""} /><input data-fix12-cq-choice type="text" placeholder="الاختيار ${ci + 1}" value="${escapeHtml(choices[ci] || "")}" class="flex-1 min-w-0 p-1 rounded-lg border border-slate-200 text-xs" /></label>`).join("")}
       </div>
-      <input data-fix12-cq-explain type="text" placeholder="شرح الإجابة الصحيحة (يظهر بعد التصحيح — اختياري)" class="w-full p-2 rounded-xl border border-slate-300 bg-white" />
+      <input data-fix12-cq-explain type="text" placeholder="شرح الإجابة الصحيحة (يظهر بعد التصحيح — اختياري)" value="${escapeHtml(q.explain || "")}" class="w-full p-2 rounded-xl border border-slate-300 bg-white" />
     </div>`;
   }
   async function timFix12QuizLoadCreated(who) {
     try {
-      const code = who === "doctor"
-        ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
-        : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+      const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23(who) : "";
       const r = await timLfRpc("tim_list_created_quizzes", { p_code: code || "" }, 10000);
       if (r && r.ok && Array.isArray(r.data)) { timFix12QuizState.created = r.data; timFix12QuizState.createdKind = "ok"; }
-      else if (r && r.kind === "missing") timFix12QuizState.createdKind = "missing";
-      else timFix12QuizState.createdKind = "error";
-    } catch (e) { timFix12QuizState.createdKind = "error"; }
-    // Do NOT refresh while the author is typing in the form — the
-    // created list appears on the next render instead.
+      else if (r && r.kind === "missing") { timFix12QuizState.created = []; timFix12QuizState.createdKind = "missing"; }
+      else if (r && r.data && r.data.ok === false && r.data.error === "rep_scope_required") { timFix12QuizState.created = []; timFix12QuizState.createdKind = "noscope"; }
+      else { timFix12QuizState.created = []; timFix12QuizState.createdKind = "error"; }
+    } catch (e) { timFix12QuizState.created = []; timFix12QuizState.createdKind = "error"; }
+    // Preserve a half-written draft across the refresh (cell 57):
+    // capture first, never wipe typed questions.
+    try { timFix12QuizDraftCapture(); } catch (e) {}
     try {
       const f = (typeof document !== "undefined") ? document.getElementById("tim-fix12-cq-form") : null;
       const typing = f && f.querySelector("input:focus, textarea:focus, select:focus");
       if (!typing) timFix12RefreshDom("tim-fix12-cq-wrap", () => '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml(who) + "</div>");
     } catch (e) {}
   }
+  async function timFix12QuizStaffResults(who, id) {
+    timFix12QuizState.staffKind[String(id)] = "loading";
+    timFix12QuizDraftCapture();
+    timFix12RefreshDom("tim-fix12-cq-wrap", () => '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml(who) + "</div>");
+    const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23(who) : "";
+    const r = await timLfRpc("tim_quiz_staff_results", { p_code: code || "", p_quiz_id: String(id) }, 12000);
+    if (r && r.ok && r.data && r.data.ok) {
+      timFix12QuizState.staff[String(id)] = r.data;
+      timFix12QuizState.staffKind[String(id)] = "ok";
+    } else {
+      timFix12QuizState.staffKind[String(id)] = "error";
+      if (r && r.kind === "missing") showToast("نتائج الكويزات للطاقم غير مفعّلة على الخادم بعد (SQL #34 لم يُشغَّل).", "error");
+    }
+    timFix12QuizDraftCapture();
+    timFix12RefreshDom("tim-fix12-cq-wrap", () => '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml(who) + "</div>");
+  }
+  function timFix12QuizStartEdit(who, id) {
+    const q = (timFix12QuizState.created || []).find(x => String(x.id) === String(id));
+    if (!q) { showToast("تعذّر فتح الكويز للتعديل — حدّث القائمة أولاً.", "error"); return; }
+    if (!Array.isArray(q.questions)) {
+      showToast("تعديل الكويز يحتاج تحديث الخادم (SQL #34) — لم يتغير شيء.", "error");
+      return;
+    }
+    timFix12QuizState.editingId = String(id);
+    timFix12QuizState.draft = {
+      title: q.title || "", subject: q.subject || "",
+      lecture_title: q.lecture_title || "",
+      scope: q.scope_kind + "|" + (q.scope_value || ""),
+      multi: [], questions: q.questions
+    };
+    timFix12RefreshDom("tim-fix12-cq-wrap", () => '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml(who) + "</div>");
+    try { const f = document.getElementById("tim-fix12-cq-form"); if (f) f.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+    showToast("تعديل «" + (q.title || "") + "» — محاولات الطلاب السابقة ستبقى محفوظة كما هي.", "info");
+  }
   async function timFix12QuizPublish(who) {
     const errEl = document.getElementById("tim-fix12-cq-err");
     const fail = m => { if (errEl) { errEl.textContent = m; errEl.classList.remove("hidden"); } };
-    const title = (document.getElementById("tim-fix12-cq-title") || {}).value || "";
-    const subject = (document.getElementById("tim-fix12-cq-subject") || {}).value || "";
-    const lecture = (document.getElementById("tim-fix12-cq-lecture") || {}).value || "";
-    const scope = (document.getElementById("tim-fix12-cq-scope") || {}).value || "";
-    const parts = scope.split("|");
-    const questions = [];
-    document.querySelectorAll("[data-fix12-cq-q]").forEach(box => {
-      const q = (box.querySelector("[data-fix12-cq-qtext]") || {}).value || "";
-      const choices = Array.prototype.map.call(box.querySelectorAll("[data-fix12-cq-choice]"), el => el.value || "");
-      const correct = box.querySelector("[data-fix12-cq-correct]:checked");
-      const explain = (box.querySelector("[data-fix12-cq-explain]") || {}).value || "";
-      questions.push({ q: q, choices: choices, answer: correct ? Number(correct.value) : 0, explain: explain });
-    });
-    const quiz = { title: title.trim(), subject: subject.trim(), lecture_title: lecture.trim(), scope_kind: parts[0] || "prac", scope_value: parts[1] || "", questions: questions };
-    const code = who === "doctor"
-      ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
-      : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
-    const r = await timLfRpc("tim_publish_quiz", { p_code: code || "", p_quiz: quiz }, 12000);
-    if (r && r.kind === "missing") { fail("ميزة الكويزات غير مفعّلة بعد على الخادم — شغّل ملف tim_fix12.sql في Supabase."); return false; }
-    if (!r || !r.ok || !r.data || r.data.ok === false) {
-      const err = (r && r.data && r.data.error) || "error";
-      const map = { title_required: "اكتب عنواناً للكويز.", subject_required: "اختر المادة.", scope_required: "اختر نطاق الكويز (المجموعة).", questions_1_to_10: "الكويز يحتاج سؤالاً واحداً على الأقل (حتى 10).", question_text_required: "كل سؤال يحتاج نصاً.", choices_4_required: "كل سؤال يحتاج 4 اختيارات.", choice_text_required: "كل اختيار يحتاج نصاً.", answer_0_to_3: "حدّد الإجابة الصحيحة لكل سؤال.", doctor_subject_not_allowed: "هذه المادة ليست من موادك — اختر مادة تدرّسها.", scope_not_assigned: "هذا النطاق ليس من مجموعاتك المعيّنة — اختر مجموعة تدرّسها.", doctor_private_code_required: "النشر للدكتور يحتاج رمزه الخاص — ادخل برمزك الخاص أولاً.", forbidden: "لا تملك صلاحية نشر كويز." };
-      fail(map[err] || "تعذّر النشر في السحابة — لم يُحفظ شيء، أعد المحاولة.");
+    timFix12QuizDraftCapture();
+    const draft = timFix12QuizState.draft || {};
+    // Multi-group checkboxes win over the single select; mixing
+    // prac + theo is refused explicitly (never silently dropped).
+    let scopeKind = "", scopeValue = "";
+    const multi = Array.isArray(draft.multi) ? draft.multi : [];
+    if (multi.length) {
+      const kinds = {};
+      multi.forEach(v => { kinds[String(v).split("|")[0]] = 1; });
+      if (Object.keys(kinds).length > 1) {
+        fail("اختر نوعاً واحداً فقط: مجموعات عملية أو نظرية — لا يمكن خلطهما في كويز واحد. لم يُنشر شيء.");
+        return false;
+      }
+      scopeKind = Object.keys(kinds)[0];
+      scopeValue = multi.map(v => String(v).split("|")[1]).join(",");
+    } else {
+      const parts = String(draft.scope || "").split("|");
+      scopeKind = parts[0] || "";
+      scopeValue = parts[1] || "";
+    }
+    const quiz = {
+      title: String(draft.title || "").trim(), subject: String(draft.subject || "").trim(),
+      lecture_title: String(draft.lecture_title || "").trim(),
+      scope_kind: scopeKind, scope_value: scopeValue,
+      questions: (draft.questions || []).map(q => ({
+        q: String(q.q || "").trim(),
+        choices: (q.choices || []).map(c => String(c || "").trim()),
+        answer: q.answer, explain: String(q.explain || "").trim()
+      }))
+    };
+    const valid = (typeof timFix23QuizDraftValid23 === "function")
+      ? timFix23QuizDraftValid23(quiz) : { ok: true };
+    if (!valid.ok) {
+      const map = { title_required: "اكتب عنواناً للكويز.", subject_required: "اختر المادة.",
+        scope_value_required: "اختر نطاق الكويز (المجموعة) — النطاق الحالي غير صالح.",
+        questions_1_to_10: "الكويز يحتاج سؤالاً واحداً على الأقل (حتى 10).",
+        question_text_required: "كل سؤال يحتاج نصاً.",
+        choices_4_required: "كل سؤال يحتاج 4 اختيارات.",
+        choice_text_required: "كل اختيار يحتاج نصاً.",
+        choices_duplicate: "في أحد الأسئلة اختياران متطابقان — غيّر أحدهما.",
+        answer_not_chosen: "حدّد الإجابة الصحيحة لكل سؤال بنفسك — لا توجد إجابة افتراضية." };
+      fail((map[valid.error] || "راجع الكويز قبل النشر.") +
+        (valid.index != null ? " (السؤال " + (valid.index + 1) + ")" : "") +
+        " مسودتك محفوظة كما هي.");
       return false;
     }
-    showToast("تم نشر الكويز في السحابة — سيظهر لطلاب مجموعتك فقط.", "success");
+    quiz.scope_value = valid.scope.value; // canonical (05 -> 5, dedupe)
+    const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23(who) : "";
+    const editingId = timFix12QuizState.editingId;
+    const r = editingId
+      ? await timLfRpc("tim_edit_quiz", { p_code: code || "", p_quiz_id: editingId, p_quiz: quiz }, 12000)
+      : await timLfRpc("tim_publish_quiz", { p_code: code || "", p_quiz: quiz }, 12000);
+    if (r && r.kind === "missing") {
+      fail(editingId
+        ? "تعديل الكويز غير مفعّل على الخادم بعد (SQL #34 لم يُشغَّل) — لم يتغير شيء ومسودتك محفوظة."
+        : "ميزة الكويزات غير مفعّلة بعد على الخادم — شغّل ملف tim_fix12.sql في Supabase. مسودتك محفوظة.");
+      return false;
+    }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      const err = (r && r.data && r.data.error) || "error";
+      const map = { title_required: "اكتب عنواناً للكويز.", subject_required: "اختر المادة.",
+        scope_required: "اختر نطاق الكويز (المجموعة).", scope_value_required: "نطاق الكويز غير صالح — اختر مجموعات صحيحة.",
+        questions_1_to_10: "الكويز يحتاج سؤالاً واحداً على الأقل (حتى 10).",
+        question_text_required: "كل سؤال يحتاج نصاً.", choices_4_required: "كل سؤال يحتاج 4 اختيارات.",
+        choice_text_required: "كل اختيار يحتاج نصاً.", choices_duplicate: "في أحد الأسئلة اختياران متطابقان.",
+        answer_0_to_3: "حدّد الإجابة الصحيحة لكل سؤال.",
+        doctor_subject_not_allowed: "هذه المادة ليست من موادك المعيّنة — اختر مادة تدرّسها.",
+        doctor_subject_not_assigned: "لا مادة معيّنة لك بعد — راجع الإدارة لتعيين مادتك قبل النشر.",
+        doctor_assignment_required: "لا تعيين واضح لك في السحابة (مادة/مجموعات) — راجع الإدارة قبل النشر.",
+        scope_not_assigned: "هذا النطاق ليس من مجموعاتك المعيّنة — اختر مجموعة تدرّسها.",
+        scope_not_in_rep_gender: "هذا النطاق خارج جنسك — تنشر لطلاب جنسك فقط.",
+        rep_scope_required: "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (عيال/بنات) أولاً.",
+        doctor_identity_required: "تعذّر إثبات هويتك كدكتور من جلستك — ادخل برقم الوظيفة أو رمزك الخاص (الرمز الموحّد لا يثبت هويتك).",
+        doctor_private_code_required: "تعذّر إثبات هويتك كدكتور من جلستك — ادخل برقم الوظيفة أو رمزك الخاص.",
+        quiz_not_found: "هذا الكويز لم يعد موجوداً في السحابة.",
+        forbidden: "لا تملك صلاحية نشر كويز بهذه الجلسة — إن كنت مندوباً فتحديث الخادم (SQL #34) قد لا يكون شُغِّل بعد. لن نطلب منك رمزاً." };
+      fail((map[err] || "تعذّر النشر في السحابة — لم يُحفظ شيء، أعد المحاولة.") + " مسودتك محفوظة كما هي.");
+      return false;
+    }
+    showToast(editingId
+      ? "تم حفظ تعديل الكويز في السحابة — محاولات الطلاب السابقة محفوظة (" + (r.data.attempts_preserved != null ? r.data.attempts_preserved : "—") + ")."
+      : "تم نشر الكويز في السحابة وتأكدنا من وجوده — سيظهر لطلاب النطاق المختار فقط.", "success");
+    timFix12QuizState.draft = null;
+    timFix12QuizState.editingId = null;
     timFix12QuizState.created = null;
     try { await timFix12QuizLoadCreated(who); } catch (e) {}
     renderApp();
@@ -34662,6 +35299,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (timFix12QuizState.openId !== id) timFix12QuizState.result = null;
       renderApp();
     }));
+    document.querySelectorAll("[data-fix12-quiz-answer]").forEach(el => el.addEventListener("change", () => {
+      // FIX 23 cell 57: selections survive re-renders/errors.
+      const qid = el.getAttribute("data-fix12-quiz-answer");
+      const idx = Number(el.getAttribute("data-fix12-quiz-qidx"));
+      if (!timFix12QuizState.answers[qid]) timFix12QuizState.answers[qid] = [];
+      timFix12QuizState.answers[qid][idx] = Number(el.value);
+    }));
+    document.querySelectorAll("[data-fix12-quiz-retake]").forEach(b => b.addEventListener("click", () => {
+      timFix12QuizState.result = null;
+      timFix12QuizState.answers[b.getAttribute("data-fix12-quiz-retake")] = [];
+      renderApp();
+    }));
     document.querySelectorAll("[data-fix12-quiz-submit]").forEach(b => b.addEventListener("click", async () => {
       b.disabled = true;
       const r = await timFix12QuizSubmit(b.getAttribute("data-fix12-quiz-submit"));
@@ -34675,13 +35324,33 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         openModal("حذف الكويز؟", `<p class="text-xs font-bold text-rose-700 leading-relaxed">سيُحذف الكويز نهائياً من السحابة — كل طالب سيفقده، ونتائج المحاولات السابقة تُحذف معه. لا يمكن التراجع.</p>`, async () => { await timFix12QuizDelete(who, id); }, "حذف نهائياً");
       } else if (confirm("حذف هذا الكويز نهائياً من السحابة؟")) { await timFix12QuizDelete(who, id); }
     }));
+    document.querySelectorAll("[data-fix12-quiz-staff]").forEach(b => b.addEventListener("click", async () => {
+      await timFix12QuizStaffResults(b.getAttribute("data-fix12-who") || "admin", b.getAttribute("data-fix12-quiz-staff"));
+    }));
+    document.querySelectorAll("[data-fix12-quiz-edit]").forEach(b => b.addEventListener("click", () => {
+      timFix12QuizStartEdit(b.getAttribute("data-fix12-who") || "admin", b.getAttribute("data-fix12-quiz-edit"));
+    }));
+    const cqCancel = document.getElementById("tim-fix12-cq-cancel-edit");
+    if (cqCancel) cqCancel.addEventListener("click", () => {
+      timFix12QuizState.editingId = null;
+      timFix12QuizState.draft = null;
+      renderApp();
+    });
+    const cqFormEl = document.getElementById("tim-fix12-cq-form");
+    if (cqFormEl && !cqFormEl.dataset.timDraftBound) {
+      cqFormEl.dataset.timDraftBound = "1";
+      cqFormEl.addEventListener("input", () => { try { timFix12QuizDraftCapture(); } catch (e) {} });
+      cqFormEl.addEventListener("change", () => { try { timFix12QuizDraftCapture(); } catch (e) {} });
+    }
     const cqAdd = document.getElementById("tim-fix12-cq-add");
     if (cqAdd) cqAdd.addEventListener("click", () => {
       const box = document.getElementById("tim-fix12-cq-questions");
       if (!box) return;
       const n = box.querySelectorAll("[data-fix12-cq-q]").length;
       if (n >= 10) { showToast("الكويز يقبل حتى 10 أسئلة فقط.", "warning"); return; }
-      box.insertAdjacentHTML("beforeend", timFix12CqQuestionHtml(n));
+      try { timFix12QuizDraftCapture(); } catch (e) {} // FIX 23 cell 57
+      box.insertAdjacentHTML("beforeend", timFix12CqQuestionHtml(n, null));
+      try { timFix12QuizDraftCapture(); } catch (e) {}
     });
     const cqForm = document.getElementById("tim-fix12-cq-form");
     if (cqForm) cqForm.addEventListener("submit", async e => {
@@ -34768,14 +35437,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (rp) rp.addEventListener("click", timFix12ResSummaryExportPdf);
   }
   async function timFix12QuizDelete(who, id) {
-    const code = who === "doctor"
-      ? ((typeof timGetDoctorSessionCode === "function") ? timGetDoctorSessionCode() : "")
-      : ((typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : "");
+    const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23(who) : "";
     const r = await timLfRpc("tim_delete_quiz", { p_code: code || "", p_quiz_id: id }, 10000);
     if (r && r.kind === "missing") { showToast("ميزة الكويزات غير مفعّلة بعد على الخادم — شغّل ملف tim_fix12.sql.", "error"); return; }
-    if (!r || !r.ok || !r.data || r.data.ok === false) { showToast("تعذّر حذف الكويز — لم يتغير شيء في السحابة.", "error"); return; }
-    showToast("تم حذف الكويز من السحابة.", "success");
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      const err = (r && r.data && r.data.error) || "error";
+      showToast(err === "forbidden" ? "لا تستطيع حذف هذا الكويز — يحذفه صاحبه أو الإدارة فقط. لم يتغير شيء."
+        : err === "quiz_not_found" ? "هذا الكويز لم يعد موجوداً في السحابة."
+        : "تعذّر حذف الكويز — لم يتغير شيء في السحابة.", "error");
+      return;
+    }
+    if (r.data.verified_gone === false) {
+      showToast("⚠️ الخادم قبل الحذف لكن الكويز ما زال ظاهراً — أعد المحاولة.", "error");
+      return;
+    }
+    showToast("تم حذف الكويز من السحابة وتأكدنا من اختفائه.", "success");
     timFix12QuizState.created = null;
+    delete timFix12QuizState.staff[String(id)];
     try { await timFix12QuizLoadCreated(who); } catch (e) {}
     renderApp();
   }
