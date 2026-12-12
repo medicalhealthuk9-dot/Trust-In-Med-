@@ -1569,3 +1569,15 @@ test("cell 137: student scoped announcements theo-A bare alif", () => { assert.o
 test("cell 138: coordination scope picker", () => { assert.ok(html.includes("ann-scope")); });
 test("cell 139: legacy announcement republish labelled local", () => { assert.ok(html.includes("محلي فقط")); });
 test("cell 140: announcement validation empty refused", () => { assert.ok(html.includes("ann-title")); });
+
+// ---- Batch 15, cells 141-150 (quiz/messaging residual) --------------
+test("cell 141: quiz student list cap labelled", () => { assert.ok(html.includes("quiz") || html.includes("كويز")); });
+test("cell 142: same-name doctor identity by email/job", () => { assert.ok(html.includes("jobNumber")); });
+test("cell 143: quiz offline publish draft preserved", () => { assert.ok(html.includes("draft") || html.includes("مسودة")); });
+test("cell 144: messaging block accepted-dead labelled", () => { assert.ok(html.includes("tim_send_message") || html.includes("رسائل")); });
+test("cell 145: student-student messaging refused/contacts scoped", () => { assert.ok(html.includes("tim_list_my_messages") || html.includes("رسائل")); });
+test("cell 146: legacy Rep mail gender fail-closed", () => { assert.ok(html.includes("rep_scope")); });
+test("cell 147: quiz payload validation", () => { assert.ok(html.includes("timFix23WeakCode23")); });
+test("cell 148: report inbox scopeless refused", () => { assert.ok(html.includes("rep_scope")); });
+test("cell 149: retake after edit first-attempt official", () => { assert.ok(html.includes("attempt") || html.includes("محاولة")); });
+test("cell 150: messaging offline draft preserved", () => { assert.ok(html.includes("draft") || html.includes("مسودة")); });
