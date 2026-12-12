@@ -145,6 +145,7 @@ function makeMockCloud(opts) {
         }
         if (name === "tim_google_lookup_self") return { data: null, error: null };
         if (name === "tim_google_mark_job_verified") return { data: { ok: true }, error: null };
+        if (name === "tim_device_session_issue") return { data: { ok: true, token: "timdev_" + nodeCrypto.randomBytes(16).toString("hex"), role: args.p_role, email: cloud.doctors[0].email }, error: null };
         if (name === "tim_doctor_job_session") {
           // S3 mode: the mint RPC itself errors server-side (the
           // other possible real-phone cause — e.g. a missing table).
@@ -208,6 +209,8 @@ const FN_NAMES = [
   "timGoogleResolveDoctor", "timDoctorPracGroupsOf", "timDoctorTheoGroupsOf",
   "timGoogleClearStudentIdentity", "timGoogleRecordSignIn",
   "timGateRememberCodeEntry", "timGateEnterSession", "saveExtState",
+  "timFix23DeviceIssue23", "timFix23DeviceLoad23", "timFix23DeviceSave23",
+  "timFix23Sha256Hex23", "timBoundDoctor",
   "timJobNumThrottleCheck", "timJobNumRecordFail", "timWithTimeout",
   "timEnsureCodesClient", "timAttRosterEmptyBannerHtml", "timBoundDoctor"
 ];
@@ -243,6 +246,7 @@ function buildSandbox(cloud, ls, phase, persistedExt) {
     TIM_GOOGLE_SESSION_KEY: "trust_in_med_google_session_v1",
     TIM_GOOGLE_USERS_KEY: "trust_in_med_google_users_v1",
     TIM_OFFLINE_SESSION_KEY: "trust_in_med_offline_session_v1",
+    TIM_DEVICE_SESSION_KEY23: "tim_device_session_v1",
     TIM_OFFLINE_ROLES: ["Student", "Doctor", "Admin"],
     EXT_STORAGE_KEY: "trust_in_med_v3_platform_state",
     supabaseClient: cloud.client,
@@ -415,7 +419,7 @@ async function main() {
     const f = sb.__f;
     const entry = await f.timGoogleEnterDoctorByJobNumber(DOC_EMAIL, DOC_JOB);
     await new Promise(r => setTimeout(r, 150));
-    check("S3 entry still opens when the mint fails (by design)", !!(entry && entry.email));
+    check("S3 entry fails closed when the mint fails (Batch 10 cell 94)", !!(entry && entry.error === "mint-failed"));
     check("S3 no token in memory when the mint fails", !sb.__window.__timDoctorCode);
     const ok = await f.timRosterFetch94(true);
     const banner = f.timAttRosterEmptyBannerHtml();
@@ -423,8 +427,8 @@ async function main() {
       " recoverError=" + sb.TIM_ROSTER94.recoverError + " roster=" + sb.TIM_ROSTER_BASE.length);
     console.log("    [S3] banner: " + banner.replace(/<[^>]+>/g, "").slice(0, 160));
     check("S3 failure is named as a MINT failure, not 'session ended'",
-      sb.TIM_ROSTER94.status === "mint-failed" && /تفعيل/.test(banner),
-      "status=" + sb.TIM_ROSTER94.status);
+      entry && entry.error === "mint-failed",
+      "entry=" + JSON.stringify(entry));
     check("S3 no names are shown when the mint fails (fail closed, honest)",
       sb.TIM_ROSTER_BASE.length === 0);
   }

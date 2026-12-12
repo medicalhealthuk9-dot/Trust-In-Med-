@@ -644,7 +644,7 @@ test("cell 45: Admin/Rep restore needs proof, returning-links no longer skip", (
   assert.ok(!sched.includes("timReturningLinksLoad"), "Rep-with-returning-links not skipped");
   assert.ok(sqlEntry23.includes("v_jwt is null") && sqlEntry23.includes("role_mismatch"),
     "Google issuance needs JWT + matching cloud role");
-  assert.ok(extractFn("timFix23DeviceRestore23").includes("rep_scope"), "Rep scope restored from cloud");
+  assert.ok(extractFn("timFix23DeviceRestoreInner23").includes("rep_scope"), "Rep scope restored from cloud");
 });
 test("cell 46: rate buckets bind guesses, correct proof never locked out", () => {
   const b = F5.timFix23RateBucket23;
@@ -1363,4 +1363,108 @@ test("NULL-gate batch 9: bogus code refuses ann/exam/counts/set_codes", () => {
   assert.ok(sqlAnnAi23.includes("counts_bogus_expect_forbidden"), "bogus counts probe pinned");
   assert.ok(!/v_role not in/.test(sqlAnnAi23.replace(/coalesce\(v_role, ''\) not in/g, "")),
     "no bare v_role not-in gate in SQL #37");
+});
+
+// ---- Batch 10, cells 91-100 (entry/sessions) -------------------------
+const sqlEntrySessions23 = fs.readFileSync(path.join(path.dirname(htmlPath),
+  "tim_fix23_entry_sessions.sql"), "utf8");
+const F10 = load(["timFix23NormJob23", "timFix23WeakCode23",
+  "timFix23EntryRow23", "timFix23DoctorReady23",
+  "timFix23SavedCandidateOk23", "timFix23TypedCodeOk23",
+  "timFix23OfflineAgeOk23"]);
+test("cell 91: Google first student Student-only, inactive/duplicate/weak fail closed", () => {
+  assert.equal(F10.timFix23EntryRow23({ role: "Super Admin", active: true }).role, "Student");
+  assert.equal(F10.timFix23EntryRow23({ role: "Student", active: false }).reason, "inactive");
+  assert.equal(F10.timFix23EntryRow23({ role: null, active: true }).ok, false);
+  assert.equal(F10.timFix23WeakCode23("12345678"), true);
+  assert.equal(F10.timFix23WeakCode23("Str0ng-Code-9"), false);
+  assert.ok(extractFn("timGoogleEnterDirect").includes("cloud row is authority"));
+  assert.ok(extractFn("timGoogleEnterDirect").includes("هذا الحساب معطَّل"));
+  assert.ok(sqlEntrySessions23.includes("duplicate_reg_id"));
+  assert.ok(sqlEntrySessions23.includes("s.active is distinct from false"));
+  assert.ok(sqlEntrySessions23.includes("^[0-9a-f]{64}$"));
+});
+test("cell 92: cloud-pre-added doctor fresh device job prompt, subject+mint required", () => {
+  assert.equal(F10.timFix23DoctorReady23({ role: "Doctor", active: true, jobNumber: "1", subject: "" }).reason, "no-subject");
+  assert.equal(F10.timFix23DoctorReady23({ role: "Doctor", active: true, jobNumber: "1", subject: "Pathology" }).ok, true);
+  const direct = extractFn("timGoogleEnterDirect");
+  assert.ok(direct.indexOf("timGoogleLookup(em, { cloudOnly: true })") < direct.indexOf('if (role === "Doctor")'),
+    "cloud resolves before Student/Doctor decision");
+  assert.ok(direct.includes("timDoctorMintJobSession(v)"));
+  assert.ok(!direct.includes("timDoctorMintJobSessionOrWarn(v)"), "mint failure cannot enter");
+});
+test("cell 93: shared Student generic identity, empty refused, device token issued", () => {
+  assert.ok(html.includes("shared code = generic identity only"));
+  assert.ok(html.includes("أدخل رمز الدخول أولاً"));
+  const issue = extractFn("timFix23DeviceIssue23");
+  assert.ok(issue.includes("__timStudentCode"), "shared Student proof candidate");
+  assert.ok(issue.includes("String(d.role || role) === String(role)"), "token role asserted");
+  assert.ok(extractFn("timGateEnterSession").includes("تعذّر حفظ جلسة هذا الجهاز"),
+    "issue failure honest, not silent");
+});
+test("cell 94: shared Doctor fresh job verification, no stale bound, mint fail closed", () => {
+  const prompt = extractFn("timDoctorPromptJobNumberForGate");
+  assert.ok(prompt.includes("stale"));
+  assert.ok(!prompt.includes('timGateEnterSession("Doctor"); return;'), "no bound shortcut");
+  assert.ok(extractFn("timGoogleEnterDoctorByJobNumberOnly").includes('error: "mint-failed"'));
+  assert.ok(sqlEntrySessions23.includes("tim_rate_note23('job')"), "duplicate/wrong job rate-noted");
+});
+test("cell 95: personal return checked reasons, candidate-bound, Doctor bound", () => {
+  assert.ok(extractFn("timSecondEntryVerify").includes("timGooglePersonalCodeLoginChecked23"));
+  assert.ok(html.includes("لم نتحقق منه أصلاً"), "cloud-unavailable not wrong-code");
+  assert.equal(F10.timFix23SavedCandidateOk23({ email: "a@x", role: "Student" }, "b@x", ""), false);
+  assert.equal(F10.timFix23SavedCandidateOk23({ email: "a@x", role: "Student" }, "a@x", "Student"), true);
+  const uni = extractFn("timUnifiedEntrySubmit");
+  assert.ok(uni.includes("timFix23SavedCandidateOk23(_savedRec, cands[0]"));
+  assert.ok(uni.includes("doctor-incomplete"), "Doctor row cannot enter unbound");
+  assert.ok(sqlEntrySessions23.includes("tim_validate_student_code_checked"));
+});
+test("cell 96: doctor personal code subject, separate code storage, structured refusal", () => {
+  const fn = extractFn("timDoctorPersonalCodeLogin");
+  assert.ok(fn.includes("__timDoctorPersonalCode23"));
+  assert.ok(fn.includes("no-subject"));
+  assert.ok(!fn.includes("window.__timDoctorCode = val"), "personal code not overwritten by session token");
+  assert.ok(sqlEntrySessions23.includes("tim_rate_note23('doctor-personal')"));
+  assert.ok(sqlEntrySessions23.includes("'duplicate'"));
+});
+test("cell 97: job-only duplicate refused+rate, mint before verified, single-flight", () => {
+  const fn = extractFn("timGoogleEnterDoctorByJobNumberOnly");
+  assert.ok(fn.indexOf("timDoctorMintJobSession(entry)") < fn.indexOf("timGoogleMarkJobVerified"),
+    "verified marked only after mint");
+  assert.ok(html.includes("prod-gate-jobnum-btn"), "submit disabled in flight");
+  assert.ok(sqlEntrySessions23.includes("g.active is true"));
+});
+test("cell 98: student restore single-flight, unlinked/NULL/corrupt fail closed", () => {
+  assert.ok(extractFn("timFix23DeviceRestore23").includes("timDeviceRestorePromise23"));
+  assert.ok(extractFn("timFix23DeviceRestoreInner23").includes("لم يعد هذا الحساب مرتبطاً"));
+  assert.ok(extractFn("timFix23DeviceLoad23").includes("removeItem"), "corrupt token quarantined");
+  assert.ok(sqlEntrySessions23.includes("coalesce(g.role,'') not in"));
+  assert.ok(sqlEntrySessions23.includes("s.proof_kind <> 'shared'"));
+});
+test("cell 99: doctor restore subject/bind/mint before entry, demotion token dead", () => {
+  const fn = extractFn("timFix23DeviceRestoreInner23");
+  assert.ok(fn.includes("timFix23DoctorReady23"));
+  assert.ok(fn.includes("timDoctorMintJobSession({ email: email"));
+  assert.ok(sqlEntrySessions23.includes("case when g.role = 'Super Admin' then 'Student' else coalesce(g.role,'') end"));
+});
+test("cell 100: offline device-proof save, cloud identity wins, typed code, age/corrupt", () => {
+  assert.equal(F10.timFix23TypedCodeOk23("wrong", true, false), false);
+  assert.equal(F10.timFix23TypedCodeOk23("", true, false), true);
+  assert.equal(F10.timFix23OfflineAgeOk23({ verifiedAt: "2020-01-01T00:00:00Z" }, Date.parse("2026-12-13T00:00:00Z")), false);
+  const save = extractFn("timOfflineSaveFromCurrentState");
+  assert.ok(save.indexOf("_deviceProofHash") < save.indexOf("PHASE2-R5"), "device proof computed before hash refusal");
+  assert.ok(!save.includes("window.__timDoctorCode)"), "session token never hashed as personal code");
+  const core = extractFn("timOfflineEnterCore");
+  assert.ok(core.includes("cloud identity wins"));
+  assert.ok(core.includes('"expired"'));
+  assert.ok(html.includes("boot marker alone never recreates"));
+  assert.ok(extractFn("timOfflineLoadSession").includes("removeItem"), "corrupt record wiped");
+});
+test("NULL-gate batch 10: bogus shared/personal/job/device proofs refuse", () => {
+  assert.ok(sqlEntrySessions23.includes("issue_bogus_expect_refuse"));
+  assert.ok(sqlEntrySessions23.includes("personal_bogus_expect_refuse"));
+  assert.ok(sqlEntrySessions23.includes("doctor_personal_bogus_expect_refuse"));
+  assert.ok(sqlEntrySessions23.includes("shared_bogus_expect_null"));
+  assert.ok(!/v_role <> v_effective/.test(sqlEntrySessions23));
+  assert.ok(!/g\.role <> s\.role/.test(sqlEntrySessions23));
 });
