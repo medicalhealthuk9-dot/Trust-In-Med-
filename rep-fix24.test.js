@@ -150,3 +150,43 @@ test("fix24-11b table PDF no truncation, widths fit", () => {
 test("fix24-6c/7d reports-center conflict scope + student missing honest", () => {
   assert.match(html, /myMissing = true; timAnn84State\.available = false/);
 });
+test("fix24-b3-1 lookup doctor group check SQL #40", () => {
+  const sql = fs.readFileSync(path.join(__dirname, "tim_fix24_lookup_doctor_scope.sql"), "utf8");
+  assert.match(sql, /tim_fix23_doctor_ann_scopes/);
+  assert.match(sql, /doctor_identity_required/);
+  assert.match(sql, /coalesce\(v_role, ''\)/);
+  assert.match(sql, /lookup_bogus_expect_auth/);
+  assert.ok(!/tim_validate_code\(btrim\(p_code\)\) in \('Super Admin', 'Admin', 'Doctor'\)/.test(sql), "shared doctor code no longer proves lookup");
+});
+test("fix24-b3-2 conflict pair label + structured Rep scope", () => {
+  const F = load(["timFix24VisibleGroups24", "timFix24GroupNameVisible24", "timFix24ConflictPair24", "timFix24ReportConflictRows24"],
+    { ui: { role: "Representative" }, timFix19MyRepScope19: () => "boys" });
+  const pair = F.timFix24ConflictPair24(
+    { subject: "Anatomy 2", targetGroup: "Practical Group 03", startTime: "08:00", endTime: "09:30" },
+    { subject: "Pathology", targetGroup: "Group B – العيال", startTime: "08:30", endTime: "10:00" });
+  assert.ok(pair.includes("08:00") && pair.includes("08:30"), "both times labelled: " + pair);
+  const rows = F.timFix24ReportConflictRows24([
+    { type: "t", entity: "Lab", day: "Sat", time: "08:00", groups: ["Practical Group 03", "Practical Group 05"], pair: "Anatomy 17 ↔ X" },
+    { type: "t", entity: "Lab", day: "Sat", time: "08:00", groups: ["Group B – العيال", "Group A – البنات"], pair: "TheoB ↔ TheoA" },
+    { type: "t", entity: "Lab", day: "Sat", time: "08:00", groups: ["Practical Group 17", "Practical Group 03"], pair: "Mine17 ↔ Other3" }]);
+  assert.equal(rows.length, 2, "digit-in-subject false-keep gone, theo own kept");
+  assert.ok(!JSON.stringify(rows).includes("Other3"), "other side masked");
+  assert.ok(JSON.stringify(rows).includes("مجموعة أخرى"));
+});
+test("fix24-b3-3 overlay registration + forward reopen", () => {
+  for (const id of ["assistant", "lecture-drawer", "publish-all"])
+    assert.ok(html.includes('timFix23HistPushOverlay23("' + id + '"'), id + " registered");
+  const pop = extractFn("timFix23HistPop23");
+  assert.ok(pop.includes("reopen"), "forward-to-overlay reopen in popstate");
+  assert.ok(pop.includes("timHist23.epoch"), "epoch guard kept");
+});
+test("fix24-b3-4 announcement audit success/failure + AI apply revalidation", () => {
+  assert.ok(html.includes("POST_ANNOUNCEMENT_FAILED"), "failure audited");
+  assert.ok(!/await timAnnPost84\(title, body, 168, scope\);\s*\n\s*logAudit\("POST_ANNOUNCEMENT"/.test(html), "no unconditional success audit");
+  const F = load(["timFix24PlanApplyConflict24"]);
+  const placed = [{ slotIdx: 1, doctor: "Dr A", lab: "Lab1" }];
+  assert.ok(F.timFix24PlanApplyConflict24({ slotIdx: 1, doctor: "Dr A", lab: "" }, placed, () => null));
+  assert.ok(F.timFix24PlanApplyConflict24({ slotIdx: 2, doctor: "Dr B", lab: "" }, placed, () => ({ reason: "busy" })));
+  assert.equal(F.timFix24PlanApplyConflict24({ slotIdx: 2, doctor: "Dr B", lab: "Lab2" }, placed, () => null), null);
+  assert.ok(extractFn("timAssistantApplyPendingPlan").includes("timFix24PlanApplyConflict24"));
+});

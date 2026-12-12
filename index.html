@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="e4d44da32103" />
+  <meta name="tim-build" content="0ab0697502b7" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "e4d44da32103";
+  const TIM_BUILD_ID = "0ab0697502b7";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1897,6 +1897,50 @@
     });
     return { cellMap: (conflicts && conflicts.cellMap) || {}, list: out };
   }
+  // FIX 24 B3: conflict pair label carries BOTH sides' times.
+  function timFix24ConflictPair24(a, b) {
+    const side = x => String(x.subject || "") + " (" + String(x.targetGroup || "") + "، " + String(x.startTime || "") + "–" + String(x.endTime || "") + ")";
+    return side(a) + " ↔ " + side(b);
+  }
+  function timFix24GroupNameVisible24(name) {
+    const v = timFix24VisibleGroups24();
+    if (!v.rep) return true;
+    const s = String(name || "");
+    const theo = /Group\s*([AB])\b/.exec(s) || (s.includes("البنات") ? [null, "A"] : s.includes("العيال") ? [null, "B"] : null);
+    if (theo) return v.theoKeys.indexOf(theo[1]) !== -1;
+    const m = s.match(/(\d{1,2})/);
+    return m ? v.pracIds.indexOf(Number(m[1])) !== -1 : false;
+  }
+  // FIX 24 B3: Reports Center conflicts — structured groups decide
+  // Rep visibility (never digits parsed from the pair label, which
+  // false-kept "Anatomy 17" and dropped own theo A/B); other side masked.
+  function timFix24ReportConflictRows24(conflicts) {
+    const v = timFix24VisibleGroups24();
+    const rows = [];
+    (Array.isArray(conflicts) ? conflicts : []).forEach(c => {
+      const gs = Array.isArray(c.groups) ? c.groups : [];
+      const vis = gs.map(g => timFix24GroupNameVisible24(g));
+      if (v.rep && !vis.some(Boolean)) return;
+      let details;
+      if (Array.isArray(c.sides) && c.sides.length) {
+        details = c.sides.map((s, i) => (v.rep && !vis[i]) ? "مجموعة أخرى"
+          : String(s.subject || "") + " (" + String(s.group || gs[i] || "") + "، " + String(s.time || "") + ")").join(" ↔ ");
+      } else {
+        details = gs.map((g, i) => (v.rep && !vis[i]) ? "مجموعة أخرى" : g).join(" ↔ ") || String(c.pair || "");
+      }
+      rows.push([c.type, c.entity, c.day, c.time, details]);
+    });
+    return rows;
+  }
+  // FIX 24 B3: AI apply-time per-item re-validation (live grid via
+  // conflictFn + intra-plan doctor/lab accumulator).
+  function timFix24PlanApplyConflict24(it, placed, conflictFn) {
+    const intra = (Array.isArray(placed) ? placed : []).some(x => x.slotIdx === it.slotIdx &&
+      ((it.doctor && x.doctor === it.doctor) || (it.lab && x.lab === it.lab)));
+    if (intra) return { reason: "الدكتور/المعمل محجوز في نفس الخانة داخل الخطة" };
+    if (typeof conflictFn === "function") { const c = conflictFn(it); if (c) return c; }
+    return null;
+  }
   function timFix23UsersCsv23(users, roster) {
     const byReg = {};
     (Array.isArray(roster) ? roster : []).forEach(st => {
@@ -2344,14 +2388,17 @@
       try { history.pushState(st, ""); } catch (e) {}
     } catch (e) {}
   }
-  function timFix23HistPushOverlay23(id, closeFn) {
+  function timFix23HistPushOverlay23(id, closeFn, reopenFn) {
     try {
       timFix23HistInit23();
+      const _cur24 = timHist23.current;
+      if (_cur24 && _cur24.kind === "overlay" && _cur24.overlay === id &&
+          timHist23.overlays[_cur24.seq] && timHist23.overlays[_cur24.seq].open) return _cur24.seq;
       const view = (typeof ui !== "undefined" && ui && ui.activeView) || "";
       timHist23.seq++;
       const st = timFix23HistState23("overlay", view, (typeof ui !== "undefined" && ui) ? ui.aboutSubPage : null, id, timHist23.seq);
       st.scrollY = (typeof window !== "undefined" && window.scrollY) || 0;
-      timHist23.overlays[st.seq] = { id: id, close: closeFn, scrollY: st.scrollY };
+      timHist23.overlays[st.seq] = { id: id, close: closeFn, reopen: reopenFn || null, open: true, scrollY: st.scrollY };
       timHist23.current = st;
       try { history.pushState(st, ""); } catch (e) {}
       return st.seq;
@@ -2363,6 +2410,7 @@
     try {
       const cur = timHist23.current;
       if (cur && cur.kind === "overlay" && cur.overlay === id) { history.back(); return true; }
+      Object.keys(timHist23.overlays).forEach(function (k) { if (timHist23.overlays[k].id === id) timHist23.overlays[k].open = false; });
     } catch (e) {}
     try { if (typeof closeFn === "function") closeFn(); } catch (e) {}
     return false;
@@ -2378,7 +2426,7 @@
         const seqs = Object.keys(timHist23.overlays);
         if (seqs.length) {
           const top = timHist23.overlays[seqs[seqs.length - 1]];
-          delete timHist23.overlays[seqs[seqs.length - 1]];
+          if (top) top.open = false;
           try { if (top && top.close) top.close(); } catch (e) {}
           try { history.pushState(timHist23.current, ""); } catch (e) {}
         }
@@ -2388,12 +2436,21 @@
       // the viewer/modal before it ever walks a screen or exits).
       Object.keys(timHist23.overlays).forEach(function (k) {
         if (Number(k) > Number(st.seq || 0)) {
-          const ov = timHist23.overlays[k]; delete timHist23.overlays[k];
+          const ov = timHist23.overlays[k]; if (ov) ov.open = false;
           try { if (ov && ov.close) ov.close(); } catch (e) {}
           try { if (ov && typeof ov.scrollY === "number") window.scrollTo(0, ov.scrollY); } catch (e) {}
         }
       });
       timHist23.current = st;
+      // FIX 24 B3: forward navigation back onto an overlay entry
+      // reopens it (epoch/gate guard above still applies first).
+      if (st.kind === "overlay") {
+        const _ov24 = timHist23.overlays[st.seq];
+        if (_ov24 && !_ov24.open && typeof _ov24.reopen === "function") {
+          _ov24.open = true;
+          try { _ov24.reopen(); } catch (e) {}
+        } else if (_ov24) _ov24.open = true;
+      }
       if (st.kind === "view" && typeof ui !== "undefined" && ui) {
         timHist23.suppress = true;
         try {
@@ -7605,7 +7662,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // One shared code modal for BOTH publish buttons: one code
   // entry, one RPC call, one toast. The server still validates
   // the code (Admin / Super Admin only) inside the RPC.
-  function openPublishAllModal() {
+  function openPublishAllModal(fromHist) {
     const existing = document.getElementById("tim-publish-all-modal");
     if (existing) existing.remove();
     const modal = document.createElement("div");
@@ -7668,13 +7725,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       </div>`;
     document.body.appendChild(modal);
     const close = () => modal.remove();
+    const closeViaHist = () => { try { timFix23HistCloseOverlay23("publish-all", close); } catch (e) { close(); } };
+    if (!fromHist) { try { timFix23HistPushOverlay23("publish-all", close, () => openPublishAllModal(true)); } catch (e) {} }
     const showErr = msg => {
       const e = document.getElementById("all-pub-err");
       if (e) { e.textContent = msg; e.classList.remove("hidden"); }
     };
-    modal.querySelector("#all-pub-close").addEventListener("click", close);
-    modal.querySelector("#all-pub-cancel").addEventListener("click", close);
-    modal.addEventListener("click", e => { if (e.target === modal) close(); });
+    modal.querySelector("#all-pub-close").addEventListener("click", closeViaHist);
+    modal.querySelector("#all-pub-cancel").addEventListener("click", closeViaHist);
+    modal.addEventListener("click", e => { if (e.target === modal) closeViaHist(); });
     // FIX 20 (S2): a Rep sees only his own gender's scopes — the
     // «الكل» default and other-gender scopes were always refused by
     // the Fix 19 check after he pressed publish.
@@ -7731,7 +7790,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           const _v = await timRepGetPublishedScopes();
           const _readOk = !!(_v && _v.scopes && typeof _v.scopes === "object");
           const _gone = _readOk && !_v.scopes[id];
-          close();
+          closeViaHist();
           if (_gone) showToast("✅ تم إلغاء نشر " + id + " — تأكدنا من السحابة أنه لم يعد يظهر للطلاب.", "success");
           else if (_readOk) showToast("⚠️ النطاق ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
           else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
@@ -7743,7 +7802,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // cleared by timUnpublishScope).
         const _v2 = await timFix3VerifyScopesRpc();
         const _gone2 = !!(_v2 && _v2.scopes && typeof _v2.scopes === "object" && !_v2.scopes[id]);
-        close();
+        closeViaHist();
         if (_gone2) showToast("✅ تم إلغاء نشر " + id + " — تأكدنا من السحابة أنه لم يعد يظهر للطلاب.", "success");
         else if (_v2) showToast("⚠️ النطاق ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
         else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
@@ -7764,7 +7823,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!_d.ok) { showToast("تعذّر إلغاء نشر الكل — " + ((_d.failed || []).join("، ") || "خطأ غير معروف"), "error"); return; }
         const _v = await timFix3VerifyScopesRpc();
         const _gone = !!(_v && _v.scopes && typeof _v.scopes === "object" && !Object.keys(_v.scopes).length);
-        close();
+        closeViaHist();
         if (_gone) showToast("✅ تم إلغاء نشر كل الجداول — تأكدنا من السحابة أنها لم تعد تظهر لأي طالب.", "success");
         else if (_v) showToast("⚠️ بعض النطاقات ما زالت ظاهرة في السحابة — أعد المحاولة أو أخبر السوبر أدمن.", "error");
         else showToast("تم إلغاء النشر لكن تعذّر التأكد من السحابة — افتح جدول طالب للتأكد.", "warning");
@@ -7783,7 +7842,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       (async () => {
         try {
           await timPublishAllToCloud(code, scope);
-          close();
+          closeViaHist();
           const _bm = (typeof window !== "undefined" && window.__timFix3BundleMissing) ? " (ملاحظة: النشر الذري غير مفعّل بعد — شغّل ملف tim_publish_schedule_bundle.sql في Supabase؛ تم النشر بالنظام القديم نطاقاً نطاقاً.)" : " — نُشرت كل النطاقات دفعة واحدة وتم التحقق من السحابة.";
           // PHASE 2 FIX 11 (S2): the toast names the scope that was
           // actually published — never a bare "للجميع".
@@ -8350,8 +8409,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         </div>
       </div>`;
     document.body.appendChild(wrap);
-    wrap.querySelector("#tim-assistant-close").addEventListener("click", () => timAssistantSetOpen(false));
-    wrap.querySelector("#tim-assistant-backdrop").addEventListener("click", () => timAssistantSetOpen(false));
+    wrap.querySelector("#tim-assistant-close").addEventListener("click", () => { try { timFix23HistCloseOverlay23("assistant", () => timAssistantSetOpen(false, null, true)); } catch (e) { timAssistantSetOpen(false); } });
+    wrap.querySelector("#tim-assistant-backdrop").addEventListener("click", () => { try { timFix23HistCloseOverlay23("assistant", () => timAssistantSetOpen(false, null, true)); } catch (e) { timAssistantSetOpen(false); } });
     const send = () => {
       const input = document.getElementById("tim-assistant-input");
       const q = input ? input.value.trim() : "";
@@ -8493,10 +8552,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     timAssistantRenderMsgs();
   }
 
-  function timAssistantSetOpen(open, role) {
+  function timAssistantSetOpen(open, role, fromHist) {
     timAssistantEnsurePanel();
     const panel = document.getElementById("tim-assistant-panel");
+    const _wasHidden24 = !panel || panel.classList.contains("hidden");
     if (panel) panel.classList.toggle("hidden", !open);
+    if (open && _wasHidden24 && !fromHist) {
+      try { timFix23HistPushOverlay23("assistant", () => timAssistantSetOpen(false, null, true), () => timAssistantSetOpen(true, null, true)); } catch (e) {}
+    }
     if (open) {
       // ASSISTANT_V2: one panel, three role contexts. The role is
       // passed by the portal buttons or derived from the session
@@ -9417,16 +9480,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof timStageBegin === "function") timStageBegin("planner");
     const plan = pending.plan;
     let applied = 0, skippedNow = 0;
+    const _placedApply24 = [];
     plan.items.forEach(it => {
+      // FIX 24 B3: per-item doctor/lab re-validation against the
+      // LIVE grid at apply time + intra-plan accumulator — a doctor
+      // or lab booked since the plan was built is never double-booked.
+      const _cflApply24 = (typeof timFix24PlanApplyConflict24 === "function")
+        ? timFix24PlanApplyConflict24(it, _placedApply24, item =>
+            (typeof timFix3PlannerConflict === "function")
+              ? timFix3PlannerConflict(item.subject, plan.target.dayValue, item.slotIdx, item.kind === "prac" ? item.groupId : "")
+              : null)
+        : null;
+      if (_cflApply24) { skippedNow++; return; }
       if (it.kind === "prac") {
         const g = (state.groups || []).find(x => x.id === it.groupId);
         // Re-validate at apply time: the cell must STILL be free.
         if (!g || g.day !== plan.target.dayValue || !g.lectures || !g.lectures[it.slotIdx] || g.lectures[it.slotIdx].subject) { skippedNow++; return; }
         updateLectureField(it.groupId, it.slotIdx, "subject", it.subject);
         const after = (state.groups || []).find(x => x.id === it.groupId);
-        if (after && after.lectures[it.slotIdx] && after.lectures[it.slotIdx].subject === it.subject) applied++; else skippedNow++;
+        if (after && after.lectures[it.slotIdx] && after.lectures[it.slotIdx].subject === it.subject) { applied++; _placedApply24.push({ slotIdx: it.slotIdx, doctor: it.doctor, lab: it.lab }); } else skippedNow++;
       } else {
-        if (timAssistantFillTheoLecture(it.groupKey, plan.target.dayValue, it.slotIdx, it.subject)) applied++; else skippedNow++;
+        if (timAssistantFillTheoLecture(it.groupKey, plan.target.dayValue, it.slotIdx, it.subject)) { applied++; _placedApply24.push({ slotIdx: it.slotIdx, doctor: it.doctor, lab: it.lab }); } else skippedNow++;
       }
     });
     pending.applied = true;
@@ -17597,14 +17671,25 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const scope = String(targetScope || "ALL");
     // FIX 23 cell 81: duplicate post prevented explicitly — same
     // active title+body+scope, or a double-tap while posting.
-    if (timAnn84State.posting) { showToast("جارٍ إرسال التعميم السابق — انتظر لحظة.", "warning"); return; }
+    if (timAnn84State.posting) { showToast("جارٍ إرسال التعميم السابق — انتظر لحظة.", "warning"); return false; }
     if (typeof timFix23AnnIsDup23 === "function" && timFix23AnnIsDup23(timAnn84State.items, title, body, scope)) {
       showToast("هذا التعميم منشور أصلاً بنفس العنوان والنص والنطاق — لم يُرسل نسخة مكررة. عدّل النص أو احذف القديم أولاً.", "warning");
-      return;
+      try { if (typeof logAudit === "function") logAudit("POST_ANNOUNCEMENT_FAILED", "رفض تعميم مكرر: " + title + " — النطاق: " + scope); } catch (e) {}
+      return false;
     }
     timAnn84State.posting = true;
-    try { return await timAnnPost84Inner(title, body, hours, scope); }
-    finally { timAnn84State.posting = false; }
+    try {
+      const _ok24 = await timAnnPost84Inner(title, body, hours, scope);
+      // FIX 24 B3: audit reflects the verified outcome — success
+      // only when seen back from cloud, failure otherwise.
+      try {
+        if (typeof logAudit === "function") {
+          if (_ok24) logAudit("POST_ANNOUNCEMENT", "نشر إعلان: " + title + " — النطاق: " + (typeof timFix3ScopeLabel === "function" ? timFix3ScopeLabel(scope) : scope));
+          else logAudit("POST_ANNOUNCEMENT_FAILED", "تعذّر نشر إعلان: " + title + " — النطاق: " + scope);
+        }
+      } catch (e) {}
+      return _ok24;
+    } finally { timAnn84State.posting = false; }
   }
   async function timAnnPost84Inner(title, body, hours, scope) {
     // PHASE 2 FIX 12: a Representative holds no access code, so the
@@ -19184,8 +19269,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       showToast("وضع القراءة فقط: لا يمكن للطلاب تعديل الجدول الرسمي.", "warning");
       return;
     }
+    const _wasClosed24 = !ui.editingCell;
     ui.editingCell = { groupId, slotIdx };
     renderLectureDrawer();
+    if (_wasClosed24) {
+      try { timFix23HistPushOverlay23("lecture-drawer", closeLectureDrawer, () => { ui.editingCell = { groupId, slotIdx }; renderLectureDrawer(); }); } catch (e) {}
+    }
+  }
+  function timFix24CloseDrawer24() {
+    try { timFix23HistCloseOverlay23("lecture-drawer", closeLectureDrawer); } catch (e) { closeLectureDrawer(); }
   }
 
   function closeLectureDrawer() {
@@ -19297,9 +19389,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     backdrop.classList.remove("hidden");
     backdrop.classList.add("flex");
 
-    document.getElementById("drawer-close-btn").addEventListener("click", closeLectureDrawer);
-    document.getElementById("dr-done-btn").addEventListener("click", closeLectureDrawer);
-    document.getElementById("dr-clear-btn").addEventListener("click", () => { clearLecture(groupId, slotIdx); closeLectureDrawer(); });
+    document.getElementById("drawer-close-btn").addEventListener("click", timFix24CloseDrawer24);
+    document.getElementById("dr-done-btn").addEventListener("click", timFix24CloseDrawer24);
+    document.getElementById("dr-clear-btn").addEventListener("click", () => { clearLecture(groupId, slotIdx); timFix24CloseDrawer24(); });
     document.getElementById("dr-dup-btn").addEventListener("click", () => { duplicateLectureNext(groupId, slotIdx); });
 
     document.getElementById("dr-subject").addEventListener("change", e => {
@@ -31668,14 +31760,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (a.status === "Cancelled" || b.status === "Cancelled") continue;
         if (a.day !== b.day) continue;
         if (!timesOverlap(a.startTime, a.endTime, b.startTime, b.endTime)) continue;
+        const _sides24 = [
+          { subject: a.subject, group: a.targetGroup, time: a.startTime + "–" + a.endTime },
+          { subject: b.subject, group: b.targetGroup, time: b.startTime + "–" + b.endTime }];
+        const _pair24 = (typeof timFix24ConflictPair24 === "function") ? timFix24ConflictPair24(a, b)
+          : a.subject + " (" + a.targetGroup + ") ↔ " + b.subject + " (" + b.targetGroup + ")";
+        const _base24 = { day: a.day, time: a.startTime + "–" + a.endTime, aId: a.id, bId: b.id,
+          groups: [a.targetGroup, b.targetGroup], sides: _sides24, pair: _pair24 };
         if (a.doctor && b.doctor && a.doctor === b.doctor) {
-          conflicts.push({ type: "تعارض دكتور", entity: a.doctor, day: a.day, time: a.startTime + "–" + a.endTime, aId: a.id, bId: b.id, pair: a.subject + " (" + a.targetGroup + ") ↔ " + b.subject + " (" + b.targetGroup + ")" });
+          conflicts.push(Object.assign({ type: "تعارض دكتور", entity: a.doctor }, _base24));
         }
         if (a.location && b.location && a.location === b.location) {
-          conflicts.push({ type: "تعارض مكان/معمل", entity: a.location, day: a.day, time: a.startTime + "–" + a.endTime, aId: a.id, bId: b.id, pair: a.subject + " (" + a.targetGroup + ") ↔ " + b.subject + " (" + b.targetGroup + ")" });
+          conflicts.push(Object.assign({ type: "تعارض مكان/معمل", entity: a.location }, _base24));
         }
         if (a.targetGroup && b.targetGroup && a.targetGroup === b.targetGroup) {
-          conflicts.push({ type: "تعارض مجموعة", entity: a.targetGroup, day: a.day, time: a.startTime + "–" + a.endTime, aId: a.id, bId: b.id, pair: a.subject + " ↔ " + b.subject });
+          conflicts.push(Object.assign({ type: "تعارض مجموعة", entity: a.targetGroup }, _base24));
         }
       }
     }
@@ -32621,14 +32720,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       };
     }
     if (type === "conflicts") {
-      let c1 = computeConflicts().list.map(c => [c.type, c.entity, c.day, c.time, c.groups.join(" ↔ ")]);
-      let c2 = detectUnifiedConflicts(_act23).map(c => [c.type, c.entity, c.day, c.time, c.pair]);
-      if (_repScope23) {
-        // Keep only conflicts touching one of the Rep's own groups.
-        const _own23 = row => (String(row[4] || "").match(/\d{1,2}/g) || []).some(x => _repIds23.indexOf(parseInt(x, 10)) !== -1);
-        c1 = c1.filter(_own23); c2 = c2.filter(_own23);
-      }
-      return { title: "تقرير التعارضات النشطة", headers: ["نوع التعارض", "الجهة", "اليوم", "الوقت", "التفاصيل"], rows: [...c1, ...c2] };
+      // FIX 24 B3: structured groups decide Rep visibility/masking
+      // (label-digit parsing false-kept subjects like "Anatomy 17"
+      // and dropped the Rep's own theo conflicts).
+      const _rows24 = (typeof timFix24ReportConflictRows24 === "function")
+        ? timFix24ReportConflictRows24([...computeConflicts().list, ...detectUnifiedConflicts(_act23)])
+        : [];
+      return { title: "تقرير التعارضات النشطة", headers: ["نوع التعارض", "الجهة", "اليوم", "الوقت", "التفاصيل"], rows: _rows24 };
     }
     if (type === "library") {
       return {
@@ -33622,8 +33720,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const scopeEl = document.getElementById("ann-scope");
       const scope = scopeEl ? String(scopeEl.value || "ALL") : "ALL";
       if (!title || !body) { showToast("اكتب عنوان الإعلان وتفاصيله.", "error"); return; }
-      await timAnnPost84(title, body, 168, scope);
-      logAudit("POST_ANNOUNCEMENT", "نشر إعلان: " + title + " — النطاق: " + (typeof timFix3ScopeLabel === "function" ? timFix3ScopeLabel(scope) : scope));
+      await timAnnPost84(title, body, 168, scope); // audit inside timAnnPost84 (verified outcome only)
     });
     // PHASE 2 FIX 6: cloud announcement delete (verified-gone) and
     // one-click republication of a local-only announcement.
@@ -50846,7 +50943,7 @@ async function timCodesPollCheck() {
     document.getElementById("clear-demo-banner-btn").addEventListener("click", clearScheduleData);
 
     const drawerBackdrop = document.getElementById("editor-drawer-backdrop");
-    drawerBackdrop.addEventListener("click", e => { if (e.target === drawerBackdrop) closeLectureDrawer(); });
+    drawerBackdrop.addEventListener("click", e => { if (e.target === drawerBackdrop) timFix24CloseDrawer24(); });
 
     document.addEventListener("keydown", e => {
       if (e.key === "Escape") {
