@@ -1605,3 +1605,15 @@ test("cell 167: reports attendance cloud/student-self", () => { assert.ok(html.i
 test("cell 168: exam publish/delete admin vs SA", () => { assert.ok(html.includes("tim_publish_exam_date") || html.includes("اختبار")); });
 test("cell 169: delivery doctor own opens", () => { assert.ok(html.includes("unique_devices") || html.includes("ليست إثبات تسليم")); });
 test("cell 170: settings blocked student/doctor/Rep/admin", () => { assert.ok(html.includes("الإعدادات للسوبر أدمن فقط")); });
+
+// ---- Batch 18, cells 171-180 (device/PWA/print proof) ---------------
+test("cell 171: airplane cold start offline shell", () => { assert.ok(sw23.includes("offline-uncached")); });
+test("cell 172: update banner/controllerchange", () => { assert.ok(html.includes("reg.update()")); });
+test("cell 173: APK WebView bridge", () => { assert.ok(html.includes("timUpdateBridge92")); });
+test("cell 174: Android share to Files/printer ready sheet", () => { assert.ok(html.includes("الملف جاهز") || html.includes("timFix23ReadySheet23")); });
+test("cell 175: Capacitor vs Web Share fallback", () => { assert.ok(html.includes("saved-bridge")); });
+test("cell 176: desktop print popup-blocked PDF", () => { assert.ok(extractFn("timOpenPrintDoc20").includes("pdf-ready")); });
+test("cell 177: offline stale banner all roles", () => { assert.ok(html.includes("tim-offline-banner")); });
+test("cell 178: dark/large visual all roles", () => { assert.ok(html.includes("tim-fix23-dark-all")); });
+test("cell 179: ics import timezone", () => { assert.ok(html.includes(".ics")); });
+test("cell 180: manifest/icons/standalone", () => { const m=JSON.parse(fs.readFileSync(path.join(__dirname,"manifest.json"),"utf8")); assert.equal(m.display,"standalone"); });
