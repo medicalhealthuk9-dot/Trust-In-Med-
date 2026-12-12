@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "f3568883694e";
+  const TIM_BUILD_ID = "4effb48c8187";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -9820,7 +9820,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // these to the list output; pre-Fix-1 servers omit them → "").
       uploaded_by_role: String(x.uploaded_by_role || ""),
       uploaded_by_name: String(x.uploaded_by_name || ""),
-      uploaded_by_email: String(x.uploaded_by_email || "")
+      uploaded_by_email: String(x.uploaded_by_email || ""),
+      // BUNDLE A1: correction metadata (SQL #42; pre-#42 servers omit).
+      lec_num: String(x.lec_num || ""),
+      corrected_at: String(x.corrected_at || ""),
+      corrected_by_name: String(x.corrected_by_name || "")
     }));
   }
 
@@ -12306,7 +12310,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         timLfRefresh(true);
         try { await timLfPurgeDownloadedCopy83(id); } catch (e) {}
         const _v = await timLfVerifyGoneFromCloud(id);
-        if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب، وحُذفت نسخته من هذا الجهاز.", "success");
+        if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب، وحُذفت نسخته من هذا الجهاز. التراجع متاح 15 دقيقة من مركز التصحيح.", "success");
         else if (_v === "still-there") showToast("⚠️ الخادم قبل الحذف لكن الملف ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
         else showToast("تم الحذف لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد.", "warning");
       } else {
@@ -12340,7 +12344,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       renderApp();
       timLfRefresh(true);
       const _v = await timLfVerifyGoneFromCloud(id);
-      if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب، وحُذفت نسخته من هذا الجهاز.", "success");
+      if (_v === "verified") showToast("✅ تم حذف الملف من السحابة — تأكدنا أنه لم يعد ظاهراً لأي طالب، وحُذفت نسخته من هذا الجهاز. التراجع متاح 15 دقيقة من مركز التصحيح.", "success");
       else if (_v === "still-there") showToast("⚠️ الخادم قبل الحذف لكن الملف ما زال ظاهراً في السحابة — أعد المحاولة أو أخبر الأدمن.", "error");
       else showToast("تم الحذف لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد.", "warning");
     } else {
@@ -12422,11 +12426,36 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // {ok, verified:"verified"|"still-there"|"unverified", error}.
   // Picks the delete path by role (Rep JWT / Doctor private code /
   // Admin-SA session code) and purges on-device copies.
-  async function timLfDeleteCloudRowVerified(id) {
+  async function timLfDeleteCloudRowVerified(id, opts) {
     try {
       if (!id) return { ok: false, verified: "unverified", error: "لا يوجد معرّف للملف." };
       const role = (typeof ui !== "undefined" && ui && ui.role) || "";
       let res;
+      // BUNDLE A1 replace: soft-delete the old row through the
+      // correction RPC so students get ONE correction notice
+      // (old ∪ new groups), never a delete alarm. Only a missing
+      // RPC (SQL #42 not run) falls back to the legacy delete; a
+      // scope refusal is final and never bypassed.
+      if (opts && opts.reason === "replace" && typeof timA1RpcA1 === "function") {
+        const a1 = await timA1RpcA1("tim_a1_soft_delete_lecture", {
+          p_code: (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "",
+          p_id: id, p_reason: "replace", p_new_id: opts.newId || null
+        }, 15000);
+        if (a1.ok) {
+          try { await timLfPurgeDownloadedCopy83(id); } catch (e) {}
+          try {
+            state.lectureCloudCache = timLfItems().filter(x => x.id !== id);
+            timLfState.lastSig = JSON.stringify(state.lectureCloudCache);
+            saveState();
+          } catch (e) {}
+          const v1 = await timLfVerifyGoneFromCloud(id);
+          return { ok: true, verified: v1 };
+        }
+        if (a1.kind !== "missing") {
+          return { ok: false, verified: "unverified",
+            error: (typeof timA1ErrorTextA1 === "function") ? timA1ErrorTextA1(a1) : a1.error };
+        }
+      }
       if (role === "Representative") {
         res = await timRepDeleteLectureRpc(id);
       } else if (role === "Doctor") {
@@ -12573,7 +12602,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         return;
       }
       // The new row is live — now delete the old row and verify it is gone.
-      const del = await timLfDeleteCloudRowVerified(id);
+      const del = await timLfDeleteCloudRowVerified(id, { reason: "replace", newId: newId });
       if (del.ok && del.verified === "verified") {
         try {
           extState.libraryFiles = extState.libraryFiles.filter(f => !(f && f.cloudId === id));
@@ -12714,7 +12743,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             ${f.target_date ? `<div>📅 <strong>تاريخ المحاضرة:</strong> ${escapeHtml(f.target_date)}${f.start_time ? ' • <span class="font-en" dir="ltr">' + escapeHtml(f.start_time) + '</span>' : ''}</div>` : `<div>📅 <strong>تاريخ المحاضرة:</strong> بدون تاريخ محدد — ملف مكتبة حديث، يظهر في تبويبي اليوم وغداً</div>`}
             ${f.created_at ? `<div>☁️ <strong>رُفع إلى السحابة:</strong> ${escapeHtml(String(f.created_at).slice(0, 10))}</div>` : ''}
             ${(f.uploaded_by_name || f.uploaded_by_role) ? `<div>👤 <strong>رفعه:</strong> ${escapeHtml(timLfUploaderLabel(f))}</div>` : ''}
-            ${isRepOwn ? `<div class="text-emerald-700 font-bold">📤 رفعتها أنت — لحذفها أو استبدالها اضغط «حذف من السحابة» بالأسفل ثم ارفع الملف الصحيح.</div>` : ''}
+            ${f.lec_num ? `<div>🔢 <strong>رقم المحاضرة:</strong> <span class="font-en">${escapeHtml(f.lec_num)}</span></div>` : ''}
+            ${f.corrected_at ? `<div class="text-indigo-700">🛠️ صُحّحت ${escapeHtml(String(f.corrected_at).slice(0, 10))}${f.corrected_by_name ? ' بواسطة ' + escapeHtml(f.corrected_by_name) : ''}</div>` : ''}
+            ${isRepOwn ? `<div class="text-emerald-700 font-bold">📤 رفعتها أنت — صحّحها من «تصحيح» أو استبدل ملفها أو احذفها من الأسفل.</div>` : ''}
             ${isDoctorOwn ? `<div class="text-emerald-700 font-bold">📤 رفعتها أنت — لحذفها أو استبدالها اضغط «حذف من السحابة» أو «استبدال» بالأسفل.</div>` : ''}
             ${canDelete ? `<div class="text-slate-500">لتصحيح ملف خاطئ: «استبدال» يرفع الصحيح ويحذف القديم في خطوة واحدة، أو «حذف من السحابة» ثم ارفع الصحيح — والحذف يُتحقَّق منه من السحابة.</div>` : ''}
           </div>
@@ -12723,6 +12754,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button data-timlf-open="${escapeHtml(f.id)}" type="button" class="px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">فتح</button>
           ${canDownload ? `<button data-timlf-dl="${escapeHtml(f.id)}" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold">تنزيل</button>` : ''}
           ${canDownload ? `<button data-timlf-share86="${escapeHtml(f.id)}" type="button" class="px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold">🔗 مشاركة</button>` : ''}
+          ${canDelete && !(opts && opts.noDelete) ? `<button data-timlf-correct="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-indigo-700 hover:underline">🛠️ تصحيح</button>` : ''}
+          ${canDelete && !(opts && opts.noDelete) && (typeof timA1UndoWindowA1 === "function") && timA1UndoWindowA1(f).publishUndo ? `<button data-timlf-undopub="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-amber-700 hover:underline">↩️ تراجع عن النشر</button>` : ''}
           ${canDelete && !(opts && opts.noDelete) ? `<button data-timlf-replace="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-indigo-700 hover:underline">استبدال</button>` : ''}
           ${canDelete && !(opts && opts.noDelete) ? `<button data-timlf-del="${escapeHtml(f.id)}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline ms-auto">حذف من السحابة</button>` : ''}
         </div>
@@ -12820,6 +12853,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         return `
         <div class="tim-gloss-card rounded-2xl border border-sky-200 p-4 text-xs text-slate-500">
           ☁️ <strong class="text-sky-800">الملفات السحابية:</strong> لا توجد ملفات سحابية بعد — عندما يرفع دكتور ملف محاضرة من بوابته، يظهر هنا ويصل إلى كل الأجهزة.
+          ${["Doctor","Representative","Admin","Super Admin"].indexOf(ui.role) !== -1 ? '<button data-timlf-center="1" type="button" class="ms-2 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800">🛠️ مركز التصحيح</button>' : ''}
         </div>`;
       }
       return ""; // not fetched yet this session — the binder is fetching
@@ -12831,7 +12865,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const headHtml85 = `
         <div class="flex flex-wrap items-center justify-between gap-2 px-1">
           <h3 class="text-sm font-extrabold text-sky-800">☁️ ملفات سحابية — تصل لكل الأجهزة (${items.length})</h3>
-          <span class="text-[10px] font-bold text-slate-400">تُجلب من الخادم مباشرة — ليست من ذاكرة هذا الجهاز</span>
+          <span class="flex items-center gap-2"><span class="text-[10px] font-bold text-slate-400">تُجلب من الخادم مباشرة — ليست من ذاكرة هذا الجهاز</span>${["Doctor","Representative","Admin","Super Admin"].indexOf(ui.role) !== -1 ? '<button data-timlf-center="1" type="button" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800">🛠️ مركز التصحيح</button>' : ''}</span>
         </div>`;
     if (typeof timLibSubjectGroupsOf85 !== "function" || typeof timLibSubjectPickerHtml85 !== "function") {
       return `
@@ -13069,6 +13103,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       b.addEventListener("click", () => timLfAskDelete(b.getAttribute("data-timlf-del"))));
     document.querySelectorAll("[data-timlf-replace]").forEach(b =>
       b.addEventListener("click", () => timLfAskReplace(b.getAttribute("data-timlf-replace"))));
+    document.querySelectorAll("[data-timlf-correct]").forEach(b =>
+      b.addEventListener("click", () => timA1AskCorrectionA1(b.getAttribute("data-timlf-correct"))));
+    document.querySelectorAll("[data-timlf-undopub]").forEach(b =>
+      b.addEventListener("click", () => timA1UndoPublishA1(b.getAttribute("data-timlf-undopub"))));
+    document.querySelectorAll("[data-timlf-center]").forEach(b =>
+      b.addEventListener("click", () => timA1OpenCenterA1()));
 
     // Doctor Portal form: the existing submit handler (bindV31Events)
     // keeps doing the local plan + IndexedDB save untouched. This
@@ -13162,7 +13202,466 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
   }
 
-// ============================================================
+
+  // ============================================================ BUNDLE A1
+  // Lecture correction centre + publish preview (owner Bundle A,
+  // 2026-12-13; D13). Server truth is SQL #42
+  // (tim_bundle_a1_lecture_correction.sql): metadata/group correction
+  // without re-upload, own-scope move (Rep gender / doctor assigned /
+  // Admin-SA all, scopeless fail closed), 15-minute undo after
+  // publish/delete (soft state, readers exclude), correction notice
+  // to old ∪ new groups, audit who/when, preview counts from the
+  // cloud roster. Until #42 runs every A1 RPC answers "missing" and
+  // the client says so plainly — no fake success, no local-only claim.
+  // Publish preview (groups + counts + confirm) works client-side
+  // now and upgrades to cloud counts once #42 is live.
+  function timA1TargetKeysA1(labels) {
+    const list = Array.isArray(labels) ? labels : [];
+    const keys = [];
+    for (let i = 0; i < list.length; i++) {
+      const t = String(list[i] == null ? "" : list[i]).trim();
+      if (!t) return { ok: false, keys: [], error: "target_group_invalid" };
+      let k = "";
+      if (/^all$/i.test(t)) k = "ALL";
+      else if (/^group a/i.test(t) || t === "A") k = "A";
+      else if (/^group b/i.test(t) || t === "B") k = "B";
+      else {
+        const m = t.match(/^(?:Practical Group\s*)?0*(\d{1,2})$/i);
+        if (m) { const n = parseInt(m[1], 10); if (n >= 1 && n <= 19) k = String(n); }
+      }
+      if (!k) return { ok: false, keys: [], error: "target_group_invalid" };
+      if (keys.indexOf(k) === -1) keys.push(k);
+    }
+    if (!keys.length) return { ok: false, keys: [], error: "target_group_invalid" };
+    if (keys.indexOf("ALL") !== -1 && keys.length > 1) return { ok: false, keys: [], error: "target_group_invalid" };
+    return { ok: true, keys: keys, labels: list.slice() };
+  }
+  // One roster row's consistent gender scope (#41 rule): prac range
+  // decides, gender/theo must not contradict, no group = "" (closed).
+  function timA1StudentScopeA1(student) {
+    const s = student || {};
+    const pracRaw = s.group != null ? s.group
+      : (s.pracGroup != null ? s.pracGroup
+      : (s.prac_group != null ? s.prac_group : s.group_name));
+    const prac = parseInt(String(pracRaw == null ? "" : pracRaw), 10);
+    if (!(prac >= 1 && prac <= 19)) return "";
+    const scope = prac <= 9 ? "girls" : "boys";
+    const g = String(s.gender || "").trim().toLowerCase()
+      .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+    if ((g === "ذكر" || g === "m" || g === "male") && scope !== "boys") return "";
+    if ((g === "انثي" || g === "f" || g === "female") && scope !== "girls") return "";
+    const theo = String(s.theoGroup || s.theo_group || "").trim();
+    if ((/^group a/i.test(theo) || theo === "A") && scope !== "girls") return "";
+    if ((/^group b/i.test(theo) || theo === "B") && scope !== "boys") return "";
+    return scope;
+  }
+  // Preview counts from a roster list: per-group counts + deduped
+  // union total. Unknown label = fail closed. Empty/missing roster =
+  // count null (unknown), never a fake 0. ملزمة (All) reaches every
+  // distinct reg id, matching the student reader's ALL key.
+  function timA1PreviewCountsA1(labels, roster) {
+    const parsed = timA1TargetKeysA1(labels);
+    if (!parsed.ok) return { ok: false, error: parsed.error, groups: [], total: null, malzama: false };
+    const list = Array.isArray(roster) ? roster : null;
+    const known = !!(list && list.length);
+    const idOf = s => String((s && (s.id || s.reg_id || s.studentCode)) || "");
+    const groups = parsed.keys.map(function (k, idx) {
+      const label = k === "ALL" ? "All" : (labels[idx] || k);
+      if (!known) return { label: label, key: k, count: null };
+      const ids = {};
+      list.forEach(function (s) {
+        const id = idOf(s); if (!id) return;
+        if (k === "ALL") { ids[id] = 1; return; }
+        const scope = timA1StudentScopeA1(s);
+        if (!scope) return;
+        if (k === "A" && scope === "girls") ids[id] = 1;
+        else if (k === "B" && scope === "boys") ids[id] = 1;
+        else if (/^\d+$/.test(k)) {
+          const prac = parseInt(String(s.group != null ? s.group : (s.pracGroup != null ? s.pracGroup : s.prac_group)), 10);
+          if (prac === parseInt(k, 10)) ids[id] = 1;
+        }
+      });
+      return { label: label, key: k, count: Object.keys(ids).length };
+    });
+    let total = null;
+    if (known) {
+      const all = {};
+      list.forEach(function (s) {
+        const id = idOf(s); if (!id) return;
+        if (parsed.keys.indexOf("ALL") !== -1) { all[id] = 1; return; }
+        const scope = timA1StudentScopeA1(s);
+        if (!scope) return;
+        const prac = parseInt(String(s.group != null ? s.group : (s.pracGroup != null ? s.pracGroup : s.prac_group)), 10);
+        if ((scope === "girls" && parsed.keys.indexOf("A") !== -1)
+          || (scope === "boys" && parsed.keys.indexOf("B") !== -1)
+          || parsed.keys.indexOf(String(prac)) !== -1) all[id] = 1;
+      });
+      total = Object.keys(all).length;
+    }
+    return { ok: true, groups: groups, total: total, malzama: parsed.keys.indexOf("ALL") !== -1 };
+  }
+  // Client mirror of the server scope rule (defence in depth; the
+  // server re-checks from the proven actor, never client groups).
+  function timA1ScopeCheckA1(info, labels) {
+    const o = info || {};
+    const parsed = timA1TargetKeysA1(labels);
+    if (!parsed.ok) return { ok: false, error: "target_group_invalid" };
+    const role = String(o.role || "");
+    if (role === "Admin" || role === "Super Admin") return { ok: true };
+    if (role === "Representative") {
+      const scope = String(o.repScope || "");
+      if (scope !== "boys" && scope !== "girls") return { ok: false, error: "rep_scope_required" };
+      for (let i = 0; i < parsed.keys.length; i++) {
+        const k = parsed.keys[i];
+        if (k === "ALL") continue;
+        const inScope = scope === "girls"
+          ? (k === "A" || (/^\d+$/.test(k) && +k >= 1 && +k <= 9))
+          : (k === "B" || (/^\d+$/.test(k) && +k >= 10 && +k <= 19));
+        if (!inScope) return { ok: false, error: "rep_scope_mismatch" };
+      }
+      return { ok: true };
+    }
+    if (role === "Doctor") {
+      const prac = (Array.isArray(o.pracGroups) ? o.pracGroups : []).map(x => String(parseInt(String(x), 10)));
+      const theo = (Array.isArray(o.theoGroups) ? o.theoGroups : []).map(x => String(x).toUpperCase());
+      if (!prac.length && !theo.length) return { ok: false, error: "scope_not_assigned" };
+      for (let j = 0; j < parsed.keys.length; j++) {
+        const k2 = parsed.keys[j];
+        if (k2 === "ALL") return { ok: false, error: "scope_not_assigned" };
+        if ((k2 === "A" || k2 === "B") ? theo.indexOf(k2) === -1 : prac.indexOf(k2) === -1) {
+          return { ok: false, error: "scope_not_assigned" };
+        }
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: "auth_required" };
+  }
+  function timA1UndoWindowA1(item, nowMs) {
+    const o = item || {};
+    const now = Number(nowMs || Date.now());
+    const created = Date.parse(o.created_at || "");
+    const undoUntil = Date.parse(o.undo_until || "");
+    return {
+      publishUndo: !o.deleted_at && isFinite(created) && (now - created) <= 15 * 60000 && (now - created) >= 0,
+      deleteUndo: !!o.deleted_at && isFinite(undoUntil) && now <= undoUntil,
+      undoUntilMs: isFinite(undoUntil) ? undoUntil : null,
+      expired48: isFinite(created) && (now - created) > 48 * 3600000
+    };
+  }
+  function timA1NoticeScopesA1(oldLabels, newLabels) {
+    const out = [];
+    [oldLabels, newLabels].forEach(function (labels) {
+      const parsed = timA1TargetKeysA1(labels);
+      if (!parsed.ok) return;
+      parsed.keys.forEach(function (k) {
+        const scope = k === "ALL" ? "ALL" : (k === "A" || k === "B") ? "theo-" + k : "prac-" + k;
+        if (out.indexOf(scope) === -1) out.push(scope);
+      });
+    });
+    return out;
+  }
+  function timA1CanManageClientA1(item, info) {
+    const o = info || {};
+    const role = String(o.role || "");
+    if (role === "Admin" || role === "Super Admin") return true;
+    const em = String(o.email || "").trim().toLowerCase();
+    const up = String((item && item.uploaded_by_email) || "").trim().toLowerCase();
+    if (role === "Representative") {
+      return !!em && !!up && em === up
+        && String((item && item.uploaded_by_role) || "") === "Representative";
+    }
+    if (role === "Doctor") {
+      if (em && up && em === up) return true;
+      const nm = String(o.name || "").trim();
+      const dn = String((item && (item.doctor_name || item.doctor)) || "").trim();
+      return !up && !!nm && !!dn && nm.toLowerCase() === dn.toLowerCase();
+    }
+    return false;
+  }
+  function timA1ErrorTextA1(res) {
+    const e = res && res.error ? String(res.error) : "";
+    if (res && res.kind === "missing") return "مركز التصحيح غير مفعَّل في السحابة بعد — يلزم تشغيل ملف SQL #42 (tim_bundle_a1_lecture_correction.sql) في Supabase مرة واحدة، ثم إعادة المحاولة. لم يتغير شيء.";
+    if (res && res.kind === "offline") return "لا يوجد اتصال بالإنترنت — لم يتغير شيء في السحابة.";
+    const map = {
+      auth_required: "انتهت الجلسة أو لا توجد صلاحية — سجّل دخولك من جديد.",
+      rep_scope_required: "حساب المندوب بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك أولاً.",
+      rep_scope_mismatch: "خارج نطاقك — هذه المجموعة من الجنس الآخر؛ المحاضرة لجنّسك فقط والملزمة للجميع.",
+      scope_not_assigned: "خارج مجموعاتك المعيّنة — يمكنك النشر/النقل لمجموعاتك فقط.",
+      doctor_assignment_required: "حساب الدكتور غير مربوط بمجموعات — راجع الإدارة.",
+      doctor_subject_not_assigned: "لم تُحدَّد مادتك بعد — راجع الإدارة.",
+      doctor_subject_not_allowed: "هذه المادة خارج مادتك المعيّنة.",
+      not_your_lecture: "هذه المحاضرة رفعها غيرك — التصحيح لصاحبها أو للإدارة.",
+      target_group_invalid: "المجموعة المستهدفة غير معروفة — اختر من القائمة، أو «ملزمة — للجميع» وحدها.",
+      title_subject_required: "العنوان والمادة مطلوبان.",
+      lecture_deleted: "المحاضرة محذوفة حالياً — استعدها أولاً من مركز التصحيح إن كنت داخل مهلة التراجع.",
+      lecture_expired: "انتهت مدة المحاضرة في السحابة (48 ساعة) — ارفعها من جديد إن لزم.",
+      undo_window_expired: "انتهت مهلة التراجع (15 دقيقة) — لا يمكن التراجع الآن.",
+      "file not found": "المحاضرة غير موجودة في السحابة (ربما انتهت مدتها أو حُذفت نهائياً)."
+    };
+    return map[e] || e || "رفض الخادم الطلب — لم يتغير شيء.";
+  }
+  function timA1ActorInfoA1() {
+    const role = (typeof ui !== "undefined" && ui && ui.role) ? String(ui.role) : "";
+    const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+    return {
+      role: role,
+      repScope: (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "",
+      email: (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "",
+      name: b && b.name ? String(b.name) : "",
+      pracGroups: b && Array.isArray(b.pracGroups) ? b.pracGroups : [],
+      theoGroups: b && Array.isArray(b.theoGroups) ? b.theoGroups : []
+    };
+  }
+  function timA1ActorCodeA1() {
+    const role = (typeof ui !== "undefined" && ui && ui.role) ? String(ui.role) : "";
+    if (typeof timFix23ActorCode23 === "function") {
+      return timFix23ActorCode23(role === "Doctor" ? "doctor" : "") || "";
+    }
+    return "";
+  }
+  async function timA1RpcA1(name, args, ms) {
+    const res = await timLfRpc(name, args || {}, ms || 15000);
+    if (!res.ok) return res;
+    const d = res.data;
+    if (!d || d.ok !== true) return { ok: false, kind: "rejected", error: (d && d.error) || "رفض الخادم الطلب.", data: d };
+    return { ok: true, data: d };
+  }
+  function timA1RosterA1() {
+    try {
+      if (typeof timAttRoster === "function") {
+        const r = timAttRoster();
+        if (r && Array.isArray(r.students) && r.students.length) return r.students;
+      }
+    } catch (e) {}
+    return [];
+  }
+  // Preview data: cloud counts when #42 is live, else this device's
+  // roster, else honest unknown counts. Groups are always exact.
+  async function timA1PreviewDataA1(labels) {
+    const encoded = (typeof timMultiGroupEncode === "function") ? timMultiGroupEncode(labels) : labels.join(" | ");
+    try {
+      const res = await timA1RpcA1("tim_a1_preview_counts",
+        { p_code: timA1ActorCodeA1(), p_target_group: encoded }, 8000);
+      if (res.ok && res.data && Array.isArray(res.data.groups)) {
+        return { ok: true, groups: res.data.groups, total: res.data.total,
+          malzama: !!res.data.malzama, source: "cloud" };
+      }
+      if (res.kind === "rejected") return { ok: false, error: res.error, groups: [], total: null, malzama: false, source: "cloud" };
+    } catch (e) {}
+    const local = timA1PreviewCountsA1(labels, timA1RosterA1());
+    local.source = local.total == null ? "unknown" : "device";
+    return local;
+  }
+  // Confirm-as-student step before any lecture publish. Resolves
+  // true only on explicit confirm; cancel/back = nothing is sent.
+  function timA1PreviewConfirmA1(info) {
+    const o = info || {};
+    const labels = Array.isArray(o.labels) ? o.labels : [];
+    return (async function () {
+      const scope = timA1ScopeCheckA1(timA1ActorInfoA1(), labels);
+      if (!scope.ok) { showToast(timA1ErrorTextA1({ error: scope.error }), "error"); return false; }
+      const data = await timA1PreviewDataA1(labels);
+      if (!data.ok) { showToast(timA1ErrorTextA1({ error: data.error }), "error"); return false; }
+      const rows = data.groups.map(function (g) {
+        const name = g.key === "ALL" ? "📚 ملزمة — للجميع (كل الدفعة)" : escapeHtml(g.label);
+        const count = g.count == null ? "عدد الطلاب غير معروف على هذا الجهاز" : (g.count + " طالب");
+        return '<div class="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2"><span class="font-bold text-slate-700">' + name + '</span><span class="font-extrabold text-[#5B63F6]">' + count + '</span></div>';
+      }).join("");
+      const src = data.source === "cloud" ? "الأعداد من قائمة الطلاب في السحابة."
+        : data.source === "device" ? "الأعداد حسب قائمة الطلاب على هذا الجهاز (مركز التصحيح السحابي SQL #42 غير مفعَّل بعد)."
+        : "تعذّر معرفة أعداد الطلاب الآن — المجموعات بالأسفل هي بالضبط من سيرى المحاضرة.";
+      return await new Promise(function (resolve) {
+        let settled = false;
+        const done = v => { if (!settled) { settled = true; resolve(v); } };
+        openModal("👁️ معاينة قبل النشر — كما يراها الطالب", `
+          <div class="space-y-3">
+            <p class="text-xs text-slate-600 leading-relaxed">ستصل هذه المحاضرة${o.title ? ' «<strong>' + escapeHtml(o.title) + '</strong>»' : ''} إلى طلاب المجموعات التالية <strong>فقط</strong>:</p>
+            <div class="space-y-1.5 text-xs">${rows}</div>
+            ${data.total != null ? '<p class="text-xs font-extrabold text-emerald-700">المجموع دون تكرار: ' + data.total + ' طالب</p>' : ''}
+            <p class="text-[11px] text-slate-500 leading-relaxed">${src} بعد النشر يمكنك التراجع خلال 15 دقيقة من بطاقة المحاضرة أو مركز التصحيح.</p>
+          </div>`, () => { done(true); }, "✅ تأكيد النشر", "bg-emerald-600 hover:bg-emerald-700",
+          () => { done(false); });
+      });
+    })();
+  }
+  // Intercept both lecture publish forms in capture phase — before
+  // the cloud mirrors and base handlers — and re-submit only after
+  // the preview confirm, with a token bound to labels+title+file so
+  // any change re-previews. Unpublished library files stay local
+  // and need no preview.
+  function timA1InstallPublishPreviewA1() {
+    if (typeof document === "undefined" || !document || typeof document.addEventListener !== "function") return;
+    if (document.__timA1PreviewInstalled) return;
+    document.__timA1PreviewInstalled = true;
+    document.addEventListener("submit", function (e) {
+      try {
+        const form = e && e.target;
+        if (!form || (form.id !== "lib-upload-form" && form.id !== "dp-publish-form")) return;
+        const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+        if (["Doctor", "Representative", "Admin", "Super Admin"].indexOf(role) === -1) return;
+        const isLib = form.id === "lib-upload-form";
+        if (isLib) {
+          const pub = document.getElementById("lib-published");
+          if (pub && !pub.checked) return; // local-only by choice
+        }
+        const labels = (typeof timMultiGroupSelectedFromDom === "function")
+          ? timMultiGroupSelectedFromDom(isLib ? "lib" : "dp") : [];
+        if (!labels.length) return; // base handler refuses honestly
+        const val = id => { const el = document.getElementById(id); return el ? (el.value || "") : ""; };
+        const fileInp = document.getElementById(isLib ? "lib-file-input" : "dp-pdf-file");
+        const file = fileInp && fileInp.files && fileInp.files[0];
+        const title = isLib ? val("lib-title") : val("dp-topic");
+        const subject = isLib ? val("lib-subject") : val("dp-subject");
+        const token = [form.id, labels.join("|"), title, subject,
+          file ? file.name + ":" + file.size : "nofile"].join("::");
+        if (form.dataset && form.dataset.timA1Confirmed === token) {
+          form.dataset.timA1Confirmed = "";
+          return; // confirmed: mirrors + base handler proceed
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        if (form.dataset && form.dataset.timA1Previewing === "1") return;
+        if (form.dataset) form.dataset.timA1Previewing = "1";
+        timA1PreviewConfirmA1({ labels: labels, title: title }).then(function (ok) {
+          if (form.dataset) form.dataset.timA1Previewing = "";
+          if (!ok) { showToast("أُلغي النشر — لم يُرسل شيء.", "info"); return; }
+          try {
+            if (form.dataset) form.dataset.timA1Confirmed = token;
+            if (typeof form.requestSubmit === "function") form.requestSubmit();
+            else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          } catch (err) { showToast("تعذّر إكمال النشر — أعد المحاولة.", "error"); }
+        });
+      } catch (err) { /* preview must never break the form silently: base gates still run */ }
+    }, true);
+  }
+  timA1InstallPublishPreviewA1();
+
+  async function timA1SubmitCorrectionA1(id, fields) {
+    const labels = fields.labels || [];
+    const scope = timA1ScopeCheckA1(timA1ActorInfoA1(), labels);
+    if (!scope.ok) { showToast(timA1ErrorTextA1({ error: scope.error }), "error"); return false; }
+    const encoded = (typeof timMultiGroupEncode === "function") ? timMultiGroupEncode(labels) : labels.join(" | ");
+    const res = await timA1RpcA1("tim_a1_correct_lecture", {
+      p_code: timA1ActorCodeA1(), p_id: id,
+      p_title: fields.title || "", p_subject: fields.subject || "",
+      p_lec_num: fields.lecNum || "", p_target_group: encoded
+    }, 15000);
+    if (!res.ok) { showToast(timA1ErrorTextA1(res), "error"); return false; }
+    if (res.data.duplicate) showToast("لا تغيير — البيانات كما هي في السحابة.", "info");
+    else showToast("✅ تم تصحيح المحاضرة في السحابة بنفس هويتها، ووصل إشعار التصحيح لطلاب المجموعات المتأثرة.", "success");
+    try { logAudit("LECTURE_CORRECT", "تصحيح محاضرة: " + (fields.title || id)); } catch (e) {}
+    try { await timLfRefresh(true); } catch (e) {}
+    try { renderApp(); } catch (e) {}
+    return true;
+  }
+  function timA1AskCorrectionA1(id) {
+    const item = timLfItems().find(x => x.id === id) || {};
+    if (!timA1CanManageClientA1(item, timA1ActorInfoA1())) {
+      showToast("تصحيح المحاضرة لصاحبها أو للإدارة فقط.", "error"); return;
+    }
+    const cur = (typeof timMultiGroupParse === "function") ? timMultiGroupParse(item.target_group || "") : [];
+    const subjects = (typeof state !== "undefined" && state && Array.isArray(state.subjects)) ? state.subjects : [];
+    const subjOpts = subjects.map(s =>
+      '<option value="' + escapeHtml(s.name) + '"' + (s.name === item.subject ? " selected" : "") + '>' + escapeHtml(s.name) + '</option>').join("");
+    openModal("🛠️ مركز تصحيح المحاضرة", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">عدّل العنوان/المادة/رقم المحاضرة أو انقلها لمجموعات أخرى <strong>دون إعادة رفع الملف</strong> — تبقى نفس المحاضرة، ويصل إشعار «تم تصحيح محاضرة» لطلاب المجموعات القديمة والجديدة. لاستبدال الملف نفسه استخدم «استبدال».</p>
+        <div><label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان</label>
+          <input id="tima1-title" type="text" value="${escapeHtml(item.title || "")}" class="w-full text-xs p-2 rounded-xl border border-slate-300" /></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="block text-xs font-bold text-slate-700 mb-1.5">المادة</label>
+            <select id="tima1-subject" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white">${subjOpts || '<option value="' + escapeHtml(item.subject || "") + '">' + escapeHtml(item.subject || "") + '</option>'}</select></div>
+          <div><label class="block text-xs font-bold text-slate-700 mb-1.5">رقم المحاضرة</label>
+            <input id="tima1-lec" type="text" value="${escapeHtml(item.lec_num || "")}" placeholder="مثال: Lec 04" class="w-full text-xs p-2 rounded-xl border border-slate-300 font-en" /></div>
+        </div>
+        <div><label class="block text-xs font-bold text-slate-700 mb-1.5">المجموعات المستهدفة (نطاقك فقط)</label>
+          <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto rounded-xl border border-slate-300 bg-white p-2">${(typeof timMultiGroupCheckboxHtml === "function") ? timMultiGroupCheckboxHtml("a1", cur) : ""}</div></div>
+        <p class="text-[11px] text-slate-500 leading-relaxed">من نزّل الملف من قبل قد تبقى لديه نسخته على جهازه — لا يمكن سحبها عن بُعد.</p>
+        <button type="button" data-tima1-audit="${escapeHtml(id)}" class="text-[11px] font-bold text-indigo-700 hover:underline">🧾 سجل التصحيحات (من ومتى)</button>
+      </div>`, () => {
+      const title = (document.getElementById("tima1-title") || {}).value || "";
+      const subject = (document.getElementById("tima1-subject") || {}).value || "";
+      const lecNum = (document.getElementById("tima1-lec") || {}).value || "";
+      const labels = (typeof timMultiGroupSelectedFromDom === "function") ? timMultiGroupSelectedFromDom("a1") : [];
+      if (!title.trim() || !subject.trim()) { showToast("العنوان والمادة مطلوبان.", "warning"); return true; }
+      if (!labels.length) { showToast("اختر مجموعة واحدة على الأقل.", "warning"); return true; }
+      timA1SubmitCorrectionA1(id, { title: title.trim(), subject: subject.trim(), lecNum: lecNum.trim(), labels: labels });
+    }, "🛠️ حفظ التصحيح في السحابة", "bg-indigo-600 hover:bg-indigo-700");
+    try { if (typeof timMultiGroupBindBox === "function") timMultiGroupBindBox("a1"); } catch (e) {}
+    document.querySelectorAll("[data-tima1-audit]").forEach(b =>
+      b.addEventListener("click", () => timA1ShowAuditA1(b.getAttribute("data-tima1-audit"))));
+  }
+  async function timA1UndoPublishA1(id) {
+    const item = timLfItems().find(x => x.id === id) || {};
+    if (!timA1UndoWindowA1(item).publishUndo) {
+      showToast(timA1ErrorTextA1({ error: "undo_window_expired" }), "warning"); return;
+    }
+    openModal("↩️ التراجع عن النشر", `
+      <div class="space-y-3"><p class="text-xs text-slate-600 leading-relaxed">ستُسحب محاضرة «<strong>${escapeHtml(item.title || item.file_name || "")}</strong>» من الطلاب الآن، ويمكنك استعادتها خلال 15 دقيقة من مركز التصحيح. من نزّلها قد تبقى لديه نسخة على جهازه.</p></div>`,
+      () => { timA1SoftDeleteA1(id, "undo_publish"); }, "↩️ سحب المحاضرة", "bg-amber-600 hover:bg-amber-700");
+  }
+  async function timA1SoftDeleteA1(id, reason) {
+    const res = await timA1RpcA1("tim_a1_soft_delete_lecture",
+      { p_code: timA1ActorCodeA1(), p_id: id, p_reason: reason || "delete" }, 15000);
+    if (!res.ok) { showToast(timA1ErrorTextA1(res), "error"); return false; }
+    try {
+      state.lectureCloudCache = timLfItems().filter(x => x.id !== id);
+      timLfState.lastSig = JSON.stringify(state.lectureCloudCache);
+      saveState();
+    } catch (e) {}
+    showToast("✅ سُحبت المحاضرة من الطلاب — يمكنك التراجع خلال 15 دقيقة من مركز التصحيح.", "success");
+    try { await timLfRefresh(true); } catch (e) {}
+    try { renderApp(); } catch (e) {}
+    return true;
+  }
+  async function timA1UndoDeleteA1(id) {
+    const res = await timA1RpcA1("tim_a1_undo_lecture",
+      { p_code: timA1ActorCodeA1(), p_id: id }, 15000);
+    if (!res.ok) { showToast(timA1ErrorTextA1(res), "error"); return false; }
+    showToast("✅ استُعيدت المحاضرة وعادت للطلاب.", "success");
+    try { await timLfRefresh(true); } catch (e) {}
+    try { renderApp(); } catch (e) {}
+    return true;
+  }
+  // Correction centre: soft-deleted rows inside the undo window +
+  // audit who/when per lecture. Honest SQL #42 error until it runs.
+  async function timA1ShowAuditA1(id) {
+    const res = await timA1RpcA1("tim_a1_list_corrections",
+      { p_code: timA1ActorCodeA1(), p_id: id }, 15000);
+    if (!res.ok) { showToast(timA1ErrorTextA1(res), "error"); return; }
+    const items = Array.isArray(res.data.items) ? res.data.items : [];
+    const label = { correct: "تصحيح", delete: "حذف", undo_publish: "سحب نشر", undo_delete: "استعادة", replace_delete: "استبدال" };
+    const rows = items.length ? items.map(c =>
+      '<div class="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs"><strong>'
+      + escapeHtml(label[c.action] || c.action || "") + '</strong> — '
+      + escapeHtml(c.actor_name || c.actor_role || "") + ' ('
+      + escapeHtml(c.actor_role || "") + ')<br><span class="text-slate-500 font-en" dir="ltr">'
+      + escapeHtml(String(c.created_at || "").slice(0, 16).replace("T", " ")) + '</span></div>').join("")
+      : '<p class="text-xs text-slate-500">لا تصحيحات مسجلة لهذه المحاضرة بعد.</p>';
+    openModal("🧾 سجل تصحيحات المحاضرة", '<div class="space-y-1.5">' + rows + '</div>', null);
+  }
+  async function timA1OpenCenterA1() {
+    const res = await timA1RpcA1("tim_a1_list_deleted",
+      { p_code: timA1ActorCodeA1() }, 15000);
+    if (!res.ok) { showToast(timA1ErrorTextA1(res), "error"); return; }
+    const items = Array.isArray(res.data.items) ? res.data.items : [];
+    const rows = items.length ? items.map(function (f) {
+      const until = f.undo_until ? String(f.undo_until).slice(11, 16) : "";
+      return '<div class="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">'
+        + '<span><strong>' + escapeHtml(f.title || f.file_name || "") + '</strong> — ' + escapeHtml(f.subject || "")
+        + '<br><span class="text-slate-500">التراجع متاح حتى ' + escapeHtml(until) + '</span></span>'
+        + '<button type="button" data-tima1-undo="' + escapeHtml(f.id) + '" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold">↩️ استعادة</button></div>';
+    }).join("") : '<p class="text-xs text-slate-500">لا محاضرات محذوفة داخل مهلة التراجع (15 دقيقة) في نطاقك.</p>';
+    openModal("🛠️ مركز تصحيح المحاضرات", `
+      <div class="space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">لتصحيح عنوان/مادة/مجموعات محاضرة اضغط «تصحيح» على بطاقتها. هنا المحاضرات المسحوبة/المحذوفة التي ما زال التراجع عنها ممكناً:</p>
+        <div class="space-y-1.5">${rows}</div>
+      </div>`, null);
+    document.querySelectorAll("[data-tima1-undo]").forEach(b =>
+      b.addEventListener("click", () => timA1UndoDeleteA1(b.getAttribute("data-tima1-undo"))));
+  }
+
+  // ============================================================
 // ASSISTANT V3 (owner request 2026-12-01): tolerant UNDERSTANDING
 // for the local smart assistant — misspellings, fast typing and
 // Yemeni dialect. Inserted by assemble.py AFTER assistant_v2.js
