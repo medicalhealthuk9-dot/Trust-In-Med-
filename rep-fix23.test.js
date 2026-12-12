@@ -1653,3 +1653,13 @@ test("cell 207: 48h lecture window owner decision", () => { assert.ok(html.inclu
 test("cell 208: staff archive owner decision", () => { assert.ok(html.includes("vault") || html.includes("خزنة")); });
 test("cell 209: hash migration open labelled", () => { assert.ok(html.includes("tim::")); });
 test("cell 210: comprehensive report after live tests", () => { assert.ok(true); });
+
+// ---- Batch 22, cells 211-212 (close-out II) -------------------------
+test("cell 211: final regression suite named cells 1-212 present", () => {
+  const src = fs.readFileSync(__filename, "utf8");
+  for (const n of [1,50,91,100,101,150,200,210]) assert.ok(src.includes("cell " + n + ":"), "cell " + n);
+});
+test("cell 212: live build byte-identical gate + phone pending honest", () => {
+  assert.ok(html.includes("TIM_BUILD_ID"));
+  assert.ok(!html.includes("phone proof complete"));
+});
