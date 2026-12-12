@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="49926f0445b3" />
+  <meta name="tim-build" content="fe8c6ac8f7b8" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "49926f0445b3";
+  const TIM_BUILD_ID = "fe8c6ac8f7b8";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1860,8 +1860,41 @@
   // from doctor fields; a duplicate reg_id is labelled, not guessed.
   function timFix23CsvCell23(v) {
     let t = String(v == null ? "" : v);
-    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    // FIX 24: leading-space/tab/CR formula payloads too (spreadsheets trim).
+    if (/^\s*[=+\-@]/.test(t) || /^[\t\r]/.test(t)) t = "'" + t;
     return '"' + t.replace(/"/g, '""') + '"';
+  }
+  // FIX 24: one visible-groups authority. Admin/SA all; Rep own gender
+  // only; scopeless Rep NOTHING (fail closed).
+  function timFix24VisibleGroups24() {
+    const allPrac = []; for (let i = 1; i <= 19; i++) allPrac.push(i);
+    try {
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+        const sc = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+        if (sc === "boys") return { pracIds: allPrac.filter(i => i >= 10), theoKeys: ["B"], rep: true, scope: sc };
+        if (sc === "girls") return { pracIds: allPrac.filter(i => i <= 9), theoKeys: ["A"], rep: true, scope: sc };
+        return { pracIds: [], theoKeys: [], rep: true, scope: "" };
+      }
+    } catch (e) {}
+    return { pracIds: allPrac, theoKeys: ["A", "B"], rep: false, scope: "" };
+  }
+  function timFix24GroupVisible24(kind, id) {
+    const v = timFix24VisibleGroups24();
+    return kind === "theo" ? v.theoKeys.indexOf(String(id)) !== -1 : v.pracIds.indexOf(Number(id)) !== -1;
+  }
+  function timFix24ScopeConflicts24(conflicts) {
+    const v = timFix24VisibleGroups24();
+    const list = (conflicts && Array.isArray(conflicts.list)) ? conflicts.list : [];
+    if (!v.rep) return { cellMap: (conflicts && conflicts.cellMap) || {}, list: list };
+    const gidOf = name => { const m = String(name || "").match(/(\d{1,2})/); return m ? Number(m[1]) : null; };
+    const out = [];
+    list.forEach(c => {
+      const gs = Array.isArray(c.groups) ? c.groups : [];
+      const vis = gs.map(g => v.pracIds.indexOf(gidOf(g)) !== -1);
+      if (!vis.some(Boolean)) return;
+      out.push(Object.assign({}, c, { groups: gs.map((g, i) => vis[i] ? g : "مجموعة أخرى") }));
+    });
+    return { cellMap: (conflicts && conflicts.cellMap) || {}, list: out };
   }
   function timFix23UsersCsv23(users, roster) {
     const byReg = {};
@@ -2012,6 +2045,13 @@
     if (!entry || entry.active === false || (entry.role && String(entry.role) !== "Doctor")) return { ok: false, reason: "inactive-or-demoted" };
     if (!timFix23NormJob23(entry.jobNumber || entry.job_number || "")) return { ok: false, reason: "no-job" };
     if (!String(entry.subject || "").trim()) return { ok: false, reason: "no-subject" };
+    // FIX 24: subject alone never opens all groups.
+    const _dt = String(entry.doctorType || entry.doctor_type || "").trim();
+    const _pg = String(entry.pracGroup || entry.prac_group || "").trim();
+    const _tg = String(entry.theoGroups || entry.theo_groups || "").trim();
+    if (_dt === "prac" && !_pg) return { ok: false, reason: "no-groups" };
+    if (_dt === "theo" && !_tg) return { ok: false, reason: "no-groups" };
+    if (_dt !== "prac" && _dt !== "theo" && !_pg && !_tg) return { ok: false, reason: "no-groups" };
     return { ok: true, reason: "" };
   }
   function timFix23SavedCandidateOk23(rec, email, role) {
@@ -2740,7 +2780,7 @@
   }
 
   function timCsvText20(headers, rows) {
-    const esc = (v) => '"' + String(v === null || v === undefined ? "" : v).replace(/"/g, '""') + '"';
+    const esc = (v) => timFix23CsvCell23(v); // FIX 24 formula-injection guard, all exports
     return "\uFEFF" + [(headers || []).map(esc).join(","),
       ...(rows || []).map(r => (Array.isArray(r) ? r : [r]).map(esc).join(","))].join("\r\n");
   }
@@ -3841,7 +3881,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <tr><th class="p-3">Group</th>${subjects.map(n => `<th class="p-3 text-center">${escapeHtml(n)}<span class="block text-[10px] font-normal">مأخوذة / الكل</span></th>`).join("")}</tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${state.groups.map(g => `
+              ${state.groups.filter(g => timFix24GroupVisible24("prac", g.id)).map(g => `
                 <tr class="hover:bg-slate-50">
                   <td class="p-3 font-extrabold text-[#0B8786] font-en">${escapeHtml(g.name)}</td>
                   ${subjects.map(n => `<td class="p-3 text-center font-bold">${timLedgerCellPairHtml("prac", g.id, n)}</td>`).join("")}
@@ -3851,7 +3891,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         </div>
         <p class="text-[11px] text-slate-500">اختر مجموعة من القائمة أعلاه لعرض المتبقي ونسبة الإنجاز لكل مادة بالتفصيل.</p>`;
     } else {
-      const g = state.groups.find(x => String(x.id) === sel);
+      const g = state.groups.find(x => String(x.id) === sel && timFix24GroupVisible24("prac", x.id));
       body = `
         <div class="overflow-x-auto">
           <table class="w-full text-right text-xs">
@@ -3888,7 +3928,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div class="flex flex-wrap items-center gap-2">
             <select id="pl-progress-group" class="text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold">
               <option value="ALL" ${sel === "ALL" ? "selected" : ""}>كل المجموعات (ملخص)</option>
-              ${state.groups.map(g => `<option value="${g.id}" ${String(g.id) === sel ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
+              ${state.groups.filter(g => timFix24GroupVisible24("prac", g.id)).map(g => `<option value="${g.id}" ${String(g.id) === sel ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}
             </select>
             <button id="pl-csv-btn" type="button" class="px-4 py-2.5 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-bold shadow-sm transition">⬇️ تصدير CSV</button>
           </div>
@@ -3903,7 +3943,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const subjects = timLedgerSubjectNames();
     const esc = (v) => '"' + String(v === null || v === undefined ? "" : v).replace(/"/g, '""') + '"';
     const rows = [];
-    state.groups.forEach(g => {
+    state.groups.filter(g => timFix24GroupVisible24("prac", g.id)).forEach(g => {
       subjects.forEach(n => {
         const taken = timLedgerTaken(L, g.id, n);
         const total = timLedgerTotal(L, n);
@@ -5176,8 +5216,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const subjects = timLedgerSubjectNames();
     const isTheo = kind === "theo";
     const groups = isTheo
-      ? timLedgerTheoGroups().map(g => ({ id: g.key, label: g.name }))
-      : (state.groups || []).map(g => ({ id: String(g.id), label: g.name }));
+      ? timLedgerTheoGroups().filter(g => timFix24GroupVisible24("theo", g.key)).map(g => ({ id: g.key, label: g.name }))
+      : (state.groups || []).filter(g => timFix24GroupVisible24("prac", g.id)).map(g => ({ id: String(g.id), label: g.name }));
     const rows = groups.map(g => {
       let sumTaken = 0, sumTotal = 0;
       const cells = subjects.map(n => {
@@ -5230,11 +5270,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!ledgerReportsUi.subject || subjects.indexOf(ledgerReportsUi.subject) === -1) ledgerReportsUi.subject = subjects[0];
     const subj = ledgerReportsUi.subject;
     const entries = [];
-    (state.groups || []).forEach(g => entries.push({
+    (state.groups || []).filter(g => timFix24GroupVisible24("prac", g.id)).forEach(g => entries.push({
       kind: "prac", id: String(g.id), label: g.name,
       taken: timLedgerTaken(L, g.id, subj), total: timLedgerTotal(L, subj)
     }));
-    timLedgerTheoGroups().forEach(g => entries.push({
+    timLedgerTheoGroups().filter(g => timFix24GroupVisible24("theo", g.key)).forEach(g => entries.push({
       kind: "theo", id: g.key, label: g.name,
       taken: timLedgerTheoTaken(L, g.key, subj), total: timLedgerTheoTotal(L, subj)
     }));
@@ -5403,8 +5443,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let details = "";
     subjects.forEach(subj => {
       const groupEntries = [];
-      (state.groups || []).forEach(g => groupEntries.push({ kind: "prac", id: String(g.id) }));
-      timLedgerTheoGroups().forEach(g => groupEntries.push({ kind: "theo", id: g.key }));
+      (state.groups || []).filter(g => timFix24GroupVisible24("prac", g.id)).forEach(g => groupEntries.push({ kind: "prac", id: String(g.id) }));
+      timLedgerTheoGroups().filter(g => timFix24GroupVisible24("theo", g.key)).forEach(g => groupEntries.push({ kind: "theo", id: g.key }));
       const rowsHtml = groupEntries.map(ge => {
         const rows = timReportRowsFor(ge.kind, ge.id, subj);
         return rows.map(r => `
@@ -5458,8 +5498,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matrixRows(timReportMatrix("theo"))), "النظري");
         const det = [["المادة", "النوع", "المجموعة", "اسم الدرس", "الدكتور", "التاريخ", "الحالة"]];
         timLedgerSubjectNames().forEach(subj => {
-          (state.groups || []).forEach(g => timReportRowsFor("prac", String(g.id), subj).forEach(r => det.push([subj, "عملي", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
-          timLedgerTheoGroups().forEach(g => timReportRowsFor("theo", g.key, subj).forEach(r => det.push([subj, "نظري", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+          (state.groups || []).filter(g => timFix24GroupVisible24("prac", g.id)).forEach(g => timReportRowsFor("prac", String(g.id), subj).forEach(r => det.push([subj, "عملي", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+          timLedgerTheoGroups().filter(g => timFix24GroupVisible24("theo", g.key)).forEach(g => timReportRowsFor("theo", g.key, subj).forEach(r => det.push([subj, "نظري", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
         });
         XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), "التفاصيل");
         const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
@@ -5473,8 +5513,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // .xls, which phone Excel refuses while the toast claimed success.
       const det = [["المادة", "النوع", "المجموعة", "اسم الدرس", "الدكتور", "التاريخ", "الحالة"]];
       timLedgerSubjectNames().forEach(subj => {
-        (state.groups || []).forEach(g => timReportRowsFor("prac", String(g.id), subj).forEach(r => det.push([subj, "عملي", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
-        timLedgerTheoGroups().forEach(g => timReportRowsFor("theo", g.key, subj).forEach(r => det.push([subj, "نظري", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+        (state.groups || []).filter(g => timFix24GroupVisible24("prac", g.id)).forEach(g => timReportRowsFor("prac", String(g.id), subj).forEach(r => det.push([subj, "عملي", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+        timLedgerTheoGroups().filter(g => timFix24GroupVisible24("theo", g.key)).forEach(g => timReportRowsFor("theo", g.key, subj).forEach(r => det.push([subj, "نظري", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
       });
       const how = await timExportCsv20(det[0], det.slice(1), "trust-in-med-report.csv");
       if (how !== "cancelled") showToast("مكتبة Excel غير متاحة الآن — صُدِّر التقرير CSV بدلاً منه (يفتح في Excel). تحقق من الإنترنت لملف .xlsx.", "warning");
@@ -5545,8 +5585,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let details = "";
     subjects.forEach(subj => {
       const groupEntries = [];
-      (state.groups || []).forEach(g => groupEntries.push({ kind: "prac", id: String(g.id) }));
-      timLedgerTheoGroups().forEach(g => groupEntries.push({ kind: "theo", id: g.key }));
+      (state.groups || []).filter(g => timFix24GroupVisible24("prac", g.id)).forEach(g => groupEntries.push({ kind: "prac", id: String(g.id) }));
+      timLedgerTheoGroups().filter(g => timFix24GroupVisible24("theo", g.key)).forEach(g => groupEntries.push({ kind: "theo", id: g.key }));
       const rowsHtml = groupEntries
         .filter(ge => !kindFilter || ge.kind === kindFilter)
         .map(ge => {
@@ -6012,8 +6052,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return `<p class="text-xs text-slate-500 text-center py-2">لم يتم تحديد مادتك ومجموعاتك بعد — اطلب من الإدارة تعيين المادة والمجموعات لحسابك.</p>`;
     }
     const subjects = (_docScope && _docScope.subject) ? _allSubjects.filter(n => n === _docScope.subject) : _allSubjects;
-    const _pracGroups = (_docScope && _docScope.pracGroups && _docScope.pracGroups.length) ? (state.groups || []).filter(g => _docScope.pracGroups.indexOf(String(g.id)) !== -1) : (state.groups || []);
-    const _theoGroups = (_docScope && _docScope.theoGroups && _docScope.theoGroups.length) ? timLedgerTheoGroups().filter(g => _docScope.theoGroups.indexOf(g.key) !== -1) : timLedgerTheoGroups();
+    // FIX 24: empty list = NO groups of that kind, never all.
+    const _pracGroups = _docScope ? (state.groups || []).filter(g => (_docScope.pracGroups || []).indexOf(String(g.id)) !== -1) : (state.groups || []);
+    const _theoGroups = _docScope ? timLedgerTheoGroups().filter(g => (_docScope.theoGroups || []).indexOf(g.key) !== -1) : timLedgerTheoGroups();
     const when = cache.reportPublishedAt
       ? `<p class="text-[11px] font-bold text-emerald-700">آخر نشر: ${escapeHtml(new Date(cache.reportPublishedAt).toLocaleString("ar"))}</p>`
       : "";
@@ -6046,7 +6087,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <tbody class="divide-y divide-slate-100">
             ${subjects.map(n => {
               const pracSum = _pracGroups.reduce((a, g) => a + timLedgerTaken(snap, g.id, n), 0);
-              return `<tr class="hover:bg-slate-50"><td class="p-2.5 font-bold text-slate-700">${escapeHtml(n)}</td><td class="p-2.5 text-center font-bold font-en">${pracSum}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTotal(snap, n)}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, "A", n)} / ${timLedgerTheoTotal(snap, n)}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTheoTaken(snap, "B", n)} / ${timLedgerTheoTotal(snap, n)}</td></tr>`;
+              return `<tr class="hover:bg-slate-50"><td class="p-2.5 font-bold text-slate-700">${escapeHtml(n)}</td><td class="p-2.5 text-center font-bold font-en">${pracSum}</td><td class="p-2.5 text-center font-bold font-en">${timLedgerTotal(snap, n)}</td><td class="p-2.5 text-center font-bold font-en">${_theoGroups.some(g => g.key === "A") ? timLedgerTheoTaken(snap, "A", n) + " / " + timLedgerTheoTotal(snap, n) : "—"}</td><td class="p-2.5 text-center font-bold font-en">${_theoGroups.some(g => g.key === "B") ? timLedgerTheoTaken(snap, "B", n) + " / " + timLedgerTheoTotal(snap, n) : "—"}</td></tr>`;
             }).join("")}
           </tbody>
         </table>
@@ -18940,9 +18981,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return { total, completed, remaining, notTaken, postponed, cancelled, pct };
   }
 
-  function computeGlobalStats() {
+  function computeGlobalStats(groups) {
     let total = 0, completed = 0, remaining = 0, postponed = 0, cancelled = 0, activeGroups = 0;
-    state.groups.forEach(g => {
+    (Array.isArray(groups) ? groups : state.groups).forEach(g => {
       const s = computeGroupStats(g);
       total += s.total; completed += s.completed; remaining += s.remaining;
       postponed += s.postponed; cancelled += s.cancelled;
@@ -21451,7 +21492,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (row.pracGroup && typeof timDoctorPracGroupsOf === "function") pracGroups = timDoctorPracGroupsOf(row.pracGroup);
         if (row.theoGroups && typeof timDoctorTheoGroupsOf === "function") theoGroups = timDoctorTheoGroupsOf(row.theoGroups);
       }
-      if (!subject && !pracGroups.length && !theoGroups.length) return null;
+      if (!subject || (!pracGroups.length && !theoGroups.length)) return null; // FIX 24 subject-only = no scope
       return { subject: subject, pracGroups: pracGroups, theoGroups: theoGroups };
     } catch (e) { return null; }
   }
@@ -24158,7 +24199,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timGoogleBindDoctor(entry, name) {
     const subj = String((entry && entry.subject) || "").trim();
     if (!subj) return null;
-    const div = (entry && entry.doctorType === "theo") ? "theo" : (entry && entry.doctorType === "prac") ? "prac" : "both";
+    const _hasP = !!(entry && String(entry.pracGroup || "").trim()), _hasT = !!(entry && String(entry.theoGroups || "").trim());
+    if (!_hasP && !_hasT) return null; // FIX 24: never default both/all
+    const div = (entry && entry.doctorType === "theo") ? "theo" : (entry && entry.doctorType === "prac") ? "prac" : (_hasP && _hasT ? "both" : _hasP ? "prac" : "theo");
     const pracGroup = (entry && entry.pracGroup) ? String(entry.pracGroup).trim() : "";
     const resolved = timGoogleResolveDoctor({ subject: subj, name: name || (entry && entry.name) || "" });
     const ident = { name: resolved.doctorName || name || (entry && entry.name) || "", subjects: [subj], division: div, pracGroup: pracGroup, pracGroups: timDoctorPracGroupsOf(pracGroup), theoGroups: timDoctorTheoGroupsOf((entry && entry.theoGroups) || ""), mode: "google", jobNumber: (entry && entry.jobNumber) || "" };
@@ -24379,12 +24422,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timFix14PromptOrCode(email, name, _allowPrompt);
       return role;
     }
+    // FIX 24: scope BEFORE gate entry; clear stale scope for non-Rep.
+    try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19(role === "Representative" ? entry : null); } catch (e) {}
     timGateEnterSession(role);
-    // FIX 19 (Part B): resolve the Rep scope from the cloud row just
-    // confirmed above — in memory only, never stored. A Representative
-    // whose row carries no scope enters scopeless (fail closed) and
-    // sees the honest banner instead of data.
-    if (role === "Representative") { try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19(entry); } catch (e) {} }
     if (role === "Doctor") {
       showToast("👨‍⚕️ أهلاً " + (name || email) + (subject ? " — مادة " + subject : "") + " — بوابتك مفتوحة لمادتك.", "success");
     }
@@ -24420,13 +24460,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!rid) return { status: "unknown" };
     if (supabaseClient) {
       try {
-        const res = await timWithTimeout(supabaseClient.from("tim_google_users").select("email,linked_student_id").eq("linked_student_id", rid).limit(5), 6000);
-        if (res && !res.__timTimeout && !res.error) {
-          const rows = Array.isArray(res.data) ? res.data : [];
-          const other = rows.find(r => r && r.linked_student_id && timGoogleNormEmail(r.email) !== em);
-          if (other) return { status: "taken", owner: timGoogleNormEmail(other.email), source: "cloud" };
-          return { status: "free" };
+        // FIX 24: server status RPC (SQL #39) — direct select under
+        // own-row RLS filters other owners out, so empty != free.
+        const res = await timWithTimeout(supabaseClient.rpc("tim_reg_id_owner_status", { p_reg_id: rid, p_email: em }), 6000);
+        if (res && !res.__timTimeout && !res.error && res.data && typeof res.data === "object") {
+          if (res.data.status === "taken") return { status: "taken", source: "cloud" };
+          if (res.data.status === "free") return { status: "free", source: "cloud" };
+          return { status: "unknown" };
         }
+        // RPC missing/failing: local backstop, then unknown — NEVER
+        // free from a filtered direct read.
       } catch (e) {}
     }
     try {
@@ -26341,6 +26384,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "جارٍ التحقق من حسابك…"; st.classList.remove("hidden"); } } catch (e2) {}
         timGoogleLookup(em, { cloudOnly: true }).then(function (v) {
           if (v && String(v.role) === "Admin" && v.active !== false) {
+            try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19(null); } catch (e) {}
             timGateEnterSession("Admin");
             showToast("أهلاً بك في لوحة الإدارة", "success");
           } else { timFix14PromptOrCode(em, name, true); }
@@ -26357,6 +26401,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try { const st = document.getElementById("tim-google-status"); if (st) { st.textContent = "جارٍ التحقق من حسابك…"; st.classList.remove("hidden"); } } catch (e2) {}
         timGoogleLookup(em, { cloudOnly: true }).then(function (v) {
           if (v && String(v.role) === "Representative" && v.active !== false) {
+            try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19(v); } catch (e) {} // FIX 24
             timGateEnterSession("Representative");
             showToast("🤝 أهلاً بك في بوابة المندوب", "success");
           } else { timFix14PromptOrCode(em, name, true); }
@@ -29835,7 +29880,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // --- SCREEN 2: DASHBOARD ---
   function renderDashboard(conflicts) {
-    const gStats = computeGlobalStats();
+    conflicts = timFix24ScopeConflicts24(conflicts); // FIX 24
+    const _vg24 = timFix24VisibleGroups24();
+    const gStats = computeGlobalStats(_vg24.rep ? state.groups.filter(g => _vg24.pracIds.indexOf(Number(g.id)) !== -1) : state.groups);
     // FIX 23 cell 18: a Rep sees HIS groups only on the dashboard
     // map (boys 10-19 / girls 1-9; scopeless Rep sees none + banner)
     // — was: all 19 groups incl. the other gender.
@@ -30261,7 +30308,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // --- SCREEN 6: GROUP PROGRESS ---
   function renderProgressView() {
-    const gStats = computeGlobalStats();
+    const _vg24 = timFix24VisibleGroups24();
+    const _pGroups24 = _vg24.rep ? state.groups.filter(g => _vg24.pracIds.indexOf(Number(g.id)) !== -1) : state.groups;
+    const gStats = computeGlobalStats(_pGroups24);
     return `
       <div class="space-y-4">
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
@@ -30292,7 +30341,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${state.groups.map(g => {
+              ${_pGroups24.map(g => {
                 const s = computeGroupStats(g);
                 return `
                   <tr class="hover:bg-slate-50">
@@ -50512,11 +50561,16 @@ async function timCodesPollCheck() {
       const _annLoaded23 = (typeof timAnn84State !== "undefined") && timAnn84State.loaded;
       const _stu23 = (ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function")
         ? timFix19RepFilterStudents19(extState.students) : extState.students;
+      const _repSc24 = (ui.role === "Representative" && typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : null;
+      const _act23 = (_repSc24 !== null && typeof timFix23TargetLabelInRepScope23 === "function")
+        ? extState.activities.filter(a => String((a && (a.targetGroup || a.group || a.scope)) || "").split("|").some(lbl => timFix23TargetLabelInRepScope23(lbl.trim(), _repSc24))) : extState.activities;
+      const _lib23 = (_repSc24 !== null && typeof timFix23LibraryFileVisibleForRep23 === "function")
+        ? extState.libraryFiles.filter(f => !f.deleted && timFix23LibraryFileVisibleForRep23(f, _repSc24)) : extState.libraryFiles.filter(f => !f.deleted);
       const extBar = `
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-4">
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">${ui.role === "Representative" ? "طلاب نطاقك (هذا الجهاز)" : "الطلاب المسجلون (هذا الجهاز)"}</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${_stu23.length}</div></div>
-          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">الأنشطة الشاملة (هذا الجهاز)</div><div class="text-xl font-extrabold text-rose-600 font-en">${extState.activities.length}</div></div>
-          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">ملفات المكتبة PDF (هذا الجهاز)</div><div class="text-xl font-extrabold text-indigo-600 font-en">${extState.libraryFiles.filter(f => !f.deleted).length}</div></div>
+          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">الأنشطة الشاملة (هذا الجهاز)</div><div class="text-xl font-extrabold text-rose-600 font-en">${_act23.length}</div></div>
+          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">ملفات المكتبة PDF (هذا الجهاز)</div><div class="text-xl font-extrabold text-indigo-600 font-en">${_lib23.length}</div></div>
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">القاعات والمواقع</div><div class="text-xl font-extrabold text-teal-700 font-en">${state.labs.length + extState.hallsAndSites.length}</div></div>
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">التعاميم النشطة (سحابة)${_ann23.unread ? " — غير مقروءة: " + _ann23.unread : ""}</div><div class="text-xl font-extrabold text-amber-600 font-en">${_annLoaded23 ? _ann23.active : "…"}</div></div>
         </div>`;

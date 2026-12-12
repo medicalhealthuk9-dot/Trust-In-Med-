@@ -1386,7 +1386,8 @@ test("cell 91: Google first student Student-only, inactive/duplicate/weak fail c
 });
 test("cell 92: cloud-pre-added doctor fresh device job prompt, subject+mint required", () => {
   assert.equal(F10.timFix23DoctorReady23({ role: "Doctor", active: true, jobNumber: "1", subject: "" }).reason, "no-subject");
-  assert.equal(F10.timFix23DoctorReady23({ role: "Doctor", active: true, jobNumber: "1", subject: "Pathology" }).ok, true);
+  assert.equal(F10.timFix23DoctorReady23({ role: "Doctor", active: true, jobNumber: "1", subject: "Pathology" }).reason, "no-groups"); // FIX24 subject-only fail-closed
+  assert.equal(F10.timFix23DoctorReady23({ role: "Doctor", active: true, jobNumber: "1", subject: "Pathology", doctorType: "prac", pracGroup: "17" }).ok, true);
   const direct = extractFn("timGoogleEnterDirect");
   assert.ok(direct.indexOf("timGoogleLookup(em, { cloudOnly: true })") < direct.indexOf('if (role === "Doctor")'),
     "cloud resolves before Student/Doctor decision");
