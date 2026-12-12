@@ -1,5 +1,18 @@
-const CACHE_NAME = 'trustinmed-v18';
+// TRUST IN MED service worker — FIX 23 cell 88.
+// Cache name is versioned per build (bumped with TIM_BUILD_ID on
+// every ship), so asset updates can never serve stale forever.
+// The CDN shell (Tailwind/Lucide/Supabase/fonts) is cached too:
+// offline the app renders styled and iconed, not bare HTML.
+const TIM_SW_BUILD = 'b8beceed179f';
+const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './pdf.min.js', './pdf.worker.min.js'];
+const CDN_SHELL = [
+  'https://cdn.tailwindcss.com/3.4.17',
+  'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js',
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js',
+  'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap'
+];
+const CDN_HOSTS = ['cdn.tailwindcss.com', 'unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('message', e => {
   if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
@@ -7,7 +20,14 @@ self.addEventListener('message', e => {
 
 self.addEventListener('install', e => {
   self.skipWaiting();
-  e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(ASSETS)));
+  e.waitUntil((async () => {
+    const c = await caches.open(CACHE_NAME);
+    await c.addAll(ASSETS).catch(() => {});
+    // CDN shell: best-effort precache (opaque responses cached too);
+    // a CDN outage at install must never block the worker.
+    await Promise.allSettled(CDN_SHELL.map(u =>
+      fetch(u, { mode: 'no-cors' }).then(res => c.put(u, res)).catch(() => {})));
+  })());
 });
 
 self.addEventListener('activate', e => {
@@ -20,10 +40,13 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
   const isPage = req.mode === 'navigate' || req.destination === 'document' ||
-    req.url.endsWith('/') || req.url.endsWith('/index.html') || req.url.endsWith('index.html');
-  if (isPage) {
-    // Network-first for the app shell so updates and security fixes reach users immediately.
+    url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
+  if (isPage && url.origin === self.location.origin) {
+    // Network-first for the app shell so updates and security
+    // fixes reach users immediately; cache = offline saved page.
     e.respondWith(
       fetch(req)
         .then(res => {
@@ -35,20 +58,20 @@ self.addEventListener('fetch', e => {
     );
     return;
   }
-  // Cache-first for static assets, falling back to network — and store
-  // successful same-origin responses, so the app shell's local files
-  // accumulate on the device and the page can render offline.
-  // OFFLINE 2026-12-07: runtime caching for local assets.
-  e.respondWith(caches.match(req).then(function (r) {
-    if (r) return r;
-    return fetch(req).then(function (res) {
-      try {
-        if (req.method === "GET" && res && res.ok && new URL(req.url).origin === self.location.origin) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(function (c) { c.put(req, copy); });
-        }
-      } catch (e) {}
+  const cacheable = url.origin === self.location.origin || CDN_HOSTS.indexOf(url.hostname) !== -1;
+  if (!cacheable) return; // Supabase/API traffic: network only, never cached
+  // Stale-while-revalidate: instant offline shell, assets refresh
+  // in the background (no more cache-first-forever staleness).
+  e.respondWith(caches.open(CACHE_NAME).then(async c => {
+    const hit = await c.match(req);
+    const refresh = fetch(req).then(res => {
+      if (res && (res.ok || res.type === 'opaque')) c.put(req, res.clone());
       return res;
-    });
+    }).catch(() => null);
+    if (hit) { e.waitUntil(refresh); return hit; }
+    const res = await refresh;
+    if (res) return res;
+    // Offline and uncached: honest failure, never a fake asset.
+    return new Response('', { status: 504, statusText: 'offline-uncached' });
   }));
 });

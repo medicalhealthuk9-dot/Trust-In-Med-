@@ -127,7 +127,7 @@ test("cell 7: savePdfBlobReliably makes no auto-download claim", () => {
 test("cell 8: reports center perm + empty refusal + announced fallback + mobile PDF print", () => {
   const i = html.indexOf("Reports Center events");
   assert.ok(i > 0);
-  const slice = html.slice(i, i + 4200);
+  const slice = html.slice(i, i + 9000); // cell 84 refresh/source wiring lengthened the block
   assert.ok(slice.includes("canExportReports"), "perm checked in handlers");
   assert.ok(slice.includes("timFix23EmptyExport23"), "empty export refused");
   assert.ok(slice.includes("صُدِّر التقرير CSV بدلاً منه"), "excel fallback announced");
@@ -319,8 +319,8 @@ test("cell 21: reports datasets Rep gender-scoped, scopeless empty, honest heade
   assert.ok(ds.includes("_act23") && ds.includes("_groups23"), "schedules/groups scoped");
   assert.ok(ds.includes('title: "مركز التقارير — بلا نطاق"'), "scopeless empty dataset");
   assert.ok(!html.includes("تقارير مبنية 100% من البيانات الفعلية"), "100% claim gone");
-  assert.ok(html.includes("بيانات هذا الجهاز (مدموجة من السحابة"), "device-local source honest");
-  assert.ok(html.includes("آخر جلب لقائمة الطلاب من السحابة"), "as-of label");
+  assert.ok(html.includes("timFix23ReportSource23"), "per-dataset source honest (cell 84)");
+  assert.ok(html.includes("آخر تحديث قبل"), "as-of label");
   assert.ok(extractFn("renderReportsView").includes("timFix19RepScopeBanner19"), "scopeless banner");
 });
 test("cell 22: AI Rep router gender gate, plan scoped, as-of label", () => {
@@ -370,7 +370,7 @@ test("cell 25: announcements compose Rep own-gender options only, scopeless none
   assert.ok(!F3.timFix23AnnScopeValuesForRep23("boys").includes("ALL"), "never ALL for Rep");
   assert.ok(extractFn("timFix3AnnScopeOptionsHtml").includes("timFix23AnnScopeValuesForRep23"), "options filtered");
   assert.ok(extractFn("timAnnCanPost84").includes("timFix19MyRepScope19"), "scopeless cannot post");
-  assert.ok(extractFn("timAnnPost84").includes("_allowedPost23"), "post-time scope gate");
+  assert.ok(extractFn("timAnnPost84Inner").includes("_allowedPost23"), "post-time scope gate (cell 81 wrapper)");
 });
 test("cell 26: announcements list Doctor scoped to assigned groups/theo", () => {
   assert.equal(F3.timFix23AnnVisibleForDoctor23("prac-17", [17], []), true);
@@ -1212,4 +1212,155 @@ test("NULL-gate addendum: bogus code refuses send/list/mark/vault + note_unlink/
     "note_unlink fixed in #36");
   assert.ok(sqlUsersDoctors23.includes("coalesce(btrim(coalesce(p_role, '')), '') not in"),
     "template setter null role fixed");
+});
+
+// ---- Batch 9, cells 81-90 (announcements/AI/reports/misc/PWA) -------
+const sqlAnnAi23 = fs.readFileSync(path.join(__dirname, "tim_fix23_ann_ai_reports.sql"), "utf8");
+const sw23 = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
+const F9 = load([
+  "timFix23AnnLive23", "timFix23AnnDupKey23", "timFix23AnnIsDup23", "timFix23AnnStaleLabel23",
+  "timFix23AiScopeLabel23", "timFix23AiDoctorGate23",
+  "timFix23AiRepBatchIntent23", "timFix23AiAmbiguousSubjects23",
+  "timFix23ReportSource23", "timFix23WhatsNewPage23",
+  "timFix23WhatsNewLive23", "timFix23ExamDays23",
+  "timFix23ExamVisible23", "timFix23ExamDup23",
+  "timFix23DeliveryStudents23", "timFix23RotationValid23",
+  "timFix23HealthWeak23", "timFix23WeakCode23",
+]);
+test("cell 81: expired vanish all readers, dup prevented, stale labelled, scope kept", () => {
+  const now = Date.parse("2026-12-13T00:00:00Z");
+  const items = [
+    { id: "1", title: "أ", body: "ب", target_scope: "ALL", expires_at: "2026-12-12T00:00:00Z" },
+    { id: "2", title: "ج", body: "د", target_scope: "theo-B", expires_at: "2026-12-20T00:00:00Z" }];
+  assert.equal(JSON.stringify(F9.timFix23AnnLive23(items, now).map(a => a.id)), JSON.stringify(["2"]));
+  assert.equal(F9.timFix23AnnIsDup23(items, "ج", "د", "theo-B", now), true);
+  assert.equal(F9.timFix23AnnIsDup23(items, "أ", "ب", "ALL", now), false, "expired dup may re-post");
+  assert.ok(F9.timFix23AnnStaleLabel23(now - 3600000, false, now).includes("دون اتصال"));
+  assert.equal(F9.timFix23AnnStaleLabel23(now - 60000, true, now), "");
+  assert.ok(html.includes("timFix23AnnLive23(items)"), "normalize drops expired");
+  assert.ok(html.includes("لم يُرسل نسخة مكررة"), "explicit dup refusal");
+  assert.ok(sqlAnnAi23.includes("'duplicate', true"), "server dedupe returns existing");
+  assert.ok(html.includes("timFix23AnnVisibleItems23"), "scope fail-closed preserved");
+});
+test("cell 82: AI student/doctor own-scope, clarify, as-of/offline label", () => {
+  const bound = { name: "د. أ", pracGroups: ["17"], theoGroups: ["B"], subjects: ["Pathology"] };
+  assert.equal(F9.timFix23AiDoctorGate23(bound, "د. ب", "", "", "").ok, false);
+  assert.equal(F9.timFix23AiDoctorGate23(bound, "", "3", "", "").kind, "other-group");
+  assert.equal(F9.timFix23AiDoctorGate23(bound, "", "", "A", "").ok, false);
+  assert.equal(F9.timFix23AiDoctorGate23(bound, "", "17", "B", "Pathology").ok, true);
+  assert.equal(F9.timFix23AiDoctorGate23(null, "", "17", "", "").kind, "unbound");
+  assert.equal(JSON.stringify(F9.timFix23AiAmbiguousSubjects23("باقي pathology و micro", ["pathology", "micro"])), JSON.stringify(["pathology", "micro"]));
+  assert.ok(F9.timFix23AiScopeLabel23("student", "", false).includes("دون اتصال"));
+  assert.ok(html.includes("هذا سجل طالب آخر"), "other-student refusal kept");
+  assert.ok(html.includes("أيّها تقصد؟"), "mis-parse clarification wired");
+});
+test("cell 83: AI Rep own-gender every intent, scopeless nothing, Admin labelled, plan draft", () => {
+  assert.equal(F9.timFix23AiRepBatchIntent23("ملخص"), true);
+  assert.equal(F9.timFix23AiRepBatchIntent23("اقترح"), true);
+  assert.equal(F9.timFix23AiRepBatchIntent23("اقترح للمجموعه 17"), false);
+  assert.ok(F9.timFix23AiScopeLabel23("Representative", "boys", true).includes("العيال فقط"));
+  assert.ok(F9.timFix23AiScopeLabel23("Representative", "", true).includes("بلا نطاق"));
+  assert.ok(F9.timFix23AiScopeLabel23("admin", "", true).includes("الدفعة كلها"));
+  assert.ok(html.includes("FIX 23 cell 83: a Rep (role"), "day rows Rep-filtered");
+  assert.ok(html.includes("Rep library answers own-gender"), "library Rep-filtered");
+  assert.ok(html.includes("مسودة غير محفوظة"), "plan apply draft-labelled");
+  assert.ok(html.includes("رفضت تنفيذ الخطة"), "apply-time scope re-check kept");
+});
+test("cell 84: reports per-dataset source/as-of, refresh, scoped, export carries source", () => {
+  const now = 1000000000000;
+  const fresh = F9.timFix23ReportSource23("students", { studentsAt: now - 60000 }, true, now);
+  assert.equal(fresh.stale, false); assert.ok(fresh.label.includes("قائمة الطلاب"));
+  const stale = F9.timFix23ReportSource23("library", { filesAt: 0 }, true, now);
+  assert.equal(stale.stale, true); assert.ok(stale.label.includes("غير معروف"));
+  assert.ok(F9.timFix23ReportSource23("attendance", { sheetsAt: now }, false, now).label.includes("دون اتصال"));
+  assert.ok(!html.includes("مبنية 100%"), "no 100% claim");
+  assert.ok(html.includes("rep-refresh-btn"), "real cloud refresh");
+  assert.ok(html.includes("ds.title = ds.title"), "export carries source+count");
+  assert.ok(html.includes("r[2] + r[3] > 0"), "Rep doctors scoped");
+});
+test("cell 85: what's-new own-group, true count, explicit seen, pagination, live, offline", () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({ id: i, kind: "lecture", at: 1000 }));
+  const page = F9.timFix23WhatsNewPage23(items, 5);
+  assert.equal(page.total, 12); assert.equal(page.more, 7); assert.equal(page.page.length, 5);
+  const now = Date.parse("2026-12-13T00:00:00Z");
+  assert.equal(F9.timFix23WhatsNewLive23([{ kind: "ann", expires_at: "2026-12-01T00:00:00Z" }], now).length, 0);
+  assert.equal(F9.timFix23WhatsNewLive23([{ kind: "lecture", at: now - 49 * 3600000 }], now).length, 0);
+  assert.ok(html.includes("data-fix23-new-seen"), "explicit per-file seen");
+  assert.ok(!html.includes("timFix16SeenFileIdsSave16(all)"), "render no longer marks seen");
+  assert.ok(html.includes("عرض المزيد"), "pagination wired");
+  assert.ok(html.includes("timLfOwnGroupItems"), "own-group only kept");
+});
+test("cell 86: exam verified publish/delete, scoped, Aden date, past/dup, offline as-of", () => {
+  // 2026-12-13 22:30 UTC = 2026-12-14 01:30 Aden -> exam 14th = today.
+  assert.equal(F9.timFix23ExamDays23("2026-12-14", Date.parse("2026-12-13T22:30:00Z")), 0);
+  assert.equal(F9.timFix23ExamDays23("2026-12-13", Date.parse("2026-12-13T22:30:00Z")), -1);
+  const rows = [{ title: "أ", exam_date: "2026-12-20", subject: "Pathology" },
+                { title: "ب", exam_date: "2026-12-21", subject: "Micro" },
+                { title: "ج", exam_date: "2026-12-22", subject: "" }];
+  assert.equal(JSON.stringify(F9.timFix23ExamVisible23(rows, "Doctor", ["Pathology", "Micro"]).map(r => r.title)), JSON.stringify(["أ", "ب", "ج"]));
+  assert.equal(JSON.stringify(F9.timFix23ExamVisible23(rows, "Doctor", []).map(r => r.title)), JSON.stringify(["ج"]), "unbound subject-less only");
+  assert.equal(F9.timFix23ExamDup23(rows, "أ", "2026-12-20", "Pathology"), true);
+  assert.ok(sqlAnnAi23.includes("'past_date'") && sqlAnnAi23.includes("'duplicate_exam'"));
+  assert.ok(sqlAnnAi23.includes("'verified_gone'"), "delete verified server-side");
+  assert.ok(html.includes("تعذّر التأكد من ظهور الموعد"), "publish read-back honest");
+  assert.ok(html.includes("cacheAt"), "offline snapshot as-of");
+});
+test("cell 87: dark/large all roles, coverage, persistence", () => {
+  assert.ok(html.includes("tim-fix23-dark-all") && html.includes("tim-fix23-large-all"), "sidebar toggles all roles");
+  assert.ok(html.includes("body.theme-dark .tim-gloss-card"), "card coverage");
+  assert.ok(html.includes("body.theme-dark #modal-box"), "modal coverage");
+  assert.ok(html.includes("body.tim-large-text .text-xs"), "px sizes scale");
+  assert.ok(html.includes("extState.settings.appearance.darkMode = _d87.checked; saveExtState()"), "persisted per device");
+});
+test("cell 88: PWA versioned cache, CDN shell, SWR, update flow, manifest, offline banner", () => {
+  assert.ok(sw23.includes("trustinmed-' + TIM_SW_BUILD"), "cache versioned per build");
+  assert.ok(sw23.includes("cdn.tailwindcss.com") && sw23.includes("lucide@0.460.0"), "CDN shell cached");
+  assert.ok(sw23.includes("@supabase/supabase-js"), "Supabase shell cached");
+  assert.ok(sw23.includes("Stale-while-revalidate"), "asset staleness fixed");
+  assert.ok(sw23.includes("offline-uncached"), "honest offline failure");
+  assert.ok(html.includes("reg.update()"), "update check wired");
+  assert.ok(html.includes("tim-offline-banner"), "offline saved-page banner kept");
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8"));
+  assert.equal(manifest.display, "standalone");
+});
+test("cell 89: delivery unique devices, deduped students, 48h explicit, scoped roles", () => {
+  const roster = [
+    { id: "1", group: 17 }, { id: "2", group: 17 }, { id: "3", group: 5 },
+    { id: "1", group: 17 }];
+  assert.equal(F9.timFix23DeliveryStudents23("Practical Group 17|Group B", roster), 2, "prac+theo no double count");
+  assert.equal(F9.timFix23DeliveryStudents23("All", roster), 3);
+  assert.equal(F9.timFix23DeliveryStudents23("???", roster), null);
+  assert.ok(sqlAnnAi23.includes("unique_devices") && sqlAnnAi23.includes("device_hash"));
+  assert.ok(sqlAnnAi23.includes("tim_fix23_actor23"), "counts proven actor, email spoof closed");
+  assert.ok(html.includes("ليست إثبات تسليم"), "opens not labelled delivery proof");
+  assert.ok(html.includes("آخر 48 ساعة فقط"), "48h limitation explicit");
+  assert.ok(html.includes('"Super Admin", "Admin", "Representative"'), "Admin/Rep scoped card");
+});
+test("cell 90: settings SA-only, rotation weak/dup/current, warn re-enter, health truth", () => {
+  const weak = F9.timFix23RotationValid23({ currentSuper: "Curr3nt-Super!", student: "12345678", student2: "12345678" });
+  assert.equal(weak.ok, false); assert.ok(weak.errors.includes("student_weak"));
+  const dup = F9.timFix23RotationValid23({ currentSuper: "Curr3nt-Super!",
+    student: "Str0ng-Stud-1", student2: "Str0ng-Stud-1",
+    admin: "Str0ng-Stud-1", admin2: "Str0ng-Stud-1" });
+  assert.equal(dup.ok, false); assert.ok(dup.errors.includes("admin_duplicate"));
+  const same = F9.timFix23RotationValid23({ currentSuper: "Curr3nt-Super!",
+    student: "Curr3nt-Super!", student2: "Curr3nt-Super!" });
+  assert.equal(same.ok, false);
+  const ok = F9.timFix23RotationValid23({ currentSuper: "Curr3nt-Super!",
+    superNew: "N3w-Super-Code!", superNew2: "N3w-Super-Code!" });
+  assert.equal(ok.ok, true); assert.equal(JSON.stringify(ok.changedRoles), JSON.stringify(["superNew"]));
+  assert.equal(F9.timFix23HealthWeak23(["student"]), true, "partial rotation keeps warning");
+  assert.equal(F9.timFix23HealthWeak23(["student", "doctor", "admin", "superNew"]), false);
+  assert.ok(sqlAnnAi23.includes("duplicate_code") && sqlAnnAi23.includes("weak_code"));
+  assert.ok(html.includes("الإعدادات للسوبر أدمن فقط"), "settings SA-only client");
+  assert.ok(html.includes("مرة واحدة عند دخوله التالي"), "other roles warned re-enter once");
+  assert.ok(html.includes("tim-fix16-health-refresh"), "health real refresh kept");
+});
+test("NULL-gate batch 9: bogus code refuses ann/exam/counts/set_codes", () => {
+  assert.ok((sqlAnnAi23.match(/coalesce\(v_role, ''\) not in \('Admin', 'Super Admin'\)/g) || []).length >= 3,
+    "ann+exam coalesce gates");
+  assert.ok(sqlAnnAi23.includes("is distinct from r.super_hash"), "set_codes NULL-safe proof");
+  assert.ok(sqlAnnAi23.includes("counts_bogus_expect_forbidden"), "bogus counts probe pinned");
+  assert.ok(!/v_role not in/.test(sqlAnnAi23.replace(/coalesce\(v_role, ''\) not in/g, "")),
+    "no bare v_role not-in gate in SQL #37");
 });

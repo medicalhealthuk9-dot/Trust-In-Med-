@@ -93,7 +93,7 @@ async function main() {
 // ================= 1. UNIT TESTS =================
 section("1. Unit — exam dates (timFix9DaysUntil / timFix9NextExam)");
 {
-  const f = loadFns(["timFix9DaysUntil", "timFix9NextExam"]);
+  const f = loadFns(["timFix23ExamDays23", "timFix23ExamDup23", "timFix9DaysUntil", "timFix9NextExam"]);
   const now = Date.parse("2026-12-10T12:00:00");
   check("today -> 0 days", f.timFix9DaysUntil("2026-12-10", now) === 0);
   check("tomorrow -> 1 day", f.timFix9DaysUntil("2026-12-11", now) === 1);
@@ -181,10 +181,12 @@ section("2a. Lifecycle — countdown card from the (mock) cloud exam dates");
 {
   // Dates relative to TODAY (the countdown uses real Date.now()),
   // so this section stays green whatever day it runs.
-  const isoPlus = days => { const d = new Date(); d.setDate(d.getDate() + days); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  // Fix 23 cell 86: countdown days are Asia/Aden calendar days, so the
+  // fixture is built from the Aden date, not the test machine's date.
+  const isoPlus = days => { const d = new Date(Date.now() + 3 * 3600000); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const state = { data: null, kind: "", loading: false, error: "", loadedAt: 0, offlineSnapshot: false, subjectFilter: "" };
   const g = { timExamDatesState: state, escapeHtml: esc };
-  const f = loadFns(["timFix9DaysUntil", "timFix9NextExam", "timFix9ExamCountdownHtml"], g);
+  const f = loadFns(["timFix23ExamDays23", "timFix23ExamDup23", "timFix9DaysUntil", "timFix9NextExam", "timFix9ExamCountdownHtml"], g);
   // No dates at all (cloud answered, empty list).
   state.data = []; state.kind = "ok";
   let h = f.timFix9ExamCountdownHtml("");
@@ -221,7 +223,9 @@ section("2a. Lifecycle — countdown card from the (mock) cloud exam dates");
 
 section("2b. Lifecycle — reminder cards honour the toggles");
 {
-  const isoPlus = days => { const d = new Date(); d.setDate(d.getDate() + days); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  // Fix 23 cell 86: countdown days are Asia/Aden calendar days, so the
+  // fixture is built from the Aden date, not the test machine's date.
+  const isoPlus = days => { const d = new Date(Date.now() + 3 * 3600000); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const state = { data: [{ id: "2", title: "اختبار منتصف الفصل", subject: "Pathology", exam_date: isoPlus(10) }], kind: "ok", loading: false, error: "", loadedAt: Date.now(), offlineSnapshot: false, subjectFilter: "" };
   const tomorrow = [
     { subject: "Pathology", startTime: "08:00", activityType: "Theoretical Lectures" },
@@ -236,7 +240,7 @@ section("2b. Lifecycle — reminder cards honour the toggles");
     escapeHtml: esc,
     timExamDatesState: state
   };
-  const f = loadFns(["timFix9DaysUntil", "timFix9NextExam", "timFix9ReminderCardsHtml"], base);
+  const f = loadFns(["timFix23ExamDays23", "timFix23ExamDup23", "timFix9DaysUntil", "timFix9NextExam", "timFix9ReminderCardsHtml"], base);
   let h = f.timFix9ReminderCardsHtml();
   check("toggles ON: tomorrow reminder lists both lectures", h.indexOf("محاضرات الغد (2)") !== -1 && h.indexOf("Pathology") !== -1 && h.indexOf("Anatomy") !== -1);
   check("toggles ON: exam reminder names the next exam", h.indexOf("الاختبار القادم") !== -1 && h.indexOf("اختبار منتصف الفصل") !== -1);
@@ -314,7 +318,7 @@ section("2d. Lifecycle — exam-dates loader: missing vs offline vs ok");
       document: { getElementById: () => null },
       escapeHtml: esc
     };
-    const f = loadFns(["timFix9DaysUntil", "timFix9NextExam", "timFix9ExamCountdownHtml", "timFix9ExamDatesCacheSave", "timFix9ExamDatesCacheLoad", "timFix9ExamDatesLoad"], g);
+    const f = loadFns(["timFix23ExamDays23", "timFix23ExamDup23", "timFix9DaysUntil", "timFix9NextExam", "timFix9ExamCountdownHtml", "timFix9ExamDatesCacheSave", "timFix9ExamDatesCacheLoad", "timFix9ExamDatesLoad"], g);
     return { state, f };
   };
   // (a) Cloud answers with dates.
@@ -355,16 +359,18 @@ section("2e. Lifecycle — exam-date publish/delete prove the code first");
     timGetAnySessionCode: () => code,
     timLfRpc: async (name, args) => {
       calls.push({ name, args });
-      if (name === "tim_publish_exam_date") return { ok: true, data: { ok: true, id: "9" } };
-      if (name === "tim_delete_exam_date") return { ok: true, data: { ok: true } };
-      if (name === "tim_list_exam_dates") return { ok: true, data: [{ id: "2", title: "اختبار منتصف الفصل", exam_date: "2026-12-20" }] };
+      if (name === "tim_publish_exam_date") { state.data.push({ id: "9", title: args.p_title, exam_date: args.p_exam_date, subject: args.p_subject }); return { ok: true, data: { ok: true, id: "9" } }; }
+      if (name === "tim_delete_exam_date") { state.data = state.data.filter(d => String(d.id) !== String(args.p_id)); return { ok: true, data: { ok: true } }; }
+      // Fix 23 cell 86: publish/delete verify by cloud read-back, so the
+      // list mock must reflect the write (as the real cloud would).
+      if (name === "tim_list_exam_dates") return { ok: true, data: state.data.slice() };
       return { ok: false, kind: "missing", error: "?" };
     },
     localStorage: lsStub({}),
     document: { getElementById: () => null },
     escapeHtml: esc
   };
-  const f = loadFns(["timFix9DaysUntil", "timFix9NextExam", "timFix9ExamCountdownHtml", "timFix9ExamDatesCacheSave", "timFix9ExamDatesCacheLoad", "timFix9ExamDatesLoad", "timFix9ExamDatePublish", "timFix9ExamDateDelete"], g);
+  const f = loadFns(["timFix23ExamDays23", "timFix23ExamDup23", "timFix9DaysUntil", "timFix9NextExam", "timFix9ExamCountdownHtml", "timFix9ExamDatesCacheSave", "timFix9ExamDatesCacheLoad", "timFix9ExamDatesLoad", "timFix9ExamDatePublish", "timFix9ExamDateDelete"], g);
   let r = await f.timFix9ExamDatePublish("اختبار", "2026-12-25", "", "");
   check("publish without a session code is refused (locked)", r.ok === false && r.kind === "locked");
   code = "ADMIN-CODE";

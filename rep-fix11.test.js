@@ -233,7 +233,7 @@ async function sectionAnnouncements() {
       return { ok: false, kind: "missing" };
     };
     const fns = loadFns(
-      ["timFix23AnnScopeParse23", "timFix23RepTheo23", "timFix23AnnVisibleForRep23", "timFix23AnnVisibleForDoctor23", "timFix23AnnVisibleForStudent23", "timFix23AnnVisibleItems23", "timFix23AnnScopeValuesForRep23", "timAnnFetch84", "timAnnFetchMy84", "timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timAnnOnFetch84", "timAnnUnread84", "timAnnSeenMarker84", "timAnnSetSeenMarker84", "timAnnInitMarker84", "timAnnSetInitMarker84", "timAnnBadgeSync84", "timAnnSessionCode84", "timAnnPost84", "timAnnMarkSeen84", "timFix3ScopeLabel"],
+      ["timFix23AnnScopeParse23", "timFix23RepTheo23", "timFix23AnnVisibleForRep23", "timFix23AnnVisibleForDoctor23", "timFix23AnnVisibleForStudent23", "timFix23AnnVisibleItems23", "timFix23AnnScopeValuesForRep23", "timAnnFetch84", "timAnnFetchMy84", "timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timAnnOnFetch84", "timAnnUnread84", "timAnnSeenMarker84", "timAnnSetSeenMarker84", "timAnnInitMarker84", "timAnnSetInitMarker84", "timAnnBadgeSync84", "timAnnSessionCode84", "timFix23AnnLive23", "timFix23AnnDupKey23", "timFix23AnnIsDup23", "timAnnPost84", "timAnnPost84Inner", "timAnnMarkSeen84", "timFix3ScopeLabel"],
       {
         ui: ui, extState: extState, timAnn84State: annState,
         timLinkedStudentGroups: () => (regId && GROUPS[String(regId)] ? { prac: String(GROUPS[String(regId)].prac), theo: GROUPS[String(regId)].theo, batch: "Batch 11" } : null),

@@ -480,8 +480,11 @@ async function runD() {
     let src;
     try { src = extractFn(html, "timFix16NewArrivalsHtml16"); }
     catch (e) { skip("D-GAP-14", "timFix16NewArrivalsHtml16 not found: " + e.message); return; }
+    // Fix 23 cell 85 superseded GAP-14: rendering NEVER persists the
+    // seen set (explicit per-file / mark-all only), which is stronger.
     check("D-GAP-14 the seen set is persisted only when files actually loaded (GAP-14)",
-      /if \(files\.length\)[\s\S]{0,300}timFix16SeenFileIdsSave16\(all\)/.test(src));
+      !/timFix16SeenFileIdsSave16\(all\)/.test(src)
+      && src.indexOf("data-fix23-new-seen") !== -1);
   })();
 
   // D-GAP-11 — notes UI shows all files (no silent slice(0, 12)).
