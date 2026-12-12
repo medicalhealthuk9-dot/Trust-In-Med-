@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="fe8c6ac8f7b8" />
+  <meta name="tim-build" content="e4d44da32103" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "fe8c6ac8f7b8";
+  const TIM_BUILD_ID = "e4d44da32103";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1398,7 +1398,7 @@
           });
           if (cap.Plugins.Share && res && res.uri) {
             try { await cap.Plugins.Share.share({ title: title || name, url: res.uri, dialogTitle: "حفظ أو مشاركة الملف" }); return "shared"; }
-            catch (se) { if (se && se.name === "AbortError") return "cancelled"; }
+            catch (se) { if (se && se.name === "AbortError") return "saved-bridge"; } // FIX 24 file already saved
           }
           return "saved-bridge";
         }
@@ -1448,7 +1448,8 @@
   function timFix23HistState23(kind, view, sub, overlay, seq) {
     return { tim23: 1, kind: kind === "overlay" ? "overlay" : "view",
              view: String(view || ""), sub: sub || null,
-             overlay: String(overlay || ""), seq: Number(seq || 0) };
+             overlay: String(overlay || ""), seq: Number(seq || 0),
+             epoch: (typeof timHist23 !== "undefined" && timHist23) ? timHist23.epoch : 0 };
   }
   // Pure history reducer (cell 41): stack of states; push-view /
   // push-overlay append, pop removes the top (back), reset = [root].
@@ -2309,7 +2310,7 @@
   }
 
   // ---- history runtime (cells 41-42) --------------------------------
-  const timHist23 = { seq: 0, current: null, overlays: {}, suppress: false, inited: false };
+  const timHist23 = { seq: 0, current: null, overlays: {}, suppress: false, inited: false, epoch: 0 };
   function timFix23HistGateOpen23() {
     try { const g = document.getElementById("prod-access-gate"); return !!(g && !g.classList.contains("hidden")); } catch (e) { return false; }
   }
@@ -2368,7 +2369,10 @@
   }
   function timFix23HistPop23(state) {
     try {
+      // FIX 24: gate open / pre-epoch entries never restore a view.
+      if (timFix23HistGateOpen23()) return;
       const st = (state && state.tim23) ? state : null;
+      if (st && Number(st.epoch || 0) < timHist23.epoch) return;
       if (!st) {
         // Foreign/root entry: close any open overlay, stay in the app.
         const seqs = Object.keys(timHist23.overlays);
@@ -2408,7 +2412,7 @@
   function timFix23HistReset23() {
     try {
       Object.keys(timHist23.overlays).forEach(function (k) { try { const ov = timHist23.overlays[k]; if (ov && ov.close) ov.close(); } catch (e) {} });
-      timHist23.overlays = {}; timHist23.seq = 0;
+      timHist23.overlays = {}; timHist23.seq = 0; timHist23.epoch++; // FIX 24
       const st = timFix23HistState23("view", "master-schedule", null, "", 0);
       timHist23.current = st;
       try { history.replaceState(st, ""); } catch (e) {}
@@ -2664,10 +2668,13 @@
     });
   } catch (e) {}
 
+  let timFix24ReadyCurrent24 = null;
   function timFix23ReadySheet23(blob, filename, title, opts) {
     const o = opts || {};
     return new Promise((resolve) => {
       let state = "ready";
+      // FIX 24: superseded sheet settles cancelled, never hangs.
+      if (timFix24ReadyCurrent24) { try { timFix24ReadyCurrent24("cancelled"); } catch (e) {} }
       const old = document.getElementById("tim-fix23-ready");
       if (old) old.remove();
       const wrap = document.createElement("div");
@@ -2689,19 +2696,30 @@
         "</div>";
       document.body.appendChild(wrap);
       const status = wrap.querySelector("#tim-fix23-ready-status");
-      const finish = (how) => { try { wrap.remove(); } catch (e) {} resolve(how); };
+      let _busy24 = false, _settled24 = false;
+      const finish = (how) => {
+        if (_settled24) return; _settled24 = true;
+        if (timFix24ReadyCurrent24 === finish) timFix24ReadyCurrent24 = null;
+        try { wrap.remove(); } catch (e) {} resolve(how);
+      };
+      timFix24ReadyCurrent24 = finish;
+      const _lock24 = () => { _busy24 = true; wrap.querySelectorAll("button").forEach(b => { b.disabled = true; }); };
+      const _unlock24 = () => { _busy24 = false; wrap.querySelectorAll("button").forEach(b => { b.disabled = false; }); };
       wrap.querySelector("#tim-fix23-ready-share").addEventListener("click", async () => {
+        if (_busy24 || _settled24) return; _lock24(); // FIX 24 one delivery
         state = timFix23ReadyNext23(state, "share");
         if (status) status.textContent = "⏳ جارٍ فتح قائمة الحفظ والمشاركة…";
         const how = await timFix23DirectDeliver23(blob, filename, title);
         state = timFix23ReadyNext23(state, how === "shared" || how === "saved-bridge" ? how : how);
         const oc = timFix23Outcome23(how);
         if (how === "shared" || how === "saved-bridge" || how === "started") { finish(how); return; }
+        _unlock24();
         // cancelled/failed: stay open so the user can retry or view.
         if (status) { status.textContent = oc.toast; status.style.color = "#be123c"; }
       });
       const viewBtn = wrap.querySelector("#tim-fix23-ready-view");
       if (viewBtn) viewBtn.addEventListener("click", () => {
+        if (_busy24 || _settled24) return; _lock24();
         state = timFix23ReadyNext23(state, "viewer");
         try {
           if (typeof timLfShowInViewer === "function") {
@@ -2709,18 +2727,21 @@
             finish("opened-viewer"); return;
           }
         } catch (e) {}
+        _unlock24();
         if (status) status.textContent = "تعذّر فتح العارض — استخدم زر المشاركة/الحفظ.";
       });
       const secBtn = wrap.querySelector("#tim-fix23-ready-secondary");
       if (secBtn && typeof o.onSecondary === "function") secBtn.addEventListener("click", async () => {
+        if (_busy24 || _settled24) return; _lock24();
         const how = await o.onSecondary();
         finish(how || "started");
       });
       wrap.querySelector("#tim-fix23-ready-close").addEventListener("click", () => {
+        if (_busy24) return; // FIX 24 close cannot lie during delivery
         state = timFix23ReadyNext23(state, "close");
         finish("cancelled");
       });
-      wrap.addEventListener("click", (e) => { if (e.target === wrap) finish("cancelled"); });
+      wrap.addEventListener("click", (e) => { if (e.target === wrap && !_busy24) finish("cancelled"); });
     });
   }
 
@@ -2874,22 +2895,28 @@
 
   // ---- offline multi-page table PDF (zero CDN) --------------------------
   function timWrapLines20(ctx, text, maxW, maxLines) {
+    // FIX 24: NO silent truncation — wrap fully, char-split long
+    // tokens. maxLines ignored (rows paginate instead).
     const words = String(text === null || text === undefined ? "" : text).split(/\s+/).filter(Boolean);
     if (!words.length) return [""];
     const lines = [];
     let cur = "";
-    for (const w of words) {
-      const trial = cur ? cur + " " + w : w;
-      if (ctx.measureText(trial).width <= maxW || !cur) cur = trial;
-      else { lines.push(cur); cur = w; if (lines.length >= (maxLines || 4)) break; }
+    const pushWord = (w) => {
+      while (ctx.measureText(w).width > maxW && w.length > 1) {
+        let cut = w.length - 1;
+        while (cut > 1 && ctx.measureText(w.slice(0, cut)).width > maxW) cut--;
+        lines.push(w.slice(0, cut)); w = w.slice(cut);
+      }
+      return w;
+    };
+    for (const w0 of words) {
+      const trial = cur ? cur + " " + w0 : w0;
+      if (ctx.measureText(trial).width <= maxW) { cur = trial; continue; }
+      if (cur) { lines.push(cur); cur = ""; }
+      cur = pushWord(w0);
     }
-    if (cur && lines.length < (maxLines || 4)) lines.push(cur);
-    if (lines.length === (maxLines || 4) && ctx.measureText(lines[lines.length - 1]).width > maxW) {
-      let t = lines[lines.length - 1];
-      while (t.length > 2 && ctx.measureText(t + "…").width > maxW) t = t.slice(0, -1);
-      lines[lines.length - 1] = t + "…";
-    }
-    return lines;
+    if (cur) lines.push(cur);
+    return lines.length ? lines : [""];
   }
 
   // Column widths proportional to content, clamped. Pure given a
@@ -2903,7 +2930,14 @@
       weights.push(Math.max(60, Math.min(w + 24, 460)));
     }
     const sum = weights.reduce((a, b) => a + b, 0) || 1;
-    return weights.map(w => Math.max(56, Math.floor(totalW * w / sum)));
+    // FIX 24: widths always sum <= totalW (no off-canvas columns).
+    const raw = weights.map(w => Math.max(24, Math.floor(totalW * w / sum)));
+    let excess = raw.reduce((a, b) => a + b, 0) - totalW;
+    for (let i = raw.length - 1; excess > 0 && i >= 0; i--) {
+      const cut = Math.min(excess, Math.max(0, raw[i] - 24));
+      raw[i] -= cut; excess -= cut;
+    }
+    return raw;
   }
 
   function timRenderTableCanvases20(title, headers, rows, subtitle) {
@@ -2938,7 +2972,7 @@
       let y = 132;
       const drawRow = (cells, isHead) => {
         ctx.font = (isHead ? "800" : "600") + " 17px " + fontBase;
-        const wrapped = cells.map((c, i) => timWrapLines20(ctx, c, colW[i] - 16, 4));
+        const wrapped = cells.map((c, i) => timWrapLines20(ctx, c, colW[i] - 16));
         const lines = Math.max.apply(null, wrapped.map(l => l.length).concat([1]));
         const rowH = Math.max(40, lines * 24 + 14);
         if (y + rowH > H - 84) return -1;
@@ -2956,7 +2990,33 @@
       drawRow(headers, true);
       while (idx < allRows.length) {
         const before = y;
-        if (drawRow(allRows[idx], false) < 0) { y = before; break; }
+        if (drawRow(allRows[idx], false) < 0) {
+          y = before;
+          // FIX 24: a row taller than a fresh page is split by
+          // lines across pages instead of looping/truncating.
+          if (before <= 200) {
+            const cells = allRows[idx];
+            const wrapped = cells.map((c, i) => timWrapLines20(ctx, c, colW[i] - 16));
+            const maxLines = Math.max.apply(null, wrapped.map(l => l.length).concat([1]));
+            const perPage = Math.max(1, Math.floor((H - 84 - y - 14) / 24));
+            for (let off = 0; off < maxLines; off += perPage) {
+              if (off > 0) { canvases.push(canvas); page++; }
+              const part = wrapped.map(l => l.slice(off, off + perPage).join(" "));
+              // draw part as a row on current/new canvas via recursion guard
+              const rowH = Math.max(40, Math.min(perPage, maxLines - off) * 24 + 14);
+              ctx.fillStyle = "#FFFFFF"; ctx.fillRect(tableX, y, tableW, rowH);
+              part.forEach((txt, i) => {
+                ctx.strokeStyle = "#374151"; ctx.lineWidth = 1.1;
+                ctx.strokeRect(colLefts[i], y, colW[i], rowH);
+                ctx.fillStyle = "#111827"; ctx.textAlign = "right"; ctx.font = "600 17px " + fontBase;
+                wrapped[i].slice(off, off + perPage).forEach((ln, li) => ctx.fillText(ln, colLefts[i] + colW[i] - 8, y + 28 + li * 24));
+              });
+              y += rowH;
+            }
+            idx++; break;
+          }
+          break;
+        }
         idx++;
       }
       ctx.strokeStyle = "#374151"; ctx.lineWidth = 1;
@@ -9234,6 +9294,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const _repPlan23 = (typeof ui !== "undefined" && ui && ui.role === "Representative")
       ? ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "") : null;
     const _repIdsPlan23 = _repPlan23 ? timFix23RepGroupIds23(_repPlan23) : null;
+    const _placed24 = [];
+    const _intra24 = (doctor, lab, slotIdx) => _placed24.some(x => x.slotIdx === slotIdx && ((doctor && x.doctor === doctor) || (lab && x.lab === lab)));
+    plan.builtAt = new Date().toISOString();
     (state.groups || []).forEach(g => {
       if (_repPlan23 !== null && (!_repPlan23 || _repIdsPlan23.indexOf(Number(g.id)) === -1)) return;
       const mr = mostRemainingPrac(g.id);
@@ -9246,6 +9309,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _cfl = timFix3PlannerConflict(mr.subject, target.dayValue, freeIdx, g.id);
       if (_cfl) { plan.skipped.push(timAssistantGroupName(g.id) + " ← " + mr.subject + ": " + _cfl.reason); return; }
       const _res = timFix3ResolveSubject(mr.subject, freeIdx);
+      if (_intra24(_res.doctor, _res.lab, freeIdx)) { plan.skipped.push(timAssistantGroupName(g.id) + " ← " + mr.subject + ": الدكتور/المعمل محجوز في نفس الخانة داخل الخطة"); return; }
+      _placed24.push({ slotIdx: freeIdx, doctor: _res.doctor, lab: _res.lab });
       plan.items.push({ kind: "prac", groupId: g.id, groupName: timAssistantGroupName(g.id), subject: mr.subject, rem: mr.rem, slotIdx: freeIdx, time: DEFAULT_SLOT_STARTS[freeIdx] || "", doctor: _res.doctor, lab: _res.lab });
     });
     ensureTheoSchedule();
@@ -9261,6 +9326,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _cflT = timFix3PlannerConflict(mr.subject, target.dayValue, freeIdx, "");
       if (_cflT) { plan.skipped.push("نظري " + k + " ← " + mr.subject + ": " + _cflT.reason); return; }
       const _resT = timFix3ResolveSubject(mr.subject, freeIdx);
+      if (_intra24(_resT.doctor, _resT.lab, freeIdx)) { plan.skipped.push("نظري " + k + " ← " + mr.subject + ": الدكتور/المعمل محجوز في نفس الخانة داخل الخطة"); return; }
+      _placed24.push({ slotIdx: freeIdx, doctor: _resT.doctor, lab: _resT.lab });
       plan.items.push({ kind: "theo", groupKey: k, subject: mr.subject, rem: mr.rem, slotIdx: freeIdx, time: DEFAULT_SLOT_STARTS[freeIdx] || "", doctor: _resT.doctor, lab: _resT.lab });
     });
     return plan;
@@ -9340,6 +9407,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAssistantUi.msgs.push({ from: "bot", text: "توجد مسودة غير محفوظة من الذكاء الاصطناعي — احفظ المسودة الحالية أو تجاهلها أولاً، ثم نفّذ خطة جديدة." });
       timAssistantRenderMsgs();
       return;
+    }
+    const _tgt24 = timNextGridDay(new Date());
+    if (!_tgt24 || !_tgt24.dayValue || pending.plan.target.dayValue !== _tgt24.dayValue) {
+      timAssistantUi.pendingPlan = null;
+      timAssistantUi.msgs.push({ from: "bot", text: "هذه الخطة قديمة (ليوم مضى) — قل «جهز محاضرات غداً» لبناء خطة جديدة." });
+      timAssistantRenderMsgs(); return;
     }
     if (typeof timStageBegin === "function") timStageBegin("planner");
     const plan = pending.plan;
@@ -10823,7 +10896,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // row whose scope does not match them anyway, so a stale or
         // wrong server row can never leak across groups.
         const items = (typeof timAnnScopeVisibleForStudent84 === "function") ? _raw.filter(a => timAnnScopeVisibleForStudent84(a && a.target_scope)) : _raw;
-        const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
+        const sig = JSON.stringify(items.map(a => [a.id, a.created_at, a.title, a.body, a.target_scope, a.expires_at])); // FIX 24
         const changed = sig !== timAnn84State.sig;
         timAnn84State.items = items;
         timAnn84State.sig = sig;
@@ -10833,7 +10906,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             (ui.activeView === "student-portal" || ui.activeView === "announcements") &&
             typeof renderApp === "function") renderApp();
       } else if (res && res.kind === "missing") {
-        timAnn84State.myMissing = true; // SQL not run yet — stay silent
+        timAnn84State.myMissing = true; timAnn84State.available = false; timAnn84State.loaded = true; // FIX 24 honest
+      } else if (res && !res.ok) {
+        timAnn84State.available = false; timAnn84State.loaded = true;
       }
       return timAnn84State.items;
     } catch (e) { return timAnn84State.items; }
@@ -17092,20 +17167,48 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // ---- seen marker (per-device, persisted in extState) ----------------------
-  function timAnnSeenMarker84() {
+  // FIX 24: seen state keyed by identity+role, id-set based.
+  function timFix24AnnIdentity24() {
     try {
-      return (typeof extState !== "undefined" && extState && typeof extState.annSeen84 === "string" && extState.annSeen84)
-        ? extState.annSeen84 : null;
+      const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+      const em = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "") : "";
+      const reg = (typeof extState !== "undefined" && extState && extState.studentProfile && extState.studentProfile.studentId) || "";
+      return role + "|" + (em || reg || "device");
+    } catch (e) { return "device"; }
+  }
+  function timFix24AnnSeenIds24() {
+    try {
+      const bag = (typeof extState !== "undefined" && extState && extState.annSeenIds24) || {};
+      const arr = bag[timFix24AnnIdentity24()];
+      return Array.isArray(arr) ? arr : null;
     } catch (e) { return null; }
   }
-
+  function timAnnSeenMarker84() {
+    try {
+      const bag = (typeof extState !== "undefined" && extState && extState.annSeenById24) || {};
+      const v = bag[timFix24AnnIdentity24()];
+      return (typeof v === "string" && v) ? v : null;
+    } catch (e) { return null; }
+  }
   function timAnnSetSeenMarker84(iso) {
     try {
       if (typeof extState !== "undefined" && extState) {
-        extState.annSeen84 = String(iso || "");
+        if (!extState.annSeenById24 || typeof extState.annSeenById24 !== "object") extState.annSeenById24 = {};
+        extState.annSeenById24[timFix24AnnIdentity24()] = String(iso || "");
         if (typeof saveExtState === "function") saveExtState();
       }
-    } catch (e) { /* the marker is best-effort — never break the app for it */ }
+    } catch (e) {}
+  }
+  function timFix24AnnMarkIds24(ids) {
+    try {
+      if (typeof extState === "undefined" || !extState) return;
+      if (!extState.annSeenIds24 || typeof extState.annSeenIds24 !== "object") extState.annSeenIds24 = {};
+      const k = timFix24AnnIdentity24();
+      const cur = Array.isArray(extState.annSeenIds24[k]) ? extState.annSeenIds24[k] : [];
+      (ids || []).forEach(id => { if (id && cur.indexOf(String(id)) === -1) cur.push(String(id)); });
+      extState.annSeenIds24[k] = cur.slice(-500);
+      if (typeof saveExtState === "function") saveExtState();
+    } catch (e) {}
   }
 
   // ---- init watermark (§84.1, per-device, persisted in extState) -------------
@@ -17186,10 +17289,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // not history).
   function timAnnUnread84(items, marker) {
     if (!Array.isArray(items)) return [];
-    if (!marker) return items.slice();
+    const vis = (typeof timFix23AnnVisibleItems23 === "function") ? timFix23AnnVisibleItems23(items) : items;
+    const seenIds = (typeof timFix24AnnSeenIds24 === "function") ? timFix24AnnSeenIds24() : null;
+    if (seenIds) return vis.filter(a => a && seenIds.indexOf(String(a.id)) === -1);
+    if (!marker) return vis.slice();
     const m = Date.parse(marker);
-    if (!isFinite(m)) return [];
-    return items.filter(a => a && a.created_at && (Date.parse(a.created_at) || 0) > m);
+    if (!isFinite(m)) return vis.slice();
+    return vis.filter(a => a && a.created_at && (Date.parse(a.created_at) || 0) >= m);
   }
 
   // «ينتهي بعد…» for a card, from expires_at. "" when the stamp
@@ -17224,9 +17330,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!el) return;
       // FIX 23 cell 17: badge and dashboard share ONE source —
       // timFix23AnnCounts23 over the same cloud items + marker.
-      const n = (typeof timFix23AnnCounts23 === "function")
-        ? timFix23AnnCounts23(timAnn84State.items, timAnnSeenMarker84()).unread
-        : timAnnUnread84(timAnn84State.items, timAnnSeenMarker84()).length;
+      const n = timAnnUnread84(timAnn84State.items, timAnnSeenMarker84()).length; // FIX 24 visible+id-set
       el.textContent = String(n);
       el.classList.toggle("hidden", n === 0);
     } catch (e) { /* the badge is decoration — never break the app for it */ }
@@ -17234,13 +17338,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // Opening the announcements view (or dismissing the student
   // banner) marks everything currently loaded as seen.
-  function timAnnMarkSeen84() {
-    const items = timAnn84State.items;
-    if (items && items.length) {
-      timAnnSetSeenMarker84(String(items[0].created_at || ""));
-    } else if (timAnnSeenMarker84() === null) {
-      timAnnSetSeenMarker84(new Date().toISOString());
-    }
+  function timAnnMarkSeen84(onlyIds) {
+    const items = (typeof timFix23AnnVisibleItems23 === "function") ? timFix23AnnVisibleItems23(timAnn84State.items) : timAnn84State.items;
+    const ids = Array.isArray(onlyIds) && onlyIds.length ? onlyIds : (items || []).map(a => a.id);
+    timFix24AnnMarkIds24(ids);
+    if (items && items.length) timAnnSetSeenMarker84(String(items[0].created_at || ""));
+    else if (timAnnSeenMarker84() === null) timAnnSetSeenMarker84(new Date().toISOString());
     timAnnBadgeSync84();
   }
 
@@ -17278,7 +17381,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function timAnnFetch84(force) {
-    if (timAnn84State.fetching) return timAnn84State.items;
+    if (timAnn84State.fetching) {
+      if (!force) return timAnn84State.items;
+      try { await timAnn84State.fetchPromise24; } catch (e) {}
+      return timAnnFetch84(true);
+    }
+    const _gen24 = (timAnn84State.gen24 = (timAnn84State.gen24 || 0) + 1);
+    const _id24 = (typeof timFix24AnnIdentity24 === "function") ? timFix24AnnIdentity24() : "";
+    const _stale24 = () => timAnn84State.gen24 !== _gen24 || ((typeof timFix24AnnIdentity24 === "function") && timFix24AnnIdentity24() !== _id24);
+    timAnn84State.fetchPromise24 = (async () => { try { return await timAnnFetch84Inner24(force, _stale24); } finally { timAnn84State.fetching = false; } })();
+    return timAnn84State.fetchPromise24;
+  }
+  async function timAnnFetch84Inner24(force, _stale24) {
     const now = Date.now();
     if (!force && timAnn84State.lastFetchAt && now - timAnn84State.lastFetchAt < 30000) {
       return timAnn84State.items;
@@ -17294,13 +17408,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAnn84State.lastFetchAt = now;
       try {
         const _rep = await timAnnRpc84("tim_rep_list_announcements", {}, 12000);
+        if (_stale24 && _stale24()) return timAnn84State.items; // FIX 24
         if (_rep.ok && Array.isArray(_rep.data)) {
           timAnn84State.available = true;
           // FIX 23 cell 24: client gender filter (server Stage 2).
           const items = (typeof timFix23AnnVisibleItems23 === "function")
             ? timFix23AnnVisibleItems23(timAnnNormalize84(_rep.data))
             : timAnnNormalize84(_rep.data);
-          const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
+          const sig = JSON.stringify(items.map(a => [a.id, a.created_at, a.title, a.body, a.target_scope, a.expires_at])); // FIX 24
           const changed = sig !== timAnn84State.sig;
           timAnn84State.items = items;
           timAnn84State.sig = sig;
@@ -17342,6 +17457,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     timAnn84State.lastFetchAt = now;
     try {
       const res = await timAnnRpc84("tim_list_announcements", { p_code: code }, 12000);
+      if (_stale24 && _stale24()) return timAnn84State.items; // FIX 24
       if (res.ok && Array.isArray(res.data)) {
         timAnn84State.available = true;
         // FIX 23 cell 26: a Doctor reads only ALL + his assigned
@@ -17349,7 +17465,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const items = (typeof timFix23AnnVisibleItems23 === "function")
           ? timFix23AnnVisibleItems23(timAnnNormalize84(res.data))
           : timAnnNormalize84(res.data);
-        const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
+        const sig = JSON.stringify(items.map(a => [a.id, a.created_at, a.title, a.body, a.target_scope, a.expires_at])); // FIX 24
         const changed = sig !== timAnn84State.sig;
         timAnn84State.items = items;
         timAnn84State.sig = sig;
@@ -17471,7 +17587,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         showToast("⚠️ اكتب عنوان التعميم ونصه أولاً.", "warning");
         return true; // keep the modal open
       }
-      timAnnPost84(title, bodyText, hours, scope);
+      try { sessionStorage.setItem("tim_ann_draft24", JSON.stringify({ title, bodyText, hours, scope })); } catch (e) {}
+      timAnnPost84(title, bodyText, hours, scope).then(ok => { if (ok) { try { sessionStorage.removeItem("tim_ann_draft24"); } catch (e) {} } });
+      return true; // FIX 24 keep modal/draft until verified
     }, "📢 إرسال التعميم", "bg-[#5B63F6] hover:bg-[#7C83FD]");
   }
 
@@ -17517,13 +17635,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (repRes.ok && repRes.data && repRes.data.ok === true) {
         const _newId = String((repRes.data && repRes.data.id) || "");
         await timAnnFetch84(true);
-        const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : true;
+        const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : false; // FIX 24 no id = unverified
         if (_seen) showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". يراه الطلاب عند فتحهم التعاميم (لا يوجد إشعار فوري).", "success");
         else showToast("تم الإرسال لكن تعذّر التأكد من ظهوره في السحابة — افتح التعاميم من جهاز آخر للتأكد.", "warning");
         if (typeof timSndNoteOwnAction81 === "function") { try { timSndNoteOwnAction81(); } catch (e) {} }
         await timAnnFetch84(true);
         timAnnMarkSeen84();
         if (typeof renderApp === "function") renderApp();
+        return _seen;
       } else {
         const msg = (repRes.data && repRes.data.error) || repRes.error || "خطأ غير معروف";
         showToast("تعذّر إرسال التعميم — " + msg, "error");
@@ -17539,9 +17658,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       p_target_scope: scope === "ALL" ? null : scope
     }, 12000);
     if (!res.ok && res.kind === "missing") {
-      res = await timAnnRpc84("tim_post_announcement", {
-        p_code: code, p_title: title, p_body: body, p_hours: hours
-      }, 12000);
+      // FIX 24: NEVER retry dropping p_target_scope (would widen to ALL).
+      showToast("نشر التعاميم بالنطاق غير مفعّل بعد على الخادم — لم يُرسل شيء حتى لا يصل لغير المقصودين.", "error");
+      return false;
     }
     if (res.ok && res.data && res.data.ok === true) {
       // Honest sender confirmation: claim delivery ONLY after the
@@ -17549,7 +17668,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // and name the groups it reached.
       const _newId = String((res.data && res.data.id) || "");
       await timAnnFetch84(true);
-      const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : true;
+      const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : false; // FIX 24 no id = unverified
       if (_seen) showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". يراه الطلاب عند فتحهم التعاميم (لا يوجد إشعار فوري).", "success");
       else showToast("تم الإرسال لكن تعذّر التأكد من ظهوره في السحابة — افتح التعاميم من جهاز آخر للتأكد.", "warning");
       // The sender has obviously seen their own announcement:
@@ -17559,6 +17678,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       await timAnnFetch84(true);
       timAnnMarkSeen84();
       if (typeof renderApp === "function") renderApp();
+      return _seen;
     } else {
       const msg = (res.data && res.data.error) || res.error || "خطأ غير معروف";
       showToast("تعذّر إرسال التعميم — " + msg, "error");
@@ -17600,6 +17720,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (!timAnn84State.items.length) { try { timAnnSetSeenMarker84(new Date().toISOString()); } catch (e) {} }
         } else showToast("⚠️ الخادم قبل الحذف لكن التعميم ما زال ظاهراً في السحابة — أعد المحاولة.", "error");
         if (typeof renderApp === "function") renderApp();
+        return _seen;
       } else {
         const msg = (repRes.data && repRes.data.error) || repRes.error || "خطأ غير معروف";
         showToast("تعذّر حذف التعميم — " + msg, "error");
@@ -17617,6 +17738,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!timAnn84State.items.length) { try { timAnnSetSeenMarker84(new Date().toISOString()); } catch (e) {} }
       } else showToast("⚠️ الخادم قبل الحذف لكن التعميم ما زال ظاهراً في السحابة — أعد المحاولة.", "error");
       if (typeof renderApp === "function") renderApp();
+      return _seen;
     } else {
       const msg = (res.data && res.data.error) || res.error || "خطأ غير معروف";
       showToast("تعذّر حذف التعميم — " + msg, "error");
@@ -17651,7 +17773,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function timAnnDismissBanner84() {
-    timAnnMarkSeen84();
+    const _u = timAnnUnread84(timAnn84State.items, timAnnSeenMarker84());
+    timAnnMarkSeen84(_u.length ? [_u[0].id] : []); // FIX 24 only shown
     if (typeof renderApp === "function") renderApp();
   }
 
@@ -22685,7 +22808,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _rl48 = timReturningLinksLoad().map(function (r) { return { email: r.email, linkedStudentId: r.linkedStudentId, name: "", updatedAt: r.updatedAt || "" }; });
       localStorage.setItem(TIM_RETURNING_LINKS_KEY, JSON.stringify(_rl48));
     } catch (e) {}
-    try { if (typeof timFix23HistReset23 === "function") timFix23HistReset23(); } catch (e) {}
+    try { if (typeof timFix24Teardown24 === "function") timFix24Teardown24(); } catch (e) {} // FIX 24 residue
     try { localStorage.removeItem(TIM_GOOGLE_SESSION_KEY); } catch (e) {}
     try { localStorage.removeItem(TIM_VALIDATED_KEY); } catch (e) {}
     // OFFLINE 2026-12-07: sign-out wipes the offline session and all
@@ -30874,7 +30997,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     // Settings
     document.querySelectorAll("[data-action='set-role']").forEach(btn => {
-      btn.addEventListener("click", () => { const _tgt = btn.dataset.role; const _plan49 = (typeof timFix23RoleSwitchPlan23 === "function") ? timFix23RoleSwitchPlan23(ui.role, _tgt, false) : { action: "code-gate" }; if (_plan49.action === "noop") { showToast("أنت الآن بصلاحية " + ui.role + " — لم يتغير شيء.", "info"); return; } if (_tgt === "Representative") { if (typeof timFix23SwitchToRep23 === "function") { timFix23SwitchToRep23(); } else { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب.", "info"); } return; } if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (_tgt === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (_plan49.action === "downgrade") { if (typeof timFix18ClearRoleCodes18 === "function") { try { timFix18ClearRoleCodes18(); } catch (e) {} } try { window.__timSessionCode = ""; window.__timDoctorCode = ""; } catch (e) {} try { if (typeof prodSession !== "undefined" && prodSession) prodSession.saValidated = false; } catch (e) {} try { if (typeof timFix19ClearRepScope19 === "function") timFix19ClearRepScope19(); } catch (e) {} ui.role = "Student"; ui.activeView = "student-portal"; renderApp(); showToast("نزلت إلى بوابة الطلاب وأُنهيت جلسة الصلاحية الأعلى على هذا الجهاز — العودة إليها تتطلب إثباتها من جديد.", "info"); return; } if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } }); // FIX23 cell 49: no cosmetic switch, no fake success toast; Rep via Google/device proof; Student = real downgrade
+      btn.addEventListener("click", () => { const _tgt = btn.dataset.role; const _plan49 = (typeof timFix23RoleSwitchPlan23 === "function") ? timFix23RoleSwitchPlan23(ui.role, _tgt, false) : { action: "code-gate" }; if (_plan49.action === "noop") { showToast("أنت الآن بصلاحية " + ui.role + " — لم يتغير شيء.", "info"); return; } if (_tgt === "Representative") { if (typeof timFix23SwitchToRep23 === "function") { timFix23SwitchToRep23(); } else { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب.", "info"); } return; } if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (_tgt === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (_plan49.action === "downgrade") { if (typeof timFix18ClearRoleCodes18 === "function") { try { timFix18ClearRoleCodes18(); } catch (e) {} } try { timFix24Teardown24(); } catch (e) {} try { window.__timSessionCode = ""; window.__timDoctorCode = ""; } catch (e) {} try { if (typeof prodSession !== "undefined" && prodSession) prodSession.saValidated = false; } catch (e) {} try { if (typeof timFix19ClearRepScope19 === "function") timFix19ClearRepScope19(); } catch (e) {} ui.role = "Student"; ui.activeView = "student-portal"; renderApp(); showToast("نزلت إلى بوابة الطلاب وأُنهيت جلسة الصلاحية الأعلى على هذا الجهاز — العودة إليها تتطلب إثباتها من جديد.", "info"); return; } if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } }); // FIX23 cell 49: no cosmetic switch, no fake success toast; Rep via Google/device proof; Student = real downgrade
     });
 
     const sbForm = document.getElementById("supabase-cfg-form");
@@ -30903,7 +31026,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     const btnExpJson = document.getElementById("btn-export-json");
     if (btnExpJson) btnExpJson.addEventListener("click", () => {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify({ version: 4, exportedAt: new Date().toISOString(), master: state }, null, 2)], { type: "application/json" }); // FIX 24 envelope
       timShareOrDownload20(blob, "TRUST_IN_MED_Backup_Batch11.json", "نسخة احتياطية — بيانات هذا الجهاز فقط، ليست نسخة سحابية").then(how => { const oc = timFix23Outcome23(how); if (how !== "cancelled") showToast(oc.toast + " (النسخة من بيانات هذا الجهاز فقط.)", oc.tone); });
     });
     const inpImpJson = document.getElementById("input-import-json");
@@ -30920,7 +31043,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const reader = new FileReader();
       reader.onload = ev => {
         try {
-          const parsed = JSON.parse(ev.target.result);
+          let parsed = JSON.parse(ev.target.result);
+          let _backupAt24 = "";
+          if (parsed && typeof parsed === "object" && parsed.master && typeof parsed.master === "object") {
+            _backupAt24 = String(parsed.exportedAt || "");
+            parsed = parsed.master;
+          }
+          if (!_backupAt24 && parsed && parsed.meta) _backupAt24 = String(parsed.meta.lastUpdated || "");
           // FIX 18 (GAP-18-5): the old check validated only
           // groups.length === 19, then replaced the WHOLE state — a
           // truncated or hand-edited backup broke the next render
@@ -30928,6 +31057,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           // shape first; replace NOTHING on failure.
           const _shape = (typeof timFix18ImportShape18 === "function") ? timFix18ImportShape18(parsed) : { ok: true };
           if (!_shape.ok) { showToast("ملف JSON غير صالح — " + (_shape.error || "تحقق من الملف."), "error"); return; }
+          const _doImport24 = () => {
+            try { extState.backupHistory = Array.isArray(extState.backupHistory) ? extState.backupHistory : [];
+              extState.backupHistory.unshift({ id: "snap_" + Date.now(), at: new Date().toISOString(), masterState: JSON.parse(JSON.stringify(state)), extSnapshot: JSON.parse(JSON.stringify({ students: extState.students, activities: extState.activities, settings: extState.settings })) });
+              extState.backupHistory = extState.backupHistory.slice(0, 5); saveExtState(); } catch (e) {}
+            state = parsed;
+            if (state && state.meta) { state.meta.importedBy = (typeof timSessionActorName === "function" && timSessionActorName()) || ui.role; state.meta.importedAt = new Date().toISOString(); state.meta.backupAt = _backupAt24; }
+            saveState(true); renderApp();
+            try { logAudit("IMPORT_JSON", "استيراد بيانات من ملف JSON بواسطة " + ui.role); } catch (e2) {}
+            showToast("تم استيراد النسخة محلياً — لم تُرفع للسحابة تلقائياً. راجعها ثم انشرها صراحة إن أردت اعتمادها.", "warning");
+          };
+          if (typeof openModal === "function") {
+            openModal("⚠️ استيراد نسخة احتياطية", "تاريخ النسخة: " + (_backupAt24 || "غير معروف") + ". ستستبدل بيانات هذا الجهاز، ولن تُرفع للسحابة تلقائياً. سنأخذ لقطة قبل الاستيراد للتراجع. متابعة؟", _doImport24, "استيراد محلياً", "bg-amber-600 hover:bg-amber-700");
+            return;
+          }
+          _doImport24(); return;
           state = parsed;
           if (state && state.meta) {
             state.meta.importedBy = (typeof timSessionActorName === "function" && timSessionActorName()) || ui.role;
@@ -33594,6 +33738,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // only, after the Super Admin adds his email as مندوب.
       if (b.getAttribute("data-switch-role5") === "Representative" && b.getAttribute("data-switch-role5") !== ui.role) { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; }
       if (b.getAttribute("data-switch-role5") !== "Student" && b.getAttribute("data-switch-role5") !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showAccessGate(b.getAttribute("data-switch-role5")); } return; }
+      if (b.getAttribute("data-switch-role5") === "Student" && ui.role !== "Student") { try { timFix18ClearRoleCodes18(); } catch (e) {} try { timFix24Teardown24(); } catch (e) {} } // FIX 24
       ui.role = b.getAttribute("data-switch-role5");
       logAudit("SWITCH_ROLE", "التبديل إلى الدور: " + ui.role);
       renderApp();
@@ -33787,12 +33932,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     document.querySelectorAll("[data-restore-snap]").forEach(b => b.addEventListener("click", () => {
       const snap = extState.backupHistory.find(x => x.id === b.getAttribute("data-restore-snap"));
       if (snap) {
-        state = JSON.parse(JSON.stringify(snap.masterState));
-        extState.students = JSON.parse(JSON.stringify(snap.extSnapshot.students || []));
-        extState.activities = JSON.parse(JSON.stringify(snap.extSnapshot.activities || []));
-        extState.settings = Object.assign({}, extState.settings, snap.extSnapshot.settings || {});
-        saveState(); saveExtState(); logAudit("RESTORE_BACKUP", "استعادة نسخة بتاريخ " + snap.at);
-        renderApp(); showToast("تمت استعادة النسخة الاحتياطية بنجاح!", "success");
+        const _doRestore24 = () => {
+          try { extState.backupHistory.unshift({ id: "snap_" + Date.now(), at: new Date().toISOString(), masterState: JSON.parse(JSON.stringify(state)), extSnapshot: JSON.parse(JSON.stringify({ students: extState.students, activities: extState.activities, settings: extState.settings })) }); extState.backupHistory = extState.backupHistory.slice(0, 5); } catch (e) {}
+          state = JSON.parse(JSON.stringify(snap.masterState));
+          extState.students = JSON.parse(JSON.stringify(snap.extSnapshot.students || []));
+          extState.activities = JSON.parse(JSON.stringify(snap.extSnapshot.activities || []));
+          extState.settings = Object.assign({}, extState.settings, snap.extSnapshot.settings || {});
+          saveState(true); saveExtState(); logAudit("RESTORE_BACKUP", "استعادة نسخة بتاريخ " + snap.at);
+          renderApp(); showToast("استُعيدت النسخة محلياً — لم تُرفع للسحابة تلقائياً. راجع ثم انشر صراحة.", "warning");
+        };
+        if (typeof openModal === "function") openModal("⚠️ استعادة نسخة", "نسخة بتاريخ " + snap.at + " ستستبدل بيانات هذا الجهاز محلياً فقط، مع لقطة قبلها للتراجع. متابعة؟", _doRestore24, "استعادة محلياً", "bg-amber-600 hover:bg-amber-700");
+        else _doRestore24();
       }
     }));
 
@@ -33839,6 +33989,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // go through the §79 gate and the setter clears the other codes.
   // After switching down, switching back up requires that role's
   // code at the gate — as it already did for Admin.
+  // FIX 24: ONE teardown for every downgrade/sign-out path.
+  function timFix24Teardown24() {
+    try { if (typeof window !== "undefined") { window.__timDoctorPersonalCode23 = ""; window.__timDoctorPersonalCodeEmail23 = ""; } } catch (e) {}
+    try { if (typeof timFix23DeviceWipe23 === "function") timFix23DeviceWipe23(true); } catch (e) {}
+    try { if (typeof timAssistantUi !== "undefined" && timAssistantUi) { timAssistantUi.msgs = []; timAssistantUi.pendingPlan = null; } } catch (e) {}
+    try { if (typeof ui !== "undefined" && ui) ui.navStack = []; } catch (e) {}
+    try { const r = document.getElementById("tim-fix23-ready"); if (r) r.remove(); if (typeof timFix24ReadyCurrent24 !== "undefined" && timFix24ReadyCurrent24) timFix24ReadyCurrent24("cancelled"); } catch (e) {}
+    try { if (typeof timAnn84State !== "undefined" && timAnn84State) { timAnn84State.items = []; timAnn84State.loaded = false; timAnn84State.fetching = false; timAnn84State.gen24 = (timAnn84State.gen24 || 0) + 1; } } catch (e) {}
+    try { if (typeof timFix23HistReset23 === "function") timFix23HistReset23(); } catch (e) {}
+  }
   function timFix18ClearRoleCodes18() {
     try { if (typeof window !== "undefined") { window.__timSessionCode = null; window.__timDoctorCode = null; window.__timStudentCode = null; window.__timStudentPersonalCode = null; } } catch (e) {}
     try { if (typeof prodSession !== "undefined" && prodSession) prodSession.saValidated = false; } catch (e) {}

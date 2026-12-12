@@ -358,7 +358,7 @@ test("cell 24: announcements list Rep cross-gender filtered client-side", () => 
   assert.equal(F3.timFix23AnnVisibleForRep23("prac-17", "boys"), true);
   assert.equal(F3.timFix23AnnVisibleForRep23("ALL", "boys"), true);
   assert.equal(F3.timFix23AnnVisibleForRep23("ALL", ""), false, "scopeless sees nothing");
-  const fetchFn = extractFn("timAnnFetch84");
+  const fetchFn = extractFn("timAnnFetch84Inner24"); // Fix24 generation wrapper
   assert.ok(fetchFn.includes("timFix23AnnVisibleItems23(timAnnNormalize84(_rep.data))"), "Rep fetch filtered");
   assert.ok(extractFn("renderAnnouncementsView84").includes("timFix23AnnVisibleItems23"), "render filtered");
 });
@@ -379,7 +379,7 @@ test("cell 26: announcements list Doctor scoped to assigned groups/theo", () => 
   assert.equal(F3.timFix23AnnVisibleForDoctor23("theo-A", [], ["A"]), true);
   assert.equal(F3.timFix23AnnVisibleForDoctor23("ALL", [], []), true, "unassigned gets ALL only");
   assert.equal(F3.timFix23AnnVisibleForDoctor23("prac-17", [], []), false);
-  assert.ok(extractFn("timAnnFetch84").includes("timFix23AnnVisibleItems23(timAnnNormalize84(res.data))"), "doctor fetch filtered");
+  assert.ok(extractFn("timAnnFetch84Inner24").includes("timFix23AnnVisibleItems23(timAnnNormalize84(res.data))"), "doctor fetch filtered");
   assert.ok(extractFn("timFix23AnnVisibleItems23").includes("timBoundDoctor"), "assignment from bound doctor");
 });
 test("cell 27: unknown/missing announcement scope hidden, normalize no ALL for readers", () => {
@@ -678,7 +678,7 @@ test("cell 48: sign-out revokes + returning disclosure minimised, persona reset"
   assert.ok(out.includes("timFix23DeviceWipe23(true)"), "device token revoked + wiped");
   assert.ok(out.includes("stored NAMES are purged"), "returning names purged");
   assert.ok(out.includes('ui.role = "Student"'), "persona reset");
-  assert.ok(out.includes("timFix23HistReset23"), "history reset");
+  assert.ok(out.includes("timFix24Teardown24"), "history reset via Fix24 teardown"); assert.ok(extractFn("timFix24Teardown24").includes("timFix23HistReset23"));
   assert.equal(F5.timFix23ReturningLabel23(), "حساب محفوظ على هذا الجهاز");
   const show = extractFn("timUnifiedEntryShowStored");
   assert.ok(show.includes("no name/رقم القيد disclosed before proof"), "gate shows no identity pre-proof");

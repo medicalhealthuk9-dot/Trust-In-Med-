@@ -96,3 +96,57 @@ test("fix24-8 doctor subject-only fail-closed", () => {
   assert.ok(sql.includes("doctor_groups_not_assigned"));
   assert.ok(sql.includes("v_scope := 'doctor';"), "doctor scoped, never all");
 });
+test("fix24-6a downgrade teardown unified (device token, doctor personal, assistant)", () => {
+  assert.match(html, /function timFix24Teardown24\(\)/);
+  assert.match(html, /__timDoctorPersonalCode23 = ""/);
+  assert.match(html, /timAssistantUi\.msgs = \[\]; timAssistantUi\.pendingPlan = null/);
+  assert.match(html, /data-switch-role5[\s\S]{0,400}timFix24Teardown24/);
+});
+test("fix24-6b sign-out residue + history epoch/gate guard", () => {
+  assert.match(html, /timFix24Teardown24\(\); \} catch \(e\) \{\} \/\/ FIX 24 residue/);
+  assert.match(html, /epoch: 0 \}/); assert.match(html, /timHist23\.epoch\+\+/);
+  assert.match(html, /if \(timFix23HistGateOpen23\(\)\) return;/);
+  assert.match(html, /Number\(st\.epoch \|\| 0\) < timHist23\.epoch/);
+});
+test("fix24-7a announcement seen per identity id-set, banner only shown", () => {
+  assert.match(html, /annSeenIds24/); assert.match(html, /function timFix24AnnIdentity24/);
+  assert.match(html, /timAnnMarkSeen84\(_u\.length \? \[._u\[0\]\.id\] : \[\]\)|timAnnMarkSeen84\(_u\.length \? \[_u\[0\]\.id\] : \[\]\)/);
+  assert.ok(!html.includes("extState.annSeen84 ="));
+});
+test("fix24-7b fetch generation, force chains, sig full", () => {
+  assert.match(html, /fetchPromise24/); assert.match(html, /_stale24\(\)\) return/);
+  assert.match(html, /a\.title, a\.body, a\.target_scope, a\.expires_at/);
+});
+test("fix24-7c compose never drops scope, draft kept, no-id unverified", () => {
+  assert.match(html, /NEVER retry dropping p_target_scope/);
+  assert.ok(!/p_code: code, p_title: title, p_body: body, p_hours: hours\n/.test(html));
+  assert.match(html, /tim_ann_draft24/);
+  assert.match(html, /no id = unverified/);
+});
+test("fix24-9 AI plan intra-conflicts + stale apply refused", () => {
+  assert.match(html, /_placed24\.push/); assert.match(html, /محجوز في نفس الخانة داخل الخطة/);
+  assert.match(html, /هذه الخطة قديمة/);
+});
+test("fix24-10 backup envelope, confirm, pre-snapshot, no auto cloud push", () => {
+  assert.match(html, /version: 4, exportedAt/);
+  assert.match(html, /استيراد نسخة احتياطية/); assert.match(html, /saveState\(true\); renderApp\(\);/);
+  assert.match(html, /استُعيدت النسخة محلياً — لم تُرفع للسحابة تلقائياً/);
+});
+test("fix24-11a ready sheet busy/supersede/capacitor saved", () => {
+  assert.match(html, /timFix24ReadyCurrent24\("cancelled"\)/);
+  assert.match(html, /if \(_busy24 \|\| _settled24\) return; _lock24\(\); \/\/ FIX 24 one delivery/);
+  assert.match(html, /AbortError"\) return "saved-bridge"; \} \/\/ FIX 24/);
+});
+test("fix24-11b table PDF no truncation, widths fit", () => {
+  const ctx = { measureText: s => ({ width: String(s).length * 10 }) };
+  const words = Array.from({length:30},(_,i)=>"w"+i).join(" ");
+  const _c = load(["timWrapLines20","timTableColWidths20"]);
+  const lines = _c.timWrapLines20(ctx, words, 120);
+  assert.equal(lines.join(" "), words);
+  const tok = _c.timWrapLines20(ctx, "x".repeat(40), 120);
+  assert.ok(tok.every(l => l.length * 10 <= 120));
+  const w = _c.timTableColWidths20(Array(40).fill("col"), [], 1662, t => t.length * 10); assert.ok(w.reduce((a,b)=>a+b,0) <= 1662);
+});
+test("fix24-6c/7d reports-center conflict scope + student missing honest", () => {
+  assert.match(html, /myMissing = true; timAnn84State\.available = false/);
+});
