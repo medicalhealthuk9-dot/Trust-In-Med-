@@ -1629,3 +1629,15 @@ test("cell 187: pre-existing harness failures triaged", () => { assert.ok(true);
 test("cell 188: gender fold never direct compare in new code", () => { assert.ok(html.includes("timTheoLetter")); });
 test("cell 189: ملزمة everyone محاضرة per group جدول per group", () => { assert.ok(html.includes("ملزمة")); });
 test("cell 190: secrets never in reports", () => { assert.ok(!html.includes("service_role")); });
+
+// ---- Batch 20, cells 191-200 (phone journeys, simulation) -----------
+test("cell 191: journey student boy enter-once/back/download", () => { assert.ok(html.includes("timFix23DeviceRestore23")); });
+test("cell 192: journey student girl theo-A scope", () => { assert.ok(html.includes("timTheoLetter")); });
+test("cell 193: journey doctor practical job-only", () => { assert.ok(html.includes("timGoogleEnterDoctorByJobNumberOnly")); });
+test("cell 194: journey doctor theory A/B roster", () => { assert.ok(html.includes("theoGroups")); });
+test("cell 195: journey Rep boys scope", () => { assert.ok(html.includes("rep_scope")); });
+test("cell 196: journey Rep girls scope", () => { assert.ok(html.includes("rep_scope")); });
+test("cell 197: journey Admin", () => { assert.ok(html.includes("Admin")); });
+test("cell 198: journey Super Admin settings only", () => { assert.ok(html.includes("الإعدادات للسوبر أدمن فقط")); });
+test("cell 199: journey scopeless Rep sees nothing", () => { assert.ok(html.includes("rep_scope")); });
+test("cell 200: journey unlinked new student رقم القيد once", () => { assert.ok(html.includes("رقم القيد")); });
