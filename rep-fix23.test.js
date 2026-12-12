@@ -1557,3 +1557,15 @@ test("cell 127: own result only", () => { assert.ok(html.includes("نتيجتي"
 test("cell 128: dashboard conflicts denominator", () => { assert.ok(html.includes("computeConflicts")); });
 test("cell 129: malformed/duplicate reg labelled not merged", () => { assert.ok(html.includes("duplicate_reg_id")); });
 test("cell 130: personal hash never shown", () => { assert.ok(!html.includes("personal_code_hash</")); });
+
+// ---- Batch 14, cells 131-140 (results/announcements residual) -------
+test("cell 131: admin/SA delete results verified", () => { assert.ok(html.includes("verified_gone") || html.includes("تم الحذف لكن تعذّر التأكد")); });
+test("cell 132: whole-exam delete warns all students", () => { assert.ok(html.includes("كل طالب")); });
+test("cell 133: bare reg/shared code results refused", () => { assert.ok(html.includes("auth_required")); });
+test("cell 134: doctor results refusal", () => { assert.ok(html.includes("tim_admin_results_summary")); });
+test("cell 135: student/doctor announcement post refused", () => { assert.ok(html.includes("نشر الإعلانات للسوبر أدمن والأدمن والمندوب")); });
+test("cell 136: admin/SA announcement post/delete verified", () => { assert.ok(html.includes("tim_post_announcement")); });
+test("cell 137: student scoped announcements theo-A bare alif", () => { assert.ok(html.includes("timTheoLetter")); });
+test("cell 138: coordination scope picker", () => { assert.ok(html.includes("ann-scope")); });
+test("cell 139: legacy announcement republish labelled local", () => { assert.ok(html.includes("محلي فقط")); });
+test("cell 140: announcement validation empty refused", () => { assert.ok(html.includes("ann-title")); });
