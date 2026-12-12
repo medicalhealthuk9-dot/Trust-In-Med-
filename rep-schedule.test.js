@@ -29,8 +29,8 @@ test("no in-tab window.print() print path remains (standalone docs only)", () =>
   codeLines.forEach(l => assert.ok(l.includes("onclick="), "only standalone-doc buttons may print: " + l.trim().slice(0, 100)));
 });
 
-test("exportCustomHtmlToPdf no longer depends on jsPDF/html2canvas or vendor 404s", () => {
-  const fn = extractFn("exportCustomHtmlToPdf").split("\n").filter(l => !l.trim().startsWith("//")).join("\n");
+test("timOpenCustomHtmlPrintDoc23 (renamed Fix23 cell30) no longer depends on jsPDF/html2canvas or vendor 404s", () => {
+  const fn = extractFn("timOpenCustomHtmlPrintDoc23").split("\n").filter(l => !l.trim().startsWith("//")).join("\n");
   assert.ok(!fn.includes("jspdf") && !fn.includes("html2canvas") && !fn.includes("window.print"));
   assert.ok(fn.includes("timOpenPrintDoc20"));
   assert.ok(!html.includes("./vendor/jspdf") && !html.includes("./vendor/html2canvas"));
@@ -48,8 +48,14 @@ test("dataset PDF callers use the real offline table PDF", () => {
 test("download engine: attached anchor + delayed revoke, share sheet on mobile", () => {
   const dl = extractFn("timDownloadBlob20");
   assert.ok(dl.includes("appendChild") && dl.includes("60000"), "attached anchor, 60s revoke");
+  // FIX 23 (intentional expectation update): share moved into the
+  // two-step ready sheet + fresh-gesture direct deliver — the old
+  // shape shared after async generation, lost activation, fell back
+  // to a silent WebView anchor and toasted fake success.
   const sh = extractFn("timShareOrDownload20");
-  assert.ok(sh.includes("navigator.share") && sh.includes("AbortError") && sh.includes("timDownloadBlob20"));
+  assert.ok(sh.includes("timFix23ReadySheet23") && sh.includes("timFix23DirectDeliver23") && sh.includes("timDownloadBlob20"));
+  const dd = extractFn("timFix23DirectDeliver23");
+  assert.ok(dd.includes("navigator.share") && dd.includes("AbortError"));
 });
 
 test("no immediate-revoke detached-anchor export remains", () => {

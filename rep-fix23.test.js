@@ -1,0 +1,426 @@
+// =====================================================================
+// TRUST IN MED — Fix 23 harness (owner batch rule 2026-12-12: verify
+// each cell individually, report every 10 cells with a test on those
+// 10). Run from repo root: node --test rep-fix23.test.js
+// SIMULATION ONLY — pure functions + source traces. Real proof =
+// owner's phone: share sheet -> printer/Files per role.
+// Batch 1 = cells 1-10 (print/download honesty I).
+// =====================================================================
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const htmlPath = [path.join(__dirname, "index.html"),
+                  path.join(__dirname, "repo", "index.html")]
+  .find(p => fs.existsSync(p));
+const html = fs.readFileSync(htmlPath, "utf8");
+
+function extractFn(name) {
+  const i = html.indexOf("function " + name + "(");
+  assert.ok(i >= 0, name + " must exist");
+  let depth = 0, started = false;
+  for (let k = i; k < html.length; k++) {
+    if (html[k] === "{") { depth++; started = true; }
+    else if (html[k] === "}") { depth--; if (started && depth === 0) return html.slice(i, k + 1); }
+  }
+  throw new Error("unbalanced " + name);
+}
+function load(names, stubs) {
+  const ctx = Object.assign({ console }, stubs || {});
+  vm.createContext(ctx);
+  names.forEach(n => vm.runInContext(extractFn(n), ctx));
+  return ctx;
+}
+const F = load([
+  "timFix23Outcome23", "timFix23IsWebView23", "timFix23ReadyNext23",
+  "timFix23IcsCount23", "timFix23EmptyExport23", "timFix23ParsePrintTables23",
+]);
+
+// ---- engine (shared by cells 1-10) -----------------------------------
+test("engine: anchor outcome is 'started', never success", () => {
+  assert.equal(F.timFix23Outcome23("started").ok, false);
+  assert.equal(F.timFix23Outcome23("shared").ok, true);
+  assert.equal(F.timFix23Outcome23("saved-bridge").ok, true);
+  assert.equal(F.timFix23Outcome23("cancelled").ok, false);
+  assert.equal(F.timFix23Outcome23("failed").ok, false);
+  assert.ok(!/return "downloaded"/.test(html), "no unconditional downloaded return");
+  const sh = extractFn("timShareOrDownload20");
+  assert.ok(sh.includes("timFix23ReadySheet23"), "mobile = two-step ready sheet");
+  assert.ok(sh.includes("timFix23DirectDeliver23"), "fresh-gesture direct path");
+  const dd = extractFn("timFix23DirectDeliver23");
+  assert.ok(dd.indexOf("TimAndroidBridge") < dd.indexOf("navigator.share"), "bridge before web share");
+  assert.ok(dd.includes("Capacitor"), "Capacitor bridge present");
+  assert.ok(dd.includes('"failed"'), "WebView anchor = honest failed");
+});
+test("engine: WebView detection + ready state machine", () => {
+  assert.equal(F.timFix23IsWebView23("Mozilla/5.0 (Linux; Android 13; SM-X710 Build/TP1A; wv) AppleWebKit/537.36"), true);
+  assert.equal(F.timFix23IsWebView23("Mozilla/5.0 (Linux; Android 13) Chrome/120 Mobile Safari/537.36"), false);
+  assert.equal(F.timFix23ReadyNext23("ready", "share"), "sharing");
+  assert.equal(F.timFix23ReadyNext23("sharing", "shared"), "done-shared");
+  assert.equal(F.timFix23ReadyNext23("sharing", "cancelled"), "ready");
+  assert.equal(F.timFix23ReadyNext23("sharing", "failed"), "ready");
+  assert.equal(F.timFix23ReadyNext23("ready", "close"), "closed");
+});
+
+// ---- Batch 1, cell by cell -------------------------------------------
+test("cell 1: attendance print (Rep) = real PDF via ready sheet, empty refused", () => {
+  const fn = extractFn("timAttSheetsPrintReport");
+  assert.ok(fn.includes("timExportTablePdf20"), "real PDF engine");
+  assert.ok(fn.includes("لا توجد كشوفات حضور محفوظة بعد"), "empty guard");
+  const pdf = extractFn("timExportTablePdf20");
+  assert.ok(pdf.includes("timFix23Outcome23"), "honest outcome toast");
+  assert.ok(!html.includes("تم تنزيل ملف PDF إلى هاتفك"), "fake live toast gone");
+});
+test("cell 2: attendance save-PDF/Excel (Rep) honest outcomes + CSV fallback announced", () => {
+  const fn = extractFn("timFix22PortalExcel22");
+  assert.ok(fn.includes("timFix23Outcome23"), "xlsx outcome honest");
+  assert.ok(fn.includes("صُدِّر CSV بدلاً منه"), "csv fallback announced");
+  assert.ok(fn.includes("لا توجد كشوفات حضور محفوظة بعد"), "empty guard");
+});
+test("cell 3: vault list download via engine + perm, no detached 1s-revoke anchor", () => {
+  const i = html.indexOf('querySelectorAll("[data-bv-dl]")');
+  assert.ok(i > 0);
+  const slice = html.slice(i, i + 900);
+  assert.ok(slice.includes("timShareOrDownload20"), "engine delivery");
+  assert.ok(slice.includes("canDownloadFiles"), "perm re-checked");
+  assert.ok(!slice.includes("revokeObjectURL(url), 1000"), "1s revoke gone");
+  assert.ok(!html.includes("بدأ تنزيل PDF مباشرة"), "fake toast gone");
+});
+test("cell 4: vault viewer download/save = buttons + direct deliver, no raw blob anchor", () => {
+  const fn = extractFn("vaultOpenPdf");
+  assert.ok(fn.includes('id="vr-dl"'), "download button");
+  assert.ok(!fn.includes("download=\"${escapeHtml(safeName)}\""), "no raw download anchor");
+  assert.ok(fn.includes("{ direct: true }"), "fresh-gesture delivery");
+  assert.ok(fn.includes("canDownloadFiles"), "perm re-checked");
+});
+test("cell 5: legacy library viewer download = buttons + perm, no raw blob anchor", () => {
+  const fn = extractFn("openInAppPdfViewer");
+  assert.ok(fn.includes('id="pdfv-download"') && fn.includes('id="pdfv-download-now"'));
+  assert.ok(!fn.includes('href="${_activePdfBlobUrl}" download='), "no raw blob anchor");
+  assert.ok(fn.includes('hasPerm("canDownloadFiles")'), "perm re-checked in handler");
+});
+test("cell 6: ledger print mobile = real PDF from parsed tables, html only secondary", () => {
+  const fn = extractFn("timLedgerPrintReport");
+  assert.ok(fn.includes("timIsMobile20()"), "mobile branch");
+  assert.ok(fn.includes("timFix23ParsePrintTables23"), "tables parsed");
+  assert.ok(fn.includes("buildOfflinePdfBlobFromCanvases"), "real PDF");
+  assert.ok(fn.includes("secondaryLabel"), "html explicit secondary only");
+  const tables = F.timFix23ParsePrintTables23(
+    "<table><tr><th>المجموعة</th><th>المادة</th></tr>" +
+    "<tr><td>17</td><td>Pathology &amp; Lab</td></tr>" +
+    "<tr><td>18</td><td>Micro</td></tr></table>");
+  assert.equal(tables.length, 1);
+  assert.equal(JSON.stringify(tables[0].headers), JSON.stringify(["المجموعة", "المادة"]));
+  assert.equal(tables[0].rows.length, 2);
+  assert.equal(tables[0].rows[0][1], "Pathology & Lab");
+});
+test("cell 7: savePdfBlobReliably makes no auto-download claim", () => {
+  const fn = extractFn("savePdfBlobReliably");
+  assert.ok(!fn.includes("بدأ التنزيل التلقائي"), "auto-download claim gone");
+  assert.ok(fn.includes("لم يُحفظ شيء بعد"), "honest ready wording");
+  assert.ok(fn.includes("pdfsDeliver"), "explicit-tap delivery");
+  assert.ok(!fn.includes('how === "downloaded"'), "no fake downloaded branch");
+});
+test("cell 8: reports center perm + empty refusal + announced fallback + mobile PDF print", () => {
+  const i = html.indexOf("Reports Center events");
+  assert.ok(i > 0);
+  const slice = html.slice(i, i + 4200);
+  assert.ok(slice.includes("canExportReports"), "perm checked in handlers");
+  assert.ok(slice.includes("timFix23EmptyExport23"), "empty export refused");
+  assert.ok(slice.includes("صُدِّر التقرير CSV بدلاً منه"), "excel fallback announced");
+  assert.ok(slice.includes("timIsMobile20()") && slice.includes("timExportTablePdf20"), "mobile print = PDF");
+  assert.equal(F.timFix23EmptyExport23([]), true);
+  assert.equal(F.timFix23EmptyExport23([["x"]]), false);
+});
+test("cell 9: student .ics real count, toast waits for outcome", () => {
+  assert.equal(F.timFix23IcsCount23("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nEND:VEVENT"), 2);
+  assert.equal(F.timFix23IcsCount23(""), 0);
+  const fn = extractFn("timFix12DownloadIcs");
+  assert.ok(fn.includes("timFix23IcsCount23"), "count helper used");
+  assert.ok(!fn.includes('split("BEGIN:VEVENT").length - 1 +'), "NaN expression gone");
+  assert.ok(fn.includes(".then(how =>"), "toast after outcome");
+});
+test("cell 10: ledger Excel fallback is CSV, never HTML-as-.xls", () => {
+  const fn = extractFn("timLedgerExportExcel");
+  assert.ok(fn.includes("trust-in-med-report.xlsx"), "real xlsx first");
+  assert.ok(fn.includes("timExportCsv20"), "csv fallback");
+  assert.ok(!fn.includes(".xls\""), "no .xls file");
+  assert.ok(!fn.includes("timLedgerBuildExcelHtml"), "no HTML-as-excel");
+});
+
+// ---- Batch 2, cell by cell (cells 11-20) ------------------------------
+const F2 = load([
+  "timGenderNorm", "timTheoLetterFor", "timTheoLabelFor", "timTheoLetterStrict",
+  "timFix23PrintTablesOrText23", "timFix23StripSessionDom23",
+  "timFix23StudentCounts23", "timFix23ReconcilePlan23", "timFix23AnnCounts23",
+  "timFix23RepGroupIds23", "timFix23FilterSheetsForScope23",
+  "timFix23AnalyticsWatchdog23", "timFix23FilterSheetsKind23",
+  "timFix23SheetsListState23", "timFix23HealthWarnings23",
+  "timFix23ParsePrintTables23",
+]);
+test("cell 11: legacy library grid download perm re-check + honest outcome, both bindings", () => {
+  const fn = extractFn("timFix23LegacyGridDownload23");
+  assert.ok(fn.includes('hasPerm("canDownloadFiles")'), "perm re-checked in handler");
+  assert.ok(fn.includes("timShareOrDownload20") && fn.includes("timFix23Outcome23"), "engine + outcome toast");
+  assert.equal((html.match(/timFix23LegacyGridDownload23\(b\.getAttribute\("data-dl-pdf"\)\)/g) || []).length, 2,
+    "main + search-rebind handlers both routed");
+  assert.ok(!html.includes("timShareOrDownload20(blob, meta.fileName, meta.fileName);\n    }));"), "silent handler gone");
+});
+test("cell 12: Library83 download via engine, no 4s revoke anywhere on path", () => {
+  const fn = extractFn("timLibDownloadLocal83");
+  assert.ok(fn.includes('hasPerm("canDownloadFiles")'), "perm re-checked");
+  assert.ok(fn.includes("timShareOrDownload20") && fn.includes("timFix23Outcome23"), "engine + honest outcome");
+  assert.ok(!fn.includes("revokeObjectURL"), "no raw anchor revoke");
+  const deliver = extractFn("timLfDownloadDeliver86");
+  assert.ok(deliver.includes("}, 60000);"), "shared deliver revoke >=30s (60s)");
+  assert.ok(!deliver.includes("}, 4000);"), "4s revoke gone");
+  assert.ok(!html.includes("تم التنزيل بدلاً منها"), "downloaded-instead claim gone");
+});
+test("cell 13: deploy hub via engine, stripped snapshot, honest warning", () => {
+  assert.ok(!html.includes("URL.revokeObjectURL(u); } catch (e) {} }, 400)"), "400ms revoke gone");
+  assert.ok(html.includes("const downloadSmallTextFile = async"), "engine delivery");
+  assert.ok(html.includes("timFix23AppSnapshot23()"), "stripped snapshot used");
+  assert.ok(!html.includes('downloadSmallTextFile("index.html", "<!DOCTYPE html>'), "raw outerHTML download gone");
+  assert.ok(!html.includes("✓ تم تنزيل ملف vercel.json") && !html.includes("✓ تم تنزيل ملف netlify.toml"),
+    "unverified success toasts gone");
+  const stripped = F2.timFix23StripSessionDom23(
+    '<input type="password" value="secret123"><input value="a@b.c"><textarea>note</textarea><p>اسم ظاهر</p>');
+  assert.ok(!stripped.includes("secret123") && !stripped.includes("a@b.c") && !stripped.includes("note"),
+    "form values stripped");
+  assert.ok(stripped.includes("اسم ظاهر"), "rendered text remains (warned honestly)");
+});
+test("cell 14: mobile print = real PDF via timOpenPrintDoc20, html explicit secondary only", () => {
+  const fn = extractFn("timOpenPrintDoc20");
+  assert.ok(fn.includes("timFix23PrintTablesOrText23"), "tables/text parsed");
+  assert.ok(fn.includes("buildOfflinePdfBlobFromCanvases"), "real PDF built");
+  assert.ok(fn.includes("secondaryLabel") && fn.includes("onSecondary"), "html only explicit secondary");
+  assert.ok(fn.includes('return "pdf-ready"'), "pdf primary outcome");
+  // every named caller still routes through the one engine
+  ["triggerNativePrint", "timAttOpenPrint"].forEach(n =>
+    assert.ok(extractFn(n).includes("timOpenPrintDoc20"), n + " delegates"));
+  const t = F2.timFix23PrintTablesOrText23("<p>سطر أول</p><p>سطر ثانٍ</p>", "عنوان");
+  assert.equal(t.length, 1); assert.equal(t[0].rows.length, 2, "table-less doc still becomes PDF rows");
+});
+test("cell 15: students header counts by canonical letter, A+B+unknown=total", () => {
+  const c = F2.timFix23StudentCounts23([
+    { theoGroup: "A", pracGroup: 3 }, { theoGroup: "Group A – البنات", pracGroup: 5 },
+    { theoGroup: "B", pracGroup: 17 }, { theoGroup: "", pracGroup: 12, gender: "انثى" },
+    { theoGroup: "", pracGroup: "", gender: "" },
+  ]);
+  assert.deepEqual({ ...c }, { total: 5, A: 3, B: 1, unknown: 1 });
+  assert.equal(c.A + c.B + c.unknown, c.total);
+  const merge = extractFn("timAutoSyncMergeCloudStudents");
+  assert.ok(merge.includes("timTheoLetterStrict(r.theo_group"), "canonicalise on merge");
+  assert.ok(!html.includes('s.theoGroup === "Group A – البنات").length'), "exact-match header gone");
+  assert.ok(html.includes("المصدر: سحابة (آخر جلب"), "count source labelled");
+});
+test("cell 16: cloud reconcile — deletions propagate, duplicates collapse, unsynced kept", () => {
+  const local = [
+    { studentCode: "1", name: "keep-cloud" }, { studentCode: "2", name: "deleted-cloud" },
+    { studentCode: "3", name: "dup-first" }, { studentCode: "3", name: "dup-second" },
+    { studentCode: "9", name: "local-only-pending" }, { studentCode: "", name: "no-number" },
+  ];
+  const plan = F2.timFix23ReconcilePlan23(local,
+    [{ reg_id: "1" }, { reg_id: "3" }, { reg_id: "3" }], ["1", "2", "3"]);
+  assert.equal(JSON.stringify(plan.keep.map(s => s.name)), JSON.stringify( ["keep-cloud", "dup-first", "local-only-pending", "no-number"]));
+  assert.equal(JSON.stringify(plan.removed.map(s => s.name)), JSON.stringify(["deleted-cloud"]), "cloud deletion propagates");
+  assert.equal(JSON.stringify(plan.duplicates.map(s => s.name)), JSON.stringify(["dup-second"]), "duplicate collapsed");
+  assert.equal(JSON.stringify(plan.localOnly.map(s => s.name)), JSON.stringify(["local-only-pending"]), "unsynced addition kept + labelled");
+  assert.equal(plan.cloudCount, 2, "cloud duplicates counted once");
+  const fetchFn = extractFn("timGoogleFetchCloudStudentsList");
+  assert.ok(fetchFn.includes("timAutoSyncMergeCloudStudents(rows, prevIds)"), "prev cloud baseline passed");
+});
+test("cell 17: announcement badge and dashboard share one source", () => {
+  const items = [{ created_at: "2026-12-12T10:00:00Z" }, { created_at: "2026-12-11T10:00:00Z" }];
+  assert.deepEqual({ ...F2.timFix23AnnCounts23(items, "2026-12-11T12:00:00Z") }, { active: 2, unread: 1 });
+  assert.deepEqual({ ...F2.timFix23AnnCounts23(items, null) }, { active: 2, unread: 2 });
+  assert.ok(extractFn("timAnnBadgeSync84").includes("timFix23AnnCounts23"), "badge uses shared counts");
+  assert.ok(!html.includes("${extState.announcements.length}"), "dashboard local-list count gone");
+  assert.ok(html.includes("التعاميم النشطة (سحابة)"), "dashboard source labelled");
+});
+test("cell 18: analytics wrap + watchdog, Rep-scoped groups/sheets, honest message", () => {
+  assert.ok(html.includes("'<div id=\"tim-fix12-analytics-wrap\">' + timFix12AnalyticsHtml()"),
+    "dashboard renders the wrap the refresh targets (hang root cause)");
+  assert.equal(F2.timFix23AnalyticsWatchdog23(true, 0, 16000, 15000), "timeout");
+  assert.equal(F2.timFix23AnalyticsWatchdog23(true, 0, 1000, 15000), "waiting");
+  assert.equal(F2.timFix23AnalyticsWatchdog23(false, 0, 99999, 15000), "idle");
+  assert.ok(extractFn("timFix12AnalyticsLoad").includes("timFix23AnalyticsWatchdog23"), "watchdog wired");
+  assert.deepEqual([...F2.timFix23RepGroupIds23("boys")], [10,11,12,13,14,15,16,17,18,19]);
+  assert.deepEqual([...F2.timFix23RepGroupIds23("girls")], [1,2,3,4,5,6,7,8,9]);
+  assert.deepEqual([...F2.timFix23RepGroupIds23("")], [], "scopeless = no groups");
+  const sheets = [{ kind: "prac", grp: "17" }, { kind: "prac", grp: "3" },
+                  { kind: "theo", grp: "B" }, { kind: "theo", grp: "A" }];
+  assert.equal(F2.timFix23FilterSheetsForScope23(sheets, "boys").length, 2, "boys Rep: prac17+theoB only");
+  assert.equal(F2.timFix23FilterSheetsForScope23(sheets, "").length, 0, "scopeless fail-closed");
+  assert.ok(extractFn("renderDashboard").includes("_dashGroups23"), "dashboard map scoped");
+  assert.ok(html.includes("جلستك كمـندوب مفعّلة"), "message no longer contradicts Rep session");
+  assert.ok(html.includes("لن نطلب منك رمزاً"), "enter-once honoured");
+});
+test("cell 19: per-student counts follow عملي/نظري filter", () => {
+  const sheets = [{ kind: "theo", grp: "B", subject: "Pathology" }];
+  assert.equal(F2.timFix23FilterSheetsKind23(sheets, "prac", "").length, 0,
+    "theory sheet excluded under عملي (live leak)");
+  assert.equal(F2.timFix23FilterSheetsKind23(sheets, "theo", "").length, 1);
+  assert.equal(F2.timFix23FilterSheetsKind23(sheets, "all", "Micro").length, 0, "subject filter applies");
+  const portal = extractFn("timAttSheetsPortalHtml");
+  assert.ok(portal.includes("timAttSheetsPortalTotals(students, _countSheets23"),
+    "totals computed from filtered sheets");
+});
+test("cell 20: loading not (0); health refresh real, labels/warnings derived", () => {
+  assert.equal(F2.timFix23SheetsListState23({ fetching: true, fetchedOk: false, everFetched: true, count: 0 }), "loading");
+  assert.equal(F2.timFix23SheetsListState23({ fetching: false, fetchedOk: true, everFetched: true, count: 0 }), "empty");
+  assert.equal(F2.timFix23SheetsListState23({ fetching: false, fetchedOk: true, everFetched: true, count: 3 }), "ready");
+  assert.equal(F2.timFix23SheetsListState23({ error: "x", count: 0 }), "error");
+  assert.ok(html.includes("⏳ جارٍ جلب الكشوفات من السحابة…"), "loading indicator shown");
+  assert.deepEqual({ ...F2.timFix23HealthWarnings23({ codesVersion: 1, rotatedAt: "", publicPortalPresent: true }) },
+    { weakCodes: true, publicPortalKept: true });
+  assert.deepEqual({ ...F2.timFix23HealthWarnings23({ codesVersion: 2, rotatedAt: "", publicPortalPresent: false }) },
+    { weakCodes: false, publicPortalKept: false }, "rotation clears weak-codes warning");
+  assert.ok(!html.includes("publicPortalKept: true, weakCodes: true"), "hardcoded warnings gone");
+  assert.ok(html.includes("timGoogleFetchCloudStudentsList()") && html.includes("جارٍ التحديث من السحابة"),
+    "health refresh really fetches");
+  assert.ok(html.includes("هذا الجهاز (مدموجة من السحابة)"), "honest source label");
+  assert.ok(html.includes('localStorage.setItem("tim_codes_rotated_at23"'), "rotation recorded");
+});
+
+// ---- Batch 3, cell by cell (cells 21-30) ------------------------------
+const F3 = load([
+  "timGenderNorm", "timTheoLetterFor", "timTheoLetterStrict",
+  "timFix23RepTheo23", "timFix23StudentInRepScope23",
+  "timFix23TargetLabelInRepScope23", "timFix23LibraryFileVisibleForRep23",
+  "timFix23AnnScopeParse23", "timFix23AnnVisibleForRep23",
+  "timFix23AnnVisibleForDoctor23", "timFix23AnnVisibleForStudent23",
+  "timFix23AnnScopeValuesForRep23", "timFix23RepAiGate23",
+  "timFix23GateFailureKind23", "timFix23VaultDeleteOutcome23",
+]);
+test("cell 21: reports datasets Rep gender-scoped, scopeless empty, honest header", () => {
+  // students: bare-alif انثى girl hidden from boys Rep, shown to girls Rep
+  assert.equal(F3.timFix23StudentInRepScope23({ gender: "انثى", pracGroup: 3 }, "boys"), false);
+  assert.equal(F3.timFix23StudentInRepScope23({ gender: "انثى", pracGroup: 3 }, "girls"), true);
+  assert.equal(F3.timFix23StudentInRepScope23({ gender: "ذكر", pracGroup: 17 }, "boys"), true);
+  assert.equal(F3.timFix23StudentInRepScope23({ gender: "", pracGroup: "" }, "boys"), false, "unknown hidden");
+  assert.equal(F3.timFix23StudentInRepScope23({ gender: "ذكر", pracGroup: 17 }, ""), false, "scopeless empty");
+  // library: private + other-gender + untargeted hidden; All + own shown
+  assert.equal(F3.timFix23LibraryFileVisibleForRep23({ published: false, targetGroup: "All" }, "boys"), false, "private never leaks");
+  assert.equal(F3.timFix23LibraryFileVisibleForRep23({ published: true, targetGroup: "Group A – البنات" }, "boys"), false);
+  assert.equal(F3.timFix23LibraryFileVisibleForRep23({ published: true, targetGroup: "All" }, "boys"), true, "ملزمة everyone");
+  assert.equal(F3.timFix23LibraryFileVisibleForRep23({ published: true, targetGroup: "Practical Group 05 | Practical Group 17" }, "boys"), true, "multi-group any-own");
+  assert.equal(F3.timFix23LibraryFileVisibleForRep23({ published: true, targetGroup: "" }, "boys"), false, "untargeted fail-closed");
+  assert.equal(F3.timFix23TargetLabelInRepScope23("Practical Group 09", "girls"), true);
+  assert.equal(F3.timFix23TargetLabelInRepScope23("Practical Group 10", "girls"), false);
+  const ds = extractFn("getReportDataset");
+  assert.ok(ds.includes("timFix23LibraryFileVisibleForRep23"), "library dataset scoped");
+  assert.ok(ds.includes("timFix19RepFilterStudents19"), "students dataset scoped via Fix19");
+  assert.ok(ds.includes("_act23") && ds.includes("_groups23"), "schedules/groups scoped");
+  assert.ok(ds.includes('title: "مركز التقارير — بلا نطاق"'), "scopeless empty dataset");
+  assert.ok(!html.includes("تقارير مبنية 100% من البيانات الفعلية"), "100% claim gone");
+  assert.ok(html.includes("بيانات هذا الجهاز (مدموجة من السحابة"), "device-local source honest");
+  assert.ok(html.includes("آخر جلب لقائمة الطلاب من السحابة"), "as-of label");
+  assert.ok(extractFn("renderReportsView").includes("timFix19RepScopeBanner19"), "scopeless banner");
+});
+test("cell 22: AI Rep router gender gate, plan scoped, as-of label", () => {
+  assert.deepEqual({ ...F3.timFix23RepAiGate23("boys", "3", "") }, { ok: false, kind: "other-gender" });
+  assert.deepEqual({ ...F3.timFix23RepAiGate23("boys", "17", "") }, { ok: true, kind: "ok" });
+  assert.deepEqual({ ...F3.timFix23RepAiGate23("girls", "", "B") }, { ok: false, kind: "other-gender" });
+  assert.deepEqual({ ...F3.timFix23RepAiGate23("", "17", "") }, { ok: false, kind: "no-scope" });
+  assert.deepEqual({ ...F3.timFix23RepAiGate23("boys", "", "") }, { ok: true, kind: "ok" }, "general question passes");
+  const ask = extractFn("timAssistantAsk");
+  assert.ok(ask.includes("timFix23RepAiGate23") && ask.includes("timFix3NamedGroup"), "router-level gate");
+  assert.ok(ask.includes("ملخص الدفعه"), "batch-wide aggregate refused");
+  assert.ok(ask.includes("كما في بيانات هذا الجهاز الآن"), "staleness as-of label");
+  assert.ok(extractFn("timAssistantBuildTomorrowPlan").includes("_repPlan23"), "plan build scoped");
+  assert.ok(extractFn("timAssistantApplyPendingPlan").includes("_badApply23"), "plan apply re-checked");
+  assert.ok(extractFn("timAssistantAdminTomorrowText").includes("_repT23"), "tomorrow schedule scoped");
+});
+test("cell 23: vault delete honest local-only until RPC, download perm, auto-sync", () => {
+  assert.equal(F3.timFix23VaultDeleteOutcome23("ok"), "cloud");
+  assert.equal(F3.timFix23VaultDeleteOutcome23("missing"), "local-only");
+  assert.equal(F3.timFix23VaultDeleteOutcome23("error"), "failed");
+  assert.ok(html.includes("حذف من هذا الجهاز فقط"), "honest delete label");
+  assert.ok(html.includes('rpc("tim_delete_vault_file"'), "wired to Stage-2 RPC when present");
+  assert.ok(html.includes("ما زال موجوداً في السحابة وعلى الأجهزة الأخرى"), "never claims cloud deletion");
+  assert.ok(!html.includes('showToast("تم حذف الملف.", "info")'), "fake delete toast gone");
+  assert.ok(html.includes("localDeletedIds23"), "tombstone stops resurrection on this device");
+  const view = extractFn("renderBatchVaultView");
+  assert.ok(view.includes("syncVaultCloud(true)"), "auto-sync on entry all roles");
+  assert.ok(view.includes('hasPerm("canDownloadFiles")'), "list download perm-gated in render");
+  const viewer = extractFn("vaultOpenPdf");
+  assert.ok(viewer.includes('hasPerm("canDownloadFiles")'), "viewer download perm-gated");
+});
+test("cell 24: announcements list Rep cross-gender filtered client-side", () => {
+  assert.equal(F3.timFix23AnnVisibleForRep23("theo-A", "boys"), false);
+  assert.equal(F3.timFix23AnnVisibleForRep23("prac-3", "boys"), false);
+  assert.equal(F3.timFix23AnnVisibleForRep23("prac-17", "boys"), true);
+  assert.equal(F3.timFix23AnnVisibleForRep23("ALL", "boys"), true);
+  assert.equal(F3.timFix23AnnVisibleForRep23("ALL", ""), false, "scopeless sees nothing");
+  const fetchFn = extractFn("timAnnFetch84");
+  assert.ok(fetchFn.includes("timFix23AnnVisibleItems23(timAnnNormalize84(_rep.data))"), "Rep fetch filtered");
+  assert.ok(extractFn("renderAnnouncementsView84").includes("timFix23AnnVisibleItems23"), "render filtered");
+});
+test("cell 25: announcements compose Rep own-gender options only, scopeless none", () => {
+  assert.deepEqual([...F3.timFix23AnnScopeValuesForRep23("boys")],
+    ["theo-B", "prac-10", "prac-11", "prac-12", "prac-13", "prac-14", "prac-15", "prac-16", "prac-17", "prac-18", "prac-19"]);
+  assert.deepEqual([...F3.timFix23AnnScopeValuesForRep23("girls")].slice(0, 2), ["theo-A", "prac-1"]);
+  assert.deepEqual([...F3.timFix23AnnScopeValuesForRep23("")], [], "scopeless no compose options");
+  assert.ok(!F3.timFix23AnnScopeValuesForRep23("boys").includes("ALL"), "never ALL for Rep");
+  assert.ok(extractFn("timFix3AnnScopeOptionsHtml").includes("timFix23AnnScopeValuesForRep23"), "options filtered");
+  assert.ok(extractFn("timAnnCanPost84").includes("timFix19MyRepScope19"), "scopeless cannot post");
+  assert.ok(extractFn("timAnnPost84").includes("_allowedPost23"), "post-time scope gate");
+});
+test("cell 26: announcements list Doctor scoped to assigned groups/theo", () => {
+  assert.equal(F3.timFix23AnnVisibleForDoctor23("prac-17", [17], []), true);
+  assert.equal(F3.timFix23AnnVisibleForDoctor23("prac-3", [17], []), false);
+  assert.equal(F3.timFix23AnnVisibleForDoctor23("theo-B", [17], []), false, "prac doctor no theo-B");
+  assert.equal(F3.timFix23AnnVisibleForDoctor23("theo-A", [], ["A"]), true);
+  assert.equal(F3.timFix23AnnVisibleForDoctor23("ALL", [], []), true, "unassigned gets ALL only");
+  assert.equal(F3.timFix23AnnVisibleForDoctor23("prac-17", [], []), false);
+  assert.ok(extractFn("timAnnFetch84").includes("timFix23AnnVisibleItems23(timAnnNormalize84(res.data))"), "doctor fetch filtered");
+  assert.ok(extractFn("timFix23AnnVisibleItems23").includes("timBoundDoctor"), "assignment from bound doctor");
+});
+test("cell 27: unknown/missing announcement scope hidden, normalize no ALL for readers", () => {
+  assert.equal(F3.timFix23AnnVisibleForStudent23("", "17", "B"), false, "missing hidden");
+  assert.equal(F3.timFix23AnnVisibleForStudent23("weird-scope", "17", "B"), false, "unknown hidden");
+  assert.equal(F3.timFix23AnnVisibleForStudent23("ALL", "", ""), true, "explicit ALL visible");
+  assert.equal(F3.timFix23AnnVisibleForStudent23("prac-17", "", ""), false, "unknown own group hidden");
+  assert.equal(F3.timFix23AnnVisibleForRep23("weird", "boys"), false);
+  assert.equal(F3.timFix23AnnVisibleForDoctor23("", [17], ["B"]), false);
+  const norm = extractFn("timAnnNormalize84");
+  assert.ok(!norm.includes('String(a.target_scope || "ALL")'), "no unconditional ALL default");
+  assert.ok(norm.includes('ui.role === "Admin"'), "ALL default managers only");
+  const vis = load(["timFix23AnnScopeParse23", "timFix23AnnVisibleForStudent23", "timAnnScopeVisibleForStudent84"],
+    { timLinkedStudentGroups: () => ({ prac: "17", theo: "B" }) });
+  assert.equal(vis.timAnnScopeVisibleForStudent84(""), false);
+  assert.equal(vis.timAnnScopeVisibleForStudent84("weird-scope"), false);
+  assert.equal(vis.timAnnScopeVisibleForStudent84("theo-B"), true);
+  assert.equal(vis.timAnnScopeVisibleForStudent84("theo-A"), false);
+});
+test("cell 28: main gate offline/unverified distinguished from wrong code", () => {
+  assert.equal(F3.timFix23GateFailureKind23(false), "offline-unverified");
+  assert.equal(F3.timFix23GateFailureKind23(true), "wrong-code");
+  const gate = extractFn("initProdGate");
+  assert.ok(gate.includes("timFix23GateFailureKind23(timGateState.lastAttemptOnline)"), "gate uses kind helper");
+  assert.ok(gate.includes("فلم نتحقق من رمزك أصلاً (قد يكون صحيحاً)"), "honest offline wording");
+  assert.ok(!gate.includes("!timCodesAreActive() && !timWasValidated()"), "never-validated-only branch gone");
+});
+test("cell 29: GIS unsigned-JWT fallback removed, no role from unverified JWT", () => {
+  assert.ok(!html.includes("accounts.google.com/gsi/client"), "GIS loader gone");
+  assert.ok(!/function timGoogleDecodeEmailFromJwt/.test(html), "unsigned decoder gone");
+  const signIn = extractFn("timGoogleSignIn");
+  assert.ok(!signIn.includes("timGoogleApplyRole(decoded"), "no role application from decoded JWT");
+  assert.ok(signIn.includes("signInWithOAuth"), "verified OAuth path remains");
+  assert.ok(signIn.includes("GIS fallback is REMOVED"), "removal documented");
+});
+test("cell 30: analytics at-risk label, dead HTML/loader removed, honest rename", () => {
+  assert.ok(html.includes("تصدير PDF — المعرضون للخطر فقط"), "button says at-risk only");
+  const exp = extractFn("timFix12AnalyticsExportPdf");
+  assert.ok(!exp.includes("const html ="), "dead HTML gone (analytics)");
+  assert.ok(exp.includes("الطلاب المعرضون للخطر"), "PDF title at-risk");
+  const res = extractFn("timFix12ResSummaryExportPdf");
+  assert.ok(!res.includes("const html ="), "dead HTML gone (results)");
+  assert.ok(!/function ensureOfflineOrCdnPdfLibs/.test(html), "dead jsPDF loader removed");
+  assert.ok(!/function exportCustomHtmlToPdf/.test(html), "misnomer gone");
+  assert.ok(/function timOpenCustomHtmlPrintDoc23/.test(html), "honest print-doc name");
+});

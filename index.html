@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "e465718d9d0f";
+  const TIM_BUILD_ID = "eb8790ea8ab1";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -915,6 +915,479 @@
   // FromCanvases, zero CDN). No print path calls window.print() in the
   // app tab any more.
   // =========================================================================
+
+  // =========================================================================
+  // FIX 23 STAGE 1 / BATCH 1 (2026-12-12) — DOWNLOAD/PRINT HONESTY.
+  // Root cause of the live fake-success (22:55): the PDF is generated
+  // ASYNC after the tap, so transient user activation has expired when
+  // navigator.share is finally called -> it throws (or WebView has no
+  // share at all) -> the blob-anchor fallback silently no-ops in a
+  // WebView with no download manager -> yet the old engine returned
+  // "downloaded" unconditionally and the caller toasted success.
+  // Fix: TWO-STEP flow. Step 1 generates the file. Step 2 shows an
+  // explicit «الملف جاهز» sheet; the «مشاركة/حفظ» tap there is a FRESH
+  // gesture, so share/bridge run inside real activation. Outcomes are
+  // honest: shared / saved-bridge / started (anchor clicked, check
+  // Downloads) / cancelled / failed — never success on anchor alone.
+  // =========================================================================
+  function timFix23Outcome23(how) {
+    // Pure: outcome -> {ok, toast, tone}. "started" is NOT success.
+    if (how === "shared") return { ok: true, tone: "success", toast: "تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف في هاتفك." };
+    if (how === "saved-bridge") return { ok: true, tone: "success", toast: "بدأ الحفظ في تنزيلات الهاتف عبر التطبيق." };
+    if (how === "started") return { ok: false, tone: "warning", toast: "بدأ التنزيل — تحقق من مجلد التنزيلات في هاتفك للتأكد أن الملف وصل." };
+    if (how === "cancelled") return { ok: false, tone: "warning", toast: "أُلغي الحفظ — لم يُحفظ شيء." };
+    if (how === "opened-viewer") return { ok: true, tone: "info", toast: "فُتح الملف داخل التطبيق — احفظه من زر التنزيل/المشاركة في العارض." };
+    return { ok: false, tone: "error", toast: "تعذّر حفظ الملف على هذا الجهاز — جرّب زر المشاركة أو افتح الملف داخل التطبيق." };
+  }
+  function timFix23IsWebView23(ua) {
+    // Pure: Android WebView markers ("; wv)" is the canonical one).
+    const t = String(ua || "");
+    return /;\s*wv\)/.test(t) || /\bWebView\b/i.test(t);
+  }
+  function timFix23ReadyNext23(state, event) {
+    // Pure two-step state machine (unit-tested per cell).
+    const st = String(state || "ready"), ev = String(event || "");
+    if (st === "ready" && ev === "share") return "sharing";
+    if (st === "ready" && ev === "download") return "started";
+    if (st === "ready" && ev === "close") return "closed";
+    if (st === "ready" && ev === "viewer") return "opened-viewer";
+    if (st === "sharing" && ev === "shared") return "done-shared";
+    if (st === "sharing" && ev === "saved-bridge") return "done-shared";
+    if (st === "sharing" && (ev === "cancelled" || ev === "failed")) return "ready";
+    if (st === "sharing" && ev === "started") return "started";
+    return st;
+  }
+  function timFix23IcsCount23(text) {
+    // Pure: VEVENT count (the old toast computed NaN by precedence).
+    return String(text || "").split("BEGIN:VEVENT").length - 1;
+  }
+  function timFix23EmptyExport23(rows) {
+    return !Array.isArray(rows) || rows.length === 0;
+  }
+  function timFix23ParsePrintTables23(html) {
+    // Pure: extract {headers, rows} per <table> from a print document,
+    // so a mobile print can become a REAL PDF (canvas engine) instead
+    // of an unprintable .html file. Tags stripped, entities decoded.
+    const dec = (t) => String(t || "")
+      .replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " ")
+      .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/\s+/g, " ").trim();
+    const tables = [];
+    const tableRe = /<table[\s\S]*?<\/table>/gi;
+    let tm;
+    while ((tm = tableRe.exec(String(html || ""))) !== null) {
+      const rows = [];
+      const rowRe = /<tr[\s\S]*?<\/tr>/gi;
+      let rm;
+      while ((rm = rowRe.exec(tm[0])) !== null) {
+        const cells = [];
+        const cellRe = /<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi;
+        let cm;
+        while ((cm = cellRe.exec(rm[0])) !== null) cells.push(dec(cm[1]));
+        if (cells.length) rows.push(cells);
+      }
+      if (rows.length) tables.push({ headers: rows[0], rows: rows.slice(1) });
+    }
+    return tables;
+  }
+  // ---- FIX 23 BATCH 2 pure helpers (cells 13-20) -------------------
+  // Build-state truth for the health card (cell 20): the «🌐 البوابة
+  // العامة» button still ships on the student page — flip this to
+  // false in the same change that removes that button.
+  const TIM_PUBLIC_PORTAL_KEPT23 = true;
+  // Print document -> tables; a table-less document becomes one
+  // text column so mobile print is still a REAL PDF, never .html.
+  function timFix23PrintTablesOrText23(bodyHtml, title) {
+    const tables = timFix23ParsePrintTables23(bodyHtml);
+    if (tables.length) return tables;
+    const text = String(bodyHtml || "")
+      .replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "\n")
+      .replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+    const lines = text.split("\n").map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+    return [{ headers: [String(title || "TRUST IN MED")], rows: (lines.length ? lines : ["—"]).map(l => [l]) }];
+  }
+  // Deploy-hub snapshot hygiene: form values (incl. any typed code)
+  // and transient overlays never ride into a downloaded/copied
+  // index.html. Rendered names/text can still be present — the
+  // caller warns honestly about that.
+  function timFix23StripSessionDom23(htmlText) {
+    return String(htmlText || "")
+      .replace(/<div id="tim-fix23-ready"[\s\S]*?<\/div>\s*<\/div>/, "")
+      .replace(/(<input[^>]*?)\svalue="[^"]*"/gi, "$1")
+      .replace(/(<input[^>]*?)\svalue='[^']*'/gi, "$1")
+      .replace(/(<textarea[^>]*>)[\s\S]*?(<\/textarea>)/gi, "$1$2");
+  }
+  // Students header counts by canonical theory LETTER (cell 15):
+  // raw cloud theo_group ("A"/"B") and long labels count the same;
+  // gender fold + prac fallback via timTheoLetterStrict. Unknown is
+  // its own bucket so A+B+unknown always equals the total.
+  function timFix23StudentCounts23(students) {
+    const out = { total: 0, A: 0, B: 0, unknown: 0 };
+    (Array.isArray(students) ? students : []).forEach(s => {
+      if (!s) return;
+      out.total++;
+      const letter = (typeof timTheoLetterStrict === "function")
+        ? timTheoLetterStrict(s.theoGroup || s.theo_group || "", s.pracGroup != null ? s.pracGroup : (s.prac_group != null ? s.prac_group : s.group), s.gender || "")
+        : "";
+      if (letter === "A") out.A++;
+      else if (letter === "B") out.B++;
+      else out.unknown++;
+    });
+    return out;
+  }
+  // Cloud-authoritative reconcile plan (cell 16). A local row is
+  // removed ONLY when it was in the previous complete cloud list
+  // and is absent from the new complete cloud list (deleted in the
+  // cloud), or when it duplicates an earlier local row's رقم القيد.
+  // A never-seen local-only row is KEPT (pending upload — deleting
+  // it would lose an unsynced addition) and reported as localOnly.
+  function timFix23ReconcilePlan23(localStudents, cloudRows, prevCloudIds) {
+    const cloudIds = {};
+    (Array.isArray(cloudRows) ? cloudRows : []).forEach(r => {
+      const id = String((r && (r.reg_id != null ? r.reg_id : r.studentCode)) || "").replace(/\D/g, "");
+      if (id) cloudIds[id] = 1;
+    });
+    const prev = {};
+    (Array.isArray(prevCloudIds) ? prevCloudIds : []).forEach(id => {
+      const k = String(id || "").replace(/\D/g, ""); if (k) prev[k] = 1;
+    });
+    const seen = {}, keep = [], removed = [], duplicates = [], localOnly = [];
+    (Array.isArray(localStudents) ? localStudents : []).forEach(s => {
+      const id = String((s && (s.studentCode != null ? s.studentCode : s.reg_id)) || "").replace(/\D/g, "");
+      if (id && seen[id]) { duplicates.push(s); return; }
+      if (id) seen[id] = 1;
+      if (id && prev[id] && !cloudIds[id]) { removed.push(s); return; }
+      if (id && !cloudIds[id]) localOnly.push(s);
+      keep.push(s);
+    });
+    return { keep: keep, removed: removed, duplicates: duplicates, localOnly: localOnly,
+             cloudCount: Object.keys(cloudIds).length };
+  }
+  // Announcements single source (cell 17): badge = unread, dashboard
+  // = active — both from the SAME cloud items + seen marker.
+  function timFix23AnnCounts23(items, marker) {
+    const list = Array.isArray(items) ? items : [];
+    let unread;
+    if (!marker) unread = list.length;
+    else {
+      const m = Date.parse(marker);
+      unread = isFinite(m) ? list.filter(a => a && a.created_at && (Date.parse(a.created_at) || 0) > m).length : 0;
+    }
+    return { active: list.length, unread: unread };
+  }
+  // Rep scope groups (cell 18): girls prac 1-9 / theo A, boys 10-19 / B.
+  function timFix23RepGroupIds23(scope) {
+    if (scope === "girls") return [1,2,3,4,5,6,7,8,9];
+    if (scope === "boys") return [10,11,12,13,14,15,16,17,18,19];
+    return [];
+  }
+  function timFix23FilterSheetsForScope23(sheets, scope) {
+    const ids = timFix23RepGroupIds23(scope);
+    const letter = scope === "girls" ? "A" : scope === "boys" ? "B" : "";
+    if (!letter) return [];
+    return (Array.isArray(sheets) ? sheets : []).filter(sh => {
+      if (!sh) return false;
+      if (sh.kind === "prac") return ids.indexOf(parseInt(String(sh.grp), 10)) !== -1;
+      if (sh.kind === "theo") return String(sh.grp || "").toUpperCase() === letter;
+      return false;
+    });
+  }
+  // Analytics watchdog (cell 18): a load older than the budget is a
+  // timeout, never an endless spinner.
+  function timFix23AnalyticsWatchdog23(loading, startedAt, nowMs, budgetMs) {
+    if (!loading) return "idle";
+    return (Number(nowMs || 0) - Number(startedAt || 0) > (budgetMs || 15000)) ? "timeout" : "waiting";
+  }
+  // Per-student counts follow the kind/subject filter (cell 19).
+  function timFix23FilterSheetsKind23(sheets, kind, subject) {
+    return (Array.isArray(sheets) ? sheets : []).filter(sh =>
+      sh && (!kind || kind === "all" || sh.kind === kind) &&
+      (!subject || String(sh.subject || "") === String(subject)));
+  }
+  // Saved-sheets list state (cell 20): loading is NOT "(0)".
+  function timFix23SheetsListState23(st) {
+    const s = st || {};
+    if (s.error) return "error";
+    if (s.available === false) return "missing";
+    if (!s.fetchedOk && (s.fetching || !s.everFetched)) return "loading";
+    return (Number(s.count || 0) > 0) ? "ready" : "empty";
+  }
+  // Health warnings from actual state (cell 20), never literals:
+  // weak-codes clears once a rotation is recorded on this device or
+  // the cloud codes version has moved past the initial version.
+  function timFix23HealthWarnings23(inp) {
+    const o = inp || {};
+    const rotated = !!o.rotatedAt || Number(o.codesVersion || 0) > 1;
+    return { weakCodes: !rotated, publicPortalKept: !!o.publicPortalPresent };
+  }
+  // ---- FIX 23 BATCH 3 pure helpers (cells 21-30) -------------------
+  // Rep gender scope, one place: girls theo A + prac 1-9, boys theo
+  // B + prac 10-19 (owner rule). "" scope = fail closed everywhere.
+  function timFix23RepTheo23(scope) {
+    return scope === "girls" ? "A" : scope === "boys" ? "B" : "";
+  }
+  // Student row in a Rep's gender? Letter via timTheoLetterStrict
+  // (gender fold incl. bare-alif انثى, then prac fallback); unknown
+  // letter = hidden from the Rep, never guessed.
+  function timFix23StudentInRepScope23(student, scope) {
+    const theo = timFix23RepTheo23(scope);
+    if (!theo || !student) return false;
+    const letter = (typeof timTheoLetterStrict === "function")
+      ? timTheoLetterStrict(student.theoGroup || student.theo_group || "",
+          student.pracGroup != null ? student.pracGroup : (student.prac_group != null ? student.prac_group : student.group),
+          student.gender || "")
+      : "";
+    return letter === theo;
+  }
+  // One delivery target label in a Rep's gender? "All" (ملزمة /
+  // everyone) is visible to both; a محاضرة label only to its own
+  // gender; an unknown/missing label is hidden (fail closed).
+  function timFix23TargetLabelInRepScope23(label, scope) {
+    const theo = timFix23RepTheo23(scope);
+    if (!theo) return false;
+    const t = String(label == null ? "" : label).trim();
+    if (!t) return false;
+    if (t === "All" || t === "ALL" || t === "الكل") return true;
+    if (t === "theo-A" || /^Group A/i.test(t)) return theo === "A";
+    if (t === "theo-B" || /^Group B/i.test(t)) return theo === "B";
+    let m = t.match(/^prac-(\d{1,2})$/);
+    if (!m) m = t.match(/^Practical Group\s*(\d{1,2})$/i);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      return theo === "A" ? (n >= 1 && n <= 9) : (n >= 10 && n <= 19);
+    }
+    return false;
+  }
+  // Library file in a Rep's reports dataset (cell 21): published
+  // only (private/unpublished never leaks), and at least one target
+  // label inside his gender (multi-group "A | B" encoding honoured).
+  function timFix23LibraryFileVisibleForRep23(file, scope) {
+    if (!file || file.deleted) return false;
+    if (file.published !== true) return false;
+    const tg = String(file.target_group || file.targetGroup || "").trim();
+    if (!tg) return false;
+    return tg.split("|").some(lbl => timFix23TargetLabelInRepScope23(lbl, scope));
+  }
+  // Announcement scope parse (cells 24-27): only ALL / theo-A /
+  // theo-B / prac-1..19 are known; missing or anything else is
+  // "unknown" and every reader filter below hides it (fail closed).
+  function timFix23AnnScopeParse23(scope) {
+    const t = String(scope == null ? "" : scope).trim();
+    if (t === "ALL") return { kind: "all", theo: "", prac: 0 };
+    if (t === "theo-A") return { kind: "theo", theo: "A", prac: 0 };
+    if (t === "theo-B") return { kind: "theo", theo: "B", prac: 0 };
+    const m = t.match(/^prac-(\d{1,2})$/);
+    if (m) { const n = parseInt(m[1], 10); if (n >= 1 && n <= 19) return { kind: "prac", theo: "", prac: n }; }
+    return { kind: "unknown", theo: "", prac: 0 };
+  }
+  function timFix23AnnVisibleForRep23(scope, repScope) {
+    const theo = timFix23RepTheo23(repScope);
+    if (!theo) return false; // scopeless Rep sees nothing
+    const p = timFix23AnnScopeParse23(scope);
+    if (p.kind === "all") return true;
+    if (p.kind === "theo") return p.theo === theo;
+    if (p.kind === "prac") return theo === "A" ? (p.prac >= 1 && p.prac <= 9) : (p.prac >= 10 && p.prac <= 19);
+    return false;
+  }
+  // Doctor (cell 26): ALL + his assigned prac groups / theo letters
+  // only; unassigned doctor gets ALL only; unknown scope hidden.
+  function timFix23AnnVisibleForDoctor23(scope, pracGroups, theoGroups) {
+    const p = timFix23AnnScopeParse23(scope);
+    if (p.kind === "all") return true;
+    if (p.kind === "theo") return (Array.isArray(theoGroups) ? theoGroups : []).map(x => String(x).toUpperCase()).indexOf(p.theo) !== -1;
+    if (p.kind === "prac") return (Array.isArray(pracGroups) ? pracGroups : []).map(x => parseInt(String(x), 10)).indexOf(p.prac) !== -1;
+    return false;
+  }
+  // Student (cell 27): explicit ALL, own theo, own prac — missing/
+  // unknown scope or unknown own groups = hidden.
+  function timFix23AnnVisibleForStudent23(scope, prac, theo) {
+    const p = timFix23AnnScopeParse23(scope);
+    if (p.kind === "all") return true;
+    if (p.kind === "theo") return String(theo || "").toUpperCase() === p.theo;
+    if (p.kind === "prac") return parseInt(String(prac == null ? "" : prac), 10) === p.prac;
+    return false;
+  }
+  // Compose options for a Rep (cell 25): own gender only, never ALL
+  // (ALL reaches the other gender); scopeless = no options at all.
+  function timFix23AnnScopeValuesForRep23(repScope) {
+    if (repScope === "girls") return ["theo-A"].concat([1,2,3,4,5,6,7,8,9].map(n => "prac-" + n));
+    if (repScope === "boys") return ["theo-B"].concat([10,11,12,13,14,15,16,17,18,19].map(n => "prac-" + n));
+    return [];
+  }
+  // AI router gate (cell 22): a named prac/theo outside the Rep's
+  // gender is refused; a scopeless Rep gets no group data at all.
+  function timFix23RepAiGate23(scope, prac, theo) {
+    const myTheo = timFix23RepTheo23(scope);
+    if (!myTheo) return { ok: false, kind: "no-scope" };
+    const t = String(theo || "").toUpperCase();
+    if (t && t !== myTheo) return { ok: false, kind: "other-gender" };
+    const n = parseInt(String(prac == null ? "" : prac), 10);
+    if (!isNaN(n) && n >= 1 && n <= 19) {
+      const inScope = myTheo === "A" ? (n >= 1 && n <= 9) : (n >= 10 && n <= 19);
+      if (!inScope) return { ok: false, kind: "other-gender" };
+    }
+    return { ok: true, kind: "ok" };
+  }
+  // Main-gate failure honesty (cell 28): never reaching the server
+  // is "unverified/offline", NOT "wrong code" — the code may be
+  // right. Only an authoritative server answer may say wrong.
+  function timFix23GateFailureKind23(lastAttemptOnline) {
+    return lastAttemptOnline ? "wrong-code" : "offline-unverified";
+  }
+  // Vault delete outcome (cell 23): cloud only when the server RPC
+  // confirmed; a missing RPC is device-only, never claimed cloud.
+  function timFix23VaultDeleteOutcome23(rpcKind) {
+    if (rpcKind === "ok") return "cloud";
+    if (rpcKind === "missing") return "local-only";
+    return "failed";
+  }
+  // Announcement items visible to THIS session (cells 24/26/27),
+  // applied at fetch AND render (a cached list from another role
+  // on this device must not leak). Admin/SA manage everything; a
+  // Rep also keeps his OWN posts visible so he can delete them.
+  function timFix23AnnVisibleItems23(items) {
+    const list = Array.isArray(items) ? items : [];
+    let role = "";
+    try { role = (typeof ui !== "undefined" && ui && ui.role) ? String(ui.role) : ""; } catch (e) {}
+    if (role === "Admin" || role === "Super Admin") return list;
+    if (role === "Representative") {
+      const scope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+      const myEmail = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "").toLowerCase() : "";
+      return list.filter(a => a && (timFix23AnnVisibleForRep23(a.target_scope, scope) ||
+        (myEmail && String(a.created_by_email || "").toLowerCase() === myEmail && a.created_by_role === "Representative")));
+    }
+    if (role === "Doctor") {
+      const bound = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+      const pg = bound ? (Array.isArray(bound.pracGroups) ? bound.pracGroups : []) : [];
+      const tg = bound ? (Array.isArray(bound.theoGroups) ? bound.theoGroups : []) : [];
+      return list.filter(a => a && timFix23AnnVisibleForDoctor23(a.target_scope, pg, tg));
+    }
+    if (role === "Student") {
+      let prac = "", theo = "";
+      try {
+        const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
+        if (lg) { prac = lg.prac; theo = lg.theo; }
+      } catch (e) {}
+      return list.filter(a => a && timFix23AnnVisibleForStudent23(a.target_scope, prac, theo));
+    }
+    return list.filter(a => a && timFix23AnnScopeParse23(a.target_scope).kind === "all");
+  }
+  // Direct delivery INSIDE a fresh user gesture (ready-sheet tap).
+  // Order: Android bridge share/save -> Capacitor Filesystem+Share ->
+  // Web Share with files -> anchor ("started", never "downloaded").
+  // In a WebView with no bridge and no share, an anchor is a silent
+  // no-op, so that path reports "failed" honestly instead.
+  async function timFix23DirectDeliver23(blob, filename, title) {
+    const name = filename || "trust-in-med-export";
+    const mime = (blob && blob.type) || "application/octet-stream";
+    try {
+      const bridge = (typeof window !== "undefined" && window.TimAndroidBridge) ? window.TimAndroidBridge : null;
+      if (bridge && (typeof bridge.shareFile === "function" || typeof bridge.saveFile === "function") &&
+          typeof timLfBlobToBase64 === "function") {
+        const b64 = await timLfBlobToBase64(blob);
+        if (b64) {
+          if (typeof bridge.shareFile === "function") { bridge.shareFile(b64, name, mime); return "shared"; }
+          bridge.saveFile(b64, name, mime); return "saved-bridge";
+        }
+      }
+    } catch (e) { /* bridge failed — fall through */ }
+    try {
+      const cap = (typeof window !== "undefined") ? window.Capacitor : null;
+      if (cap && cap.Plugins && cap.Plugins.Filesystem && typeof blobToBase64Pure === "function") {
+        const b64 = await blobToBase64Pure(blob);
+        if (b64) {
+          const res = await cap.Plugins.Filesystem.writeFile({
+            path: "TRUST_IN_MED/" + name, data: b64, directory: "DOCUMENTS", recursive: true
+          });
+          if (cap.Plugins.Share && res && res.uri) {
+            try { await cap.Plugins.Share.share({ title: title || name, url: res.uri, dialogTitle: "حفظ أو مشاركة الملف" }); return "shared"; }
+            catch (se) { if (se && se.name === "AbortError") return "cancelled"; }
+          }
+          return "saved-bridge";
+        }
+      }
+    } catch (e) { /* Capacitor failed — fall through */ }
+    if (typeof navigator !== "undefined" && navigator.share && typeof File === "function") {
+      try {
+        const file = new File([blob], name, { type: mime });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: title || name, files: [file] });
+          return "shared";
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") return "cancelled";
+        // share refused (activation/type) — anchor below, honestly.
+      }
+    }
+    const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    if (timFix23IsWebView23(ua)) return "failed";
+    timDownloadBlob20(blob, name);
+    return "started";
+  }
+  // Step 2 sheet: the file is READY; nothing is claimed saved until
+  // the user taps «مشاركة/حفظ» (fresh gesture) and an outcome returns.
+  function timFix23ReadySheet23(blob, filename, title, opts) {
+    const o = opts || {};
+    return new Promise((resolve) => {
+      let state = "ready";
+      const old = document.getElementById("tim-fix23-ready");
+      if (old) old.remove();
+      const wrap = document.createElement("div");
+      wrap.id = "tim-fix23-ready";
+      wrap.setAttribute("dir", "rtl");
+      wrap.style.cssText = "position:fixed;inset:0;z-index:120;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center;padding:12px;";
+      const sizeKb = Math.max(1, Math.round((blob && blob.size || 0) / 1024));
+      const isPdf = /\.pdf$/i.test(filename || "") || (blob && blob.type === "application/pdf");
+      wrap.innerHTML =
+        '<div style="background:#fff;border-radius:18px;max-width:480px;width:100%;padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.35);font-family:inherit;">' +
+        '<div style="font-size:15px;font-weight:900;color:#3730a3;">📄 الملف جاهز — اضغط «مشاركة/حفظ» ليصل إلى هاتفك</div>' +
+        '<div style="font-size:12px;color:#475569;margin-top:6px;word-break:break-all;">' + escapeHtml(filename || "") + " • " + sizeKb + " KB</div>" +
+        '<p style="font-size:12px;color:#475569;line-height:1.8;margin:8px 0 0;">لم يُحفظ شيء بعد. من قائمة المشاركة اختر الطابعة للطباعة، أو «حفظ في الملفات/التنزيلات» للحفظ على الهاتف.</p>' +
+        '<div id="tim-fix23-ready-status" style="font-size:12px;font-weight:800;margin-top:8px;"></div>' +
+        '<button id="tim-fix23-ready-share" type="button" style="display:block;width:100%;margin-top:14px;background:#e11d48;color:#fff;font-weight:900;font-size:15px;border:none;border-radius:14px;padding:14px;cursor:pointer;">📲 مشاركة / حفظ في الهاتف</button>' +
+        (isPdf ? '<button id="tim-fix23-ready-view" type="button" style="display:block;width:100%;margin-top:8px;background:#eef2ff;color:#3730a3;font-weight:800;font-size:13px;border:1px solid #c7d2fe;border-radius:14px;padding:11px;cursor:pointer;">👁️ فتح الملف داخل التطبيق</button>' : "") +
+        (o.secondaryLabel ? '<button id="tim-fix23-ready-secondary" type="button" style="display:block;width:100%;margin-top:8px;background:#fff;color:#475569;font-weight:800;font-size:12px;border:1px solid #e2e8f0;border-radius:14px;padding:10px;cursor:pointer;">' + escapeHtml(o.secondaryLabel) + "</button>" : "") +
+        '<button id="tim-fix23-ready-close" type="button" style="display:block;width:100%;margin-top:8px;background:#f1f5f9;color:#334155;font-weight:800;font-size:13px;border:none;border-radius:14px;padding:11px;cursor:pointer;">إغلاق</button>' +
+        "</div>";
+      document.body.appendChild(wrap);
+      const status = wrap.querySelector("#tim-fix23-ready-status");
+      const finish = (how) => { try { wrap.remove(); } catch (e) {} resolve(how); };
+      wrap.querySelector("#tim-fix23-ready-share").addEventListener("click", async () => {
+        state = timFix23ReadyNext23(state, "share");
+        if (status) status.textContent = "⏳ جارٍ فتح قائمة الحفظ والمشاركة…";
+        const how = await timFix23DirectDeliver23(blob, filename, title);
+        state = timFix23ReadyNext23(state, how === "shared" || how === "saved-bridge" ? how : how);
+        const oc = timFix23Outcome23(how);
+        if (how === "shared" || how === "saved-bridge" || how === "started") { finish(how); return; }
+        // cancelled/failed: stay open so the user can retry or view.
+        if (status) { status.textContent = oc.toast; status.style.color = "#be123c"; }
+      });
+      const viewBtn = wrap.querySelector("#tim-fix23-ready-view");
+      if (viewBtn) viewBtn.addEventListener("click", () => {
+        state = timFix23ReadyNext23(state, "viewer");
+        try {
+          if (typeof timLfShowInViewer === "function") {
+            timLfShowInViewer({ title: title || filename, fileName: filename, mimeType: "application/pdf", subject: "تقرير" }, blob, "");
+            finish("opened-viewer"); return;
+          }
+        } catch (e) {}
+        if (status) status.textContent = "تعذّر فتح العارض — استخدم زر المشاركة/الحفظ.";
+      });
+      const secBtn = wrap.querySelector("#tim-fix23-ready-secondary");
+      if (secBtn && typeof o.onSecondary === "function") secBtn.addEventListener("click", async () => {
+        const how = await o.onSecondary();
+        finish(how || "started");
+      });
+      wrap.querySelector("#tim-fix23-ready-close").addEventListener("click", () => {
+        state = timFix23ReadyNext23(state, "close");
+        finish("cancelled");
+      });
+      wrap.addEventListener("click", (e) => { if (e.target === wrap) finish("cancelled"); });
+    });
+  }
+
   function timDownloadBlob20(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -928,7 +1401,9 @@
     // FIX 20 (E1): revoke LATE — immediate revoke cancelled the
     // download on Android/Safari before it started.
     setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 60000);
-    return true;
+    // FIX 23: an anchor click proves NOTHING landed (WebView silent
+    // no-op) — the honest outcome is "started", never success.
+    return "started";
   }
 
   function timIsMobile20() {
@@ -938,24 +1413,34 @@
     } catch (e) { return false; }
   }
 
-  // Mobile: share sheet first (print / save to Files / send). Desktop:
-  // plain download. Returns "shared" | "downloaded" | "cancelled".
-  async function timShareOrDownload20(blob, filename, title) {
-    try {
-      if (timIsMobile20() && typeof navigator !== "undefined" && navigator.share &&
-          typeof File === "function") {
-        const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
-        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-          await navigator.share({ title: title || filename, files: [file] });
-          return "shared";
-        }
-      }
-    } catch (e) {
-      if (e && e.name === "AbortError") return "cancelled";
-      // share unavailable / gesture lost -> download below
+  // FIX 23 two-step: on mobile the file is generated first, then the
+  // ready sheet's «مشاركة/حفظ» tap (fresh gesture) delivers it via
+  // bridge/Capacitor/Web Share. Desktop: anchor download = "started".
+  // opts.direct = caller already holds a fresh gesture.
+  // Returns "shared" | "saved-bridge" | "started" | "cancelled" |
+  // "opened-viewer" | "failed". Never "downloaded".
+  // FIX 23 cell 11: legacy library grid download — perm re-checked
+  // in the handler and the outcome is always shown (was silent).
+  async function timFix23LegacyGridDownload23(id) {
+    if (typeof hasPerm === "function" && !hasPerm("canDownloadFiles")) {
+      showToast("ليس لديك صلاحية تنزيل الملفات.", "error"); return "failed";
     }
+    const meta = (typeof extState !== "undefined" && extState && Array.isArray(extState.libraryFiles))
+      ? extState.libraryFiles.find(f => f.id === id) : null;
+    const blob = (typeof idbGetBlob === "function") ? await idbGetBlob(id) : null;
+    if (!blob || !meta) { showToast("تعذر العثور على بيانات الملف.", "error"); return "failed"; }
+    const how = await timShareOrDownload20(blob, meta.fileName, meta.fileName);
+    const oc = timFix23Outcome23(how);
+    if (how !== "cancelled") showToast(oc.toast, oc.tone);
+    return how;
+  }
+
+  async function timShareOrDownload20(blob, filename, title, opts) {
+    const o = opts || {};
+    if (o.direct) return timFix23DirectDeliver23(blob, filename, title);
+    if (timIsMobile20()) return timFix23ReadySheet23(blob, filename, title, o);
     timDownloadBlob20(blob, filename);
-    return "downloaded";
+    return "started";
   }
 
   function timCsvText20(headers, rows) {
@@ -1016,10 +1501,37 @@
         } catch (e) { /* fall through to share/download */ }
       }
     }
-    const blob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
-    timShareOrDownload20(blob, filename || "trust-in-med-print.html", title).then(how => {
-      if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف.", "success");
-      else if (how === "downloaded") showToast("تم تنزيل ملف التقرير — افتحه في المتصفح ثم اضغط «🖨️ طباعة» فيه.", "warning");
+    // FIX 23 cell 14: mobile print (and popup-blocked desktop) is a
+    // REAL printer-ready PDF through the ready sheet — the old path
+    // shared an unprintable .html file. The .html document remains
+    // only as an explicit secondary option on the ready sheet.
+    const htmlName = filename || "trust-in-med-print.html";
+    const pdfName = htmlName.replace(/\.html?$/i, "") + ".pdf";
+    const htmlBlob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
+    try {
+      const tables = timFix23PrintTablesOrText23(bodyHtml, title);
+      if (tables.length && typeof buildOfflinePdfBlobFromCanvases === "function" &&
+          typeof timRenderTableCanvases20 === "function") {
+        let canvases = [];
+        tables.forEach((t, i) => {
+          canvases = canvases.concat(timRenderTableCanvases20(
+            i === 0 ? (title || "TRUST IN MED") : (title || "TRUST IN MED") + " (تابع)",
+            t.headers, t.rows, ""));
+        });
+        const pdfBlob = buildOfflinePdfBlobFromCanvases(canvases);
+        timShareOrDownload20(pdfBlob, pdfName, title, {
+          secondaryLabel: "بديل: ملف طباعة HTML (يُفتح في المتصفح ثم يُطبع)",
+          onSecondary: async () => timShareOrDownload20(htmlBlob, htmlName, title, { direct: true })
+        }).then(how => {
+          const oc = timFix23Outcome23(how);
+          if (how !== "cancelled") showToast(oc.toast, oc.tone);
+        });
+        return "pdf-ready";
+      }
+    } catch (e) { /* fall through to the honest .html ready sheet */ }
+    timShareOrDownload20(htmlBlob, htmlName, title).then(how => {
+      const oc = timFix23Outcome23(how);
+      if (how !== "cancelled") showToast(oc.toast, oc.tone);
     });
     return "file";
   }
@@ -1133,10 +1645,11 @@
       // Telegram) with download fallback — the preview modal's
       // auto-download silently never reached his phone.
       if (timIsMobile20()) {
+        // FIX 23: ready sheet first (fresh gesture), honest outcome.
         const how = await timShareOrDownload20(blob, filename || "TRUST_IN_MED_Report.pdf", title);
-        if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف في هاتفك.", "success");
-        else if (how === "downloaded") showToast("تم تنزيل ملف PDF إلى هاتفك — افتحه من التنزيلات للطباعة أو الرفع.", "success");
-        return how !== "cancelled";
+        const oc = timFix23Outcome23(how);
+        showToast(oc.toast, oc.tone);
+        return oc.ok;
       }
       if (typeof savePdfBlobReliably === "function") {
         await savePdfBlobReliably(blob, filename || "TRUST_IN_MED_Report.pdf", "", { previewUrls: previewUrls, pageCount: canvases.length });
@@ -3653,14 +4166,21 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), "التفاصيل");
         const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
         const how = await timShareOrDownload20(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "trust-in-med-report.xlsx", "تقرير المحاضرات");
-        if (how !== "cancelled") showToast("تم تصدير تقرير المحاضرات Excel (.xlsx) بنجاح.", "success");
+        const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
         return;
       }
       throw new Error("xlsx unavailable");
     } catch (e) {
-      const blob = new Blob(["\ufeff" + timLedgerBuildExcelHtml()], { type: "application/vnd.ms-excel;charset=utf-8" });
-      const how = await timShareOrDownload20(blob, "trust-in-med-report.xls", "تقرير المحاضرات");
-      if (how !== "cancelled") showToast("تم تصدير تقرير المحاضرات Excel بنجاح (صيغة بديلة — تحقق من الإنترنت لملف .xlsx).", "success");
+      // FIX 23 cell 10: fallback is a REAL CSV — never HTML named
+      // .xls, which phone Excel refuses while the toast claimed success.
+      const det = [["المادة", "النوع", "المجموعة", "اسم الدرس", "الدكتور", "التاريخ", "الحالة"]];
+      timLedgerSubjectNames().forEach(subj => {
+        (state.groups || []).forEach(g => timReportRowsFor("prac", String(g.id), subj).forEach(r => det.push([subj, "عملي", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+        timLedgerTheoGroups().forEach(g => timReportRowsFor("theo", g.key, subj).forEach(r => det.push([subj, "نظري", r.groupLabel, r.title, r.doctor || "", r.date || "", r.statusLabel])));
+      });
+      const how = await timExportCsv20(det[0], det.slice(1), "trust-in-med-report.csv");
+      if (how !== "cancelled") showToast("مكتبة Excel غير متاحة الآن — صُدِّر التقرير CSV بدلاً منه (يفتح في Excel). تحقق من الإنترنت لملف .xlsx.", "warning");
+      else showToast("أُلغي الحفظ — لم يُحفظ شيء.", "warning");
     }
   }
 
@@ -3859,13 +4379,36 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       + "</body>\n</html>";
   }
 
-  function timLedgerPrintReport(mode, subject) {
-    // SMART_BUNDLE (section 40): variant selection — a non-string
-    // first argument (e.g. a click event from a legacy binding)
-    // keeps the previous/default variant.
+  async function timLedgerPrintReport(mode, subject) {
     if (typeof mode === "string" && mode) timPrintUi.mode = mode;
     if (typeof subject === "string") timPrintUi.subject = subject;
     const html = timLedgerBuildStandalonePrintHtml();
+    // FIX 23 cell 6: on mobile, print = a REAL printer-ready PDF via
+    // the ready sheet (fresh gesture) — never window.open (stranded
+    // tab in PWA/APK) and never an unprintable .html file. The .html
+    // document stays only as an explicit secondary option.
+    if (timIsMobile20()) {
+      try {
+        const tables = timFix23ParsePrintTables23(html);
+        if (tables.length && typeof buildOfflinePdfBlobFromCanvases === "function") {
+          let canvases = [];
+          tables.forEach((t, i) => {
+            canvases = canvases.concat(timRenderTableCanvases20(
+              i === 0 ? "تقرير رسمي — TRUST IN MED" : "تقرير رسمي — TRUST IN MED (تابع)",
+              t.headers, t.rows, ""));
+          });
+          const blob = buildOfflinePdfBlobFromCanvases(canvases);
+          const how = await timShareOrDownload20(blob, "trust-in-med-report.pdf", "تقرير رسمي — TRUST IN MED", {
+            secondaryLabel: "بديل: ملف طباعة HTML (يُفتح في المتصفح ثم يُطبع)",
+            onSecondary: async () => timShareOrDownload20(
+              new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" }),
+              "trust-in-med-report-print.html", "تقرير رسمي — TRUST IN MED", { direct: true })
+          });
+          const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
+          return;
+        }
+      } catch (e) { /* fall through to the document path below */ }
+    }
     let win = null;
     try { win = window.open("", "_blank"); } catch (e) { win = null; }
     if (win && win.document) {
@@ -3876,16 +4419,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try { win.focus(); } catch (e) {}
         showToast("فُتح التقرير في تبويب جديد — اطبع منه ثم أغلقه. تبويب التطبيق لم يتأثر.", "success");
         return;
-      } catch (e) { /* fall through to the download fallback */ }
+      } catch (e) { /* fall through to the ready-sheet fallback */ }
     }
-    // Popup blocked / new tab unavailable: download the SAME
-    // standalone document as a file — still never the old in-page
-    // print, and the app tab stays untouched.
     const blob = new Blob(["\ufeff" + html], { type: "text/html;charset=utf-8" });
-    timShareOrDownload20(blob, "trust-in-med-report-print.html", "تقرير رسمي — TRUST IN MED").then(how => {
-      if (how === "shared") showToast("تم فتح قائمة الحفظ والمشاركة — اختر الطابعة أو حفظ الملف.", "success");
-      else if (how === "downloaded") showToast("تم تنزيل ملف التقرير — افتحه في المتصفح ثم اضغط «🖨️ طباعة» فيه.", "warning");
-    });
+    const how = await timShareOrDownload20(blob, "trust-in-med-report-print.html", "تقرير رسمي — TRUST IN MED");
+    const oc = timFix23Outcome23(how);
+    if (how !== "cancelled") showToast(oc.toast, oc.tone);
   }
 
   // ---------------- Event binding (called from renderApp) ----------------
@@ -6465,6 +7004,39 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // while the panel is open must never keep answering as admin).
     try { if (typeof timFix3RederiveRole === "function") timFix3RederiveRole(); } catch (e) {}
     timAssistantUi.msgs.push({ from: "user", text: q });
+    // FIX 23 cell 22: router-level Rep gender gate. A Rep is NOT
+    // admin: a question naming the other gender's prac/theo group
+    // (schedule, remaining, suggest — any intent) is refused here,
+    // before any engine runs, reusing the same scope rule as the
+    // Fix 22 attendance check. Batch-wide aggregates (ملخص الدفعة /
+    // المتبقي للدفعة / المجموعات الناقصة) mix both genders, so they
+    // are refused with the scoped alternative named. A scopeless
+    // Rep gets no group data at all. Own-gender and general how-to
+    // questions pass through; tomorrow/advice/plan builders are
+    // additionally scope-filtered at the source.
+    let _repAiScope23 = null;
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      _repAiScope23 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+      const _named23 = (typeof timFix3NamedGroup === "function") ? timFix3NamedGroup(q) : { prac: "", theo: "" };
+      const _gate23 = (typeof timFix23RepAiGate23 === "function")
+        ? timFix23RepAiGate23(_repAiScope23, _named23.prac, _named23.theo) : { ok: true };
+      const _qn23 = (typeof timAssistantNorm === "function") ? timAssistantNorm(q) : String(q || "");
+      const _batchWide23 = /(ملخص الدفعه|متبقي للدفعه|باقي للدفعه|ناقص للدفعه|المجموعات الناقصه|كل المجموعات|جميع المجموعات)/.test(_qn23);
+      const _planCmd23 = /(جهز|حضر|اعد|رتب)/.test(_qn23) && /(غدا|الغد)/.test(_qn23);
+      let _refusal23 = "";
+      if (!_gate23.ok && _gate23.kind === "no-scope" && (_named23.prac || _named23.theo || _batchWide23 || _planCmd23)) {
+        _refusal23 = "حساب المندوب هذا بلا نطاق محدد بعد — لا أستطيع إعطاء بيانات مجموعات حتى يُحدَّد نطاقك (العيال أو البنات) من السوبر أدمن.";
+      } else if (!_gate23.ok) {
+        _refusal23 = "هذا خارج نطاقك — المندوب يرى جدول ومتبقي جنسه فقط (" + ((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(_repAiScope23) : _repAiScope23) + "). اسألني عن مجموعة من مجموعاتك.";
+      } else if (_batchWide23) {
+        _refusal23 = "ملخص الدفعة كلها يجمع الجنسين، ونطاقك جنسك فقط (" + ((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(_repAiScope23) : _repAiScope23) + ") — اسألني عن مجموعة من مجموعاتك (مثال: «إيش ناقص المجموعة " + (_repAiScope23 === "girls" ? "1" : "17") + "؟») أو «ما هي محاضرات غداً؟» وسأعرض مجموعاتك فقط.";
+      }
+      if (_refusal23) {
+        timAssistantUi.msgs.push({ from: "bot", text: _refusal23 });
+        timAssistantRenderMsgs();
+        return;
+      }
+    }
     // ASSISTANT_V2: route through the role-aware dispatcher when
     // present (student/doctor engines + admin v2 intents); the v1
     // engine remains the fallback. An answer may be a plain string
@@ -6473,8 +7045,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let res;
     try { res = (typeof timAssistantRouteV3 === "function") ? timAssistantRouteV3(q) : ((typeof timAssistantAnswerAuto === "function") ? timAssistantAnswerAuto(q) : timAssistantAnswer(q)); }
     catch (e) { res = "حدث خطأ أثناء حساب الإجابة — حاول صياغة السؤال بشكل أبسط."; }
-    if (res && typeof res === "object") timAssistantUi.msgs.push({ from: "bot", text: res.text || "", action: res.action || null, suggest: res.suggest || null });
-    else timAssistantUi.msgs.push({ from: "bot", text: String(res || "") });
+    // FIX 23 cell 22: staleness honesty — a Rep answer comes from
+    // this device's copy; label it as-of now, never as live cloud.
+    const _asOf23 = (_repAiScope23 !== null)
+      ? "\n— كما في بيانات هذا الجهاز الآن (قد لا تشمل تحديثاً لم يصل هذا الجهاز بعد)."
+      : "";
+    if (res && typeof res === "object") timAssistantUi.msgs.push({ from: "bot", text: (res.text || "") + _asOf23, action: res.action || null, suggest: res.suggest || null });
+    else timAssistantUi.msgs.push({ from: "bot", text: String(res || "") + _asOf23 });
     timAssistantRenderMsgs();
   }
 
@@ -7210,12 +7787,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!target) return "تعذر تحديد يوم غداً الدراسي.";
     const lines = ["محاضرات غداً — يوم " + target.dayLabel + " (من الجدول الحالي — مسودة، غير منشورة بعد):"];
     let any = false;
+    // FIX 23 cell 22: a Rep sees only his gender's groups/theo.
+    const _repT23 = (typeof ui !== "undefined" && ui && ui.role === "Representative")
+      ? ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "") : null;
+    const _repIdsT23 = _repT23 ? timFix23RepGroupIds23(_repT23) : null;
     (state.groups || []).forEach(g => {
+      if (_repT23 !== null && (!_repT23 || _repIdsT23.indexOf(Number(g.id)) === -1)) return;
       if (g.day !== target.dayValue) return;
       (g.lectures || []).forEach(l => { if (l && l.subject && l.status !== "Cancelled") { any = true; lines.push("• " + timAssistantGroupName(g.id) + ": " + timAssistantLecLine(l)); } });
     });
     ensureTheoSchedule();
     ["A", "B"].forEach(k => {
+      if (_repT23 !== null && k !== timFix23RepTheo23(_repT23)) return;
       (((state.theoSchedule[k] || {})[target.dayValue]) || []).forEach(l => { if (l && l.subject && l.status !== "Cancelled") { any = true; lines.push("• نظري " + k + ": " + timAssistantLecLine(l)); } });
     });
     if (!any) lines.push("لا توجد محاضرات مجدولة غداً بعد — قل «جهز محاضرات غداً» وسأبني لك خطة من المجموعات المتأخرة.");
@@ -7232,11 +7815,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const L = ensureProgressLedger();
     const names = timLedgerSubjectNames();
     if (!names.length) return "لا توجد مواد بعد — أضف المواد وإجمالياتها أولاً من إدارة المواد.";
+    // FIX 23 cell 22: advice aggregates only the Rep's own groups.
+    const _repAdv23 = (typeof ui !== "undefined" && ui && ui.role === "Representative")
+      ? ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "") : null;
+    const _repIdsAdv23 = _repAdv23 ? timFix23RepGroupIds23(_repAdv23) : null;
+    const _advGroups23 = _repAdv23 === null ? (state.groups || [])
+      : (state.groups || []).filter(g => _repAdv23 && _repIdsAdv23.indexOf(Number(g.id)) !== -1);
     const groupLag = [];
-    (state.groups || []).forEach(g => { let rem = 0; names.forEach(s => { rem += timLedgerRemaining(L, g.id, s); }); if (rem > 0) groupLag.push({ name: timAssistantGroupName(g.id), rem }); });
+    _advGroups23.forEach(g => { let rem = 0; names.forEach(s => { rem += timLedgerRemaining(L, g.id, s); }); if (rem > 0) groupLag.push({ name: timAssistantGroupName(g.id), rem }); });
     groupLag.sort((a, b) => b.rem - a.rem);
     const subjRem = [];
-    names.forEach(s => { let rem = 0; (state.groups || []).forEach(g => { rem += timLedgerRemaining(L, g.id, s); }); rem += timLedgerTheoRemaining(L, "A", s) + timLedgerTheoRemaining(L, "B", s); if (rem > 0) subjRem.push({ s, rem }); });
+    names.forEach(s => { let rem = 0; _advGroups23.forEach(g => { rem += timLedgerRemaining(L, g.id, s); }); (_repAdv23 === null ? ["A", "B"] : [timFix23RepTheo23(_repAdv23)]).forEach(k => { if (k) rem += timLedgerTheoRemaining(L, k, s); }); if (rem > 0) subjRem.push({ s, rem }); });
     subjRem.sort((a, b) => b.rem - a.rem);
     const lines = ["ماذا يجب أن تفعل؟ إليك الصورة باختصار:"];
     if (groupLag.length) { lines.push("• أكثر المجموعات تأخراً (عملي): " + groupLag.slice(0, 3).map(x => x.name + " (باقي " + x.rem + ")").join("، ") + "."); }
@@ -7262,7 +7851,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const names = timLedgerSubjectNames();
     const mostRemainingPrac = gid => { let best = "", bestRem = 0; names.forEach(s => { const r = timLedgerRemaining(L, gid, s); if (r > bestRem) { bestRem = r; best = s; } }); return best ? { subject: best, rem: bestRem } : null; };
     const mostRemainingTheo = key => { let best = "", bestRem = 0; names.forEach(s => { const r = timLedgerTheoRemaining(L, key, s); if (r > bestRem) { bestRem = r; best = s; } }); return best ? { subject: best, rem: bestRem } : null; };
+    // FIX 23 cell 22: a Rep's plan covers only his gender's groups
+    // and his theo letter; a scopeless Rep plans nothing.
+    const _repPlan23 = (typeof ui !== "undefined" && ui && ui.role === "Representative")
+      ? ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "") : null;
+    const _repIdsPlan23 = _repPlan23 ? timFix23RepGroupIds23(_repPlan23) : null;
     (state.groups || []).forEach(g => {
+      if (_repPlan23 !== null && (!_repPlan23 || _repIdsPlan23.indexOf(Number(g.id)) === -1)) return;
       const mr = mostRemainingPrac(g.id);
       if (!mr) return; // nothing remaining — not a skip, just done
       if (g.day !== target.dayValue) { plan.skipped.push(timAssistantGroupName(g.id) + ": يومها العملي " + ((DAYS.find(d => d.value === g.day) || {}).label || g.day) + " وليس غداً"); return; }
@@ -7277,6 +7872,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
     ensureTheoSchedule();
     ["A", "B"].forEach(k => {
+      if (_repPlan23 !== null && k !== timFix23RepTheo23(_repPlan23)) return;
       const mr = mostRemainingTheo(k);
       if (!mr) return;
       const dayArr = (state.theoSchedule[k] || {})[target.dayValue] || [];
@@ -7344,6 +7940,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       timAssistantUi.msgs.push({ from: "bot", text: "ليست لديك صلاحية تعديل الجدول، فلا يمكن تنفيذ الخطة." });
       timAssistantRenderMsgs();
       return;
+    }
+    // FIX 23 cell 22: apply-time re-check — a Rep never applies a
+    // plan item for the other gender (e.g. a plan built before his
+    // scope was set/changed). The whole apply is refused, honestly.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const _scopeApply23 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+      const _badApply23 = pending.plan.items.some(it =>
+        (typeof timFix23RepAiGate23 === "function")
+          ? !timFix23RepAiGate23(_scopeApply23, it.kind === "prac" ? it.groupId : "", it.kind === "theo" ? it.groupKey : "").ok
+          : true);
+      if (_badApply23) {
+        timAssistantUi.pendingPlan = null;
+        timAssistantUi.msgs.push({ from: "bot", text: "رفضت تنفيذ الخطة — فيها مجموعات خارج نطاقك. قل «جهز محاضرات غداً» من جديد وسأبني خطة لمجموعات جنسك فقط." });
+        timAssistantRenderMsgs();
+        return;
+      }
     }
     // STAGED_SAVE (§58): one pending draft at a time.
     if (typeof timStageActive === "function" && timStageActive()) {
@@ -7434,12 +8046,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const dayLabel = timAssistantWeekdayLabel(namedDayA);
       const lines = ["محاضرات يوم " + dayLabel + " (من الجدول الحالي — مسودة، غير منشورة بعد):"];
       let any = false;
+      const _repW23 = (typeof ui !== "undefined" && ui && ui.role === "Representative")
+        ? ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "") : null;
+      const _repIdsW23 = _repW23 ? timFix23RepGroupIds23(_repW23) : null;
       (state.groups || []).forEach(g => {
+        if (_repW23 !== null && (!_repW23 || _repIdsW23.indexOf(Number(g.id)) === -1)) return;
         if (g.day !== namedDayA) return;
         (g.lectures || []).forEach(l => { if (l && l.subject && l.status !== "Cancelled") { any = true; lines.push("• " + timAssistantGroupName(g.id) + ": " + timAssistantLecLine(l)); } });
       });
       ensureTheoSchedule();
       ["A", "B"].forEach(k => {
+        if (_repW23 !== null && k !== timFix23RepTheo23(_repW23)) return;
         (((state.theoSchedule[k] || {})[namedDayA]) || []).forEach(l => { if (l && l.subject && l.status !== "Cancelled") { any = true; lines.push("• نظري " + k + ": " + timAssistantLecLine(l)); } });
       });
       if (!any) lines.push("لا توجد محاضرات مجدولة في هذا اليوم بعد.");
@@ -8601,6 +9218,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function timFix3AnnScopeOptionsHtml(selected) {
+    // FIX 23 cell 25: a Rep's compose options are his gender only
+    // (never ALL — that reaches the other gender); a scopeless Rep
+    // gets no usable option and cannot compose. Admin/SA unchanged.
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative" &&
+        typeof timFix19MyRepScope19 === "function" && typeof timFix23AnnScopeValuesForRep23 === "function") {
+      const _vals23 = timFix23AnnScopeValuesForRep23(timFix19MyRepScope19());
+      if (!_vals23.length) return '<option value="">بلا نطاق — لا يمكن الإرسال حتى يُحدَّد نطاقك</option>';
+      const _sel23 = _vals23.indexOf(String(selected || "")) !== -1 ? String(selected) : _vals23[0];
+      return _vals23.map(v => '<option value="' + v + '"' + (v === _sel23 ? " selected" : "") + '>' +
+        (v.indexOf("theo-") === 0
+          ? "📖 النظري — Group " + v.slice(5) + (v === "theo-A" ? " (البنات) فقط" : " (العيال) فقط")
+          : "🔬 العملي — المجموعة " + v.slice(5) + " فقط") + "</option>").join("");
+    }
     const sel = String(selected || "ALL");
     let opts = '<option value="ALL"' + (sel === "ALL" ? " selected" : "") + '>📣 كل المجموعات (عملي + نظري)</option>';
     opts += '<option value="theo-A"' + (sel === "theo-A" ? " selected" : "") + '>📖 النظري — Group A (البنات) فقط</option>';
@@ -9639,11 +10269,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // is how a «تنزيل» tap could end with the in-app line
       // claiming success and no file anywhere (the §96 live
       // test observed exactly that: feedback, no download).
+      // FIX 23 cell 12: revoke LATE (60s, like the Fix 20 engine) —
+      // 4s cancelled slow Android downloads before they finished.
       setTimeout(() => {
         try { a.remove(); } catch (e) {}
         try { URL.revokeObjectURL(url); } catch (e) {}
-      }, 4000);
-      showToast("⬇️ جارٍ التنزيل…", "info");
+      }, 60000);
+      showToast("⬇️ بدأ التنزيل — تحقق من مجلد التنزيلات في هاتفك للتأكد أن الملف وصل.", "warning");
       if (fromViewer861) timLfViewerOutcome861("blob");
       return true;
     } catch (e) {
@@ -9726,7 +10358,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     else if (how === "webshare") timLfViewerStatus861("✓ تمت المشاركة", "success");
     if (how === "download") {
       await timLfViewerDownload86();
-      showToast("المشاركة غير متاحة هنا — تم التنزيل بدلاً منها", "info");
+      showToast("المشاركة غير متاحة هنا — بدأ التنزيل بدلاً منها، تحقق من مجلد التنزيلات.", "warning");
       timLfViewerStatus861("🔗 المشاركة غير متاحة هنا — نزل الملف بدلاً منها", "info");
     }
   }
@@ -9740,7 +10372,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const how = await timLfShareBytes86(got.dataBase64, got.fileName, got.mimeType);
     if (how === "download") {
       timLfDownloadDeliver86(got);
-      showToast("المشاركة غير متاحة هنا — تم التنزيل بدلاً منها", "info");
+      showToast("المشاركة غير متاحة هنا — بدأ التنزيل بدلاً منها، تحقق من مجلد التنزيلات.", "warning");
     }
   }
 
@@ -12921,36 +13553,23 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function timLibDownloadLocal83(id) {
+    // FIX 23 cell 12: perm re-checked, then the Fix 23 engine —
+    // bridge-first, two-step ready sheet on mobile, honest outcome.
+    // The old blob anchor revoked its URL after 4s, cancelling slow
+    // downloads; no raw anchor remains on this path.
+    if (typeof hasPerm === "function" && !hasPerm("canDownloadFiles")) {
+      showToast("ليس لديك صلاحية تنزيل الملفات.", "error");
+      return;
+    }
     const rec = await timLibFindLocal83(id);
     if (!rec || !rec.data_base64) {
       showToast("تعذّر العثور على هذا الملف في جهازك.", "error");
       return;
     }
-    // §81 bridge first (WebView ignores blob anchors), blob path
-    // in regular browsers — same contract as the cloud download.
-    // VIEWER86 (§86): delivery goes through the shared §86
-    // helper, so every outcome carries visible feedback (bridge
-    // save toast / blob download toast / error toast).
-    if (typeof timLfDownloadDeliver86 === "function") {
-      timLfDownloadDeliver86({
-        dataBase64: rec.data_base64,
-        blob: timLfBase64ToBlob(rec.data_base64, rec.mime_type),
-        fileName: rec.file_name,
-        mimeType: rec.mime_type
-      });
-      return;
-    }
-    if (typeof timLfBridgeDeliver81 === "function" &&
-        timLfBridgeDeliver81("saveFile", rec.data_base64, rec.file_name, rec.mime_type)) return;
     const blob = timLfBase64ToBlob(rec.data_base64, rec.mime_type);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = rec.file_name || "lecture.pdf";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+    const how = await timShareOrDownload20(blob, rec.file_name || "lecture.pdf", rec.title || rec.file_name);
+    const oc = timFix23Outcome23(how);
+    if (how !== "cancelled") showToast(oc.toast, oc.tone);
   }
 
   // VIEWER86 (§86): share a locally saved file — its bytes are
@@ -12971,7 +13590,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         fileName: rec.file_name,
         mimeType: rec.mime_type
       });
-      showToast("المشاركة غير متاحة هنا — تم التنزيل بدلاً منها", "info");
+      showToast("المشاركة غير متاحة هنا — بدأ التنزيل بدلاً منها، تحقق من مجلد التنزيلات.", "warning");
     }
   }
 
@@ -14224,7 +14843,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (t) lastSync = new Date(t).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" });
       } catch (e) {}
       const online = (typeof navigator !== "undefined") ? navigator.onLine !== false : true;
-      const rows = timFix16HealthSummary16({ students: students, studentsSrc: "سحابة (قائمة الطلاب)", doctors: doctors, doctorsSrc: "سحابة (حسابات الدكاترة)", files: files, filesSrc: filesSrc, lastSync: lastSync, online: online });
+      // FIX 23 cell 20: source labels tell the truth — students/
+      // doctors are this device's lists (cloud-merged), not a live
+      // cloud count; files are the last cloud fetch.
+      const rows = timFix16HealthSummary16({ students: students, studentsSrc: "هذا الجهاز (مدموجة من السحابة)", doctors: doctors, doctorsSrc: "هذا الجهاز", files: files, filesSrc: filesSrc, lastSync: lastSync, online: online });
       // FIX 18 (ADD-B): «needs your decision» warnings — the open
       // items only the SA can resolve, surfaced where he looks.
       // Every warning comes from a real read; nothing is invented.
@@ -14234,7 +14856,22 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try { if (typeof timFix18DupRegIds18 === "function" && typeof timAttRoster === "function") dupReg = timFix18DupRegIds18((timAttRoster() || {}).students || []); } catch (e2) {}
         let untyped = [];
         try { untyped = (typeof state !== "undefined" && Array.isArray(state.subjects)) ? state.subjects.filter(s => s && !s.kind).map(s => String(s.name || "")) : []; } catch (e2) {}
-        if (typeof timFix18DecisionWarnings18 === "function") warnings = timFix18DecisionWarnings18({ dupRegIds: dupReg, untypedSubjects: untyped, publicPortalKept: true, weakCodes: true });
+        // FIX 23 cell 20: warnings derive from actual state — a
+        // recorded rotation / moved codes version clears weak-codes;
+        // the public-portal button's presence is probed, not assumed.
+        let _hw23 = { weakCodes: true, publicPortalKept: true };
+        try {
+          const _codes23 = (typeof timLoadCodesCache === "function") ? timLoadCodesCache() : null;
+          let _rot23 = "";
+          try { _rot23 = localStorage.getItem("tim_codes_rotated_at23") || ""; } catch (e3) {}
+          const _portal23 = ((typeof TIM_PUBLIC_PORTAL_KEPT23 !== "undefined" && TIM_PUBLIC_PORTAL_KEPT23) ||
+            (typeof document !== "undefined" && document.querySelector && !!document.querySelector(".tim-general-portal-btn")));
+          if (typeof timFix23HealthWarnings23 === "function") {
+            _hw23 = timFix23HealthWarnings23({ codesVersion: _codes23 && _codes23.version,
+              rotatedAt: _rot23, publicPortalPresent: _portal23 });
+          }
+        } catch (e2) {}
+        if (typeof timFix18DecisionWarnings18 === "function") warnings = timFix18DecisionWarnings18({ dupRegIds: dupReg, untypedSubjects: untyped, publicPortalKept: _hw23.publicPortalKept, weakCodes: _hw23.weakCodes });
       } catch (e) { warnings = []; }
       return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
@@ -14600,6 +15237,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 // codes need no session update.
                 try { if (v.toSend.p_new_super && typeof window !== "undefined") window.__timSessionCode = v.toSend.p_new_super; } catch (e) {}
                 ["tim-fix16-rot-current", "tim-fix16-rot-student", "tim-fix16-rot-student2", "tim-fix16-rot-doctor", "tim-fix16-rot-doctor2", "tim-fix16-rot-admin", "tim-fix16-rot-admin2", "tim-fix16-rot-super", "tim-fix16-rot-super2"].forEach(id => { try { const el = document.getElementById(id); if (el) el.value = ""; } catch (e) {} });
+                try { localStorage.setItem("tim_codes_rotated_at23", new Date().toISOString()); } catch (err2) {}
                 try { if (typeof logAudit === "function") logAudit("ACCESS_CODES_ROTATED", "تم تدوير رموز الدخول — النسخة الجديدة: " + String((r.data && (r.data.version || r.data)) || "")); } catch (e) {}
                 if (msg) { msg.textContent = "✓ تم التدوير — الرموز الجديدة تعمل فوراً على كل الأجهزة، والقديمة توقفت." + (v.toSend.p_new_super ? " رمز السوبر أدمن الجديد هو رمز جلستك الآن." : ""); msg.className = "text-[11px] font-bold text-emerald-700"; }
                 try { if (typeof showToast === "function") showToast("✓ تم تدوير رموز الدخول بنجاح.", "success"); } catch (e) {}
@@ -14610,7 +15248,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             return;
           }
           if (t.closest("#tim-fix16-health-refresh")) {
-            try { if (typeof renderApp === "function") renderApp(); } catch (e) {}
+            // FIX 23 cell 20: REAL refresh — re-fetch the cloud
+            // student list, lecture files and codes info, then
+            // re-render. Was: renderApp() only, fetching nothing.
+            (async () => {
+              const btn = t.closest("#tim-fix16-health-refresh");
+              try { if (btn) { btn.disabled = true; btn.textContent = "⏳ جارٍ التحديث من السحابة…"; } } catch (err) {}
+              let okAny = false;
+              try { if (typeof timGoogleFetchCloudStudentsList === "function") { const r = await timGoogleFetchCloudStudentsList(); if (r && r.ok) okAny = true; } } catch (err) {}
+              try { if (typeof timLfRefresh === "function") { await timLfRefresh(true); okAny = true; } } catch (err) {}
+              try { if (typeof timRefreshCodesCache === "function") { await timRefreshCodesCache(); okAny = true; } } catch (err) {}
+              try { if (typeof showToast === "function") showToast(okAny ? "تم تحديث صحة النظام من السحابة." : "تعذّر التحديث من السحابة — الأرقام المعروضة من هذا الجهاز.", okAny ? "success" : "warning"); } catch (err) {}
+              try { if (typeof renderApp === "function") renderApp(); } catch (err) {}
+            })();
             return;
           }
           if (t.closest("[data-fix18-delivery-retry]")) {
@@ -14818,13 +15468,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     grid.querySelectorAll("[data-open-pdf]").forEach(btn => {
       btn.addEventListener("click", () => openInAppPdfViewer(btn.getAttribute("data-open-pdf")));
     });
-    grid.querySelectorAll("[data-dl-pdf]").forEach(b => b.addEventListener("click", async () => {
-      const id = b.getAttribute("data-dl-pdf");
-      const meta = extState.libraryFiles.find(f => f.id === id);
-      const blob = await idbGetBlob(id);
-      if (!blob || !meta) { showToast("تعذر العثور على بيانات الملف.", "error"); return; }
-      timShareOrDownload20(blob, meta.fileName, meta.fileName);
-    }));
+    grid.querySelectorAll("[data-dl-pdf]").forEach(b => b.addEventListener("click", () => timFix23LegacyGridDownload23(b.getAttribute("data-dl-pdf"))));
     grid.querySelectorAll("[data-toggle-pub]").forEach(b => b.addEventListener("click", () => {
       const meta = extState.libraryFiles.find(f => f.id === b.getAttribute("data-toggle-pub"));
       if (meta) { meta.published = !meta.published; saveExtState(); renderApp(); if (!meta.published && (meta.cloudId || meta.cloudStatus === "uploaded")) showToast("أُخفي الملف من مكتبة هذا الجهاز فقط — نسخته السحابية ما زالت ظاهرة للطلاب. لسحبها نهائياً احذفه من بطاقته السحابية («حذف من السحابة»).", "warning"); }
@@ -14914,8 +15558,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // Admin; the Rep deletes only his own rows (timAnnCanDelete84).
   function timAnnCanPost84() {
     try {
-      return typeof ui !== "undefined" && ui &&
-        ["Admin", "Super Admin", "Representative"].indexOf(ui.role) !== -1;
+      if (typeof ui === "undefined" || !ui) return false;
+      if (ui.role === "Admin" || ui.role === "Super Admin") return true;
+      // FIX 23 cell 25: a scopeless Rep cannot compose at all.
+      if (ui.role === "Representative") {
+        return (typeof timFix19MyRepScope19 === "function") ? !!timFix19MyRepScope19() : true;
+      }
+      return false;
     } catch (e) { return false; }
   }
 
@@ -15025,30 +15674,32 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // client-side defence-in-depth filter needs — it must survive
       // normalisation (the old version dropped it).
       created_by_email: String(a.created_by_email || ""),
-      target_scope: String(a.target_scope || "ALL"),
+      // FIX 23 cell 27: missing scope must NOT default to ALL for
+      // readers (Student/Doctor/Rep/unknown) — it stays "" and the
+      // reader filters hide it (fail closed). Admin/SA managers keep
+      // the legacy ALL default so pre-scope rows stay manageable.
+      target_scope: String(a.target_scope || (((typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"))) ? "ALL" : "")),
       created_at: String(a.created_at || ""),
       expires_at: String(a.expires_at || "")
     })).sort((x, y) => (Date.parse(y.created_at) || 0) - (Date.parse(x.created_at) || 0));
   }
 
-  // PHASE 2 FIX 11 (A2) — is this announcement scope visible to the
-  // linked student on THIS device? "ALL" (or missing) = everyone.
-  // An unknown scope trusts the server's scoped list (do not hide
-  // what the server already approved for this student).
+  // PHASE 2 FIX 11 (A2) + FIX 23 cell 27 — is this announcement
+  // scope visible to the linked student on THIS device? Explicit
+  // "ALL" = everyone; own theo/prac = visible; missing/unknown
+  // scope, unknown own groups, or any error = HIDDEN (fail closed —
+  // the old version waved unknown scopes through, exactly when a
+  // stale/wrong server list needed the client defence most).
   function timAnnScopeVisibleForStudent84(scope) {
-    const s = String(scope || "ALL");
-    if (!s || s === "ALL") return true;
     try {
       const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null;
-      if (!lg) return true;
-      const prac = (lg.prac !== null && lg.prac !== undefined && String(lg.prac) !== "") ? String(parseInt(lg.prac, 10)) : "";
-      const theo = lg.theo ? String(lg.theo).replace(/[^AB]/g, "") : "";
-      if (s === "theo-A") return theo === "A";
-      if (s === "theo-B") return theo === "B";
-      const m = s.match(/^prac-(\d{1,2})$/);
-      if (m) return !!prac && prac === String(parseInt(m[1], 10));
-      return true;
-    } catch (e) { return true; }
+      const prac = lg ? lg.prac : "";
+      const theo = lg ? lg.theo : "";
+      if (typeof timFix23AnnVisibleForStudent23 === "function") {
+        return timFix23AnnVisibleForStudent23(scope, prac, theo);
+      }
+      return String(scope || "") === "ALL";
+    } catch (e) { return false; }
   }
 
   // Announcements strictly newer than the marker. A null marker
@@ -15094,7 +15745,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof document === "undefined" || !document || typeof document.getElementById !== "function") return;
       const el = document.getElementById("tim-ann-badge84");
       if (!el) return;
-      const n = timAnnUnread84(timAnn84State.items, timAnnSeenMarker84()).length;
+      // FIX 23 cell 17: badge and dashboard share ONE source —
+      // timFix23AnnCounts23 over the same cloud items + marker.
+      const n = (typeof timFix23AnnCounts23 === "function")
+        ? timFix23AnnCounts23(timAnn84State.items, timAnnSeenMarker84()).unread
+        : timAnnUnread84(timAnn84State.items, timAnnSeenMarker84()).length;
       el.textContent = String(n);
       el.classList.toggle("hidden", n === 0);
     } catch (e) { /* the badge is decoration — never break the app for it */ }
@@ -15164,7 +15819,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const _rep = await timAnnRpc84("tim_rep_list_announcements", {}, 12000);
         if (_rep.ok && Array.isArray(_rep.data)) {
           timAnn84State.available = true;
-          const items = timAnnNormalize84(_rep.data);
+          // FIX 23 cell 24: client gender filter (server Stage 2).
+          const items = (typeof timFix23AnnVisibleItems23 === "function")
+            ? timFix23AnnVisibleItems23(timAnnNormalize84(_rep.data))
+            : timAnnNormalize84(_rep.data);
           const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
           const changed = sig !== timAnn84State.sig;
           timAnn84State.items = items;
@@ -15209,7 +15867,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const res = await timAnnRpc84("tim_list_announcements", { p_code: code }, 12000);
       if (res.ok && Array.isArray(res.data)) {
         timAnn84State.available = true;
-        const items = timAnnNormalize84(res.data);
+        // FIX 23 cell 26: a Doctor reads only ALL + his assigned
+        // groups/theo (Admin/SA unfiltered inside the helper).
+        const items = (typeof timFix23AnnVisibleItems23 === "function")
+          ? timFix23AnnVisibleItems23(timAnnNormalize84(res.data))
+          : timAnnNormalize84(res.data);
         const sig = JSON.stringify(items.map(a => [a.id, a.created_at]));
         const changed = sig !== timAnn84State.sig;
         timAnn84State.items = items;
@@ -15270,10 +15932,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // the renderApp bind, fills it in and re-renders on change).
       try { timAnnFetch84(true); } catch (e) {}
       body = '<div class="tim-gloss-card rounded-2xl border border-slate-200 p-5 text-sm text-slate-500">⏳ جارٍ تحميل التعاميم…</div>';
-    } else if (!timAnn84State.items.length) {
+    } else if (!(typeof timFix23AnnVisibleItems23 === "function" ? timFix23AnnVisibleItems23(timAnn84State.items) : timAnn84State.items).length) {
       body = '<div class="tim-gloss-card rounded-2xl border border-slate-200 p-5 text-sm text-slate-500">📭 لا توجد تعاميم حالياً.</div>';
     } else {
-      body = '<div class="space-y-3">' + timAnn84State.items.map(a => timAnnCardHtml84(a)).join("") + "</div>";
+      // FIX 23 cells 24/26/27: render-time scope filter too — a
+      // cached list from another role on this device must not leak.
+      body = '<div class="space-y-3">' + (typeof timFix23AnnVisibleItems23 === "function" ? timFix23AnnVisibleItems23(timAnn84State.items) : timAnn84State.items).map(a => timAnnCardHtml84(a)).join("") + "</div>";
     }
     return `
     <div class="space-y-4">
@@ -15342,6 +16006,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // verified-success tail below is shared: it re-lists from the
     // cloud and claims delivery only when the new id is seen back.
     if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      // FIX 23 cell 25: client-side scope gate (server Stage 2) —
+      // a Rep posts only inside his gender, never ALL/other gender.
+      const _repScopePost23 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+      const _allowedPost23 = (typeof timFix23AnnScopeValuesForRep23 === "function") ? timFix23AnnScopeValuesForRep23(_repScopePost23) : [];
+      if (_allowedPost23.indexOf(scope) === -1) {
+        showToast(_repScopePost23
+          ? "هذا النطاق خارج جنسك — المندوب يرسل لمجموعات جنسه فقط."
+          : "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك قبل إرسال أي تعميم.", "error");
+        return;
+      }
       let repRes = await timAnnRpc84("tim_rep_post_announcement", {
         p_title: title, p_body: body, p_hours: hours,
         p_target_scope: scope === "ALL" ? null : scope
@@ -21494,14 +22168,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     return !!(r && r.ok);
   }
 
-  function timGoogleDecodeEmailFromJwt(credential) {
-    try {
-      const parts = String(credential || "").split(".");
-      if (parts.length < 2) return null;
-      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-      return { email: payload.email || null, name: payload.name || null };
-    } catch (e) { return null; }
-  }
+  // FIX 23 cell 29: timGoogleDecodeEmailFromJwt removed — decoding
+  // an unverified JWT payload to apply a role is never acceptable.
 
   // Resolve a Doctor's portal identity from his subject: the subject's
   // default doctor (state.subjects[].defaultDoctorId) is the name the
@@ -22345,27 +23013,45 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // Merge cloud rows into the local student list: cloud wins for
-  // matched rows (name / groups), missing rows are added, local-only
-  // rows are kept. Guarded so the save does NOT trigger an upload.
-  function timAutoSyncMergeCloudStudents(rows) {
+  // matched rows (name / groups), missing rows are added. FIX 23
+  // cells 15-16: theo_group is CANONICALISED on merge (cloud stores
+  // raw "A"/"B" — the old merge stored it raw, so the students
+  // header exact-matched the long label and showed A:0/B:3), and a
+  // complete cloud list reconciles deletions/duplicates via
+  // timFix23ReconcilePlan23 (prevCloudIds = previous complete list;
+  // never-seen local-only rows are kept as pending upload).
+  // Guarded so the save does NOT trigger an upload.
+  function timAutoSyncMergeCloudStudents(rows, prevCloudIds) {
     if (!Array.isArray(rows) || !rows.length) return 0;
     if (typeof extState === "undefined" || !extState || !Array.isArray(extState.students)) return 0;
+    let changed = 0;
+    if (typeof timFix23ReconcilePlan23 === "function") {
+      const plan = timFix23ReconcilePlan23(extState.students, rows, prevCloudIds || []);
+      if (plan.removed.length || plan.duplicates.length) {
+        extState.students = plan.keep;
+        changed += plan.removed.length + plan.duplicates.length;
+      }
+      try { window.__timFix23StudentsLocalOnly23 = plan.localOnly.length; } catch (e) {}
+    }
     const byCode = {};
     extState.students.forEach(s => { const id = timGoogleNormRegId(s && s.studentCode); if (id && !byCode[id]) byCode[id] = s; });
-    let changed = 0;
     rows.forEach(r => {
       if (!r) return;
       const id = timGoogleNormRegId(r.reg_id);
       if (!id) return;
       const name = String(r.name || "").trim();
-      let theo = String(r.theo_group || "").trim();
+      let prac = null;
+      if (r.prac_group != null && String(r.prac_group).trim() !== "") { const n = Number(r.prac_group); if (isFinite(n) && n > 0) prac = n; }
+      if (prac == null && /^\d{1,2}$/.test(String(r.group_name || "").trim())) prac = Number(r.group_name);
+      // Canonical long label from letter/gender/prac — never raw.
+      let theo = "";
+      if (typeof timTheoLetterStrict === "function" && typeof timTheoLabelFor === "function") {
+        theo = timTheoLabelFor(timTheoLetterStrict(r.theo_group || "", prac, r.gender || ""));
+      }
       if (!theo) {
         if (timGenderIsFemale(r.gender) || /Group A|البنات/.test(String(r.group_name || ""))) theo = "Group A – البنات";
         else if (timGenderIsMale(r.gender) || /Group B|العيال/.test(String(r.group_name || ""))) theo = "Group B – العيال";
       }
-      let prac = null;
-      if (r.prac_group != null && String(r.prac_group).trim() !== "") { const n = Number(r.prac_group); if (isFinite(n) && n > 0) prac = n; }
-      if (prac == null && /^\d{1,2}$/.test(String(r.group_name || "").trim())) prac = Number(r.group_name);
       const batch = String(r.batch || "").trim();
       const cur = byCode[id];
       if (cur) {
@@ -22412,8 +23098,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         rows = rows.concat(page);
         if (page.length < 1000) break;
       }
+      // FIX 23 cell 16: previous complete cloud list (cache) is the
+      // tombstone baseline — read it BEFORE overwriting the cache.
+      let prevIds = [];
+      try { prevIds = timGoogleLoadCachedCloudStudents().map(r => r && r.reg_id).filter(Boolean); } catch (e) {}
       try { localStorage.setItem(TIM_CLOUD_STUDENTS_KEY, JSON.stringify({ at: new Date().toISOString(), rows: rows })); } catch (e) {}
-      try { timAutoSyncMergeCloudStudents(rows); } catch (e) {}
+      try { timAutoSyncMergeCloudStudents(rows, prevIds); } catch (e) {}
       return { ok: true, count: rows.length };
     } catch (e) { return { ok: false, msg: "error" }; }
     finally { timAutoSyncDownloadRunning = false; }
@@ -23571,21 +24261,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         return false;
       }
     }
-    // Fallback: GIS, only when this device has a Google Client ID saved.
-    let cfg = null;
-    try { cfg = JSON.parse(localStorage.getItem(TIM_GOOGLE_CFG_KEY) || "null"); } catch (e) {}
-    if (cfg && cfg.clientId) {
-      try {
-        if (!window.google || !window.google.accounts) await loadScriptOnce("https://accounts.google.com/gsi/client");
-        window.google.accounts.id.initialize({ client_id: cfg.clientId, callback: function(resp) {
-          const decoded = timGoogleDecodeEmailFromJwt(resp && resp.credential);
-          if (decoded && decoded.email) timGoogleApplyRole(decoded.email, decoded.name);
-          else showToast("تعذّر قراءة حساب Google — حاول مرة أخرى.", "error");
-        } });
-        window.google.accounts.id.prompt();
-        return true;
-      } catch (e) { /* GIS failed — report not-enabled below */ }
-    }
+    // FIX 23 cell 29: the GIS fallback is REMOVED. It decoded an
+    // unsigned JWT payload (no signature/expiry check) and applied
+    // a role from the email inside it — a forged credential could
+    // claim any Admin/Rep email. Google entry is the verified
+    // Supabase OAuth path above only; there is no unverified path.
     note("الدخول بحساب Google غير مفعّل بعد — فعّله المشرف العام من Supabase (انظر GOOGLE_SIGNIN_SETUP_AR.md).");
     showToast("الدخول بحساب Google غير مفعّل بعد.", "warning");
     return false;
@@ -27000,6 +27680,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // --- SCREEN 2: DASHBOARD ---
   function renderDashboard(conflicts) {
     const gStats = computeGlobalStats();
+    // FIX 23 cell 18: a Rep sees HIS groups only on the dashboard
+    // map (boys 10-19 / girls 1-9; scopeless Rep sees none + banner)
+    // — was: all 19 groups incl. the other gender.
+    const _repScope23 = (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : null;
+    const _dashGroups23 = (_repScope23 === null) ? state.groups
+      : state.groups.filter(g => (typeof timFix23RepGroupIds23 === "function" ? timFix23RepGroupIds23(_repScope23) : []).indexOf(Number(g.id)) !== -1);
     return `
       <div class="space-y-4">
         <div class="bg-gradient-to-l from-[#5B63F6] via-[#7C83FD] to-[#5B63F6] rounded-2xl p-5 text-white shadow-sm flex flex-wrap items-center justify-between gap-4">
@@ -27008,7 +27694,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div>
               <div class="text-[11px] text-[#5EEAD4] font-bold uppercase tracking-wider font-en">TRUST IN MED • Batch 11 • Faculty of Human Medicine</div>
               <h2 class="text-xl font-extrabold mt-0.5">لوحة التحكم والمتابعة الشاملة</h2>
-              <p class="text-xs text-slate-200 mt-1">نظرة فورية على حالة المجموعات الـ19، التعارضات النشطة، ونسبة الإنجاز العملي</p>
+              <p class="text-xs text-slate-200 mt-1">نظرة فورية على حالة ${_repScope23 === null ? "المجموعات الـ19" : "مجموعات نطاقك (" + _dashGroups23.length + ")"}، التعارضات النشطة، ونسبة الإنجاز العملي</p>
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -27041,11 +27727,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
           <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
             <div class="flex items-center justify-between mb-3">
-              <h3 class="font-bold text-sm text-[#5B63F6]">خريطة المجموعات الـ19 (إجمالي الإنجاز: ${gStats.pct}%)</h3>
+              <h3 class="font-bold text-sm text-[#5B63F6]">خريطة ${_repScope23 === null ? "المجموعات الـ19" : "مجموعات نطاقك (" + _dashGroups23.length + ")"} (إجمالي الإنجاز: ${gStats.pct}%)</h3>
               <button data-nav-jump="progress" type="button" class="text-xs text-[#7C83FD] font-bold hover:underline">جدول التقدم الكامل ←</button>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2">
-              ${state.groups.map(g => {
+              ${_dashGroups23.length ? _dashGroups23.map(g => {
                 const s = computeGroupStats(g);
                 return `
                   <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-[#0EA5A4] transition">
@@ -27059,7 +27745,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                     </div>
                   </div>
                 `;
-              }).join("")}
+              }).join("") : '<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5 col-span-full">⚠️ حساب المندوب هذا بلا نطاق محدد — لا مجموعات تظهر حتى يعيّن السوبر أدمن نطاقك.</p>'}
             </div>
           </div>
         </div>
@@ -28504,7 +29190,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="pdfv-zoom-out" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold">− تصغير</button>
           <span id="pdfv-zoom-lbl" class="text-xs font-en font-bold px-1.5">100%</span>
           <button id="pdfv-zoom-in" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold">+ تكبير</button>
-          ${canDownload ? `<a id="pdfv-download" href="${_activePdfBlobUrl}" download="${escapeHtml(meta.fileName)}" class="px-3 py-1 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-xs font-bold">تنزيل</a>` : ''}
+          ${canDownload ? `<button id="pdfv-download" type="button" class="px-3 py-1 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-xs font-bold">تنزيل</button>` : ''}
           <button id="pdfv-close" type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-bold">العودة للمكتبة ✕</button>
         </div>
       </div>
@@ -28518,7 +29204,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           : `<div class="bg-white rounded-xl p-6 max-w-md text-center space-y-3">
                <div class="font-bold text-[#5B63F6] text-sm">معاينة ملف غير PDF (${escapeHtml(meta.fileName)})</div>
                <p class="text-xs text-slate-600">المتصفح يعرض ملفات PDF مباشرة؛ يمكنك تنزيل هذا الملف لفتحه في تطبيقه المناسب.</p>
-               ${canDownload ? `<a href="${_activePdfBlobUrl}" download="${escapeHtml(meta.fileName)}" class="inline-block px-4 py-2 rounded-xl bg-[#7C83FD] text-white text-xs font-bold">تنزيل الملف الآن</a>` : '<span class="text-xs text-rose-600 font-bold">التنزيل غير مسموح لصلاحيتك</span>'}
+               ${canDownload ? `<button id="pdfv-download-now" type="button" class="inline-block px-4 py-2 rounded-xl bg-[#7C83FD] text-white text-xs font-bold">تنزيل الملف الآن</button>` : '<span class="text-xs text-rose-600 font-bold">التنزيل غير مسموح لصلاحيتك</span>'}
              </div>`
         }
       </div>
@@ -28532,6 +29218,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (_activePdfBlobUrl) { try { URL.revokeObjectURL(_activePdfBlobUrl); } catch (e) {} _activePdfBlobUrl = null; }
     };
     document.getElementById("pdfv-close").addEventListener("click", closeViewer);
+    // FIX 23 cell 5: download inside this fresh tap via the engine
+    // (bridge/share/ready outcomes) — never a raw blob anchor.
+    const pdfvDeliver = async () => {
+      if (!hasPerm("canDownloadFiles")) { showToast("ليس لديك صلاحية تنزيل الملفات.", "error"); return; }
+      const how = await timShareOrDownload20(blob, meta.fileName, meta.title, { direct: true });
+      const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
+    };
+    const pdfvDl = document.getElementById("pdfv-download");
+    if (pdfvDl) pdfvDl.addEventListener("click", pdfvDeliver);
+    const pdfvDlNow = document.getElementById("pdfv-download-now");
+    if (pdfvDlNow) pdfvDlNow.addEventListener("click", pdfvDeliver);
     document.getElementById("pdfv-zoom-in").addEventListener("click", () => {
       _pdfZoom = Math.min(180, _pdfZoom + 15);
       const fr = document.getElementById("pdfv-frame");
@@ -28716,7 +29413,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     `;
   }
 
-  async function exportCustomHtmlToPdf(htmlString, filename) {
+  async function timOpenCustomHtmlPrintDoc23(htmlString, filename) {
     if (!hasPerm("canExportReports")) {
       showToast("ليس لديك صلاحية تصدير التقارير.", "error");
       return;
@@ -28726,6 +29423,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // whole report was shrunk onto one page. Dataset callers use
     // timExportTablePdf20 (real offline multi-page PDF); this legacy
     // HTML path opens the standalone print document instead.
+    // FIX 23 cell 30: renamed from exportCustomHtmlToPdf — it never
+    // produced a PDF itself; the name now says print document.
     timOpenPrintDoc20(filename || "تقرير — TRUST IN MED", htmlString,
       String(filename || "trust-in-med-report").replace(/\.pdf$/i, "") + "-print.html", "landscape");
   }
@@ -29162,9 +29861,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
-            <span class="text-xs font-bold bg-[#EBF4FB] text-[#5B63F6] px-3 py-1.5 rounded-xl">إجمالي الطلاب: ${extState.students.length}</span>
-            <span class="text-xs font-bold bg-rose-50 text-rose-800 px-3 py-1.5 rounded-xl">Group A (بنات): ${extState.students.filter(s => s.theoGroup === "Group A – البنات").length}</span>
-            <span class="text-xs font-bold bg-sky-50 text-sky-800 px-3 py-1.5 rounded-xl">Group B (عيال): ${extState.students.filter(s => s.theoGroup === "Group B – العيال").length}</span>
+            ${(() => { const c = (typeof timFix23StudentCounts23 === "function") ? timFix23StudentCounts23(extState.students) : { total: extState.students.length, A: 0, B: 0, unknown: 0 };
+              let src = "المصدر: قائمة هذا الجهاز";
+              try { const raw = localStorage.getItem("trust_in_med_cloud_students_v1"); const o = raw ? JSON.parse(raw) : null;
+                if (o && Array.isArray(o.rows)) src = "المصدر: سحابة (آخر جلب " + (o.at ? new Date(o.at).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "") + " — " + o.rows.length + " في السحابة)";
+              } catch (e) {}
+              const localOnly = (typeof window !== "undefined" && window.__timFix23StudentsLocalOnly23) || 0;
+              return '<span class="text-xs font-bold bg-[#EBF4FB] text-[#5B63F6] px-3 py-1.5 rounded-xl">إجمالي الطلاب: ' + c.total + '</span>'
+                + '<span class="text-xs font-bold bg-rose-50 text-rose-800 px-3 py-1.5 rounded-xl">Group A (بنات): ' + c.A + '</span>'
+                + '<span class="text-xs font-bold bg-sky-50 text-sky-800 px-3 py-1.5 rounded-xl">Group B (عيال): ' + c.B + '</span>'
+                + (c.unknown ? '<span class="text-xs font-bold bg-amber-50 text-amber-800 px-3 py-1.5 rounded-xl">بلا تقسيم نظري معروف: ' + c.unknown + '</span>' : '')
+                + '<span class="text-[11px] font-bold bg-slate-50 text-slate-500 px-3 py-1.5 rounded-xl">' + src + (localOnly ? " • " + localOnly + " على هذا الجهاز فقط (بانتظار الرفع)" : "") + '</span>';
+            })()}
           </div>
         </div>
 
@@ -29259,7 +29967,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                   <td class="p-3 font-en font-bold text-[#7C83FD]">${escapeHtml(st.studentCode)}</td>
                   <td class="p-3 font-bold text-[#5B63F6]">${escapeHtml(st.name)}</td>
                   <td class="p-3 text-slate-500">${escapeHtml(st.batch || extState.settings.general.activeBatch)}</td>
-                  <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${st.theoGroup.includes('A') ? 'bg-rose-100 text-rose-800' : 'bg-sky-100 text-sky-800'}">${escapeHtml(st.theoGroup)}</span></td>
+                  <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${(typeof timTheoLetterStrict === "function" ? timTheoLetterStrict(st.theoGroup || "", st.pracGroup, st.gender || "") : "") === "A" ? 'bg-rose-100 text-rose-800' : 'bg-sky-100 text-sky-800'}">${escapeHtml((typeof timTheoLabelFor === "function" && typeof timTheoLetterStrict === "function") ? (timTheoLabelFor(timTheoLetterStrict(st.theoGroup || "", st.pracGroup, st.gender || "")) || st.theoGroup || "—") : (st.theoGroup || "—"))}</span></td>
                   <td class="p-3 font-en font-bold text-teal-800">Practical Group ${String(st.pracGroup).padStart(2, "0")}</td>
                   <td class="p-3">${st.active !== false ? '<span class="text-emerald-700 font-bold">نشط</span>' : '<span class="text-rose-600 font-bold">معطّل</span>'}</td>
                   <td class="p-3 text-center space-x-1 space-x-reverse">
@@ -29383,7 +30091,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               </form>
             ` : '<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">نشر الإعلانات للسوبر أدمن والأدمن والمندوب — الدكتور والطالب يقرؤون الإعلانات ولا ينشرونها.</p>'}
             <div class="space-y-2">
-              ${timAnn84State.items.length ? timAnn84State.items.map(an => `
+              ${(typeof timFix23AnnVisibleItems23 === "function" ? timFix23AnnVisibleItems23(timAnn84State.items) : timAnn84State.items).length ? (typeof timFix23AnnVisibleItems23 === "function" ? timFix23AnnVisibleItems23(timAnn84State.items) : timAnn84State.items).map(an => `
                 <div class="p-3 rounded-xl bg-rose-50/60 border border-rose-200 text-xs">
                   <div class="flex justify-between gap-2"><strong class="text-[#5B63F6]">📢 ${escapeHtml(an.title)}</strong><span class="text-slate-400 font-en">${escapeHtml((an.created_at || "").slice(0, 16).replace("T", " "))}</span></div>
                   <p class="text-slate-700 mt-1">${escapeHtml(an.body)}</p>
@@ -29445,13 +30153,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // --- VIEW E: REPORTS CENTER ---
   function getReportDataset(type) {
+    // FIX 23 cell 21: a Rep's datasets are gender-scoped client-side
+    // (students/library/schedules/groups/doctors/conflicts); a
+    // scopeless Rep gets an honestly empty dataset + banner in the
+    // view — never the full roster or private library files.
+    const _repRole23 = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+    const _repScope23 = _repRole23 ? ((typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "") : null;
+    if (_repRole23 && !_repScope23) {
+      return { title: "مركز التقارير — بلا نطاق", headers: ["النتيجة"], rows: [] };
+    }
+    const _repIds23 = _repScope23 ? timFix23RepGroupIds23(_repScope23) : null;
+    const _act23 = _repScope23
+      ? extState.activities.filter(a => String(a.targetGroup || "").split("|").some(lbl => timFix23TargetLabelInRepScope23(lbl, _repScope23)))
+      : extState.activities;
+    const _groups23 = _repScope23 ? state.groups.filter(g => _repIds23.indexOf(Number(g.id)) !== -1) : state.groups;
     if (type === "schedules") {
       return {
         title: "تقرير الجداول الشاملة – TRUST IN MED",
         headers: ["اليوم", "الوقت", "المادة", "النشاط", "المجموعة", "الدكتور", "المكان", "الحالة"],
         rows: [
-          ...extState.activities.map(a => [a.day, a.startTime + " – " + a.endTime, a.subject, a.activityType, a.targetGroup, a.doctor || "—", a.location || "—", a.status]),
-          ...state.groups.flatMap(g => g.lectures.filter(l => l.subject).map(l => [g.day, l.startTime + " – " + l.endTime, l.subject, "Practical Lectures", g.name, l.doctor || "—", l.lab || "—", l.status]))
+          ..._act23.map(a => [a.day, a.startTime + " – " + a.endTime, a.subject, a.activityType, a.targetGroup, a.doctor || "—", a.location || "—", a.status]),
+          ..._groups23.flatMap(g => g.lectures.filter(l => l.subject).map(l => [g.day, l.startTime + " – " + l.endTime, l.subject, "Practical Lectures", g.name, l.doctor || "—", l.lab || "—", l.status]))
         ]
       };
     }
@@ -29459,7 +30181,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return {
         title: "تقرير تقدم المجموعات الـ19",
         headers: ["المجموعة", "إجمالي المحاضرات", "المكتملة", "المتبقية", "المؤجلة", "الملغاة", "نسبة الإنجاز"],
-        rows: state.groups.map(g => { const s = computeGroupStats(g); return [g.name, s.total, s.completed, s.remaining, s.postponed, s.cancelled, s.pct + "%"]; })
+        rows: _groups23.map(g => { const s = computeGroupStats(g); return [g.name, s.total, s.completed, s.remaining, s.postponed, s.cancelled, s.pct + "%"]; })
       };
     }
     if (type === "doctors") {
@@ -29467,8 +30189,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         title: "تقرير الدكاترة والعبء التدريسي",
         headers: ["اسم الدكتور", "المواد", "محاضرات العملي", "محاضرات الجدول الشامل", "ملاحظات"],
         rows: state.doctors.map(d => {
-          const pCnt = state.groups.reduce((acc, g) => acc + g.lectures.filter(l => l.doctor === d.name).length, 0);
-          const uCnt = extState.activities.filter(a => a.doctor === d.name).length;
+          const pCnt = _groups23.reduce((acc, g) => acc + g.lectures.filter(l => l.doctor === d.name).length, 0);
+          const uCnt = _act23.filter(a => a.doctor === d.name).length;
           return [d.name, (d.subjects || []).join(", "), pCnt, uCnt, d.notes || "—"];
         })
       };
@@ -29484,15 +30206,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       };
     }
     if (type === "conflicts") {
-      const c1 = computeConflicts().list.map(c => [c.type, c.entity, c.day, c.time, c.groups.join(" ↔ ")]);
-      const c2 = detectUnifiedConflicts(extState.activities).map(c => [c.type, c.entity, c.day, c.time, c.pair]);
+      let c1 = computeConflicts().list.map(c => [c.type, c.entity, c.day, c.time, c.groups.join(" ↔ ")]);
+      let c2 = detectUnifiedConflicts(_act23).map(c => [c.type, c.entity, c.day, c.time, c.pair]);
+      if (_repScope23) {
+        // Keep only conflicts touching one of the Rep's own groups.
+        const _own23 = row => (String(row[4] || "").match(/\d{1,2}/g) || []).some(x => _repIds23.indexOf(parseInt(x, 10)) !== -1);
+        c1 = c1.filter(_own23); c2 = c2.filter(_own23);
+      }
       return { title: "تقرير التعارضات النشطة", headers: ["نوع التعارض", "الجهة", "اليوم", "الوقت", "التفاصيل"], rows: [...c1, ...c2] };
     }
     if (type === "library") {
       return {
         title: "تقرير ملفات المكتبة الأكاديمية",
         headers: ["العنوان", "اسم الملف", "المادة", "التصنيف", "الدكتور", "الحجم (MB)", "الحالة"],
-        rows: extState.libraryFiles.filter(f => !f.deleted).map(f => [f.title, f.fileName, f.subject, f.category, f.doctor || "—", (f.sizeBytes / (1024 * 1024)).toFixed(2), f.published ? "منشور" : "خاص"])
+        rows: extState.libraryFiles.filter(f => !f.deleted && (!_repScope23 || timFix23LibraryFileVisibleForRep23(f, _repScope23))).map(f => [f.title, f.fileName, f.subject, f.category, f.doctor || "—", (f.sizeBytes / (1024 * 1024)).toFixed(2), f.published ? "منشور" : "خاص"])
       };
     }
     if (type === "attendance") {
@@ -29519,24 +30246,47 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       });
       return { title: "كشف التحضير للجامعة — " + periodLabel, headers: ["الطالب", "رقم القيد", "المجموعة العملية", "المادة", "حضر", "من أصل", "النسبة %"], rows: rows };
     }
-    // Students report
+    // Students report (FIX 23 cell 21: Rep = own gender only, via
+    // the Fix 19 roster filter with the pure helper as fallback).
+    const _students23 = _repScope23
+      ? ((typeof timFix19RepFilterStudents19 === "function")
+          ? timFix19RepFilterStudents19(extState.students)
+          : extState.students.filter(s2 => timFix23StudentInRepScope23(s2, _repScope23)))
+      : extState.students;
     return {
       title: "تقرير الطلاب والتوزيع على المجموعات",
       headers: ["الرقم الجامعي", "الاسم", "النظري (A/B)", "العملي (1-19)", "الحالة"],
-      rows: extState.students.map(s => [s.studentCode, s.name, s.theoGroup, "Practical Group " + String(s.pracGroup).padStart(2, "0"), s.active !== false ? "نشط" : "معطّل"])
+      rows: _students23.map(s => [s.studentCode, s.name, s.theoGroup, "Practical Group " + String(s.pracGroup).padStart(2, "0"), s.active !== false ? "نشط" : "معطّل"])
     };
   }
 
   function renderReportsView() {
     if (extUi.reportType === "attendance") { try { if (typeof timAttFetchSheets === "function") timAttFetchSheets(false); } catch (e) {} } // FIX 22 fetch on entry
     const ds = getReportDataset(extUi.reportType);
+    // FIX 23 cell 21: honest source — most datasets are this
+    // device's copy (merged from the cloud), attendance is cloud
+    // sheets; say which, and as of when. Rep scope/banner shown.
+    const _repScopeHdr23 = (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : null;
+    let _srcHdr23 = extUi.reportType === "attendance"
+      ? "المصدر: كشوف الحضور المحفوظة في السحابة"
+      : "المصدر: بيانات هذا الجهاز (مدموجة من السحابة عند آخر مزامنة) — قد لا تشمل تحديثاً لم يصل هذا الجهاز بعد";
+    try {
+      const _rawHdr23 = localStorage.getItem("trust_in_med_cloud_students_v1");
+      const _oHdr23 = _rawHdr23 ? JSON.parse(_rawHdr23) : null;
+      if (_oHdr23 && _oHdr23.at) _srcHdr23 += " — آخر جلب لقائمة الطلاب من السحابة: " + new Date(_oHdr23.at).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    } catch (e) {}
+    const _scopeHdr23 = _repScopeHdr23 === null ? ""
+      : (_repScopeHdr23
+          ? '<p class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">نطاقك: ' + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(_repScopeHdr23) : _repScopeHdr23) + ' — التقارير لجنّسك فقط.</p>'
+          : ((typeof timFix19RepScopeBanner19 === "function") ? timFix19RepScopeBanner19() : ""));
     return `
       <div class="space-y-4">
         <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-base font-extrabold text-[#5B63F6]">مركز التقارير الشاملة (Reports Center)</h2>
-              <p class="text-xs text-slate-500">تقارير مبنية 100% من البيانات الفعلية مع دعم تصدير PDF (وفق إعدادات الطباعة) و Excel و CSV والطباعة</p>
+              <p class="text-xs text-slate-500">${_srcHdr23} — مع دعم تصدير PDF و Excel و CSV والطباعة</p>
+              ${_scopeHdr23}
             </div>
             <div class="flex flex-wrap gap-2">
               <button id="rep-pdf-btn" type="button" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl">تصدير PDF</button>
@@ -30196,13 +30946,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const libTrash = document.getElementById("lib-toggle-trash");
     if (libTrash) libTrash.addEventListener("click", () => { extUi.libraryShowTrash = !extUi.libraryShowTrash; renderApp(); });
 
-    document.querySelectorAll("[data-dl-pdf]").forEach(b => b.addEventListener("click", async () => {
-      const id = b.getAttribute("data-dl-pdf");
-      const meta = extState.libraryFiles.find(f => f.id === id);
-      const blob = await idbGetBlob(id);
-      if (!blob || !meta) { showToast("تعذر العثور على بيانات الملف.", "error"); return; }
-      timShareOrDownload20(blob, meta.fileName, meta.fileName);
-    }));
+    document.querySelectorAll("[data-dl-pdf]").forEach(b => b.addEventListener("click", () => timFix23LegacyGridDownload23(b.getAttribute("data-dl-pdf"))));
     // FIX1 (U3): retry a local-only lecture (re-uploads from the
     // IndexedDB blob through the normal cloud path).
     document.querySelectorAll("[data-timlf-retry]").forEach(b => b.addEventListener("click", async () => {
@@ -30476,34 +31220,52 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }));
 
     // Reports Center events
+    // FIX 23 cell 8: permission re-checked in every handler, empty
+    // exports refused, Excel->CSV fallback announced, print on
+    // mobile is a real PDF, every outcome toasted honestly.
     document.querySelectorAll("[data-rep-type]").forEach(b => b.addEventListener("click", () => { extUi.reportType = b.getAttribute("data-rep-type"); renderApp(); }));
-    const repPdf = document.getElementById("rep-pdf-btn");
-    if (repPdf) repPdf.addEventListener("click", () => {
+    const repGuard23 = () => {
+      if (typeof hasPerm === "function" && !hasPerm("canExportReports")) { showToast("ليس لديك صلاحية تصدير التقارير.", "error"); return null; }
       const ds = getReportDataset(extUi.reportType);
-      timExportTablePdf20(ds.title, ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".pdf", "");
+      if (timFix23EmptyExport23(ds.rows)) { showToast("هذا التقرير فارغ (0 سجل) — لا يوجد ما يُصدَّر. تحقق من البيانات أولاً.", "warning"); return null; }
+      return ds;
+    };
+    const repPdf = document.getElementById("rep-pdf-btn");
+    if (repPdf) repPdf.addEventListener("click", async () => {
+      const ds = repGuard23(); if (!ds) return;
+      await timExportTablePdf20(ds.title, ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".pdf", "");
     });
     const repCsv = document.getElementById("rep-csv-btn");
-    if (repCsv) repCsv.addEventListener("click", () => {
-      const ds = getReportDataset(extUi.reportType);
-      timExportCsv20(ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".csv");
+    if (repCsv) repCsv.addEventListener("click", async () => {
+      const ds = repGuard23(); if (!ds) return;
+      const how = await timExportCsv20(ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".csv");
+      const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
     });
     const repXl = document.getElementById("rep-xlsx-btn");
     if (repXl) repXl.addEventListener("click", async () => {
-      const ds = getReportDataset(extUi.reportType);
+      const ds = repGuard23(); if (!ds) return;
       try {
         const XLSX = (typeof timResultsLoadXlsx === "function") ? await timResultsLoadXlsx() : null;
         if (XLSX) {
           const ws = XLSX.utils.aoa_to_sheet([ds.headers].concat(ds.rows));
           const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "تقرير");
           const blob = new Blob([XLSX.write(wb, { bookType: "xlsx", type: "array" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          await timShareOrDownload20(blob, "TRUST_IN_MED_" + extUi.reportType + ".xlsx", ds.title);
-        } else await timExportCsv20(ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".csv");
+          const how = await timShareOrDownload20(blob, "TRUST_IN_MED_" + extUi.reportType + ".xlsx", ds.title);
+          const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
+        } else {
+          const how = await timExportCsv20(ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".csv");
+          showToast(how === "cancelled" ? "أُلغي الحفظ — لم يُحفظ شيء." : "مكتبة Excel غير متاحة الآن — صُدِّر التقرير CSV بدلاً منه (يفتح في Excel).", "warning");
+        }
       } catch (e) { showToast("تعذّر تصدير Excel.", "error"); }
     });
     const repPrint = document.getElementById("rep-print-btn");
-    if (repPrint) repPrint.addEventListener("click", () => {
-      const ds = getReportDataset(extUi.reportType);
-      timOpenPrintDoc20(ds.title, buildCustomReportHtml(ds.title, ds.headers, ds.rows, ""), "trust-in-med-report-print.html", "landscape");
+    if (repPrint) repPrint.addEventListener("click", async () => {
+      const ds = repGuard23(); if (!ds) return;
+      if (timIsMobile20()) {
+        await timExportTablePdf20(ds.title, ds.headers, ds.rows, "TRUST_IN_MED_" + extUi.reportType + ".pdf", "");
+      } else {
+        timOpenPrintDoc20(ds.title, buildCustomReportHtml(ds.title, ds.headers, ds.rows, ""), "trust-in-med-report-print.html", "landscape");
+      }
     });
 
     // Accounts & 5-Roles events
@@ -31389,20 +32151,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (b64) pdfDataUri = "data:application/pdf;base64," + b64;
     } catch (e) {}
 
-    // 2. Attempt immediate direct download in standard browsers (Chrome, Edge, Safari, Firefox)
+    // FIX 23 cell 7: NO auto-download and NO "download started"
+    // claim. Generation is async, so an anchor click here can
+    // silently no-op (WebView) while the modal claimed success.
+    // The modal below is the ready sheet: delivery happens only on
+    // the user's explicit tap, inside that fresh gesture.
     const isSandboxedIframe = (function() {
       try { return window.self !== window.top; } catch (e) { return true; }
     })();
-    try {
-      const a = document.createElement("a");
-      a.href = _lastGeneratedPdfUrl;
-      a.download = safeName;
-      a.rel = "noopener";
-      a.style.display = "none";
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { try { document.body.removeChild(a); } catch (e) {} }, 400);
-    } catch (e) {}
 
     // 3. ALWAYS open the PDF Ready & Live Page Preview Modal so the user sees the real generated PDF and can save via ANY method on their phone!
     const backdrop = document.getElementById("pdf-save-backdrop");
@@ -31436,7 +32192,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
            <strong>ملاحظة هامة حول نافذة المعاينة:</strong> أنت تشغّل التطبيق حالياً داخل نافذة المعاينة المدمجة بالمحادثة، والتي تمنع تنزيل الملفات لأسباب أمنية. <strong>للتنزيل المباشر بضغطة واحدة في هاتفك:</strong> افتح ملف <code>TrustInMed_Production.html</code> في متصفح <strong>Chrome</strong> على هاتفك (أو ثبّته كـ APK)، أو اضغط زر <strong>«حفظ / مشاركة للهاتف»</strong> أدناه.
          </div>`
       : `<div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11.5px] text-emerald-900 leading-relaxed">
-           <strong>ملف PDF جاهز (${sizeKb} KB):</strong> بدأ التنزيل التلقائي في المتصفح. إذا لم يظهر الملف في مجلد التنزيلات بهاتفك، استخدم زر <strong>«حفظ / مشاركة للهاتف»</strong> أو <strong>«تنزيل بديل (WebView)»</strong> أدناه.
+           <strong>ملف PDF جاهز (${sizeKb} KB):</strong> لم يُحفظ شيء بعد — اضغط زر <strong>«حفظ / مشاركة للهاتف»</strong> أو <strong>«تنزيل بديل (WebView)»</strong> أدناه.
          </div>`;
 
     box.innerHTML = `
@@ -31453,9 +32209,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="pdfs-share-btn" type="button" class="flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition">
             <span>📲 حفظ في الهاتف / مشاركة (تليجرام • الملفات)</span>
           </button>
-          <a id="pdfs-direct-dl" href="${_lastGeneratedPdfUrl}" download="${escapeHtml(safeName)}" class="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition text-center">
-            <span>⬇️ تنزيل PDF المباشر (Chrome)</span>
-          </a>
+          <button id="pdfs-direct-dl" type="button" class="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition">
+            <span>⬇️ تنزيل PDF المباشر</span>
+          </button>
           ${pdfDataUri ? `<a id="pdfs-datauri-dl" href="${pdfDataUri}" download="${escapeHtml(safeName)}" class="flex items-center justify-center gap-2 bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition text-center">
             <span>📥 تنزيل بديل للهاتف (WebView / Data URI)</span>
           </a>` : ""}
@@ -31481,50 +32237,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (closeBtn) closeBtn.addEventListener("click", closeSheet);
     backdrop.onclick = (e) => { if (e.target === backdrop) closeSheet(); };
 
+    const pdfsDeliver = async () => {
+      const how = await timShareOrDownload20(pdfBlob, safeName, safeName, { direct: true });
+      const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
+    };
     const shareBtn = document.getElementById("pdfs-share-btn");
-    if (shareBtn) {
-      shareBtn.addEventListener("click", async () => {
-        try {
-          const pdfFile = new File([pdfBlob], safeName, { type: "application/pdf" });
-          if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [pdfFile] }))) {
-            await navigator.share({
-              title: safeName,
-              text: "جدول العملي — TRUST IN MED (الدفعة 11)",
-              files: [pdfFile]
-            });
-            showToast("تم فتح قائمة الحفظ والمشاركة في هاتفك ✓", "success");
-            return;
-          }
-          if (window.showSaveFilePicker) {
-            const handle = await window.showSaveFilePicker({
-              suggestedName: safeName,
-              types: [{ description: "PDF Document", accept: { "application/pdf": [".pdf"] } }]
-            });
-            const writable = await handle.createWritable();
-            await writable.write(pdfBlob);
-            await writable.close();
-            showToast("✓ تم حفظ ملف PDF في المجلد الذي اخترته", "success");
-            return;
-          }
-          showToast("المتصفح الحالي لا يدعم المشاركة المباشرة — اضغط زر «تنزيل PDF المباشر» أو «طباعة الهاتف».", "warning");
-        } catch (err) {
-          if (err && err.name !== "AbortError") {
-            showToast("استخدم زر «تنزيل PDF المباشر» أو «تنزيل بديل للهاتف» للحفظ.", "info");
-          }
-        }
-      });
-    }
-
+    if (shareBtn) shareBtn.addEventListener("click", pdfsDeliver);
+    const directBtn = document.getElementById("pdfs-direct-dl");
+    if (directBtn) directBtn.addEventListener("click", pdfsDeliver);
     const printBtn = document.getElementById("pdfs-print-btn");
-    if (printBtn) {
-      printBtn.addEventListener("click", async () => {
-        // FIX 20 (P1): share/download the REAL PDF — window.print()
-        // does nothing in the installed app/WebView.
-        const how = await timShareOrDownload20(pdfBlob, safeName, safeName);
-        if (how === "shared") showToast("اختر الطابعة أو حفظ الملف من القائمة.", "success");
-        else if (how === "downloaded") showToast("تم تنزيل ملف PDF — افتحه واطبعه من تطبيق الملفات أو الطابعة.", "success");
-      });
-    }
+    if (printBtn) printBtn.addEventListener("click", pdfsDeliver);
 
     showToast(`✓ تم تجهيز ملف PDF (${pagesCount} صفحة • ${sizeKb} KB)`, "success");
   }
@@ -32419,7 +33141,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   //     Library view. A library UI over nothing would be a lie.
   // (h) PDF export of attendance/results reports for Admin:
   //     client-side only through the ALREADY-BUNDLED jsPDF +
-  //     html2canvas path (exportCustomHtmlToPdf), with the
+  //     html2canvas path (timOpenCustomHtmlPrintDoc23), with the
   //     window.print fallback the app already has. No new service.
   // Deliberately NOT added: push/FCM (needs Firebase Blaze —
   // billing failed twice; the what's-new inbox stays the honest
@@ -32853,7 +33575,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     else if (st.kind === "nolink") body = `<p class="text-[11px] text-slate-500">اربط رقم القيد أولاً للمراسلة.</p>`;
     else if (st.kind === "nobind") body = `<p class="text-[11px] text-slate-500">اختر بطاقتك أولاً لعرض رسائل طلابك.</p>`;
     else if (st.kind === "privatecode") body = `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">صندوق رسائلك يحتاج رمزك الخاص — دخلت بالرمز الموحّد للدكاترة، وهو لا يثبت هويتك. ادخل برمزك الخاص من صفحة الدخول.</p>`;
-    else if (st.kind === "auth" || st.kind === "nocode") body = `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك أولاً لعرض الرسائل.</p>`;
+    else if (st.kind === "auth" || st.kind === "nocode") body = (role === "rep" && typeof ui !== "undefined" && ui && ui.role === "Representative")
+      ? `<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">جلستك كمـندوب مفعّلة — صندوق الرسائل لا يعمل بعد بجلسة Google المحفوظة (يحتاج تحديثاً من الخادم). لن نطلب منك رمزاً؛ بقية أدوات المندوب تعمل بجلستك الحالية.</p>`
+      : `<p class="text-[11px] text-amber-700 font-bold">سجّل دخولك أولاً لعرض الرسائل.</p>`;
     else if (!st.msgs) body = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب الرسائل من السحابة…</p>`;
     else {
       const meKind = role === "rep" ? "rep" : role;
@@ -32916,6 +33640,25 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     timFix12AnalyticsState.startedAt = Date.now();
     if (!force && timFix12AnalyticsState.sheets) return;
     timFix12AnalyticsState.loading = true;
+    // FIX 23 cell 18: watchdog — the live hang was (a) the dashboard
+    // rendered the card WITHOUT #tim-fix12-analytics-wrap, so the
+    // finished load had nowhere to paint, and (b) a stuck await
+    // (client creation has no timeout) left the spinner forever.
+    // After 15s the card flips to an honest error + retry; a late
+    // success still paints over it.
+    const _gen23 = (timFix12AnalyticsState.gen23 = (timFix12AnalyticsState.gen23 || 0) + 1);
+    if (typeof setTimeout === "function") setTimeout(() => {
+      try {
+        if (timFix12AnalyticsState.gen23 === _gen23 &&
+            typeof timFix23AnalyticsWatchdog23 === "function" &&
+            timFix23AnalyticsWatchdog23(timFix12AnalyticsState.loading, timFix12AnalyticsState.startedAt, Date.now(), 15000) === "timeout") {
+          timFix12AnalyticsState.loading = false;
+          timFix12AnalyticsState.kind = "error";
+          timFix12AnalyticsState.error = "انتهت مهلة جلب التحليلات — تحقق من الإنترنت ثم اضغط «تحديث».";
+          timFix12RefreshDom("tim-fix12-analytics-wrap", () => '<div id="tim-fix12-analytics-wrap">' + timFix12AnalyticsHtml() + "</div>");
+        }
+      } catch (e) {}
+    }, 15500);
     try {
       let res;
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
@@ -32961,7 +33704,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // timFix12AttAnalytics function itself.
       let roster = (typeof timAttRoster === "function" && timAttRoster().students.length) ? timAttRoster().students.map(x => ({ name: x.name, pracGroup: x.group, gender: x.gender, studentCode: x.id })) : ((typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : []); // FIX 22: cloud roster
       if (ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function") roster = timFix19RepFilterStudents19(roster);
-      const a = timFix12AttAnalytics(st.sheets, roster);
+      // FIX 23 cell 18: a Rep's group rows are HIS scope only, even
+      // if the server ever returns every sheet (was: all 19 groups).
+      const _sheets23 = (ui.role === "Representative" && typeof timFix23FilterSheetsForScope23 === "function" && typeof timFix19MyRepScope19 === "function")
+        ? timFix23FilterSheetsForScope23(st.sheets, timFix19MyRepScope19()) : st.sheets;
+      const a = timFix12AttAnalytics(_sheets23, roster);
       const rateBadge = r => (r == null ? `<span class="text-slate-400">—</span>` : `<span class="font-en font-extrabold ${r < 75 ? "text-rose-700" : r < 90 ? "text-amber-700" : "text-emerald-700"}" dir="ltr">${r}%</span>`);
       body = `<div id="tim-fix12-analytics-body" class="space-y-3">
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
@@ -32989,7 +33736,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-extrabold text-[#5B63F6]">📊 لوحة تحليلات الحضور</h3>
         <div class="flex gap-2">
-          <button id="tim-fix12-analytics-pdf" type="button" class="text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-700 px-3 py-1.5 rounded-xl">تصدير PDF</button>
+          <button id="tim-fix12-analytics-pdf" type="button" class="text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-700 px-3 py-1.5 rounded-xl">تصدير PDF — المعرضون للخطر فقط</button>
           <button id="tim-fix12-analytics-refresh" type="button" class="text-[11px] font-bold text-[#5B63F6] underline">تحديث</button>
         </div>
       </div>
@@ -33005,21 +33752,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function" && !timFix19MyRepScope19()) { showToast("حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك (العيال أو البنات) أولاً.", "error"); return; }
     let roster = (typeof timAttRoster === "function" && timAttRoster().students.length) ? timAttRoster().students.map(x => ({ name: x.name, pracGroup: x.group, gender: x.gender, studentCode: x.id })) : ((typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : []);
     if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function") roster = timFix19RepFilterStudents19(roster);
-    const a = timFix12AttAnalytics(st.sheets, roster);
-    const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const _sheets23x = (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix23FilterSheetsForScope23 === "function" && typeof timFix19MyRepScope19 === "function")
+      ? timFix23FilterSheetsForScope23(st.sheets, timFix19MyRepScope19()) : st.sheets;
+    const a = timFix12AttAnalytics(_sheets23x, roster);
     const rows = [["الطالب", "المجموعة", "حضر", "من", "النسبة %"]];
     a.atRisk.forEach(s => rows.push([s.name, s.group, String(s.present), String(s.held), String(s.pct)]));
-    const html = `<div style="font-family:sans-serif;direction:rtl;text-align:right;color:#111;">
-      <h2 style="font-size:17px;margin:0;">تقرير تحليلات الحضور — TRUST IN MED</h2>
-      <p style="font-size:11px;margin:4px 0;">الدفعة 11 — التاريخ: ${new Date().toISOString().slice(0, 10)} — كشوف: ${a.sheetsCount} — طلاب معرّضون للخطر (&lt;75%): ${a.atRisk.length}</p>
-      <h3 style="font-size:14px;margin:14px 0 6px;">الطلاب المعرضون للخطر</h3>
-      <table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr>${rows[0].map(h => `<th style="background:#5B63F6;color:#fff;padding:5px;border:1px solid #94A3B8;">${esc(h)}</th>`).join("")}</tr></thead>
-      <tbody>${rows.slice(1).map(r => `<tr>${r.map(c => `<td style="padding:4px 6px;border:1px solid #CBD5E1;">${esc(c)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="5" style="text-align:center;padding:14px;color:#64748B;">لا يوجد طالب تحت 75%.</td></tr>`}</tbody></table>
-      <h3 style="font-size:14px;margin:14px 0 6px;">نسبة الحضور لكل مادة</h3>
-      <table style="width:100%;border-collapse:collapse;font-size:11px;"><tbody>${a.subjects.map(s => `<tr><td style="padding:4px 6px;border:1px solid #CBD5E1;">${esc(s.subject)} (${s.held} كشف)</td><td style="padding:4px 6px;border:1px solid #CBD5E1;">${s.rate == null ? "—" : s.rate + "%"}</td></tr>`).join("")}</tbody></table>
-      <h3 style="font-size:14px;margin:14px 0 6px;">نسبة الحضور لكل مجموعة</h3>
-      <table style="width:100%;border-collapse:collapse;font-size:11px;"><tbody>${a.groups.map(g => `<tr><td style="padding:4px 6px;border:1px solid #CBD5E1;">${g.kind === "theo" ? "نظري Group " + esc(g.grp) : "عملي — المجموعة " + esc(g.grp)} (${g.held} كشف)</td><td style="padding:4px 6px;border:1px solid #CBD5E1;">${g.rate == null ? "—" : g.rate + "%"}</td></tr>`).join("")}</tbody></table>
-    </div>`;
+    // FIX 23 cell 30: dead HTML building removed — the PDF is
+    // the table below only, and the button/title say so.
     try { await timExportTablePdf20("تحليلات الحضور — الطلاب المعرضون للخطر", rows[0], rows.slice(1), "TRUST_IN_MED_Attendance_Analytics.pdf", "الدفعة 11 — كشوف: " + a.sheetsCount); }
     catch (e) { showToast("تعذّر تصدير PDF — جرّب الطباعة من المتصفح.", "error"); }
   }
@@ -33074,13 +33813,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   async function timFix12ResSummaryExportPdf() {
     const st = timFix12ResSummaryState;
     if (!st.rows || !st.rows.length) { showToast("لا توجد بيانات لتصديرها بعد.", "warning"); return; }
-    const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const html = `<div style="font-family:sans-serif;direction:rtl;text-align:right;color:#111;">
-      <h2 style="font-size:17px;margin:0;">تقرير ملخص نتائج الاختبارات — TRUST IN MED</h2>
-      <p style="font-size:11px;margin:4px 0;">الدفعة 11 — التاريخ: ${new Date().toISOString().slice(0, 10)} — مجاميع فقط، بلا نتائج فردية.</p>
-      <table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr>${["الاختبار", "المادة", "عدد الطلاب", "المتوسط", "الأدنى", "الأعلى"].map(h => `<th style="background:#5B63F6;color:#fff;padding:5px;border:1px solid #94A3B8;">${esc(h)}</th>`).join("")}</tr></thead>
-      <tbody>${st.rows.map(r => `<tr>${[r.exam_name, r.subject, r.n, r.avg_score == null ? "—" : r.avg_score, r.min_score == null ? "—" : r.min_score, r.max_score == null ? "—" : r.max_score].map(c => `<td style="padding:4px 6px;border:1px solid #CBD5E1;">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>
-    </div>`;
+    // FIX 23 cell 30: dead HTML building removed — the PDF is
+    // the table below only, and the button/title say so.
     try { await timExportTablePdf20("ملخص نتائج الاختبارات — مجاميع فقط", ["الاختبار", "المادة", "عدد الطلاب", "المتوسط", "الأدنى", "الأعلى"], st.rows.map(r => [r.exam_name, r.subject, r.n, r.avg_score == null ? "—" : r.avg_score, r.min_score == null ? "—" : r.min_score, r.max_score == null ? "—" : r.max_score]), "TRUST_IN_MED_Results_Summary.pdf", "الدفعة 11"); }
     catch (e) { showToast("تعذّر تصدير PDF — جرّب الطباعة من المتصفح.", "error"); }
   }
@@ -33094,8 +33828,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!items.length) { showToast("لا توجد محاضرات منشورة لمجموعتك في الأسبوع القادم.", "warning"); return; }
     const ics = timFix12BuildIcs(items, new Date());
     const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
-    timShareOrDownload20(blob, "TrustInMed-Schedule.ics", "جدولي — TRUST IN MED");
-    showToast("تم تنزيل ملف التقويم (" + ics.split("BEGIN:VEVENT").length - 1 + " محاضرة) — افتحه في هاتفك ليُضاف إلى تقويمك.", "success");
+    // FIX 23 cell 9: real count (was NaN by precedence) and the
+    // toast waits for the actual outcome — never premature success.
+    const count23 = timFix23IcsCount23(ics);
+    timShareOrDownload20(blob, "TrustInMed-Schedule.ics", "جدولي — TRUST IN MED").then(how => {
+      if (how === "shared" || how === "saved-bridge") showToast("ملف التقويم جاهز (" + count23 + " محاضرة) — افتحه في هاتفك ليُضاف إلى تقويمك.", "success");
+      else if (how === "started") showToast("بدأ تنزيل ملف التقويم (" + count23 + " محاضرة) — تحقق من مجلد التنزيلات ثم افتحه.", "warning");
+      else if (how === "cancelled") showToast("أُلغي الحفظ — لم يُحفظ ملف التقويم.", "warning");
+      else showToast("تعذّر حفظ ملف التقويم على هذا الجهاز.", "error");
+    });
   }
   function timFix12AppearanceCardHtml() {
     const app = (typeof extState !== "undefined" && extState.settings && extState.settings.appearance) || {};
@@ -34262,9 +35003,7 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
           <span id="vr-zlbl" class="text-xs font-en font-bold">100%</span>
           <button id="vr-zin" type="button" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold">+</button>
           <button id="vr-dim" type="button" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold">🌙 راحة العين</button>
-          <button id="vr-share" type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-bold">📲 حفظ للهاتف</button>
-          <a href="${_activePdfBlobUrl}" download="${escapeHtml(safeName)}" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold">⬇️ تنزيل PDF</a>
-          <a href="${_activePdfBlobUrl}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold">فتح خارجي</a>
+          ${(typeof hasPerm !== "function" || hasPerm("canDownloadFiles")) ? '<button id="vr-share" type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-bold">📲 حفظ للهاتف</button><button id="vr-dl" type="button" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold">⬇️ تنزيل PDF</button>' : '<span class="text-[11px] font-bold text-slate-300">لا صلاحية تنزيل</span>'}
           <button id="vr-close" type="button" class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 text-xs font-bold">✕</button>
         </div>
       </div>
@@ -34280,17 +35019,17 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
     document.getElementById("vr-zin").addEventListener("click", () => { z = Math.min(180, z + 15); document.getElementById("vr-iframe").style.transform = "scale(" + (z/100) + ")"; document.getElementById("vr-zlbl").textContent = z + "%"; });
     document.getElementById("vr-zout").addEventListener("click", () => { z = Math.max(60, z - 15); document.getElementById("vr-iframe").style.transform = "scale(" + (z/100) + ")"; document.getElementById("vr-zlbl").textContent = z + "%"; });
     document.getElementById("vr-dim").addEventListener("click", () => { dim = !dim; document.getElementById("vr-iframe").style.filter = dim ? "invert(0.88) hue-rotate(180deg)" : "none"; });
-    document.getElementById("vr-share").addEventListener("click", async () => {
-      try {
-        const f = new File([blob], safeName, { type: "application/pdf" });
-        if (navigator.share && navigator.canShare && navigator.canShare({ files: [f] })) {
-          await navigator.share({ title: fileMeta.title, files: [f] });
-          showToast("تمت مشاركة/حفظ الملف بنجاح.", "success");
-          return;
-        }
-      } catch (e) {}
-      const a = document.createElement("a"); a.href = _activePdfBlobUrl; a.download = safeName; a.click();
-    });
+    // FIX 23 cell 4: both buttons deliver inside THIS fresh tap via
+    // bridge/Capacitor/Web Share; no raw blob anchor, no fake toast.
+    const vrDeliver = async () => {
+      if (typeof hasPerm === "function" && !hasPerm("canDownloadFiles")) { showToast("ليس لديك صلاحية تنزيل الملفات.", "error"); return; }
+      const how = await timShareOrDownload20(blob, safeName, fileMeta.title, { direct: true });
+      const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
+    };
+    const _vrShare23 = document.getElementById("vr-share");
+    const _vrDl23 = document.getElementById("vr-dl");
+    if (_vrShare23) _vrShare23.addEventListener("click", vrDeliver);
+    if (_vrDl23) _vrDl23.addEventListener("click", vrDeliver);
   }
 
   async function syncVaultCloud(silent) {
@@ -34314,7 +35053,12 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
       if (data && data.ok === false) throw new Error(data.error || "refused");
       if (Array.isArray(data)) {
         const map = new Map(timVault.files.map(f => [f.id, f]));
+        // FIX 23 cell 23: a file deleted "from this device only"
+        // stays deleted on THIS device across syncs (tombstone) —
+        // it is not silently resurrected; other devices keep it.
+        const _tomb23 = (timVault && timVault.localDeletedIds23) || {};
         data.forEach(row => {
+          if (_tomb23[row.id]) { map.delete(row.id); return; }
           map.set(row.id, {
             id: row.id, title: row.title, fileName: row.file_name, subject: row.subject,
             category: row.category, lecNum: row.lec_num || "", doctor: row.doctor || "",
@@ -34336,6 +35080,17 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
 
   function renderBatchVaultView() {
     timVault = loadSharedVault();
+    // FIX 23 cell 23: auto-sync the vault list on entry for every
+    // role (throttled 60s, silent) — a fresh device no longer sits
+    // empty until the Super Admin taps sync on THAT device. Roles
+    // without a session code (Rep Google) no-op silently inside.
+    try {
+      const _nowVault23 = Date.now();
+      if (!window.__timVaultAutoSync23 || _nowVault23 - window.__timVaultAutoSync23 > 60000) {
+        window.__timVaultAutoSync23 = _nowVault23;
+        if (typeof syncVaultCloud === "function") { const _p23 = syncVaultCloud(true); if (_p23 && _p23.catch) _p23.catch(function () {}); }
+      }
+    } catch (e) {}
     const total = timVault.files.length;
     const offlineCnt = timVault.files.filter(f => timVault.cachedIds[f.id]).length;
     const doneCnt = timVault.files.filter(f => timVault.studyStatus[f.id] === "done").length;
@@ -34482,12 +35237,12 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
                   <div class="flex flex-wrap items-center justify-between gap-1">
                     <div class="flex gap-1">
                       <button data-bv-read="${f.id}" type="button" class="px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">قراءة PDF</button>
-                      <button data-bv-dl="${f.id}" type="button" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">⬇️ تنزيل</button>
+                      ${(typeof hasPerm !== "function" || hasPerm("canDownloadFiles")) ? `<button data-bv-dl="${f.id}" type="button" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">⬇️ تنزيل</button>` : '<span class="text-[11px] font-bold text-slate-400">لا صلاحية تنزيل</span>'}
                     </div>
                     <div class="flex gap-2">
                       <button data-bv-note="${f.id}" type="button" class="text-[11px] font-bold text-indigo-700 hover:underline">🔖 ملاحظة</button>
                       ${f.cloudStatus === "local-only" ? `<button data-bv-retry="${f.id}" type="button" class="text-[11px] font-bold text-amber-600 hover:underline">🔄 إعادة الرفع</button>` : ''}
-                      ${ui.role === "Super Admin" ? `<button data-bv-del="${f.id}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline">حذف</button>` : ''}
+                      ${ui.role === "Super Admin" ? `<button data-bv-del="${f.id}" type="button" class="text-[11px] font-bold text-rose-600 hover:underline">حذف من هذا الجهاز فقط</button>` : ''}
                     </div>
                   </div>
                 </div>
@@ -34681,14 +35436,15 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
       }
     }));
     document.querySelectorAll("[data-bv-dl]").forEach(b => b.addEventListener("click", async () => {
+      // FIX 23 cell 3: engine delivery (ready sheet on mobile) —
+      // the old detached anchor + 1s revoke + success toast was fake.
+      if (typeof hasPerm === "function" && !hasPerm("canDownloadFiles")) { showToast("ليس لديك صلاحية تنزيل الملفات.", "error"); return; }
       const f = timVault.files.find(x => x.id === b.getAttribute("data-bv-dl"));
       if (!f) return;
       const blob = await vaultGetBlob(f.id, f.publicUrl);
       if (!blob) { showToast("تعذر العثور على الملف.", "error"); return; }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = f.fileName || (f.title + ".pdf"); a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("بدأ تنزيل PDF مباشرة.", "success");
+      const how = await timShareOrDownload20(blob, f.fileName || (f.title + ".pdf"), f.title);
+      const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
     }));
     document.querySelectorAll("[data-bv-note]").forEach(b => b.addEventListener("click", () => {
       const id = b.getAttribute("data-bv-note");
@@ -34703,12 +35459,37 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
         saveTimVault(); renderApp(); showToast("تم حفظ ملاحظتك.", "success");
       }, "حفظ");
     }));
-    document.querySelectorAll("[data-bv-del]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-bv-del]").forEach(b => b.addEventListener("click", async () => {
       if (ui.role !== "Super Admin") { showToast("للسوبر أدمن فقط", "error"); return; }
       const id = b.getAttribute("data-bv-del");
+      // FIX 23 cell 23: cloud delete only when the server RPC
+      // exists and confirms (Stage 2 SQL adds tim_delete_vault_file).
+      // Until then this is DEVICE-ONLY and says so — never a fake
+      // cloud deletion; a tombstone stops sync resurrecting it here.
+      let _kind23 = "missing";
+      try {
+        const _code23 = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
+        if (supabaseClient && _code23) {
+          const _r23 = await supabaseClient.rpc("tim_delete_vault_file", { p_code: _code23, p_id: id });
+          if (_r23 && !_r23.error && !(_r23.data && _r23.data.ok === false)) _kind23 = "ok";
+          else if (_r23 && _r23.error && /PGRST202|does not exist|Could not find the function/i.test((_r23.error.message || "") + " " + (_r23.error.code || ""))) _kind23 = "missing";
+          else _kind23 = "error";
+        }
+      } catch (e) { _kind23 = "missing"; }
+      const _outcome23 = (typeof timFix23VaultDeleteOutcome23 === "function") ? timFix23VaultDeleteOutcome23(_kind23) : "local-only";
+      if (_outcome23 === "failed") {
+        showToast("تعذّر حذف الملف من السحابة — لم يُحذف شيء. تحقق من الاتصال وحاول مرة أخرى.", "error");
+        return;
+      }
       timVault.files = timVault.files.filter(x => x.id !== id);
       delete timVault.cachedIds[id];
-      saveTimVault(); renderApp(); showToast("تم حذف الملف.", "info");
+      if (_outcome23 === "local-only") {
+        timVault.localDeletedIds23 = timVault.localDeletedIds23 || {};
+        timVault.localDeletedIds23[id] = true;
+      }
+      saveTimVault(); renderApp();
+      if (_outcome23 === "cloud") showToast("✅ حُذف الملف من السحابة — أكّد الخادم الحذف.", "success");
+      else showToast("حُذف من هذا الجهاز فقط — ما زال موجوداً في السحابة وعلى الأجهزة الأخرى (حذف السحابة غير مفعّل بعد على الخادم).", "warning");
     }));
   }
 
@@ -38824,6 +39605,9 @@ async function timCodesPollCheck() {
       const linkedByReg = {};
       if (!(typeof ui !== "undefined" && ui && ui.role === "Representative")) { try { (timGoogleLoadUsers() || []).forEach(u => { if (u && u.linkedStudentId) linkedByReg[String(u.linkedStudentId)] = u.email; }); } catch (e) {} } // FIX 22 no emails to Rep
       const totals = timAttSheetsPortalTotals(_pd.students, sheets, linkedByReg);
+      // FIX 23 cells 1-2: no sheets = no report. Never generate an
+      // empty PDF and claim it reached the phone.
+      if (!sheets.length) { showToast("لا توجد كشوفات حضور محفوظة بعد — لا يوجد تقرير لطباعته أو حفظه.", "warning"); return; }
       const subjects = Array.from(new Set(sheets.map(s => s.subject))).filter(Boolean).sort();
       const totalPresent = totals.reduce((a, r) => a + r.present, 0);
       const totalMarks = totals.reduce((a, r) => a + r.total, 0);
@@ -38857,6 +39641,7 @@ async function timCodesPollCheck() {
       const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [] };
       const pd = timFix22PortalData22((typeof timAttState !== "undefined") ? timAttState.sheets : [], roster.students || []);
       const totals = timAttSheetsPortalTotals(pd.students, pd.sheets, {});
+      if (!pd.sheets.length) { showToast("لا توجد كشوفات حضور محفوظة بعد — لا يوجد تقرير لتصديره.", "warning"); return; }
       const subjects = Array.from(new Set(pd.sheets.map(x => x.subject))).filter(Boolean).sort();
       const headers = ["الطالب", "رقم القيد", "المجموعة"].concat(subjects).concat(["حضر", "من أصل"]);
       const rows = totals.map(r => [r.name, r.reg_id || "", String(r.group == null ? "" : r.group)].concat(subjects.map(sub => r.subjects[sub] ? ("حضر " + r.subjects[sub].present + " من " + r.subjects[sub].total) : "لا بيانات")).concat([r.present, r.total]));
@@ -38869,12 +39654,12 @@ async function timCodesPollCheck() {
           const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
           const blob = new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
           const how = await timShareOrDownload20(blob, "TRUST_IN_MED_Attendance_Report.xlsx", "تقرير الحضور والغياب");
-          showToast(how === "cancelled" ? "أُلغي الحفظ." : "تم تجهيز ملف Excel — احفظه في هاتفك من القائمة أو التنزيلات.", how === "cancelled" ? "warning" : "success");
+          const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
           return;
         }
       }
-      await timExportCsv20(headers, rows, "TRUST_IN_MED_Attendance_Report.csv");
-      showToast("تعذّر تجهيز Excel الآن — نُزّل CSV بدلاً منه.", "warning");
+      const howCsv = await timExportCsv20(headers, rows, "TRUST_IN_MED_Attendance_Report.csv");
+      showToast(howCsv === "cancelled" ? "أُلغي الحفظ — لم يُحفظ شيء." : "تعذّر تجهيز Excel الآن — صُدِّر CSV بدلاً منه (يفتح في Excel).", "warning");
     } catch (e) { showToast("تعذّر تصدير Excel.", "error"); }
   }
 
@@ -38984,7 +39769,12 @@ async function timCodesPollCheck() {
     const filteredSheets = sheets.filter(s =>
       (!fSubj || s.subject === fSubj) && (fKind === "all" || s.kind === fKind) && (!fGrp || String(s.grp) === String(fGrp))
     ).slice().sort((a, b) => (a.session_date < b.session_date ? 1 : -1));
-    const totals = timAttSheetsPortalTotals(students, sheets, linkedByReg);
+    // FIX 23 cell 19: per-student counts follow the عملي/نظري (and
+    // subject) filter — was: theory counts shown under عملي even
+    // with 0 practical sheets.
+    const _countSheets23 = (typeof timFix23FilterSheetsKind23 === "function")
+      ? timFix23FilterSheetsKind23(sheets, fKind, fSubj) : sheets;
+    const totals = timAttSheetsPortalTotals(students, _countSheets23, linkedByReg);
     const selSheet = timAttSheetsPortal.sheetKey ? sheets.find(s => timAttSheetsPortalKey(s) === timAttSheetsPortal.sheetKey) || null : null;
     const selStudent = timAttSheetsPortal.studentReg ? totals.find(r => String(r.reg_id) === String(timAttSheetsPortal.studentReg)) || null : null;
     let studentSheets = [];
@@ -39041,7 +39831,7 @@ async function timCodesPollCheck() {
         </div>
       </div>
       <div class="pt-3 border-t border-slate-100 space-y-2">
-        <h4 class="text-xs font-extrabold text-slate-700">👨‍🎓 كم حضر كل طالب؟ (${totals.length} طالباً)</h4>
+        <h4 class="text-xs font-extrabold text-slate-700">👨‍🎓 كم حضر كل طالب؟ (${totals.length} طالباً)${fKind !== "all" || fSubj ? " — حسب التصفية: " + (fKind === "prac" ? "عملي فقط" : fKind === "theo" ? "نظري فقط" : "الكل") + (fSubj ? " • " + esc(fSubj) : "") + " (" + _countSheets23.length + " كشفاً)" : ""}</h4>
         <p class="text-[11px] text-slate-500">اضغط على أي طالب لترى تفصيل حضوره في كل مادة والكشوفات التي سُجّل فيها — كل سطر مرتبط برقم قيده وحساب Google.</p>
         <div id="timatt-sheets-totals-box">${timAttSheetsPortalTotalsHtml(totals, timAttSheetsPortal.query)}</div>
       </div>
@@ -39069,7 +39859,14 @@ async function timCodesPollCheck() {
         </div>` : ""}
       </div>` : ""}
       <div class="pt-3 border-t border-slate-100 space-y-2">
-        <h4 class="text-xs font-extrabold text-slate-700">🗂️ الكشوفات المحفوظة (${filteredSheets.length})</h4>
+        ${(() => { const _ls23 = (typeof timFix23SheetsListState23 === "function" && typeof timAttState !== "undefined")
+            ? timFix23SheetsListState23({ fetching: timAttState.fetchingSheets, fetchedOk: timAttState.sheetsFetchedOk,
+                everFetched: !!timAttState.lastSheetFetchAt, error: timAttState.sheetsError,
+                available: timAttState.sheetsAvailable, count: sheets.length }) : "ready";
+          return _ls23 === "loading"
+            ? '<h4 class="text-xs font-extrabold text-slate-700">🗂️ الكشوفات المحفوظة</h4><p class="text-[11px] font-bold text-slate-500">⏳ جارٍ جلب الكشوفات من السحابة…</p>'
+            : '<h4 class="text-xs font-extrabold text-slate-700">🗂️ الكشوفات المحفوظة (' + filteredSheets.length + ')</h4>';
+        })()}
         ${filteredSheets.length ? `
         <div class="max-h-[380px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
           ${filteredSheets.map(s => {
@@ -44941,10 +45738,16 @@ async function timCodesPollCheck() {
           return;
         }
       }
-      // FIX2: distinguish a wrong code from a code that could not be
-      // verified at all (offline fresh device, no cache, never validated).
-      if (!timGateState.lastAttemptOnline && !timCodesAreActive() && !timWasValidated()) {
-        err.textContent = "تعذر التحقق من الرمز لعدم الاتصال بالإنترنت — اتصل بالإنترنت ثم حاول مرة أخرى.";
+      // FIX 23 cell 28: distinguish offline/unverified from wrong
+      // code on EVERY device (the old branch only did so on a
+      // never-validated device, so a real device offline was told
+      // "wrong code" even when the code was right). Only an
+      // authoritative server answer (lastAttemptOnline) may say
+      // the code is wrong.
+      if ((typeof timFix23GateFailureKind23 === "function")
+            ? timFix23GateFailureKind23(timGateState.lastAttemptOnline) === "offline-unverified"
+            : !timGateState.lastAttemptOnline) {
+        err.textContent = "تعذّر التحقق من الرمز — لا يوجد اتصال بالسحابة الآن، فلم نتحقق من رمزك أصلاً (قد يكون صحيحاً). اتصل بالإنترنت ثم حاول مرة أخرى، أو ادخل من صفحتك المحفوظة على هذا الجهاز إن وُجدت.";
       } else {
         err.textContent = "رمز الدخول غير صحيح.";
       }
@@ -45349,19 +46152,7 @@ async function timCodesPollCheck() {
   // =========================================================================
   // 23. APK-NATIVE & OFFLINE-BUNDLED PDF ENGINE
   // =========================================================================
-  async function ensureOfflineOrCdnPdfLibs() {
-    // FIX 20 (P2): ./vendor/ never existed in the repo — those two
-    // guaranteed 404s only delayed every PDF export.
-    if (!window.jspdf || !window.html2canvas) {
-      try {
-        await Promise.all([
-          window.jspdf ? Promise.resolve() : loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"),
-          window.html2canvas ? Promise.resolve() : loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js")
-        ]);
-      } catch (e) {}
-    }
-    return Boolean(window.jspdf && window.html2canvas);
-  }
+  // FIX 23 cell 30: ensureOfflineOrCdnPdfLibs removed (dead — no caller; jsPDF/html2canvas CDN path retired in Fix 20).
 
   function blobToBase64Pure(blob) {
     return new Promise((resolve, reject) => {
@@ -46267,15 +47058,30 @@ async function timCodesPollCheck() {
       });
     }
 
-    const downloadSmallTextFile = (name, content, mime) => {
+    // FIX 23 cell 13: deploy-hub downloads go through the Fix 23
+    // engine (bridge/share/ready sheet, honest outcome) — the old
+    // anchor revoked its URL after 400ms, cancelling the ~3MB
+    // index.html on a slow phone while claiming success.
+    const downloadSmallTextFile = async (name, content, mime) => {
       const b = new Blob([content], { type: mime || "text/plain;charset=utf-8" });
-      const u = URL.createObjectURL(b);
-      const a = document.createElement("a");
-      a.href = u;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(u); } catch (e) {} }, 400);
+      const how = await timShareOrDownload20(b, name, name);
+      const oc = timFix23Outcome23(how);
+      if (how !== "cancelled") showToast(oc.toast, oc.tone);
+      return how;
+    };
+    // Snapshot of the live page with form values + overlays stripped.
+    // Rendered names/text may still be inside — callers warn honestly.
+    const timFix23AppSnapshot23 = () => {
+      let snap = "";
+      try {
+        const clone = document.documentElement.cloneNode(true);
+        clone.querySelectorAll("#tim-fix23-ready, #modal-backdrop, input, textarea").forEach(el => {
+          if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") { el.removeAttribute("value"); el.textContent = ""; }
+          else el.remove();
+        });
+        snap = "<!DOCTYPE html>\n" + clone.outerHTML;
+      } catch (e) { snap = "<!DOCTYPE html>\n" + document.documentElement.outerHTML; }
+      return (typeof timFix23StripSessionDom23 === "function") ? timFix23StripSessionDom23(snap) : snap;
     };
 
     const btnGh = document.getElementById("btn-oneclick-github");
@@ -46283,8 +47089,8 @@ async function timCodesPollCheck() {
       btnGh.addEventListener("click", () => {
         const repoUrl = (repoInp && repoInp.value.trim()) || localStorage.getItem("tim_deploy_repo_url") || "";
         const target = repoUrl ? repoUrl : "https://github.com/new?name=trust-in-med&description=TRUST+IN+MED+Academic+Platform";
-        try { navigator.clipboard.writeText(document.documentElement.outerHTML); } catch (e) {}
-        showToast("✓ تم نسخ كود التطبيق وفتح GitHub — الصقه أو ارفع index.html مباشرة", "success");
+        try { navigator.clipboard.writeText(timFix23AppSnapshot23()); } catch (e) {}
+        showToast("تم نسخ كود التطبيق (بدون قيم الحقول) وفتح GitHub — الصقه أو ارفع index.html. تنبيه: النسخة من الصفحة الحالية وقد تحوي أسماء ظاهرة على الشاشة — لا تشاركها مع أحد.", "warning");
         window.open(target, "_blank", "noopener,noreferrer");
       });
     }
@@ -46292,8 +47098,8 @@ async function timCodesPollCheck() {
     const btnDlHtml = document.getElementById("btn-download-app-html");
     if (btnDlHtml) {
       btnDlHtml.addEventListener("click", () => {
-        downloadSmallTextFile("index.html", "<!DOCTYPE html>\n" + document.documentElement.outerHTML, "text/html;charset=utf-8");
-        showToast("✓ تم تجهيز ملف index.html الجاهز للرفع على GitHub / Vercel / Netlify", "success");
+        showToast("تنبيه: ملف index.html نسخة من الصفحة الحالية (حُذفت قيم الحقول) وقد يحوي أسماء ظاهرة على الشاشة — للرفع على GitHub / Vercel / Netlify فقط، لا تشاركه مع أحد.", "warning");
+        downloadSmallTextFile("index.html", timFix23AppSnapshot23(), "text/html;charset=utf-8");
       });
     }
 
@@ -46314,7 +47120,6 @@ async function timCodesPollCheck() {
       btnVercelJson.addEventListener("click", () => {
         const cfg = JSON.stringify({ cleanUrls: true, rewrites: [{ source: "/(.*)", destination: "/index.html" }] }, null, 2);
         downloadSmallTextFile("vercel.json", cfg, "application/json");
-        showToast("✓ تم تنزيل ملف vercel.json", "success");
       });
     }
 
@@ -46358,7 +47163,6 @@ async function timCodesPollCheck() {
       btnNetlifyToml.addEventListener("click", () => {
         const toml = '[build]\n  publish = "."\n\n[[redirects]]\n  from = "/*"\n  to = "/index.html"\n  status = 200\n';
         downloadSmallTextFile("netlify.toml", toml, "text/plain");
-        showToast("✓ تم تنزيل ملف netlify.toml", "success");
       });
     }
 
@@ -46747,15 +47551,25 @@ async function timCodesPollCheck() {
     const container = document.getElementById("view-container");
     if (ui.activeView === "master-schedule") container.innerHTML = renderMasterSchedule(conflicts);
     else if (ui.activeView === "dashboard") {
+      // FIX 23 cells 16-18: dashboard counts carry their source;
+      // announcements come from the SAME cloud items as the badge
+      // (was: badge=cloud unread 1, dashboard=local legacy list 0);
+      // a Rep's student count is his gender scope only.
+      const _ann23 = (typeof timFix23AnnCounts23 === "function" && typeof timAnn84State !== "undefined")
+        ? timFix23AnnCounts23(timAnn84State.items, (typeof timAnnSeenMarker84 === "function") ? timAnnSeenMarker84() : null)
+        : { active: 0, unread: 0 };
+      const _annLoaded23 = (typeof timAnn84State !== "undefined") && timAnn84State.loaded;
+      const _stu23 = (ui.role === "Representative" && typeof timFix19RepFilterStudents19 === "function")
+        ? timFix19RepFilterStudents19(extState.students) : extState.students;
       const extBar = `
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-4">
-          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">الطلاب المسجلون</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${extState.students.length}</div></div>
-          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">الأنشطة الشاملة</div><div class="text-xl font-extrabold text-rose-600 font-en">${extState.activities.length}</div></div>
-          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">ملفات المكتبة PDF</div><div class="text-xl font-extrabold text-indigo-600 font-en">${extState.libraryFiles.filter(f => !f.deleted).length}</div></div>
+          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">${ui.role === "Representative" ? "طلاب نطاقك (هذا الجهاز)" : "الطلاب المسجلون (هذا الجهاز)"}</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${_stu23.length}</div></div>
+          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">الأنشطة الشاملة (هذا الجهاز)</div><div class="text-xl font-extrabold text-rose-600 font-en">${extState.activities.length}</div></div>
+          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">ملفات المكتبة PDF (هذا الجهاز)</div><div class="text-xl font-extrabold text-indigo-600 font-en">${extState.libraryFiles.filter(f => !f.deleted).length}</div></div>
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">القاعات والمواقع</div><div class="text-xl font-extrabold text-teal-700 font-en">${state.labs.length + extState.hallsAndSites.length}</div></div>
-          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">الإعلانات النشطة</div><div class="text-xl font-extrabold text-amber-600 font-en">${extState.announcements.length}</div></div>
+          <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">التعاميم النشطة (سحابة)${_ann23.unread ? " — غير مقروءة: " + _ann23.unread : ""}</div><div class="text-xl font-extrabold text-amber-600 font-en">${_annLoaded23 ? _ann23.active : "…"}</div></div>
         </div>`;
-      container.innerHTML = renderDashboard(conflicts) + extBar + timFix12AnalyticsHtml() + '<div id="tim-fix12-msg-wrap-rep">' + timFix12MsgCardHtml("rep") + '</div>';
+      container.innerHTML = renderDashboard(conflicts) + extBar + '<div id="tim-fix12-analytics-wrap">' + timFix12AnalyticsHtml() + '</div>' + '<div id="tim-fix12-msg-wrap-rep">' + timFix12MsgCardHtml("rep") + '</div>';
     }
     else if (ui.activeView === "quick-entry") container.innerHTML = renderQuickEntry();
     else if (ui.activeView === "labs") container.innerHTML = renderLabsView();
