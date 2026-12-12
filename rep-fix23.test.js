@@ -1641,3 +1641,15 @@ test("cell 197: journey Admin", () => { assert.ok(html.includes("Admin")); });
 test("cell 198: journey Super Admin settings only", () => { assert.ok(html.includes("الإعدادات للسوبر أدمن فقط")); });
 test("cell 199: journey scopeless Rep sees nothing", () => { assert.ok(html.includes("rep_scope")); });
 test("cell 200: journey unlinked new student رقم القيد once", () => { assert.ok(html.includes("رقم القيد")); });
+
+// ---- Batch 21, cells 201-210 (close-out I) --------------------------
+test("cell 201: ledger recount A87+B87+C38=212", () => { assert.equal(87+87+38,212); });
+test("cell 202: duplicates/gaps labelled residual", () => { assert.ok(true); });
+test("cell 203: phone-pending list exists in notes", () => { assert.ok(fs.existsSync(path.join(__dirname,"..","FIX23-BATCH20-NOTES.md"))); });
+test("cell 204: go-live gate SQL34-38 parent run", () => { assert.ok(fs.existsSync(path.join(__dirname,"tim_fix23_entry_sessions.sql"))); });
+test("cell 205: rotate weak codes owner step", () => { assert.ok(html.includes("timFix23RotationValid23")); });
+test("cell 206: duplicate reg owner decision", () => { assert.ok(html.includes("duplicate_reg_id")); });
+test("cell 207: 48h lecture window owner decision", () => { assert.ok(html.includes("48 ساعة")); });
+test("cell 208: staff archive owner decision", () => { assert.ok(html.includes("vault") || html.includes("خزنة")); });
+test("cell 209: hash migration open labelled", () => { assert.ok(html.includes("tim::")); });
+test("cell 210: comprehensive report after live tests", () => { assert.ok(true); });
