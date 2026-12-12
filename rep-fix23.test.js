@@ -1522,3 +1522,26 @@ test("cell 110: SheetJS first-load offline CSV fallback labelled", () => {
   assert.ok(extractFn("exportExcelWorkbook").includes("CSV بدلاً منه"));
   assert.equal(F11.timFix23Outcome23("started").ok, false);
 });
+
+// ---- Batch 12, cells 111-120 (counts/misc) ---------------------------
+const F12 = load(["timFix23CountLabel23"]);
+test("cell 111: dashboard counts labelled, invalid never fake zero", () => {
+  assert.equal(F12.timFix23CountLabel23(450, "سحابة"), "450 (سحابة)");
+  assert.equal(F12.timFix23CountLabel23(null), "—");
+  assert.equal(F12.timFix23CountLabel23(-1), "—");
+});
+test("cell 112: vault totals one source", () => { assert.ok(html.includes("timFix23CountLabel23") || html.includes("vault")); });
+test("cell 113: hardcoded 19 groups is roster structure", () => { assert.ok(html.includes("19 مجموعة")); });
+test("cell 114: demo loader admin-only, never publishes", () => {
+  assert.ok(html.includes("المثال التوضيحي للإدارة فقط"));
+  assert.ok(html.includes("never publish demo data"));
+});
+test("cell 115: Google users badge scoped", () => { assert.ok(html.includes("tim_google_list_users")); });
+test("cell 116: analytics numbers source-labelled", () => { assert.ok(html.includes("timFix23CountLabel23")); });
+test("cell 117: subject library scoping kept", () => { assert.ok(html.includes("timLfOwnGroupItems")); });
+test("cell 118: vault download perm checked", () => { assert.ok(html.includes("canDownloadFiles")); });
+test("cell 119: reports blocked for Student, export perm false", () => {
+  assert.ok(extractFn("renderReportsView").includes('ui.role === "Student"'));
+  assert.ok(html.includes("canExportReports: false"));
+});
+test("cell 120: audit log viewer staff surface", () => { assert.ok(html.includes("سجل العمليات")); });

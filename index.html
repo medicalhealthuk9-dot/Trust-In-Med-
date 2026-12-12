@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="caa729e19065" />
+  <meta name="tim-build" content="b59bbca018f8" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "caa729e19065";
+  const TIM_BUILD_ID = "b59bbca018f8";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -988,6 +988,11 @@
   function timFix23ApkBytesOk23(byteLength, contentType) {
     // APK is a zip: reject HTML error pages / truncated bodies.
     return Number(byteLength) > 100000 && !/text\/html/i.test(String(contentType || ""));
+  }
+  function timFix23CountLabel23(n, source) {
+    const v = (n === null || n === undefined || n === "") ? NaN : Number(n);
+    if (!isFinite(v) || v < 0) return "—";
+    return String(Math.floor(v)) + (source ? " (" + source + ")" : "");
   }
   function timFix23IsWebView23(ua) {
     // Pure: Android WebView markers ("; wv)" is the canonical one).
@@ -15205,7 +15210,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
-      "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false }
+      "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: false,  canAccessSettings: false }
     };
   }
   function timFix16EmptyPerms16() {
@@ -30888,6 +30893,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
     const btnLoadDemo = document.getElementById("btn-load-demo");
     if (btnLoadDemo) btnLoadDemo.addEventListener("click", () => {
+      if (ui.role !== "Super Admin" && ui.role !== "Admin") { showToast("المثال التوضيحي للإدارة فقط — لا يُحمَّل في حساب طالب/دكتور/مندوب.", "error"); return; }
       openModal("تحميل مثال توضيحي مؤقت", "سيتم تعبئة المجموعات 1–4 بمثال تبادل توضيحي للاختبار فقط (وليس جدولاً رسمياً)، مع إمكانية مسحه بضغطة زر. هل تريد المتابعة؟", loadTemporaryDemo, "تحميل المثال", "bg-amber-600 hover:bg-amber-700");
     });
     const btnResetAll = document.getElementById("btn-reset-all");
@@ -30934,7 +30940,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
-      "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false }
+      "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: false,  canAccessSettings: false }
     };
   }
 
@@ -32477,6 +32483,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function renderReportsView() {
+    if (typeof ui !== "undefined" && ui && ui.role === "Student") return '<div class="tim-gloss-card rounded-2xl border border-slate-200 p-6 text-center text-sm font-bold text-slate-600">مركز التقارير للإدارة والمندوب والدكتور — نتيجتك وحضورك في صفحتك الشخصية.</div>';
     if (extUi.reportType === "attendance") { try { if (typeof timAttFetchSheets === "function") timAttFetchSheets(false); } catch (e) {} } // FIX 22 fetch on entry
     const ds = getReportDataset(extUi.reportType);
     // FIX 23 cell 21: honest source — most datasets are this
