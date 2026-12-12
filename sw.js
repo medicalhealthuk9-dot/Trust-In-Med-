@@ -3,14 +3,19 @@
 // every ship), so asset updates can never serve stale forever.
 // The CDN shell (Tailwind/Lucide/Supabase/fonts) is cached too:
 // offline the app renders styled and iconed, not bare HTML.
-const TIM_SW_BUILD = '2e1d2174ee4a';
+const TIM_SW_BUILD = '9ba5414ee1f5';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
   'https://cdn.tailwindcss.com/3.4.17',
-  'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js',
-  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js',
   'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap'
+];
+// A3: SRI-pinned shell scripts must be precached in CORS mode — an
+// opaque cached response returned to an integrity+crossorigin
+// request fails the SRI/CORS check and the script never runs.
+const CDN_SHELL_CORS = [
+  'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js',
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js'
 ];
 const CDN_HOSTS = ['cdn.tailwindcss.com', 'unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
@@ -27,6 +32,8 @@ self.addEventListener('install', e => {
     // a CDN outage at install must never block the worker.
     await Promise.allSettled(CDN_SHELL.map(u =>
       fetch(u, { mode: 'no-cors' }).then(res => c.put(u, res)).catch(() => {})));
+    await Promise.allSettled(CDN_SHELL_CORS.map(u =>
+      fetch(u, { mode: 'cors' }).then(res => { if (res && res.ok) return c.put(u, res); }).catch(() => {})));
   })());
 });
 

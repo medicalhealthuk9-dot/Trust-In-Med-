@@ -21,8 +21,12 @@
   <meta name="theme-color" content="#5B63F6" />
   <meta name="tim-build" content="f3568883694e" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
+  <!-- A3 SRI: Lucide pinned below. Tailwind Play CDN sends no Access-Control-Allow-Origin
+       (verified live 2026-12-13), so an integrity+crossorigin script would be CORS-blocked;
+       it is allowlisted by host in the CSP instead. Google Fonts CSS varies by user-agent,
+       so it cannot carry a stable SRI hash either. -->
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
   <style>
     :root {
       --navy: #5B63F6;
@@ -911,19 +915,45 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "2e1d2174ee4a";
+  const TIM_BUILD_ID = "9ba5414ee1f5";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
   window.addEventListener('unhandledrejection', function(ev) { try { ev.preventDefault(); } catch (e) {} });
 
   // Lazy-load heavy external libraries only when needed (keeps APK boot instant & lightweight)
+  // A3 (2026-12-13) SRI pins, computed from the actual CDN files.
+  // pdf/worker/xlsx are fetched as text and evaluated, so they are
+  // hash-verified before eval (all mirrors + same-origin pdf copies
+  // are byte-identical); supabase/xlsx script-tag loads use the
+  // native integrity attribute. Bump a pin only with its version.
+  const TIM_SRI_A3 = {
+    supabase: "sha384-GFr3yTh5lJznCbZfpTtXnwboFsxqtTQoeTZCRHhE0579KrRmlCzen5AA8ohaB5ug",
+    xlsx: "sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw",
+    pdf: "sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e",
+    worker: "sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2"
+  };
+  // true = hash matches, false = tampered/wrong body (refuse it),
+  // null = SubtleCrypto unavailable (APK/file context, where the
+  // Vercel CSP headers do not apply either) — labelled fail-open
+  // rather than breaking the offline PDF viewer there.
+  async function timA3VerifyTextHash(text, expected) {
+    try {
+      if (!crypto || !crypto.subtle || typeof TextEncoder === "undefined") return null;
+      const digest = await crypto.subtle.digest("SHA-384", new TextEncoder().encode(String(text)));
+      const bytes = new Uint8Array(digest);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return ("sha384-" + btoa(bin)) === expected;
+    } catch (e) { return null; }
+  }
   const _loadedScripts = {};
-  function loadScriptOnce(url) {
+  function loadScriptOnce(url, integrity) {
     if (_loadedScripts[url]) return _loadedScripts[url];
     _loadedScripts[url] = new Promise(function(resolve, reject) {
       const el = document.createElement('script');
       el.src = url;
+      if (integrity) { el.integrity = integrity; el.crossOrigin = 'anonymous'; }
       el.async = true;
       el.onload = function() { resolve(true); };
       el.onerror = function() { reject(new Error('load failed')); };
@@ -11593,7 +11623,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   async function timLfLoadPdfText86(kind, skipCache) {
     if (!skipCache) {
       const cached = timLfCacheGet86(timLfCacheKey86(kind));
-      if (cached && timLfPdfTextValid86(cached, kind)) return { text: cached, fromCache: true, idx: -1 };
+      if (cached && timLfPdfTextValid86(cached, kind)) {
+        // A3: a cached copy whose hash no longer matches the pin is
+        // dropped and refetched, never evaluated.
+        const okCached = await timA3VerifyTextHash(cached, kind === "worker" ? TIM_SRI_A3.worker : TIM_SRI_A3.pdf);
+        if (okCached !== false) return { text: cached, fromCache: true, idx: -1 };
+      }
       if (cached) timLfCacheDrop86(timLfCacheKey86(kind));
     }
     const chain = kind === "worker" ? TIM_PDFJS86_WORKER_URLS : TIM_PDFJS86_LIB_URLS;
@@ -11613,6 +11648,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try {
         const text = await timLfFetchText86(urls[i], TIM_PDFJS86_TIMEOUT_MS);
         if (!timLfPdfTextValid86(text, kind)) throw new Error("invalid pdf.js text from " + urls[i]);
+        const okHash = await timA3VerifyTextHash(text, kind === "worker" ? TIM_SRI_A3.worker : TIM_SRI_A3.pdf);
+        if (okHash === false) throw new Error("pdf.js integrity mismatch from " + urls[i]);
         return { text: text, fromCache: false, idx: i };
       } catch (e) { lastErr = e; }
     }
@@ -20023,7 +20060,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return false;
     }
     if (!window.supabase || !window.supabase.createClient) {
-      try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"); } catch (e) {}
+      try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js", TIM_SRI_A3.supabase); } catch (e) {}
     }
     if (!window.supabase || !window.supabase.createClient) {
       if (!silent) showToast("مكتبة Supabase غير متوفرة حالياً (تحقق من الاتصال بالإنترنت).", "warning");
@@ -29115,7 +29152,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       let text = null;
       try {
         const c = timLfCacheGet86(TIM_XLSX18_CACHE_KEY);
-        if (c && c.length > 400000 && c.indexOf("XLSX") !== -1) text = c;
+        if (c && c.length > 400000 && c.indexOf("XLSX") !== -1 &&
+            (await timA3VerifyTextHash(c, TIM_SRI_A3.xlsx)) !== false) text = c;
         else if (c) timLfCacheDrop86(TIM_XLSX18_CACHE_KEY);
       } catch (e) {}
       if (!text) {
@@ -29123,7 +29161,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         for (let i = 0; i < TIM_XLSX18_URLS.length; i++) {
           try {
             const t = await timLfFetchText86(TIM_XLSX18_URLS[i], 12000);
-            if (t && t.length > 400000 && t.indexOf("XLSX") !== -1) { text = t; break; }
+            if (t && t.length > 400000 && t.indexOf("XLSX") !== -1 &&
+                (await timA3VerifyTextHash(t, TIM_SRI_A3.xlsx)) !== false) { text = t; break; }
             lastErr = new Error("bad body: " + TIM_XLSX18_URLS[i]);
           } catch (e) { lastErr = e; }
         }
@@ -34169,7 +34208,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (typeof timStudentsSyncToast === "function") await timStudentsSyncToast("تم استيراد " + added + " طالب من ملف CSV.");
         else showToast("تم استيراد " + added + " طالب من ملف CSV.", "success");
       } else {
-        if (!window.XLSX) { try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"); } catch (err) {} }
+        if (!window.XLSX) { try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js", TIM_SRI_A3.xlsx); } catch (err) {} }
         if (!window.XLSX) { showToast("استورد ملف CSV أو تحقق من الاتصال لتحميل مكتبة Excel.", "warning"); return; }
         const data = await file.arrayBuffer();
         const wb = window.XLSX.read(data);
@@ -39631,7 +39670,7 @@ async function timEnsureCodesClient() {
   if (supabaseClient) return true;
   if (!supabaseCfg || !supabaseCfg.url || !supabaseCfg.anonKey) return false;
   if (!window.supabase || !window.supabase.createClient) {
-    try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"); } catch (e) {}
+    try { await loadScriptOnce("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js", TIM_SRI_A3.supabase); } catch (e) {}
   }
   if (!window.supabase || !window.supabase.createClient) return false;
   try {
