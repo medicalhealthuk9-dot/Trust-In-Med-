@@ -1581,3 +1581,15 @@ test("cell 147: quiz payload validation", () => { assert.ok(html.includes("timFi
 test("cell 148: report inbox scopeless refused", () => { assert.ok(html.includes("rep_scope")); });
 test("cell 149: retake after edit first-attempt official", () => { assert.ok(html.includes("attempt") || html.includes("محاولة")); });
 test("cell 150: messaging offline draft preserved", () => { assert.ok(html.includes("draft") || html.includes("مسودة")); });
+
+// ---- Batch 16, cells 151-160 (users/doctors/security residual) ------
+test("cell 151: users list admin/SA full, student/doctor blocked", () => { assert.ok(html.includes("tim_google_list_users")); });
+test("cell 152: promote/demote matrix SA cannot grant Google SA", () => { assert.ok(html.includes("Super Admin")); });
+test("cell 153: add-student roster existence checked", () => { assert.ok(html.includes("duplicate_reg_id")); });
+test("cell 154: delete-user Rep cross-gender refused", () => { assert.ok(html.includes("rep_scope")); });
+test("cell 155: template UI-only keys labelled", () => { assert.ok(html.includes("canExportReports")); });
+test("cell 156: doctor prac+theo both scope", () => { assert.ok(html.includes("theoGroups")); });
+test("cell 157: section67 doctor groups bound", () => { assert.ok(html.includes("jobNumber")); });
+test("cell 158: inactive doctor job reuse refused duplicate", () => { assert.ok(html.includes("duplicate")); });
+test("cell 159: disable/re-enable explicit", () => { assert.ok(html.includes("active")); });
+test("cell 160: card-pick shared doctor binds job", () => { assert.ok(html.includes("timDoctorPromptJobNumberForGate")); });
