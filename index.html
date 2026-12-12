@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="0ab0697502b7" />
+  <meta name="tim-build" content="f3568883694e" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "0ab0697502b7";
+  const TIM_BUILD_ID = "f3568883694e";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1931,6 +1931,33 @@
       rows.push([c.type, c.entity, c.day, c.time, details]);
     });
     return rows;
+  }
+  // FIX 25 (live 2026-12-13): gender alone is NOT proof of Rep scope.
+  // A boy recorded in prac 1, or with no prac group, leaked into the
+  // boys Rep recipient list. Scope needs prac in range AND theo not
+  // contradicting; anything else fails closed until SA fixes the row.
+  function timFix25RecipientInRepScope25(r, scope) {
+    if (scope !== "boys" && scope !== "girls") return false;
+    if (!r) return false;
+    const prac = parseInt(String(r.prac == null ? "" : r.prac).trim(), 10);
+    if (isNaN(prac)) return false;
+    if (scope === "boys" && !(prac >= 10 && prac <= 19)) return false;
+    if (scope === "girls" && !(prac >= 1 && prac <= 9)) return false;
+    const theo = String(r.theo == null ? "" : r.theo).trim().toUpperCase();
+    if (theo && theo !== (scope === "boys" ? "B" : "A")) return false;
+    if (r.mailbox && r.mailbox !== scope) return false;
+    return true;
+  }
+  // FIX 25: Master editor groups — Rep own gender only, scopeless
+  // none, Admin/SA (and other staff views) all 19.
+  function timFix25MasterGroups25(groups) {
+    const list = Array.isArray(groups) ? groups : [];
+    const v = timFix24VisibleGroups24();
+    if (!v.rep) return list.slice();
+    return list.filter(g => v.pracIds.indexOf(Number(g && g.id)) !== -1);
+  }
+  function timFix25CanEditGroup25(groupId) {
+    return timFix24GroupVisible24("prac", groupId);
   }
   // FIX 24 B3: AI apply-time per-item re-validation (live grid via
   // conflictFn + intra-plan doctor/lab accumulator).
@@ -4269,7 +4296,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     ensureTheoSchedule();
     const editable = canEditSchedule();
     const T = state.theoSchedule;
-    const groupsHtml = timTheoGroupList().map(g => {
+    const groupsHtml = timTheoGroupList().filter(g => timFix24GroupVisible24("theo", g.key)).map(g => {
       const rows = DAYS.map(d => {
         const cells = T[g.key][d.value].map((lec, idx) => {
           const statusObj = STATUSES.find(s => s.value === lec.status) || STATUSES[0];
@@ -4337,7 +4364,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <i data-lucide="table-2" class="w-5 h-5 text-[#0EA5A4]"></i>
           <span>تنسيق الجدول النظري – Theoretical Schedule</span>
         </h2>
-        <p class="text-[11.5px] text-slate-500">محاضرات النظري لمجموعتي A (البنات) وB (العيال) — اضغط على أي خانة لإضافة محاضرة أو تعديلها. تُحفظ في نفس بيانات التطبيق وتُبثّ للطلاب عند الضغط على «نشر الجدول للطلاب».</p>
+        <p class="text-[11.5px] text-slate-500">محاضرات النظري لنطاقك فقط (المندوب يرى نظري جنسه وحده) — اضغط على أي خانة لإضافة محاضرة أو تعديلها. تُحفظ في نفس بيانات التطبيق وتُبثّ للطلاب عند الضغط على «نشر الجدول للطلاب».</p>
       </div>
       ${groupsHtml}
     `;
@@ -4345,6 +4372,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---------------- Theoretical lecture editor (compact modal) ------------
   function openTheoLectureEditor(groupKey, dayValue, slotIdx) {
+    if (!timFix24GroupVisible24("theo", groupKey)) { showToast("هذا النظري خارج نطاقك — لا يُعدَّل من حساب المندوب هذا.", "warning"); return; } // FIX 25
     if (!canEditSchedule()) {
       showToast("وضع القراءة فقط: لا يمكن تعديل الجدول النظري.", "warning");
       return;
@@ -19265,6 +19293,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // Slide-over Lecture Editor Drawer
   function openLectureDrawer(groupId, slotIdx) {
+    if (!timFix25CanEditGroup25(groupId)) { showToast("هذه المجموعة خارج نطاقك.", "warning"); return; } // FIX 25
     if (!canEditSchedule()) {
       showToast("وضع القراءة فقط: لا يمكن للطلاب تعديل الجدول الرسمي.", "warning");
       return;
@@ -29429,6 +29458,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function updateLectureField(groupId, slotIdx, field, value) {
+    if (!timFix25CanEditGroup25(groupId)) { showToast("هذه المجموعة خارج نطاقك — لا تُعدَّل من حساب المندوب هذا.", "warning"); renderApp(); return; } // FIX 25
     if (!canEditSchedule()) {
       showToast("وضع القراءة فقط: لا يمكن للطلاب تعديل الجدول الرسمي.", "warning");
       return;
@@ -29485,6 +29515,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function clearLecture(groupId, slotIdx) {
+    if (!timFix25CanEditGroup25(groupId)) return; // FIX 25
     if (!canEditSchedule()) return;
     const group = state.groups.find(g => g.id === groupId);
     if (!group) return;
@@ -29498,6 +29529,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function copyLecture(groupId, slotIdx) {
+    if (!timFix25CanEditGroup25(groupId)) return; // FIX 25
     const group = state.groups.find(g => g.id === groupId);
     if (!group) return;
     ui.clipboard = JSON.parse(JSON.stringify(group.lectures[slotIdx]));
@@ -29506,6 +29538,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function pasteLecture(groupId, slotIdx) {
+    if (!timFix25CanEditGroup25(groupId)) return; // FIX 25
     if (!canEditSchedule() || !ui.clipboard) return;
     const group = state.groups.find(g => g.id === groupId);
     if (!group) return;
@@ -29517,6 +29550,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function duplicateLectureNext(groupId, slotIdx) {
+    if (!timFix25CanEditGroup25(groupId)) return; // FIX 25
     if (!canEditSchedule()) return;
     const group = state.groups.find(g => g.id === groupId);
     if (!group) return;
@@ -29531,7 +29565,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       saveState();
       renderApp();
       showToast("تم تكرار المحاضرة للفترة التالية تلقائياً.", "success");
-    } else if (groupId < 19) {
+    } else if (groupId < 19 && timFix25CanEditGroup25(groupId + 1)) { // FIX 25
       const nextGroup = state.groups.find(g => g.id === groupId + 1);
       if (nextGroup) {
         nextGroup.lectures[slotIdx] = JSON.parse(JSON.stringify(group.lectures[slotIdx]));
@@ -29544,6 +29578,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function swapCells(gAId, sA, gBId, sB) {
+    if (!timFix25CanEditGroup25(gAId) || !timFix25CanEditGroup25(gBId)) return; // FIX 25
     if (!canEditSchedule()) return;
     if (gAId === gBId && sA === sB) return;
     const gA = state.groups.find(g => g.id === gAId);
@@ -29558,6 +29593,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function handleSwapClick(groupId, slotIdx) {
+    if (!timFix25CanEditGroup25(groupId)) return; // FIX 25
     if (!canEditSchedule()) return;
     if (!ui.swapSource) {
       ui.swapSource = { groupId, slotIdx };
@@ -29579,7 +29615,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // 8. PRINT, PDF (A4 LANDSCAPE) & EXCEL ENGINE
   // =========================================================================
   function getPrintFilteredGroups(mode) {
-    let list = state.groups.slice();
+    let list = timFix25MasterGroups25(state.groups); // FIX 25 Rep scope
     if (mode === "selected") list = list.filter(g => ui.selectedPrintGroups.includes(g.id));
     else if (mode === "daily" && ui.printDayFilter !== "ALL") list = list.filter(g => g.day === ui.printDayFilter);
     return list;
@@ -29670,7 +29706,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function exportExcelWorkbook() {
-    const _g102 = (typeof timFix23ExportGuard23 === "function") ? timFix23ExportGuard23(state.groups, "الجدول الرئيسي") : { ok: state.groups.length > 0 };
+    const _masterGroups25 = timFix25MasterGroups25(state.groups); // FIX 25
+    const _g102 = (typeof timFix23ExportGuard23 === "function") ? timFix23ExportGuard23(_masterGroups25, "الجدول الرئيسي") : { ok: _masterGroups25.length > 0 };
     if (!_g102.ok) { showToast(_g102.error, "warning"); return; }
     // FIX 20 (E2): multi-mirror cached SheetJS loader (same as the
     // results upload) instead of one CDN; CSV fallback, never a
@@ -29680,14 +29717,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       try { if (typeof timResultsLoadXlsx === "function") await timResultsLoadXlsx(); } catch (e) {}
     }
     if (!window.XLSX) {
-      const rows = state.groups.map(g => [g.name, g.day].concat(g.lectures.map(l => l.subject ? (l.subject + " | " + (l.doctor || "—") + " | " + l.startTime + "–" + l.endTime + " | " + (l.lab || "—")) : "")).concat([g.notes || ""]));
+      const rows = _masterGroups25.map(g => [g.name, g.day].concat(g.lectures.map(l => l.subject ? (l.subject + " | " + (l.doctor || "—") + " | " + l.startTime + "–" + l.endTime + " | " + (l.lab || "—")) : "")).concat([g.notes || ""]));
       const how = await timExportCsv20(["Group", "Day", "Lecture 1", "Lecture 2", "Lecture 3", "Lecture 4", "Lecture 5", "Notes"], rows, "TRUST_IN_MED_Master_Schedule_Batch11.csv");
       if (how !== "cancelled") showToast("مكتبة Excel غير متاحة الآن (قد تحتاج اتصالاً أول مرة) — جُهّز الجدول CSV بدلاً منه (يفتح في Excel). " + timFix23Outcome23(how).toast, "warning");
       return;
     }
     try {
       const wb = window.XLSX.utils.book_new();
-      const masterRows = state.groups.map(g => {
+      const masterRows = _masterGroups25.map(g => {
         const row = { Group: g.name, Day: g.day };
         g.lectures.forEach((l, i) => {
           row["Lecture " + (i + 1)] = l.subject
@@ -29701,7 +29738,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       ws1["!cols"] = [{ wch: 11 }, { wch: 13 }, { wch: 36 }, { wch: 36 }, { wch: 36 }, { wch: 36 }, { wch: 36 }, { wch: 24 }];
       window.XLSX.utils.book_append_sheet(wb, ws1, "Master Schedule");
 
-      const progRows = state.groups.map(g => {
+      const progRows = _masterGroups25.map(g => {
         const s = computeGroupStats(g);
         return { Group: g.name, "Total Lectures": s.total, Completed: s.completed, Remaining: s.remaining, Postponed: s.postponed, Cancelled: s.cancelled, "Completion %": s.pct + "%" };
       });
@@ -29726,9 +29763,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     ensureTheoSchedule(); // SCHED_TABS: theo tab needs a valid shape
     if (ui.msTab === "theo") return renderMsTabsBar() + renderTheoScheduleGrid();
     const editable = canEditSchedule();
-    const gStats = computeGlobalStats();
+    // FIX 25: Rep sees/edits own-gender groups only (was all 19);
+    // scopeless Rep none. Counts are this device's master copy.
+    conflicts = timFix24ScopeConflicts24(conflicts);
+    const _masterGroups25 = timFix25MasterGroups25(state.groups);
+    const _vg25 = timFix24VisibleGroups24();
+    const gStats = computeGlobalStats(_masterGroups25);
 
-    const filteredGroups = state.groups.filter(g => {
+    const filteredGroups = _masterGroups25.filter(g => {
       if (ui.filterDay !== "ALL" && g.day !== ui.filterDay) return false;
       if (ui.onlyConflicts && !g.lectures.some((_, idx) => Boolean(conflicts.cellMap[g.id + "-" + idx]))) return false;
       if (ui.searchQuery.trim()) {
@@ -29745,7 +29787,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <div class="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between shadow-xs">
           <div>
             <div class="text-[11px] font-semibold text-slate-500">المجموعات الموحّدة</div>
-            <div class="text-xl font-extrabold text-[#5B63F6] font-en">${state.groups.length} <span class="text-xs font-semibold text-slate-400">Groups</span></div>
+            <div class="text-xl font-extrabold text-[#5B63F6] font-en">${_masterGroups25.length} <span class="text-xs font-semibold text-slate-400">Groups${_vg25.rep ? " — نطاقك" : ""} (على هذا الجهاز)</span></div>
           </div>
           <div class="w-9 h-9 rounded-xl bg-[#EBF4FB] text-[#7C83FD] flex items-center justify-center"><i data-lucide="users" class="w-4 h-4"></i></div>
         </div>
@@ -29858,8 +29900,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       </div>
     `;
 
+    const _emptyMaster25 = (gStats.total === 0)
+      ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 mb-3 text-xs font-bold text-amber-800">ℹ️ جدول الماستر على هذا الجهاز فارغ الآن (لا محاضرات مدخلة هنا) — هذا لا يعني أن الجدول المنشور للطلاب فارغ؛ الجدول المنشور محفوظ في السحابة ويصل كل طالب حسب مجموعته. إدخال المحاضرات هنا يكون مسودة على هذا الجهاز حتى النشر.</div>`
+      : "";
+    const _scopeMaster25 = _vg25.rep
+      ? `<div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 mb-3 text-xs font-bold text-indigo-800">${_vg25.scope ? "نطاقك: " + (_vg25.scope === "boys" ? "مندوب العيال — النظري B + العملي 10–19 فقط" : "مندوبة البنات — النظري A + العملي 1–9 فقط") + " — لا تظهر مجموعات الجنس الآخر هنا ولا تُعدَّل من حسابك." : "⚠️ حسابك بلا نطاق محدد — لا مجموعات تظهر حتى يعيّن السوبر أدمن نطاقك."}</div>`
+      : "";
     if (ui.masterMode === "matrix") {
-      return headerBar + renderRotationMatrix(filteredGroups, conflicts);
+      return headerBar + _scopeMaster25 + _emptyMaster25 + renderRotationMatrix(filteredGroups, conflicts);
     }
 
     // Build rows for either Clean Smart Cards mode OR Direct Inline Dropdowns mode
@@ -30019,7 +30067,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       `;
     }).join("");
 
-    return headerBar + `
+    return headerBar + _scopeMaster25 + _emptyMaster25 + `
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="excel-scroll overflow-auto max-h-[66vh]">
           <table class="master-table w-full text-right">
@@ -30200,9 +30248,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 </div>
               </div>
               <div class="grid grid-cols-4 sm:grid-cols-7 md:grid-cols-10 gap-1.5">
-                ${state.groups.map(g => `
+                ${timFix25MasterGroups25(state.groups).map(g => `
                   <label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 hover:bg-[#EBF4FB] cursor-pointer text-xs font-semibold">
-                    <input type="checkbox" name="qe_groups" value="${g.id}" ${g.id === 1 ? "checked" : ""} />
+                    <input type="checkbox" name="qe_groups" value="${g.id}" />
                     <span class="font-en">G${g.id}</span>
                   </label>
                 `).join("")}
@@ -30281,9 +30329,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <div>
                 <label class="block text-xs font-bold text-[#5B63F6] mb-2">1. اختر المجموعات:</label>
                 <div class="grid grid-cols-4 sm:grid-cols-5 gap-1.5">
-                  ${state.groups.map(g => `
+                  ${timFix25MasterGroups25(state.groups).map(g => `
                     <label class="flex items-center gap-1 p-2 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer">
-                      <input type="checkbox" name="rot_groups" value="${g.id}" ${g.id <= 4 ? "checked" : ""} />
+                      <input type="checkbox" name="rot_groups" value="${g.id}" />
                       <span class="font-en">G${g.id}</span>
                     </label>
                   `).join("")}
@@ -30842,6 +30890,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     document.querySelectorAll("[data-action='group-day']").forEach(el => {
       el.addEventListener("change", e => {
+        if (!timFix25CanEditGroup25(parseInt(el.dataset.group, 10))) { renderApp(); return; } // FIX 25
         const g = state.groups.find(x => x.id === parseInt(el.dataset.group, 10));
         if (g) { g.day = e.target.value; saveState(); renderApp(); }
       });
@@ -30849,6 +30898,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     document.querySelectorAll("[data-action='group-notes']").forEach(el => {
       el.addEventListener("change", e => {
+        if (!timFix25CanEditGroup25(parseInt(el.dataset.group, 10))) { renderApp(); return; } // FIX 25
         const g = state.groups.find(x => x.id === parseInt(el.dataset.group, 10));
         if (g) { g.notes = e.target.value; saveState(); }
       });
@@ -30931,7 +30981,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const qeForm = document.getElementById("quick-entry-form");
     if (qeForm) qeForm.addEventListener("submit", e => {
       e.preventDefault();
-      const checked = Array.from(document.querySelectorAll("input[name='qe_groups']:checked")).map(c => parseInt(c.value, 10));
+      const checked = Array.from(document.querySelectorAll("input[name='qe_groups']:checked")).map(c => parseInt(c.value, 10)).filter(id => timFix25CanEditGroup25(id)); // FIX 25
       if (!checked.length) { showToast("اختر مجموعة واحدة على الأقل.", "warning"); return; }
       const day = document.getElementById("qe-day").value;
       const slot = parseInt(document.getElementById("qe-slot").value, 10);
@@ -30954,7 +31004,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const rotForm = document.getElementById("rotation-builder-form");
     if (rotForm) rotForm.addEventListener("submit", e => {
       e.preventDefault();
-      const gIds = Array.from(document.querySelectorAll("input[name='rot_groups']:checked")).map(c => parseInt(c.value, 10));
+      const gIds = Array.from(document.querySelectorAll("input[name='rot_groups']:checked")).map(c => parseInt(c.value, 10)).filter(id => timFix25CanEditGroup25(id)); // FIX 25
       const subs = Array.from(document.querySelectorAll("input[name='rot_subjects']:checked")).map(c => c.value);
       if (gIds.length < 2 || subs.length < 2) { showToast("اختر مجموعتين ومادتين على الأقل.", "warning"); return; }
       const day = document.getElementById("rot-day").value;
@@ -36485,14 +36535,19 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         } else if (st.recipients === null) {
           composeHtml = `<p class="text-[11px] text-slate-500">⏳ جارٍ جلب الطلاب الذين يمكنك مراسلتهم…</p>`;
         } else {
-          const recips = st.recipients || [];
+          // FIX 25: client belt over the server list — a Rep never
+          // sees prac-1/no-group contradictions (live leak); Admin/SA
+          // oversight keeps everyone, labelled.
+          const recips = (role === "rep" && !st.oversight && typeof timFix25RecipientInRepScope25 === "function" && typeof timFix19MyRepScope19 === "function")
+            ? (st.recipients || []).filter(r => timFix25RecipientInRepScope25(r, timFix19MyRepScope19()))
+            : (st.recipients || []);
           const subjects = st.subjects || [];
           const noSubject = role === "doctor" && !subjects.length;
           composeHtml = `<form id="tim-fix23-staff-msg-form" class="border-t border-slate-200 pt-3 space-y-2">
           <div class="font-extrabold text-xs text-[#5B63F6]">✉️ بدء محادثة جديدة${st.oversight ? " — باسم الإدارة (إشراف)" : role === "doctor" ? " — لطالب في مجموعتك بمادتك" : " — لطالب من جنسك"}</div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <select id="tim-fix23-staff-to" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
-              ${recips.length ? recips.map(r => `<option value="${escapeHtml(String(r.reg_id))}" ${d.to === String(r.reg_id) ? "selected" : ""}>${escapeHtml(r.name || "")} — عملي ${escapeHtml(String(r.prac || ""))}${st.oversight && r.mailbox ? (r.mailbox === "boys" ? " (عيال)" : r.mailbox === "girls" ? " (بنات)" : "") : ""}</option>`).join("") : `<option value="">لا يوجد طالب في نطاقك</option>`}
+              ${recips.length ? recips.map(r => `<option value="${escapeHtml(String(r.reg_id))}" ${d.to === String(r.reg_id) ? "selected" : ""}>${escapeHtml(r.name || "")} — ${String(r.prac || "").trim() ? "عملي " + escapeHtml(String(r.prac)) : "بدون مجموعة"}${st.oversight && r.mailbox ? (r.mailbox === "boys" ? " (عيال)" : r.mailbox === "girls" ? " (بنات)" : "") : ""}</option>`).join("") : `<option value="">لا يوجد طالب في نطاقك</option>`}
             </select>
             ${role === "doctor" ? `<select id="tim-fix23-staff-subject" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
               ${subjects.length ? subjects.map(x => `<option value="${escapeHtml(x)}" ${d.subject === x ? "selected" : ""}>${escapeHtml(x)}</option>`).join("") : `<option value="">لا مادة معيّنة لك</option>`}
@@ -43911,7 +43966,12 @@ async function timCodesPollCheck() {
           }
         } catch (e2) {}
       }
-      return timFix19RepCanSeeStudent19(scope, g);
+      if (!timFix19RepCanSeeStudent19(scope, g)) return false;
+      // FIX 25: prac must agree with the gender scope (boy in prac 1
+      // / no group = contradictory row, hidden until SA fixes it).
+      var _pg25 = parseInt(String((s && (s.pracGroup != null && String(s.pracGroup) !== "" ? s.pracGroup : s.prac_group != null && String(s.prac_group) !== "" ? s.prac_group : s.group != null ? s.group : "")) || ""), 10);
+      if (isNaN(_pg25)) return false;
+      return scope === "boys" ? (_pg25 >= 10 && _pg25 <= 19) : (_pg25 >= 1 && _pg25 <= 9);
     });
   }
 

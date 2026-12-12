@@ -1480,7 +1480,7 @@ test("cell 101: ledger CSV empty refused, outcome honest", () => {
 });
 test("cell 102: master Excel empty refused, CSV fallback labelled, outcome honest", () => {
   const fn = extractFn("exportExcelWorkbook");
-  assert.ok(fn.includes("timFix23ExportGuard23(state.groups"));
+  assert.ok(fn.includes("timFix23ExportGuard23(_masterGroups25")); // FIX 25: guard over Rep-scoped groups
   assert.ok(fn.includes("قد تحتاج اتصالاً أول مرة"));
   assert.ok(!fn.includes("تم تصدير ملف Excel (.xlsx) بنجاح"));
 });
