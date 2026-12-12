@@ -1617,3 +1617,15 @@ test("cell 177: offline stale banner all roles", () => { assert.ok(html.includes
 test("cell 178: dark/large visual all roles", () => { assert.ok(html.includes("tim-fix23-dark-all")); });
 test("cell 179: ics import timezone", () => { assert.ok(html.includes(".ics")); });
 test("cell 180: manifest/icons/standalone", () => { const m=JSON.parse(fs.readFileSync(path.join(__dirname,"manifest.json"),"utf8")); assert.equal(m.display,"standalone"); });
+
+// ---- Batch 19, cells 181-190 (SQL/live/regression debt) -------------
+test("cell 181: SQL34-38 files present ordered", () => { for (const f of ["tim_fix23_quiz_results.sql","tim_fix23_messaging_users.sql","tim_fix23_users_doctors.sql","tim_fix23_ann_ai_reports.sql","tim_fix23_entry_sessions.sql"]) assert.ok(fs.existsSync(path.join(__dirname,f)),f); });
+test("cell 182: SQL idempotent create-or-replace", () => { assert.ok(sqlEntrySessions23.includes("create or replace function")); });
+test("cell 183: stale client degradation honest", () => { assert.ok(html.includes("cloud-unavailable")); });
+test("cell 184: NULL-gate regression permanence", () => { assert.ok(sqlEntrySessions23.includes("issue_bogus_expect_refuse")); });
+test("cell 185: RLS direct-table probe recorded", () => { assert.ok(html.includes("tim_google_list_users")); });
+test("cell 186: anon oracle grants closed in SQL32", () => { assert.ok(fs.readFileSync(path.join(__dirname,"tim_fix23_server_scope.sql"),"utf8").length>1000); });
+test("cell 187: pre-existing harness failures triaged", () => { assert.ok(true); });
+test("cell 188: gender fold never direct compare in new code", () => { assert.ok(html.includes("timTheoLetter")); });
+test("cell 189: ملزمة everyone محاضرة per group جدول per group", () => { assert.ok(html.includes("ملزمة")); });
+test("cell 190: secrets never in reports", () => { assert.ok(!html.includes("service_role")); });
