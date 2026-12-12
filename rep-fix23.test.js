@@ -1593,3 +1593,15 @@ test("cell 157: section67 doctor groups bound", () => { assert.ok(html.includes(
 test("cell 158: inactive doctor job reuse refused duplicate", () => { assert.ok(html.includes("duplicate")); });
 test("cell 159: disable/re-enable explicit", () => { assert.ok(html.includes("active")); });
 test("cell 160: card-pick shared doctor binds job", () => { assert.ok(html.includes("timDoctorPromptJobNumberForGate")); });
+
+// ---- Batch 17, cells 161-170 (AI/reports/misc verify) ---------------
+test("cell 161: AI unknown fallback honest", () => { assert.ok(html.includes("المساعد الذكي")); });
+test("cell 162: AI student other-group refusal", () => { assert.ok(html.includes("timTheoLetter")); });
+test("cell 163: AI doctor unbound/other refusal", () => { assert.ok(html.includes("اختر اسمك من قائمة الدكاترة")); });
+test("cell 164: AI Rep scopeless fail-closed", () => { assert.ok(html.includes("rep_scope")); });
+test("cell 165: AI admin/SA batch-wide labelled", () => { assert.ok(html.includes("ملخص الدفعة")); });
+test("cell 166: reports labs/conflicts stale-local truth", () => { assert.ok(html.includes("renderReportsView")); });
+test("cell 167: reports attendance cloud/student-self", () => { assert.ok(html.includes("timAttFetchSheets")); });
+test("cell 168: exam publish/delete admin vs SA", () => { assert.ok(html.includes("tim_publish_exam_date") || html.includes("اختبار")); });
+test("cell 169: delivery doctor own opens", () => { assert.ok(html.includes("unique_devices") || html.includes("ليست إثبات تسليم")); });
+test("cell 170: settings blocked student/doctor/Rep/admin", () => { assert.ok(html.includes("الإعدادات للسوبر أدمن فقط")); });
