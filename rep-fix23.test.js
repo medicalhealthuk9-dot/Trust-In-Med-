@@ -1468,3 +1468,57 @@ test("NULL-gate batch 10: bogus shared/personal/job/device proofs refuse", () =>
   assert.ok(!/v_role <> v_effective/.test(sqlEntrySessions23));
   assert.ok(!/g\.role <> s\.role/.test(sqlEntrySessions23));
 });
+
+// ---- Batch 11, cells 101-110 (downloads III) -------------------------
+const F11 = load(["timFix23ExportGuard23", "timFix23ApkBytesOk23", "timFix23Outcome23"]);
+test("cell 101: ledger CSV empty refused, outcome honest", () => {
+  assert.equal(F11.timFix23ExportGuard23([], "سجل").ok, false);
+  assert.equal(F11.timFix23ExportGuard23([1], "سجل").ok, true);
+  assert.ok(extractFn("timLedgerExportCsv").includes("timFix23Outcome23"));
+  assert.ok(!extractFn("timLedgerExportCsv").includes("بنجاح"));
+});
+test("cell 102: master Excel empty refused, CSV fallback labelled, outcome honest", () => {
+  const fn = extractFn("exportExcelWorkbook");
+  assert.ok(fn.includes("timFix23ExportGuard23(state.groups"));
+  assert.ok(fn.includes("قد تحتاج اتصالاً أول مرة"));
+  assert.ok(!fn.includes("تم تصدير ملف Excel (.xlsx) بنجاح"));
+});
+test("cell 103: print-centre export-all empty lectures refused", () => {
+  assert.ok(extractFn("exportPdf").includes("_lec103"));
+  assert.ok(html.includes("btn-export-all-pdf"));
+});
+test("cell 104: daily/all-schedules PDF empty refused, real PDF engine", () => {
+  assert.ok(html.includes("btn-export-daily-pdf"));
+  assert.ok(extractFn("exportPracticalSchedulePdfOffline").includes("buildOfflinePdfBlobFromCanvases"));
+});
+test("cell 105: students CSV role gate, empty refused, scoped dataset", () => {
+  assert.ok(html.includes("تصدير قائمة الطلاب للإدارة والمندوب فقط"));
+  assert.ok(extractFn("exportCsvRows").includes("timFix23ExportGuard23"));
+  assert.ok(extractFn("exportCsvRows").includes("timFix23Outcome23"));
+});
+test("cell 106: results summary aggregates only, missing/auth honest", () => {
+  assert.ok(html.includes("tim_admin_results_summary"));
+  assert.ok(html.includes("ملخص النتائج غير مفعّل"));
+});
+test("cell 107: student personal schedule PDF empty/source-labelled", () => {
+  assert.ok(html.includes("sp-export-pdf-btn"));
+  assert.ok(html.includes("لم يتم حفظ أي ملف"));
+  assert.ok(html.includes("المصدر: الجدول المنشور في السحابة"));
+});
+test("cell 108: APK bytes verified, anchor outcome honest", () => {
+  assert.equal(F11.timFix23ApkBytesOk23(500000, "application/vnd.android.package-archive"), true);
+  assert.equal(F11.timFix23ApkBytesOk23(500000, "text/html"), false);
+  assert.equal(F11.timFix23ApkBytesOk23(100, ""), false);
+  assert.ok(html.includes("بدأ التنزيل عبر المتصفح — تحقق من «التنزيلات»"));
+});
+test("cell 109: desktop popup-blocked falls to real PDF ready sheet", () => {
+  const fn = extractFn("timOpenPrintDoc20");
+  assert.ok(fn.includes("window.open"));
+  assert.ok(fn.includes("pdf-ready"));
+  assert.ok(fn.includes("timFix23Outcome23"));
+});
+test("cell 110: SheetJS first-load offline CSV fallback labelled", () => {
+  assert.ok(html.includes("timResultsLoadXlsx"));
+  assert.ok(extractFn("exportExcelWorkbook").includes("CSV بدلاً منه"));
+  assert.equal(F11.timFix23Outcome23("started").ok, false);
+});

@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="02bc4311966f" />
+  <meta name="tim-build" content="caa729e19065" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "02bc4311966f";
+  const TIM_BUILD_ID = "caa729e19065";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -979,6 +979,15 @@
     if (how === "cancelled") return { ok: false, tone: "warning", toast: "أُلغي الحفظ — لم يُحفظ شيء." };
     if (how === "opened-viewer") return { ok: true, tone: "info", toast: "فُتح الملف داخل التطبيق — احفظه من زر التنزيل/المشاركة في العارض." };
     return { ok: false, tone: "error", toast: "تعذّر حفظ الملف على هذا الجهاز — جرّب زر المشاركة أو افتح الملف داخل التطبيق." };
+  }
+  function timFix23ExportGuard23(rows, label) {
+    // Batch 11: empty export is a refusal, never a fake file.
+    const n = Array.isArray(rows) ? rows.length : 0;
+    return n > 0 ? { ok: true, count: n } : { ok: false, count: 0, error: "لا توجد بيانات لتصدير " + String(label || "الملف") + " — لم يُنشأ ملف فارغ." };
+  }
+  function timFix23ApkBytesOk23(byteLength, contentType) {
+    // APK is a zip: reject HTML error pages / truncated bodies.
+    return Number(byteLength) > 100000 && !/text\/html/i.test(String(contentType || ""));
   }
   function timFix23IsWebView23(ua) {
     // Pure: Android WebView markers ("; wv)" is the canonical one).
@@ -3898,8 +3907,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         rows.push([g.name, n, taken, total, rem, pct + "%"]);
       });
     });
+    const _g101 = (typeof timFix23ExportGuard23 === "function") ? timFix23ExportGuard23(rows, "سجل التقدم") : { ok: rows.length > 0 };
+    if (!_g101.ok) { showToast(_g101.error, "warning"); return; }
     timExportCsv20(["Group", "Subject", "Taken", "Total Planned", "Remaining", "Completion %"], rows, "TRUST_IN_MED_Progress_Ledger.csv")
-      .then(how => { if (how !== "cancelled") showToast("تم تصدير سجل التقدم CSV بنجاح.", "success"); });
+      .then(how => { const oc = timFix23Outcome23(how); if (how !== "cancelled") showToast(oc.toast, oc.tone); });
   }
 
   // ---------------- Event binding (called from renderApp) ------------------
@@ -18405,7 +18416,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const b = timUpdateBridge92();
     if (!b || (typeof b.openFile !== "function" && typeof b.saveFile !== "function")) {
       timUpdateAnchorFallback92();
-      timUpdateStatus92("تعذّر التنزيل المباشر — جرّب مجدداً");
+      timUpdateStatus92("بدأ التنزيل عبر المتصفح — تحقق من «التنزيلات» ثم افتح ملف APK للتثبيت");
       return;
     }
     if (btn) btn.disabled = true;
@@ -18414,6 +18425,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const resp = await fetch(TIM_UPDATE92.apkPath);
       if (!resp || !resp.ok) throw new Error("apk fetch failed");
       const buf = await resp.arrayBuffer();
+      if (typeof timFix23ApkBytesOk23 === "function" && !timFix23ApkBytesOk23(buf.byteLength, resp.headers && resp.headers.get ? resp.headers.get("content-type") : "")) throw new Error("apk body invalid");
       const b64 = timUpdateBytesToBase64(new Uint8Array(buf));
       if (typeof b.openFile === "function") {
         // The §81 contract: (base64, fileName, mimeType). The
@@ -29387,10 +29399,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   async function exportPdf(mode, filename, subtitle) {
     const subset = getPrintFilteredGroups(mode);
     if (!subset.length) { showToast("لا توجد مجموعات مطابقة للتصدير.", "warning"); return; }
+    const _lec103 = subset.reduce((a, g) => a + (g.lectures || []).filter(l => l && l.subject).length, 0);
+    if (!_lec103) { showToast("الجدول المحدد فارغ — لا محاضرات لتصديرها، لم يُنشأ PDF فارغ.", "warning"); return; }
     await exportPracticalSchedulePdfOffline(mode, filename, subtitle, false);
   }
 
   async function exportExcelWorkbook() {
+    const _g102 = (typeof timFix23ExportGuard23 === "function") ? timFix23ExportGuard23(state.groups, "الجدول الرئيسي") : { ok: state.groups.length > 0 };
+    if (!_g102.ok) { showToast(_g102.error, "warning"); return; }
     // FIX 20 (E2): multi-mirror cached SheetJS loader (same as the
     // results upload) instead of one CDN; CSV fallback, never a
     // dead end.
@@ -29401,7 +29417,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!window.XLSX) {
       const rows = state.groups.map(g => [g.name, g.day].concat(g.lectures.map(l => l.subject ? (l.subject + " | " + (l.doctor || "—") + " | " + l.startTime + "–" + l.endTime + " | " + (l.lab || "—")) : "")).concat([g.notes || ""]));
       const how = await timExportCsv20(["Group", "Day", "Lecture 1", "Lecture 2", "Lecture 3", "Lecture 4", "Lecture 5", "Notes"], rows, "TRUST_IN_MED_Master_Schedule_Batch11.csv");
-      if (how !== "cancelled") showToast("مكتبة Excel غير متاحة الآن — صُدِّر الجدول CSV بدلاً منه (يفتح في Excel).", "warning");
+      if (how !== "cancelled") showToast("مكتبة Excel غير متاحة الآن (قد تحتاج اتصالاً أول مرة) — جُهّز الجدول CSV بدلاً منه (يفتح في Excel). " + timFix23Outcome23(how).toast, "warning");
       return;
     }
     try {
@@ -29430,7 +29446,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
       const _out20 = window.XLSX.write(wb, { bookType: "xlsx", type: "array" });
       const _how20 = await timShareOrDownload20(new Blob([_out20], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "TRUST_IN_MED_Master_Schedule_Batch11.xlsx", "الجدول الرئيسي");
-      if (_how20 !== "cancelled") showToast("تم تصدير ملف Excel (.xlsx) بنجاح.", "success");
+      if (_how20 !== "cancelled") { const oc = timFix23Outcome23(_how20); showToast(oc.toast, oc.tone); }
     } catch (err) {
       showToast("حدث خطأ أثناء تصدير Excel.", "error");
     }
@@ -30834,7 +30850,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const btnExpJson = document.getElementById("btn-export-json");
     if (btnExpJson) btnExpJson.addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-      timShareOrDownload20(blob, "TRUST_IN_MED_Backup_Batch11.json", "نسخة احتياطية").then(how => { if (how !== "cancelled") showToast("تم تنزيل النسخة الاحتياطية JSON.", "success"); });
+      timShareOrDownload20(blob, "TRUST_IN_MED_Backup_Batch11.json", "نسخة احتياطية — بيانات هذا الجهاز فقط، ليست نسخة سحابية").then(how => { const oc = timFix23Outcome23(how); if (how !== "cancelled") showToast(oc.toast + " (النسخة من بيانات هذا الجهاز فقط.)", oc.tone); });
     });
     const inpImpJson = document.getElementById("input-import-json");
     if (inpImpJson) inpImpJson.addEventListener("change", e => {
@@ -31626,8 +31642,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   function exportCsvRows(headers, rows, filename) {
     if (!hasPerm("canExportReports")) { showToast("ليس لديك صلاحية التصدير.", "error"); return; }
+    const _g = (typeof timFix23ExportGuard23 === "function") ? timFix23ExportGuard23(rows, "CSV") : { ok: (rows || []).length > 0 };
+    if (!_g.ok) { showToast(_g.error, "warning"); return; }
     timExportCsv20(headers, rows, filename || "TRUST_IN_MED_Report.csv")
-      .then(how => { if (how !== "cancelled") showToast("تم تصدير ملف CSV بنجاح.", "success"); });
+      .then(how => { const oc = timFix23Outcome23(how); if (how !== "cancelled") showToast(oc.toast, oc.tone); });
   }
 
   // =========================================================================
@@ -33237,7 +33255,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
     const stuExpCsv = document.getElementById("stu-export-csv-btn");
     if (stuExpCsv) stuExpCsv.addEventListener("click", () => {
+      if (ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative") { showToast("تصدير قائمة الطلاب للإدارة والمندوب فقط.", "error"); return; }
       const ds = getReportDataset("students");
+      const _g105 = (typeof timFix23ExportGuard23 === "function") ? timFix23ExportGuard23(ds.rows, "قائمة الطلاب") : { ok: ds.rows.length > 0 };
+      if (!_g105.ok) { showToast(_g105.error, "warning"); return; }
       exportCsvRows(ds.headers, ds.rows, "TRUST_IN_MED_Students_Batch11.csv");
     });
     const stuImp = document.getElementById("stu-import-file");
