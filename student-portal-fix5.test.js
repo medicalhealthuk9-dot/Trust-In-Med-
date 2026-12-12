@@ -402,7 +402,9 @@ has(/timFix5LecturesEmptyHtml\(tabTitle\)/, "portal renders the honest empty sta
 section("10. Second-entry acceptance (owner's top priority — static re-verification)");
 
 has(/tim_validate_student_code/, "code is proven server-side (tim_validate_student_code)");
-has(/local\.personalCodeHash[\s\S]{0,200}return false/, "reopen never silently auto-enters a code-protected student");
+// FIX23 cell 43 (owner overruled Fix 14 same-device): silent restore
+// ONLY with device-token / cloud-confirmed trust proof; no proof = code box.
+has(/timFix23DeviceRestore23[\s\S]{0,6000}timDeviceTrustValid/, "reopen silently auto-enters only with device/trust proof (Fix 23 cell 43)");
 has(/timGateGoogleVisible\(false\)/, "stored code box hides Google");
 has(/timOfflineShowBanner/, "offline entry shows the offline banner");
 has(/bad-code|bad_code/, "wrong code is refused");

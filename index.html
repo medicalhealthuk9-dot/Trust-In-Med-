@@ -870,7 +870,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "3d9f2b72fc12";
+  const TIM_BUILD_ID = "49cef4807fb6";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1368,6 +1368,440 @@
   }
   // Step 2 sheet: the file is READY; nothing is claimed saved until
   // the user taps «مشاركة/حفظ» (fresh gesture) and an outcome returns.
+  // =====================================================================
+  // FIX 23 BATCH 5 (cells 41-50) — entry, back-button, sessions.
+  // Owner rule: code ONCE, never again on the same device; phone back
+  // walks app screens (and closes viewers/modals) before exiting.
+  // Design (not a bypass): after a PROVEN entry (shared code / personal
+  // code / Google JWT / doctor job number) the server issues a random
+  // device-session token (SQL #33 tim_fix23_entry.sql; only its hash is
+  // stored server-side). Reopen presents the token, the server re-checks
+  // the CURRENT role/link/scope/code-version and only then enters —
+  // demotion, unlink, deactivation or code rotation therefore take
+  // effect on the next reopen (Fix 18 downgrade behaviour preserved:
+  // silent restore can never raise a role above the cloud's current
+  // role, and a demoted account lands at its new lower role or the
+  // gate, never the old one). Fix 14 code-only re-entry is superseded
+  // ONLY on a device holding a valid device token; a new device, a
+  // signed-out device and first-time linking are unchanged (Google +
+  // رقم القيد / code as before). Sign-out revokes + wipes the token.
+  // Until SQL #33 runs, issuance/verification fail closed and entry
+  // falls back to the existing code/Google paths — never silent on a
+  // stored email alone. Offline: the saved page opens only with proof
+  // bound to the record (personal-code hash or device-token hash).
+  // =====================================================================
+  function timFix23HistState23(kind, view, sub, overlay, seq) {
+    return { tim23: 1, kind: kind === "overlay" ? "overlay" : "view",
+             view: String(view || ""), sub: sub || null,
+             overlay: String(overlay || ""), seq: Number(seq || 0) };
+  }
+  // Pure history reducer (cell 41): stack of states; push-view /
+  // push-overlay append, pop removes the top (back), reset = [root].
+  function timFix23HistReduce23(stack, action) {
+    const s = (Array.isArray(stack) ? stack : []).slice();
+    const a = action || {};
+    if (a.type === "reset") return [timFix23HistState23("view", a.view, a.sub, "", 0)];
+    if (a.type === "push-view" || a.type === "push-overlay") {
+      const top = s[s.length - 1];
+      const kind = a.type === "push-overlay" ? "overlay" : "view";
+      if (top && top.kind === kind && top.view === String(a.view || "") &&
+          (top.sub || null) === (a.sub || null) && top.overlay === String(a.overlay || "")) return s;
+      s.push(timFix23HistState23(kind, a.view, a.sub, a.overlay, s.length));
+      return s;
+    }
+    if (a.type === "pop") { if (s.length > 1) s.pop(); return s; }
+    return s;
+  }
+  // Pure silent-restore decision (cells 43-45). cloud: ok | revoked |
+  // unavailable | offline. Silent entry needs a device token AND a
+  // cloud ok; offline needs proof bound to the saved record; anything
+  // else is an honest fallback, never entry on a stored email.
+  function timFix23RestoreDecision23(inp) {
+    const o = inp || {};
+    if (o.signedOut) return { action: "gate", reason: "signed-out" };
+    if (o.cloud === "revoked") return { action: "gate", reason: "revoked" };
+    if (o.hasDeviceToken && o.cloud === "ok") return { action: "silent", reason: "device-token-cloud-ok" };
+    if (o.cloud === "offline" && o.hasOfflineProof) return { action: "offline", reason: "saved-page-proof" };
+    if (o.cloud === "offline") return { action: "gate", reason: "offline-no-proof" };
+    if (o.hasDeviceToken && o.cloud === "unavailable") return { action: "fallback", reason: "cloud-unavailable" };
+    return { action: "fallback", reason: "no-device-token" };
+  }
+  // Pure offline proof (cell 47): every role's saved record needs a
+  // personal-code hash or a device-token hash bound into the record.
+  // A legacy record with neither is proof-free and must not open.
+  function timFix23OfflineProofOk23(rec, deviceTokenMatches) {
+    if (!rec) return false;
+    if (String(rec.personalCodeHash || "")) return true;
+    if (String(rec.deviceProofHash || "") && deviceTokenMatches === true) return true;
+    return false;
+  }
+  // Pure rate-limit bucket (cell 46): NEVER keyed by the guess. Shared
+  // codes / job numbers bucket by caller (IP when the server sees one,
+  // else one global bucket) so distinct guesses accumulate; personal
+  // codes bucket by account, with correct-code bypass server-side so
+  // the lock cannot be weaponised against the real student.
+  function timFix23RateBucket23(kind, ipHash, email) {
+    if (kind === "personal") return "student:" + String(email || "").trim().toLowerCase();
+    const base = kind === "job" ? "job" : "shared-code";
+    return ipHash ? base + ":ip:" + String(ipHash) : base + ":global";
+  }
+  // Pure returning-account label (cell 48): before proof, a shared
+  // device shows NO name and NO رقم القيد — only that an account is
+  // saved here. Identity appears after entry, not on the gate.
+  function timFix23ReturningLabel23() {
+    return "حساب محفوظ على هذا الجهاز";
+  }
+  // Pure auth-event plan (cell 50).
+  function timFix23AuthEvent23(event, entered, deliberateSignOut) {
+    if (event === "TOKEN_REFRESHED") return { action: "keep", refreshDoctor: true };
+    if (event === "SIGNED_OUT") {
+      if (deliberateSignOut || !entered) return { action: "ignore", refreshDoctor: false };
+      return { action: "reauth", refreshDoctor: false };
+    }
+    if (event === "SIGNED_IN") return { action: "apply", refreshDoctor: false };
+    return { action: "ignore", refreshDoctor: false };
+  }
+  // Pure role-switch plan (cell 49): Rep needs Google/device proof
+  // (there is no Rep code); same role is an honest no-op; Student is
+  // a real downgrade (staff codes dropped), never a cosmetic switch.
+  function timFix23RoleSwitchPlan23(current, target, hasRepProof) {
+    if (!target || target === current) return { action: "noop", reason: "same-role" };
+    if (target === "Representative") return hasRepProof
+      ? { action: "rep-proof", reason: "google-or-device" }
+      : { action: "explain", reason: "rep-google-only" };
+    if (target === "Student") return { action: "downgrade", reason: "drop-staff-session" };
+    return { action: "code-gate", reason: "proof-required" };
+  }
+
+  // ---- history runtime (cells 41-42) --------------------------------
+  const timHist23 = { seq: 0, current: null, overlays: {}, suppress: false, inited: false };
+  function timFix23HistGateOpen23() {
+    try { const g = document.getElementById("prod-access-gate"); return !!(g && !g.classList.contains("hidden")); } catch (e) { return false; }
+  }
+  function timFix23HistInit23() {
+    if (timHist23.inited) return;
+    timHist23.inited = true;
+    try {
+      const view = (typeof ui !== "undefined" && ui && ui.activeView) || "master-schedule";
+      const st = timFix23HistState23("view", view, (typeof ui !== "undefined" && ui) ? ui.aboutSubPage : null, "", 0);
+      timHist23.current = st; timHist23.seq = 0;
+      try { history.replaceState(st, ""); } catch (e) {}
+      window.addEventListener("popstate", function (ev) { timFix23HistPop23(ev && ev.state); });
+    } catch (e) {}
+  }
+  // Called from renderApp on every render: a real view change (gate
+  // closed = inside the app) pushes one history entry; re-renders of
+  // the same view push nothing. This covers EVERY navigation path
+  // (sidebar, navigateToView, direct ui.activeView assignment).
+  function timFix23HistOnRender23() {
+    try {
+      if (timHist23.suppress || typeof ui === "undefined" || !ui) return;
+      if (timFix23HistGateOpen23()) return;
+      timFix23HistInit23();
+      const view = String(ui.activeView || ""), sub = ui.aboutSubPage || null;
+      const cur = timHist23.current;
+      if (cur && cur.kind === "view" && cur.view === view && (cur.sub || null) === sub) return;
+      if (cur && cur.kind === "overlay" && cur.view === view) return;
+      timHist23.seq++;
+      const st = timFix23HistState23("view", view, sub, "", timHist23.seq);
+      timHist23.current = st;
+      try { history.pushState(st, ""); } catch (e) {}
+    } catch (e) {}
+  }
+  function timFix23HistPushOverlay23(id, closeFn) {
+    try {
+      timFix23HistInit23();
+      const view = (typeof ui !== "undefined" && ui && ui.activeView) || "";
+      timHist23.seq++;
+      const st = timFix23HistState23("overlay", view, (typeof ui !== "undefined" && ui) ? ui.aboutSubPage : null, id, timHist23.seq);
+      st.scrollY = (typeof window !== "undefined" && window.scrollY) || 0;
+      timHist23.overlays[st.seq] = { id: id, close: closeFn, scrollY: st.scrollY };
+      timHist23.current = st;
+      try { history.pushState(st, ""); } catch (e) {}
+      return st.seq;
+    } catch (e) { return 0; }
+  }
+  // Close via history when this overlay is the current entry, so the
+  // back stack stays truthful; otherwise close directly.
+  function timFix23HistCloseOverlay23(id, closeFn) {
+    try {
+      const cur = timHist23.current;
+      if (cur && cur.kind === "overlay" && cur.overlay === id) { history.back(); return true; }
+    } catch (e) {}
+    try { if (typeof closeFn === "function") closeFn(); } catch (e) {}
+    return false;
+  }
+  function timFix23HistPop23(state) {
+    try {
+      const st = (state && state.tim23) ? state : null;
+      if (!st) {
+        // Foreign/root entry: close any open overlay, stay in the app.
+        const seqs = Object.keys(timHist23.overlays);
+        if (seqs.length) {
+          const top = timHist23.overlays[seqs[seqs.length - 1]];
+          delete timHist23.overlays[seqs[seqs.length - 1]];
+          try { if (top && top.close) top.close(); } catch (e) {}
+          try { history.pushState(timHist23.current, ""); } catch (e) {}
+        }
+        return;
+      }
+      // Close overlays above the popped-to state first (back closes
+      // the viewer/modal before it ever walks a screen or exits).
+      Object.keys(timHist23.overlays).forEach(function (k) {
+        if (Number(k) > Number(st.seq || 0)) {
+          const ov = timHist23.overlays[k]; delete timHist23.overlays[k];
+          try { if (ov && ov.close) ov.close(); } catch (e) {}
+          try { if (ov && typeof ov.scrollY === "number") window.scrollTo(0, ov.scrollY); } catch (e) {}
+        }
+      });
+      timHist23.current = st;
+      if (st.kind === "view" && typeof ui !== "undefined" && ui) {
+        timHist23.suppress = true;
+        try {
+          ui.activeView = st.view || ui.activeView;
+          if (typeof timViewBlockedForRole === "function" && timViewBlockedForRole(ui.activeView)) ui.activeView = timRoleHomeView();
+          ui.aboutSubPage = st.sub || null;
+          ui.navDirection = "back";
+          if (Array.isArray(ui.navStack) && ui.navStack.length) ui.navStack.pop();
+          if (typeof renderApp === "function") renderApp();
+        } catch (e) {}
+        timHist23.suppress = false;
+        timHist23.current = timFix23HistState23("view", ui.activeView, ui.aboutSubPage || null, "", st.seq);
+      }
+    } catch (e) { timHist23.suppress = false; }
+  }
+  function timFix23HistReset23() {
+    try {
+      Object.keys(timHist23.overlays).forEach(function (k) { try { const ov = timHist23.overlays[k]; if (ov && ov.close) ov.close(); } catch (e) {} });
+      timHist23.overlays = {}; timHist23.seq = 0;
+      const st = timFix23HistState23("view", "master-schedule", null, "", 0);
+      timHist23.current = st;
+      try { history.replaceState(st, ""); } catch (e) {}
+    } catch (e) {}
+  }
+  // In-app blob viewer (cell 42): PDF opens in an overlay with its own
+  // history state — never a _blank tab that strands/exits the app.
+  // Download/share stay on the Batch 1 engine, inside a fresh tap.
+  function timFix23OpenBlobViewer23(blob, filename, title) {
+    try {
+      let wrap = document.getElementById("tim-fix23-viewer");
+      if (!wrap) {
+        wrap = document.createElement("div");
+        wrap.id = "tim-fix23-viewer";
+        wrap.className = "fixed inset-0 z-[90] hidden flex-col bg-slate-900/70 p-2 sm:p-4";
+        document.body.appendChild(wrap);
+      }
+      const url = URL.createObjectURL(blob);
+      wrap.innerHTML =
+        '<div class="bg-white rounded-2xl overflow-hidden flex flex-col flex-1 min-h-0">' +
+        '<div class="px-4 py-3 bg-[#5B63F6] text-white flex flex-wrap items-center justify-between gap-2 shrink-0">' +
+        '<h3 class="font-extrabold text-sm truncate">' + escapeHtml(title || filename || "PDF") + "</h3>" +
+        '<div class="flex items-center gap-1.5 shrink-0">' +
+        '<button id="tim-fix23-viewer-dl" type="button" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold">⬇️ تنزيل / مشاركة</button>' +
+        '<button id="tim-fix23-viewer-close" type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-bold">رجوع ✕</button>' +
+        "</div></div>" +
+        '<iframe title="PDF" src="' + url + '" class="flex-1 w-full bg-slate-800"></iframe></div>';
+      wrap.classList.remove("hidden"); wrap.classList.add("flex");
+      const closeFn = function () {
+        wrap.classList.add("hidden"); wrap.classList.remove("flex");
+        try { URL.revokeObjectURL(url); } catch (e) {}
+      };
+      timFix23HistPushOverlay23("blob-viewer", closeFn);
+      const cBtn = document.getElementById("tim-fix23-viewer-close");
+      if (cBtn) cBtn.addEventListener("click", function () { timFix23HistCloseOverlay23("blob-viewer", closeFn); });
+      const dBtn = document.getElementById("tim-fix23-viewer-dl");
+      if (dBtn) dBtn.addEventListener("click", async function () {
+        const how = await timShareOrDownload20(blob, filename || "file.pdf", title || filename || "PDF", { direct: true });
+        const oc = timFix23Outcome23(how); showToast(oc.toast, oc.tone);
+      });
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // ---- device-session runtime (cells 43-45, 47-48) ------------------
+  const TIM_DEVICE_SESSION_KEY23 = "tim_device_session_v1";
+  let timDeviceRestoreDone23 = false;
+  let timDeliberateSignOut23 = false;
+  function timFix23DeviceLoad23() {
+    try { const r = JSON.parse(localStorage.getItem(TIM_DEVICE_SESSION_KEY23) || "null"); return (r && r.token) ? r : null; } catch (e) { return null; }
+  }
+  function timFix23DeviceSave23(token, role, email) {
+    try { localStorage.setItem(TIM_DEVICE_SESSION_KEY23, JSON.stringify({ token: String(token), role: String(role || ""), email: String(email || ""), savedAt: new Date().toISOString() })); return true; } catch (e) { return false; }
+  }
+  function timFix23DeviceWipe23(revoke) {
+    try {
+      const rec = timFix23DeviceLoad23();
+      try { localStorage.removeItem(TIM_DEVICE_SESSION_KEY23); } catch (e) {}
+      if (revoke && rec && rec.token && typeof supabaseClient !== "undefined" && supabaseClient) {
+        try { supabaseClient.rpc("tim_device_session_revoke", { p_token: rec.token }).then(function () {}, function () {}); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+  async function timFix23Sha256Hex23(text) {
+    try {
+      if (!window.crypto || !window.crypto.subtle) return "";
+      const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text)));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    } catch (e) { return ""; }
+  }
+  // Issue/rotate the device token after a proven entry. Proof is
+  // whatever this entry already proved: Google JWT (server reads the
+  // JWT email), the retained shared code, the personal code, or the
+  // doctor's verified job number. Failure (incl. SQL #33 not run yet)
+  // is silent and changes nothing about the current entry.
+  async function timFix23DeviceIssue23(role) {
+    try {
+      if (typeof supabaseClient === "undefined" || !supabaseClient) return false;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+      let email = "", kind = "", proof = "";
+      try { const s = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); if (s && s.email) email = timGoogleNormEmail(s.email); } catch (e) {}
+      try {
+        const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) || {};
+        if (!email && prof.googleEmail) email = timGoogleNormEmail(prof.googleEmail);
+      } catch (e) {}
+      let hasJwt = false;
+      try {
+        if (supabaseClient.auth && supabaseClient.auth.getSession) {
+          const gs = await Promise.race([supabaseClient.auth.getSession(), new Promise(r => setTimeout(() => r(null), 3000))]);
+          const u = gs && gs.data && gs.data.session && gs.data.session.user;
+          if (u && u.email) { hasJwt = true; email = timGoogleNormEmail(u.email); }
+        }
+      } catch (e) {}
+      if (hasJwt && role !== "Super Admin") { kind = "google"; proof = ""; }
+      else if (window.__timStudentPersonalCode && email) { kind = "personal"; proof = String(window.__timStudentPersonalCode); }
+      else if (role === "Doctor" && typeof timDoctorAcctState !== "undefined" && timDoctorAcctState && timDoctorAcctState.bound && timDoctorAcctState.bound.jobNumber) { kind = "job"; proof = String(timDoctorAcctState.bound.jobNumber); }
+      else if (window.__timSessionCode) { kind = "shared"; proof = String(window.__timSessionCode); }
+      else if (window.__timDoctorCode) { kind = "shared"; proof = String(window.__timDoctorCode); }
+      else return false;
+      const res = await Promise.race([
+        supabaseClient.rpc("tim_device_session_issue", { p_role: role, p_email: email || "", p_proof_kind: kind, p_proof: proof }),
+        new Promise(r => setTimeout(() => r(null), 6000))
+      ]);
+      const d = res && !res.error ? res.data : null;
+      if (d && d.ok && d.token) return timFix23DeviceSave23(d.token, d.role || role, d.email || email);
+      return false;
+    } catch (e) { return false; }
+  }
+  // Silent restore on reopen (all roles). Returns true only when the
+  // server verified the token against the CURRENT cloud identity and
+  // the role page was entered. Revoked = token wiped + honest gate.
+  // Unavailable (offline / SQL pending) = saved page offline when its
+  // proof binds, else honest fallback to the existing entry paths.
+  async function timFix23DeviceRestore23() {
+    if (timDeviceRestoreDone23) return false;
+    const rec = timFix23DeviceLoad23();
+    if (!rec) return false;
+    try {
+      const gate = document.getElementById("prod-access-gate");
+      if (gate && gate.classList.contains("hidden")) { timDeviceRestoreDone23 = true; return true; }
+      if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
+      let online = true;
+      try { if (typeof timUnifiedEntryProbeOnline === "function") online = await timUnifiedEntryProbeOnline(); } catch (e) {}
+      if (!online || !supabaseClient) {
+        // Offline: saved page only, proof-bound (cell 47), with banner.
+        try {
+          if (typeof timOfflineEnterAndOpen === "function") {
+            const r = await timOfflineEnterAndOpen("");
+            if (r && r.ok) { timDeviceRestoreDone23 = true; return true; }
+          }
+        } catch (e) {}
+        return false;
+      }
+      const res = await Promise.race([
+        supabaseClient.rpc("tim_device_session_verify", { p_token: rec.token }),
+        new Promise(r => setTimeout(() => r(null), 8000))
+      ]);
+      if (!res || res.error) return false; // SQL #33 pending / cloud down: honest fallback, token kept
+      const d = res.data || {};
+      if (!d.ok) {
+        timFix23DeviceWipe23(false);
+        try { if (typeof timOfflineWipe === "function") timOfflineWipe(); } catch (e) {}
+        try { showToast("انتهت جلسة هذا الجهاز أو تغيّرت صلاحيتك — سجّل دخولك مرة واحدة لتجديدها.", "warning"); } catch (e) {}
+        return false;
+      }
+      timDeviceRestoreDone23 = true;
+      if (d.token) timFix23DeviceSave23(d.token, d.role, d.email || ""); // rotated token
+      const role = String(d.role || "Student");
+      const email = timGoogleNormEmail(d.email || "");
+      try {
+        if (email) localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: email, role: role, subject: d.subject || "", name: d.name || "", jobNumber: d.job_number || undefined, at: new Date().toISOString(), generic: false }));
+      } catch (e) {}
+      if (role === "Student" && d.linked_student_id) {
+        try { if (typeof timGoogleApplyLinkedStudent === "function") timGoogleApplyLinkedStudent(email, String(d.linked_student_id), d.name || ""); } catch (e) {}
+        try { if (typeof timReturningLinksSave === "function") timReturningLinksSave(email, String(d.linked_student_id), ""); } catch (e) {}
+      }
+      if (role === "Doctor") {
+        try {
+          const bound = (typeof timGoogleBindDoctor === "function") ? timGoogleBindDoctor({ email: email, subject: d.subject || "", name: d.name || "", jobNumber: d.job_number || "", doctorType: d.doctor_type || "", pracGroup: d.prac_group || "", theoGroups: d.theo_groups || "" }, d.name || "") : null;
+          if (!bound) return false;
+          if (typeof timDoctorMintJobSessionOrWarn === "function") await timDoctorMintJobSessionOrWarn({ email: email, jobNumber: d.job_number || "", subject: d.subject || "", name: d.name || "" });
+        } catch (e) {}
+      }
+      if (role === "Representative") {
+        try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19({ repScope: d.rep_scope || "", rep_scope: d.rep_scope || "" }); } catch (e) {}
+      }
+      // Shared-code roles: the device token itself is the session
+      // proof presented to code-gated RPCs (server accepts it only
+      // for its own role, until rotation/expiry/revoke — SQL #33).
+      try {
+        if ((role === "Super Admin" || role === "Admin") && d.token) window.__timSessionCode = d.token;
+        if (role === "Student" && !d.linked_student_id && d.token) window.__timStudentCode = d.token;
+      } catch (e) {}
+      try { if (typeof timGoogleSessionApplied !== "undefined") timGoogleSessionApplied = true; } catch (e) {}
+      await timGateEnterSession(role);
+      if (role === "Representative") {
+        try { if (typeof timFix19SetRepScope19 === "function") timFix19SetRepScope19({ repScope: d.rep_scope || "", rep_scope: d.rep_scope || "" }); if (typeof renderApp === "function") renderApp(); } catch (e) {}
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  // Honest re-auth prompt (cell 50): an expired/revoked session says
+  // so and offers entry again — never dead tools behind a live page.
+  function timFix23ReauthPrompt23() {
+    try {
+      showToast("انتهت جلستك في السحابة — سجّل دخولك مرة واحدة لتجديدها، وبياناتك كما هي.", "warning");
+      if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); return; }
+      if (typeof openProdGate === "function") openProdGate();
+    } catch (e) {}
+  }
+  // Switch to Rep (cell 49): Google/device proof only — a live Google
+  // session is cloud-confirmed through the normal ApplyRole path; a
+  // device token restores silently; otherwise an honest explanation.
+  async function timFix23SwitchToRep23() {
+    try {
+      let email = "";
+      try {
+        if (supabaseClient && supabaseClient.auth && supabaseClient.auth.getSession) {
+          const gs = await supabaseClient.auth.getSession();
+          const u = gs && gs.data && gs.data.session && gs.data.session.user;
+          if (u && u.email) email = timGoogleNormEmail(u.email);
+        }
+      } catch (e) {}
+      if (email && typeof timGoogleApplyRole === "function") {
+        const r = await timGoogleApplyRole(email, "", { allowPrompt: false });
+        if (r === "Representative") return true;
+        showToast("حساب Google الحالي ليس مندوباً في السحابة — لم تتغير صلاحيتك.", "warning");
+        return false;
+      }
+      const rec = timFix23DeviceLoad23();
+      if (rec && rec.role === "Representative") {
+        timDeviceRestoreDone23 = false;
+        try { const g = document.getElementById("prod-access-gate"); if (g) g.classList.remove("hidden"); } catch (e) {}
+        if (await timFix23DeviceRestore23()) return true;
+      }
+      showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. سجّل خروجك ثم ادخل بـ Google بالإيميل المعيّن مندوباً من السوبر أدمن.", "info");
+      return false;
+    } catch (e) { return false; }
+  }
+  try {
+    document.addEventListener("DOMContentLoaded", function () {
+      try { timFix23HistInit23(); } catch (e) {}
+      // Silent restore races the existing boot paths; whichever proven
+      // path enters first wins (gate-hidden checks in each).
+      setTimeout(function () { try { timFix23DeviceRestore23(); } catch (e) {} }, 350);
+    });
+  } catch (e) {}
+
   function timFix23ReadySheet23(blob, filename, title, opts) {
     const o = opts || {};
     return new Promise((resolve) => {
@@ -10649,8 +11083,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const backdrop = document.getElementById("pdf-viewer-backdrop");
     const box = document.getElementById("pdf-viewer-box");
     if (!backdrop || !box) {
-      const u = URL.createObjectURL(blob);
-      window.open(u, "_blank");
+      // FIX23 cell 42: never _blank (strands/exits the app) — in-app
+      // overlay viewer with its own history state instead.
+      if (typeof timFix23OpenBlobViewer23 === "function" && timFix23OpenBlobViewer23(blob, meta.fileName || "lecture.pdf", meta.title || "")) return;
+      showToast("تعذّر فتح العارض داخل التطبيق على هذا الجهاز.", "error");
       return;
     }
     if (_activePdfBlobUrl) { try { URL.revokeObjectURL(_activePdfBlobUrl); } catch (e) {} }
@@ -10731,7 +11167,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       backdrop.classList.remove("flex");
       if (_activePdfBlobUrl) { try { URL.revokeObjectURL(_activePdfBlobUrl); } catch (e) {} _activePdfBlobUrl = null; }
     };
-    document.getElementById("pdfv-close").addEventListener("click", closeViewer);
+    try { if (typeof timFix23HistPushOverlay23 === "function") timFix23HistPushOverlay23("pdf-viewer", closeViewer); } catch (e) {} // FIX23 cell 42
+    document.getElementById("pdfv-close").addEventListener("click", () => { try { if (typeof timFix23HistCloseOverlay23 === "function") { timFix23HistCloseOverlay23("pdf-viewer", closeViewer); return; } } catch (e) {} closeViewer(); });
     const dlBtn = document.getElementById("pdfv-download");
     if (dlBtn) dlBtn.addEventListener("click", () => { timLfViewerDownload86(); });
     const dlNp = document.getElementById("pdfv-download-np");
@@ -17586,12 +18023,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     backdrop.classList.remove("hidden");
     backdrop.classList.add("flex");
     const close = () => { backdrop.classList.add("hidden"); backdrop.classList.remove("flex"); };
-    document.getElementById("modal-close-x").addEventListener("click", close);
-    document.getElementById("modal-cancel-btn").addEventListener("click", close);
+    // FIX23 cell 41: modal = history entry; phone back closes it first.
+    try { if (typeof timFix23HistPushOverlay23 === "function") timFix23HistPushOverlay23("modal", close); } catch (e) {}
+    const closeViaHist = () => { try { if (typeof timFix23HistCloseOverlay23 === "function") { timFix23HistCloseOverlay23("modal", close); return; } } catch (e) {} close(); };
+    document.getElementById("modal-close-x").addEventListener("click", closeViaHist);
+    document.getElementById("modal-cancel-btn").addEventListener("click", closeViaHist);
     if (onConfirm) {
       document.getElementById("modal-confirm-btn").addEventListener("click", () => {
         const keepOpen = onConfirm(close);
-        if (keepOpen !== true) close();
+        if (keepOpen !== true) closeViaHist();
       });
     }
   }
@@ -18045,7 +18485,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // (and the personal page) after every code-only login.
       let _prevName = "";
       try { const _pr = timReturningLinksLoad().find(function (r) { return r && timGoogleNormEmail(r.email) === em; }); if (_pr) _prevName = String(_pr.name || ""); } catch (e) {}
-      list.unshift({ email: em, linkedStudentId: rid, name: String(name || _prevName || ""), updatedAt: new Date().toISOString() });
+      list.unshift({ email: em, linkedStudentId: rid, name: "", updatedAt: new Date().toISOString() }); // FIX23 cell 48: name never stored/shown pre-proof
       if (list.length > 20) list = list.slice(0, 20);
       localStorage.setItem(TIM_RETURNING_LINKS_KEY, JSON.stringify(list));
       return true;
@@ -18580,12 +19020,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const errEl = document.getElementById("tim-second-entry-err");
       const subEl = document.getElementById("tim-second-entry-sub");
       const emEl = document.getElementById("prod-gate-personal-email");
-      let nm = String(who.name || "");
-      if (!nm) { try { const _rl = (typeof timReturningLinkFor === "function") ? timReturningLinkFor(who.email) : null; if (_rl && _rl.name) nm = String(_rl.name); } catch (e2) {} }
-      if (nameEl) nameEl.textContent = nm ? " يا " + nm : "";
+      // FIX23 cell 48: no name/رقم القيد disclosed before proof on a
+      // possibly shared device — labelled saved account only.
+      if (nameEl) nameEl.textContent = "";
       if (emailEl) { emailEl.textContent = ""; emailEl.classList.add("hidden"); }
-      if (!nm && who.linked) { try { if (typeof timGoogleResolveStudentNameFast === "function") { timGoogleResolveStudentNameFast(who.email, who.linked, "").then(function (rn) { try { if (rn && rn.name && nameEl) nameEl.textContent = " يا " + rn.name; } catch (e3) {} }).catch(function () {}); } } catch (e2) {} }
-      if (subEl) subEl.textContent = "حسابك محفوظ على هذا الجهاز — أدخل رمزك الشخصي فقط:";
+      if (subEl) subEl.textContent = ((typeof timFix23ReturningLabel23 === "function") ? timFix23ReturningLabel23() : "حساب محفوظ على هذا الجهاز") + " — أدخل رمزك الشخصي فقط (لا يظهر الاسم قبل إثبات الرمز):";
       if (emEl) { emEl.value = who.email; emEl.classList.add("hidden"); }
       if (codeEl) codeEl.value = "";
       if (errEl) errEl.classList.add("hidden");
@@ -20317,7 +20756,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   //    the Rep role, against the owner's standing rule.
   const TIM_OFFLINE_SESSION_KEY = "trust_in_med_offline_session_v1";
   const TIM_OFFLINE_ATT_KEY = "trust_in_med_offline_myatt_v1";
-  const TIM_OFFLINE_ROLES = ["Student", "Doctor", "Admin", "Representative"];
+  const TIM_OFFLINE_ROLES = ["Student", "Doctor", "Admin", "Representative", "Super Admin"]; // FIX23 cell 44: SA saved record too (proof-bound, below)
   async function timOfflineSha256Hex(text) {
     try {
       if (!window.crypto || !window.crypto.subtle) return null;
@@ -20326,7 +20765,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return null; }
   }
   function timOfflineIntegrityInput(rec) {
-    return "tim-offline-v1::" + String(rec.email || "") + "|" + String(rec.role || "") + "|" + String(rec.linkedStudentId || "") + "|" + String(rec.jobNumber || "") + "|" + String(rec.personalCodeHash || "") + "|" + String(rec.codeChangedAt || "");
+    const base = "tim-offline-v1::" + String(rec.email || "") + "|" + String(rec.role || "") + "|" + String(rec.linkedStudentId || "") + "|" + String(rec.jobNumber || "") + "|" + String(rec.personalCodeHash || "") + "|" + String(rec.codeChangedAt || "");
+    // FIX23 cell 47: records carrying a device-proof hash bind it into
+    // the integrity check (v2 input); legacy records keep v1 so they
+    // still load — but entry then demands proof (see EnterCore).
+    return rec.deviceProofHash ? base + "|dev:" + String(rec.deviceProofHash) : base;
   }
   // Save a verified-online identity for later offline entry. Returns true
   // only when every check passes; anything else fails closed, silently.
@@ -20336,8 +20779,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!rec || typeof rec !== "object") return false;
       const email = (typeof timGoogleNormEmail === "function") ? timGoogleNormEmail(rec.email) : String(rec.email || "").trim().toLowerCase();
       const role = String(rec.role || "");
-      if (!email || email.indexOf("@") === -1) return false;
-      if (TIM_OFFLINE_ROLES.indexOf(role) === -1) return false; // FIX14: never Super Admin / unknown (Representative IS saved — Google-verified personal account)
+      if (TIM_OFFLINE_ROLES.indexOf(role) === -1) return false;
+      if (role !== "Super Admin" && (!email || email.indexOf("@") === -1)) return false; // SA has no email identity; its proof is the device token
+      // FIX23 cell 47: NO proof-free saved record for any role — a
+      // personal-code hash or a device-token hash must bind it.
+      if (!String(rec.personalCodeHash || "") && !String(rec.deviceProofHash || "")) return false;
       const linked = String(rec.linkedStudentId || "").trim();
       const jobNumber = String(rec.jobNumber || "").trim();
       const subject = String(rec.subject || "").trim();
@@ -20350,7 +20796,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // without these fields must still load — the groups are
       // re-proven from the cloud on the next online entry, and
       // offline the tools are dead without a code anyway.)
-      const clean = { v: 1, email: email, role: role, name: String(rec.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: String(rec.personalCodeHash || ""), codeChangedAt: String(rec.codeChangedAt || ""), doctorType: String(rec.doctorType || ""), pracGroup: String(rec.pracGroup || ""), theoGroups: String(rec.theoGroups || ""), verifiedAt: new Date().toISOString(), check: "" };
+      const clean = { v: 1, email: email, role: role, deviceProofHash: String(rec.deviceProofHash || ""), name: String(rec.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: String(rec.personalCodeHash || ""), codeChangedAt: String(rec.codeChangedAt || ""), doctorType: String(rec.doctorType || ""), pracGroup: String(rec.pracGroup || ""), theoGroups: String(rec.theoGroups || ""), verifiedAt: new Date().toISOString(), check: "" };
       clean.check = await timOfflineSha256Hex(timOfflineIntegrityInput(clean));
       if (!clean.check) return false;
       try { localStorage.setItem(TIM_OFFLINE_SESSION_KEY, JSON.stringify(clean)); return true; } catch (e) { return false; }
@@ -20366,7 +20812,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const rec = JSON.parse(raw);
       if (!rec || rec.v !== 1) return null;
       if (TIM_OFFLINE_ROLES.indexOf(String(rec.role || "")) === -1) return null;
-      if (!rec.email || String(rec.email).indexOf("@") === -1) return null;
+      if (rec.role !== "Super Admin" && (!rec.email || String(rec.email).indexOf("@") === -1)) return null;
       if (rec.role === "Student" && !String(rec.linkedStudentId || "").trim()) return null;
       const expect = await timOfflineSha256Hex(timOfflineIntegrityInput(rec));
       // PHASE2-R5: SHA-256 unavailable (non-secure WebView) is NOT a
@@ -20508,9 +20954,54 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
       const rec = await timOfflineLoadSession();
       if (!rec) return { ok: false, reason: "no-session" };
+      // FIX23 cell 43: online + device proof = verify the token with
+      // the server (current role/link), not the blind signed-out lookup.
+      if (isOnline && rec.deviceProofHash && typeof timFix23DeviceLoad23 === "function") {
+        try {
+          const _dev0 = timFix23DeviceLoad23();
+          if (_dev0 && _dev0.token && typeof timFix23Sha256Hex23 === "function" &&
+              (await timFix23Sha256Hex23(_dev0.token)) === String(rec.deviceProofHash) &&
+              typeof supabaseClient !== "undefined" && supabaseClient) {
+            const _vr = await Promise.race([supabaseClient.rpc("tim_device_session_verify", { p_token: _dev0.token }), new Promise(r => setTimeout(() => r(null), 8000))]);
+            if (_vr && !_vr.error && _vr.data && _vr.data.ok) {
+              if (_vr.data.token && typeof timFix23DeviceSave23 === "function") timFix23DeviceSave23(_vr.data.token, _vr.data.role, _vr.data.email || "");
+              try { window.__timOfflineMode = false; window.__timOfflineIdentity = { email: rec.email, role: rec.role, name: rec.name || "", linkedStudentId: rec.linkedStudentId || "", subject: rec.subject || "", jobNumber: rec.jobNumber || "" }; } catch (e) {}
+              return { ok: true, online: true, identity: { email: rec.email, role: rec.role, name: rec.name || "", linkedStudentId: rec.linkedStudentId || "", subject: rec.subject || "", jobNumber: rec.jobNumber || "" } };
+            }
+            if (_vr && !_vr.error && _vr.data && !_vr.data.ok) return { ok: false, reason: "revoked" };
+          }
+        } catch (e) {}
+      }
       if (isOnline) {
         const rv = await timOfflineReverifyOnline(rec, code);
         if (!rv || !rv.ok) return { ok: false, reason: (rv && rv.reason) || "cloud-unavailable" };
+      }
+      // FIX23 cell 47: proof-bound entry for EVERY role. Legacy
+      // Admin/Rep/Doctor records with no hash and no device proof no
+      // longer open on holding the phone — honest refusal, re-enter
+      // once online to bind proof. (Integrity hash is unkeyed SHA-256:
+      // tamper-evident vs casual edits, forgeable by someone who can
+      // already write this device's storage — labelled, not hidden.)
+      {
+        let _devMatch = false;
+        try {
+          const _dev = (typeof timFix23DeviceLoad23 === "function") ? timFix23DeviceLoad23() : null;
+          if (_dev && _dev.token && rec.deviceProofHash && typeof timFix23Sha256Hex23 === "function") {
+            _devMatch = (await timFix23Sha256Hex23(_dev.token)) === String(rec.deviceProofHash);
+          }
+        } catch (e) {}
+        if (typeof timFix23OfflineProofOk23 === "function" && !timFix23OfflineProofOk23(rec, _devMatch)) {
+          return { ok: false, reason: "proof-required" };
+        }
+        // Device proof present and matching: the code prompt is the
+        // thing the owner abolished on this device — skip it.
+        if (_devMatch) {
+          try {
+            window.__timOfflineMode = !isOnline;
+            window.__timOfflineIdentity = { email: rec.email, role: rec.role, name: rec.name || "", linkedStudentId: rec.linkedStudentId || "", subject: rec.subject || "", jobNumber: rec.jobNumber || "" };
+          } catch (e) {}
+          return { ok: true, online: isOnline, identity: { email: rec.email, role: rec.role, name: rec.name || "", linkedStudentId: rec.linkedStudentId || "", subject: rec.subject || "", jobNumber: rec.jobNumber || "" } };
+        }
       }
       if (timOfflineNeedsCode(rec)) {
         // DEVICE-TRUST 2026-12-07: this phone already verified the
@@ -20721,6 +21212,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
       let sess = null;
       try { sess = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); } catch (e) { return false; }
+      // FIX23 cell 44: Super Admin has no Google marker — save his
+      // proof-bound offline record from the live SA session + device
+      // token (issued at gate entry). No token = no record (honest).
+      if (typeof ui !== "undefined" && ui && ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated) {
+        try {
+          const _dev = (typeof timFix23DeviceLoad23 === "function") ? timFix23DeviceLoad23() : null;
+          if (!_dev || !_dev.token || typeof timFix23Sha256Hex23 !== "function") return false;
+          const _dh = await timFix23Sha256Hex23(_dev.token);
+          if (!_dh) return false;
+          return await timOfflineSaveSession(true, { email: "", role: "Super Admin", name: "", deviceProofHash: _dh });
+        } catch (e) { return false; }
+      }
       if (!sess || !sess.email) return false;
       if (sess.offline) return false; // OFFLINEFIX 2026-12-07: a marker written by an offline entry is not a verified online entry — never re-save from it.
       const role = String(sess.role || "Student");
@@ -20754,7 +21257,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // is refused offline.
       if (!personalCodeHash) {
         try {
-          const memCode = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : "";
+          const memCode = (typeof window !== "undefined" && (window.__timStudentPersonalCode || window.__timDoctorCode)) ? String(window.__timStudentPersonalCode || window.__timDoctorCode) : ""; // FIX23 cell 47: doctor personal code binds proof too
           if (memCode && typeof timGoogleSha256Hex === "function") {
             // NOTE: timGoogleSha256Hex itself prepends "tim::" — pass the bare
             // code so the hash equals the stored one (SHA-256 of "tim::"+code,
@@ -20773,7 +21276,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         try { console.warn("[tim-offline] PHASE2-R5 refusing code-free offline save for", email); } catch (e2) {}
         return false;
       }
-      return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash, codeChangedAt: _codeChangedAt, doctorType: String(sess.doctorType || ""), pracGroup: String(sess.pracGroup || ""), theoGroups: String(sess.theoGroups || "") });
+      // FIX23 cell 47: bind the device-token hash so Admin/Rep/Doctor
+      // records without a personal code still carry proof.
+      let _deviceProofHash = "";
+      try {
+        const _dev2 = (typeof timFix23DeviceLoad23 === "function") ? timFix23DeviceLoad23() : null;
+        if (_dev2 && _dev2.token && typeof timFix23Sha256Hex23 === "function") _deviceProofHash = await timFix23Sha256Hex23(_dev2.token);
+      } catch (e) {}
+      return await timOfflineSaveSession(true, { email: email, role: role, name: String(sess.name || ""), subject: subject, linkedStudentId: linked, jobNumber: jobNumber, personalCodeHash: personalCodeHash, deviceProofHash: _deviceProofHash, codeChangedAt: _codeChangedAt, doctorType: String(sess.doctorType || ""), pracGroup: String(sess.pracGroup || ""), theoGroups: String(sess.theoGroups || "") });
     } catch (e) { return false; }
   }
   // Last-synced attendance summary for one رقم القيد (shown offline).
@@ -20826,7 +21336,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // panels that read it see the same identity as online. The
       // marker alone never grants entry on a later boot — the boot
       // restore re-verifies the GoTrue session server-side.
-      try { localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: id.email, role: id.role, subject: id.subject || "", name: id.name || "", jobNumber: (id.role === "Doctor" && id.jobNumber) ? id.jobNumber : undefined, at: new Date().toISOString(), generic: false, offline: !res.online })); } catch (e) {}
+      try { if (id.email) localStorage.setItem(TIM_GOOGLE_SESSION_KEY, JSON.stringify({ email: id.email, role: id.role, subject: id.subject || "", name: id.name || "", jobNumber: (id.role === "Doctor" && id.jobNumber) ? id.jobNumber : undefined, at: new Date().toISOString(), generic: false, offline: !res.online })); } catch (e) {}
     } catch (e) {}
     try { timGateEnterSession(id.role); } catch (e) { return { ok: false, reason: "error" }; }
     try { if (!res.online) timOfflineShowBanner(); } catch (e) {}
@@ -20981,6 +21491,18 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // every persisted role/session flag, and timGoogleSaSelfCheck()
   // repairs stored data on boot.
   function timGoogleFullSignOut() {
+    // FIX23 cells 43/48: sign-out revokes the device token server-side
+    // and wipes it locally — silent restore is impossible afterwards.
+    try { timDeliberateSignOut23 = true; } catch (e) {}
+    try { if (typeof timFix23DeviceWipe23 === "function") timFix23DeviceWipe23(true); } catch (e) {}
+    try { timDeviceRestoreDone23 = false; } catch (e) {}
+    // Returning-links keep only email→رقم القيد (code entry needs it);
+    // stored NAMES are purged so a shared device discloses nobody.
+    try {
+      const _rl48 = timReturningLinksLoad().map(function (r) { return { email: r.email, linkedStudentId: r.linkedStudentId, name: "", updatedAt: r.updatedAt || "" }; });
+      localStorage.setItem(TIM_RETURNING_LINKS_KEY, JSON.stringify(_rl48));
+    } catch (e) {}
+    try { if (typeof timFix23HistReset23 === "function") timFix23HistReset23(); } catch (e) {}
     try { localStorage.removeItem(TIM_GOOGLE_SESSION_KEY); } catch (e) {}
     try { localStorage.removeItem(TIM_VALIDATED_KEY); } catch (e) {}
     // OFFLINE 2026-12-07: sign-out wipes the offline session and all
@@ -21706,6 +22228,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // the job number), not only at the gate tail — a personal-code
     // doctor's record must exist the moment he is in, so a later
     // reload/offline re-entry finds it.
+    try { if (typeof timFix23DeviceIssue23 === "function") await timFix23DeviceIssue23("Doctor"); } catch (e) {}
     try { if (typeof timOfflineSaveFromCurrentState === "function") await timOfflineSaveFromCurrentState(); } catch (e) {}
     if (typeof timMarkValidated === "function") { try { timMarkValidated("Doctor"); } catch (e) {} }
     return ident;
@@ -23299,11 +23822,17 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (gate && gate.classList.contains("hidden")) { timGoogleSessionApplied = true; return true; }
       const em = timGoogleNormEmail(sess.email);
       const local = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em);
-      // PHASE2-R2 (one boot decision): a code-protected student NEVER
-      // auto-enters silently — reopen must show the code box (owner
-      // acceptance Step 2: "code page ONLY"). Code-free students may
-      // still auto-enter below. (Owner to confirm this decision.)
-      try { if (local && (local.personalCodeHash || local.hasPersonalCode === true)) return false; } catch (e) {}
+      // FIX23 cell 43 (owner overruled Fix 14 for THIS device): silent
+      // restore is the designed path — device token first (server
+      // re-verifies), then cloud-confirmed device trust below. The
+      // code box remains only when neither proof exists (new device /
+      // signed out / SQL #33 pending with no trust version).
+      try {
+        if (typeof timFix23DeviceLoad23 === "function" && timFix23DeviceLoad23() &&
+            typeof timFix23DeviceRestore23 === "function") {
+          if (await timFix23DeviceRestore23()) return true;
+        }
+      } catch (e) {}
       let linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
       if (!linked) {
         // This email has no link: any student identity sitting in the
@@ -23366,12 +23895,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const _hpc0 = await timGoogleStudentHasPersonalCode(em, linked);
         if (_hpc0 === "unknown") { try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {} return false; }
         if (_hpc0 === true) {
-          // PHASE2-R2: even a trusted code-protected student gets the
-          // code box on reopen — device trust is no longer a
-          // silent-entry path for students. (R7 backfill still matters
-          // for the offline trust-skip; see the report.)
-          try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {}
-          return false;
+          // FIX23 cell 43: code-protected + cloud-confirmed device
+          // trust (code proved once on THIS phone, version current)
+          // enters silently — the formerly dead success tail is now
+          // the designed path. No trust / stale version = code box.
+          let _trustOk = false;
+          try { const _tv = await timDeviceTrustValid(em, linked); _trustOk = !!(_tv && _tv.ok); } catch (e2) {}
+          if (!_trustOk) {
+            try { if (typeof timGoogleEnsureProfileFor === "function") timGoogleEnsureProfileFor(em, ""); } catch (e2) {}
+            return false;
+          }
         }
         // MANDATORY-CODE 2026-12-07: a linked student with NO personal
         // code yet must set one on the next real sign-in — never
@@ -24688,6 +25221,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (!timGoogleAuthListenerBound && supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === "function") {
           timGoogleAuthListenerBound = true;
           supabaseClient.auth.onAuthStateChange(async (event, session) => {
+            // FIX23 cell 50: refresh keeps the session (doctor token
+            // re-minted); an unexpected sign-out is an honest re-auth
+            // prompt, not dead tools behind a live-looking page.
+            try {
+              const _gate50 = document.getElementById("prod-access-gate");
+              const _entered50 = !!(_gate50 && _gate50.classList.contains("hidden"));
+              const _plan50 = (typeof timFix23AuthEvent23 === "function")
+                ? timFix23AuthEvent23(event, _entered50, (typeof timDeliberateSignOut23 !== "undefined" && timDeliberateSignOut23))
+                : { action: "ignore" };
+              if (_plan50.action === "keep" && _plan50.refreshDoctor && typeof timDoctorSessionRefreshIfNeeded === "function") {
+                try { await timDoctorSessionRefreshIfNeeded(); } catch (e50) {}
+              }
+              if (_plan50.action === "reauth" && typeof timFix23ReauthPrompt23 === "function") timFix23ReauthPrompt23();
+            } catch (e50) {}
             if (event === "SIGNED_IN" && session && session.user && session.user.email) {
               if (timGoogleSessionApplied) return;
               const gate = document.getElementById("prod-access-gate");
@@ -24730,16 +25277,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           timGoogleDiag("setSession: لا يوجد توكن في الهاش");
         }
       } catch (e) { timGoogleDiag("setSession خطأ: " + (e && e.message ? e.message : "؟")); }
-      // PATH 4 — remembered Google email on this device.
+      // PATH 4 — FIX23 cell 45: a remembered email alone is NOT proof.
+      // Silent entry here requires a live GoTrue session for that same
+      // email (PATH 2 normally catches it) or a device token (verified
+      // server-side). Otherwise: honest fallback to code/Google.
       try {
+        if (typeof timFix23DeviceRestore23 === "function" && await timFix23DeviceRestore23()) return true;
         const raw = localStorage.getItem(TIM_GOOGLE_SESSION_KEY);
         if (raw) {
           const sess = JSON.parse(raw);
-          if (sess && sess.email) {
-            const gate = document.getElementById("prod-access-gate");
-            if (gate && !gate.classList.contains("hidden")) {
-              timGoogleDiag("جلسة محفوظة: " + sess.email);
-              try { await timGoogleApplyRole(sess.email, sess.name || "", { allowPrompt: timGoogleIsFreshOAuthReturn() }); timGoogleSessionApplied = true; return true; } catch (e) { timGoogleDiag("ApplyRole (محفوظة) خطأ: " + (e && e.message ? e.message : "؟")); }
+          if (sess && sess.email && supabaseClient.auth && supabaseClient.auth.getSession) {
+            const _gs4 = await supabaseClient.auth.getSession();
+            const _u4 = _gs4 && _gs4.data && _gs4.data.session && _gs4.data.session.user;
+            if (_u4 && _u4.email && timGoogleNormEmail(_u4.email) === timGoogleNormEmail(sess.email)) {
+              const gate = document.getElementById("prod-access-gate");
+              if (gate && !gate.classList.contains("hidden")) {
+                timGoogleDiag("جلسة Google حيّة مؤكدة: " + sess.email);
+                try { await timGoogleApplyRole(sess.email, sess.name || "", { allowPrompt: timGoogleIsFreshOAuthReturn() }); timGoogleSessionApplied = true; return true; } catch (e) { timGoogleDiag("ApplyRole (محفوظة) خطأ: " + (e && e.message ? e.message : "؟")); }
+              }
+            } else {
+              timGoogleDiag("إيميل محفوظ بلا جلسة حيّة — لا دخول صامتاً بالإيميل وحده");
             }
           }
         }
@@ -24772,19 +25329,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timGoogleScheduleRestore(force) {
     if (timGoogleSessionApplied) return;
     if (force) timGoogleRetryShown = false;
-    // PHASE2-R2: on a plain reopen (returning-cache entry exists,
-    // no OAuth hash) skip the restore entirely — it can only
-    // re-route to Google / the رقم القيد prompt. A forced restore
-    // (retry button / OAuth watchdog) is never skipped.
-    if (!force) {
-      try {
-        const _h2 = (typeof timGoogleReturnHash !== "undefined" && timGoogleReturnHash) ? String(timGoogleReturnHash) : "";
-        if (_h2.indexOf("access_token=") === -1) {
-          const _rl2 = (typeof timReturningLinksLoad === "function") ? timReturningLinksLoad() : [];
-          if (_rl2 && _rl2.length) return;
-        }
-      } catch (e) {}
-    }
+    // FIX23 cell 45: returning-links no longer skip restore — a Rep
+    // who is also a linked student gets the silent path too. Restore
+    // itself is proof-gated (live JWT / device token, PATH 4 above),
+    // so running it can never enter on a stored email alone.
     const gate = document.getElementById("prod-access-gate");
     if (gate && gate.classList.contains("hidden")) { timGoogleSessionApplied = true; return; }
     timGoogleRestoreTries++;
@@ -28708,7 +29256,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
     // Settings
     document.querySelectorAll("[data-action='set-role']").forEach(btn => {
-      btn.addEventListener("click", () => { if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (btn.dataset.role === "Representative" && btn.dataset.role !== ui.role) { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب. اطلب من السوبر أدمن إضافة إيميلك كمندوب من «إدارة حسابات Google»، ثم سجّل دخولك بـ Google.", "info"); return; } if (btn.dataset.role !== "Student" && btn.dataset.role !== ui.role) { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (btn.dataset.role === "Student" && ui.role !== "Student" && typeof timFix18ClearRoleCodes18 === "function") { try { timFix18ClearRoleCodes18(); } catch (e) {} } ui.role = btn.dataset.role; renderApp(); showToast("تم التبديل إلى صلاحية: " + ui.role, "info"); }); // SWITCHFIX80 (§80): Student/Doctor enter their code at the §79 gate instead of hitting a refusal toast (owner); the Admin/SA direct persona switch is unchanged
+      btn.addEventListener("click", () => { const _tgt = btn.dataset.role; const _plan49 = (typeof timFix23RoleSwitchPlan23 === "function") ? timFix23RoleSwitchPlan23(ui.role, _tgt, false) : { action: "code-gate" }; if (_plan49.action === "noop") { showToast("أنت الآن بصلاحية " + ui.role + " — لم يتغير شيء.", "info"); return; } if (_tgt === "Representative") { if (typeof timFix23SwitchToRep23 === "function") { timFix23SwitchToRep23(); } else { showToast("دخول المندوب بإيميل Google فقط — لا يوجد رمز للمندوب.", "info"); } return; } if (ui.role === "Student" || ui.role === "Doctor") { if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } return; } if (_tgt === "Super Admin" && !(ui.role === "Super Admin" && typeof prodSession !== "undefined" && prodSession && prodSession.saValidated)) { if (typeof showAccessGate === "function") showAccessGate("Super Admin"); else showToast("السوبر أدمن يتطلب رمز السوبر أدمن.", "error"); return; } if (_plan49.action === "downgrade") { if (typeof timFix18ClearRoleCodes18 === "function") { try { timFix18ClearRoleCodes18(); } catch (e) {} } try { window.__timSessionCode = ""; window.__timDoctorCode = ""; } catch (e) {} try { if (typeof prodSession !== "undefined" && prodSession) prodSession.saValidated = false; } catch (e) {} try { if (typeof timFix19ClearRepScope19 === "function") timFix19ClearRepScope19(); } catch (e) {} ui.role = "Student"; ui.activeView = "student-portal"; renderApp(); showToast("نزلت إلى بوابة الطلاب وأُنهيت جلسة الصلاحية الأعلى على هذا الجهاز — العودة إليها تتطلب إثباتها من جديد.", "info"); return; } if (typeof timGateOpenSwitch79 === "function") { timGateOpenSwitch79(); } else { showToast("تبديل الصلاحية يتطلب رمز الدخول المناسب.", "error"); } }); // FIX23 cell 49: no cosmetic switch, no fake success toast; Rep via Google/device proof; Student = real downgrade
     });
 
     const sbForm = document.getElementById("supabase-cfg-form");
@@ -29308,7 +29856,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       backdrop.classList.remove("flex");
       if (_activePdfBlobUrl) { try { URL.revokeObjectURL(_activePdfBlobUrl); } catch (e) {} _activePdfBlobUrl = null; }
     };
-    document.getElementById("pdfv-close").addEventListener("click", closeViewer);
+    try { if (typeof timFix23HistPushOverlay23 === "function") timFix23HistPushOverlay23("pdf-viewer", closeViewer); } catch (e) {} // FIX23 cell 42
+    document.getElementById("pdfv-close").addEventListener("click", () => { try { if (typeof timFix23HistCloseOverlay23 === "function") { timFix23HistCloseOverlay23("pdf-viewer", closeViewer); return; } } catch (e) {} closeViewer(); });
     // FIX 23 cell 5: download inside this fresh tap via the engine
     // (bridge/share/ready outcomes) — never a raw blob anchor.
     const pdfvDeliver = async () => {
@@ -32306,9 +32855,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           ${pdfDataUri ? `<a id="pdfs-datauri-dl" href="${pdfDataUri}" download="${escapeHtml(safeName)}" class="flex items-center justify-center gap-2 bg-[#0EA5A4] hover:bg-[#0B8786] text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition text-center">
             <span>📥 تنزيل بديل للهاتف (WebView / Data URI)</span>
           </a>` : ""}
-          <a id="pdfs-open-tab" href="${_lastGeneratedPdfUrl}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 bg-[#7C83FD] hover:bg-[#5B63F6] text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition text-center">
-            <span>📂 فتح ملف PDF في نافذة جديدة</span>
-          </a>
+          <button id="pdfs-open-tab" type="button" class="flex items-center justify-center gap-2 bg-[#7C83FD] hover:bg-[#5B63F6] text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition text-center">
+            <span>📂 فتح ملف PDF داخل التطبيق</span>
+          </button>
           <button id="pdfs-print-btn" type="button" class="sm:col-span-2 flex items-center justify-center gap-2 bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition">
             <span>🖨️ حفظ كـ PDF عبر طباعة الهاتف</span>
           </button>
@@ -32324,9 +32873,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       backdrop.classList.add("hidden");
       backdrop.classList.remove("flex");
     };
+    // FIX23 cells 41-42: ready sheet = history entry; «فتح داخل
+    // التطبيق» opens the overlay viewer, back returns here.
+    try { if (typeof timFix23HistPushOverlay23 === "function") timFix23HistPushOverlay23("pdf-save", closeSheet); } catch (e) {}
+    const closeSheetViaHist = () => { try { if (typeof timFix23HistCloseOverlay23 === "function") { timFix23HistCloseOverlay23("pdf-save", closeSheet); return; } } catch (e) {} closeSheet(); };
     const closeBtn = document.getElementById("pdfs-close");
-    if (closeBtn) closeBtn.addEventListener("click", closeSheet);
-    backdrop.onclick = (e) => { if (e.target === backdrop) closeSheet(); };
+    if (closeBtn) closeBtn.addEventListener("click", closeSheetViaHist);
+    backdrop.onclick = (e) => { if (e.target === backdrop) closeSheetViaHist(); };
+    const openTabBtn = document.getElementById("pdfs-open-tab");
+    if (openTabBtn) openTabBtn.addEventListener("click", () => { try { if (typeof timFix23OpenBlobViewer23 === "function") timFix23OpenBlobViewer23(pdfBlob, safeName, safeName); } catch (e) {} });
 
     const pdfsDeliver = async () => {
       const how = await timShareOrDownload20(pdfBlob, safeName, safeName, { direct: true });
@@ -35142,10 +35697,12 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
       </div>
     `;
     backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
-    document.getElementById("vr-close").addEventListener("click", () => {
+    const vrClose = () => {
       backdrop.classList.add("hidden"); backdrop.classList.remove("flex");
       if (_activePdfBlobUrl) { try { URL.revokeObjectURL(_activePdfBlobUrl); } catch (e) {} _activePdfBlobUrl = null; }
-    });
+    };
+    try { if (typeof timFix23HistPushOverlay23 === "function") timFix23HistPushOverlay23("pdf-viewer", vrClose); } catch (e) {} // FIX23 cell 42
+    document.getElementById("vr-close").addEventListener("click", () => { try { if (typeof timFix23HistCloseOverlay23 === "function") { timFix23HistCloseOverlay23("pdf-viewer", vrClose); return; } } catch (e) {} vrClose(); });
     document.getElementById("vr-zin").addEventListener("click", () => { z = Math.min(180, z + 15); document.getElementById("vr-iframe").style.transform = "scale(" + (z/100) + ")"; document.getElementById("vr-zlbl").textContent = z + "%"; });
     document.getElementById("vr-zout").addEventListener("click", () => { z = Math.max(60, z - 15); document.getElementById("vr-iframe").style.transform = "scale(" + (z/100) + ")"; document.getElementById("vr-zlbl").textContent = z + "%"; });
     document.getElementById("vr-dim").addEventListener("click", () => { dim = !dim; document.getElementById("vr-iframe").style.filter = dim ? "invert(0.88) hue-rotate(180deg)" : "none"; });
@@ -45232,6 +45789,9 @@ async function timCodesPollCheck() {
     // device only, so the same personal page can re-open offline. The
     // saver itself refuses code-only sessions, Super Admin, unlinked
     // students, and offline entries — and never runs while offline.
+    // FIX23 cells 43-45: proven entry issues/rotates the device token
+    // FIRST (offline record binds its hash), then the offline save.
+    try { if (typeof timFix23DeviceIssue23 === "function") await timFix23DeviceIssue23(role); } catch (e) {}
     try { if (typeof timOfflineSaveFromCurrentState === "function") await timOfflineSaveFromCurrentState(); } catch (e) {}
   }
 
@@ -45272,6 +45832,7 @@ async function timCodesPollCheck() {
       <p id="tim-role-switch-err" class="hidden text-xs font-bold text-rose-600 leading-relaxed"></p>
       <div class="flex flex-wrap items-center gap-2 pt-1">
         <button id="tim-role-switch-go" type="button" class="px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#4A51D6] text-white text-xs font-extrabold shadow-sm transition">🔑 تبديل الصلاحية</button>
+        <button id="tim-role-switch-rep" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition">🤝 التبديل إلى المندوب (Google)</button>
         <button id="tim-role-switch-lock" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm transition">🔒 قفل التطبيق</button>
       </div>
       <p class="text-[11px] text-slate-400 leading-relaxed">صلاحيتك الحالية: <strong class="text-slate-600">${escapeHtml(cur)}</strong> — و«قفل التطبيق» ينهي الجلسة الحالية ويعيدك إلى شاشة إدخال الرمز كما في زيارة جديدة.</p>
@@ -45299,6 +45860,8 @@ async function timCodesPollCheck() {
     const inp = document.getElementById("tim-role-switch-inp");
     const go = document.getElementById("tim-role-switch-go");
     const lock = document.getElementById("tim-role-switch-lock");
+    const repBtn = document.getElementById("tim-role-switch-rep");
+    if (repBtn) repBtn.addEventListener("click", () => { timRoleSwitchCloseModal76(); if (typeof timFix23SwitchToRep23 === "function") timFix23SwitchToRep23(); });
     if (go) go.addEventListener("click", () => { timRoleSwitchSubmit76(); });
     if (lock) lock.addEventListener("click", () => { timRoleSwitchLock76(); });
     if (inp) {
@@ -46449,6 +47012,8 @@ async function timCodesPollCheck() {
   }
 
   function navigateBack() {
+    // FIX23 cell 41: in-app back and phone back are the same stack.
+    try { if (typeof timHist23 !== "undefined" && timHist23.seq > 0) { history.back(); return; } } catch (e) {}
     if (!ui.navStack.length) {
       if (ui.aboutSubPage) {
         ui.navDirection = "back";
@@ -47645,6 +48210,7 @@ async function timCodesPollCheck() {
     // master-schedule or progress, and no non-Super-Admin session
     // renders about — blocked views land on the role home view.
     if (timViewBlockedForRole(ui.activeView)) ui.activeView = timRoleHomeView();
+    try { if (typeof timFix23HistOnRender23 === "function") timFix23HistOnRender23(); } catch (e) {} // FIX23 cell 41: view change = history entry
     const demoBanner = document.getElementById("demo-banner");
     if (demoBanner) demoBanner.classList.toggle("hidden", !state.isDemoMode);
     const roBanner = document.getElementById("readonly-banner");

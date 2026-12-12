@@ -564,3 +564,150 @@ test("cell 40: vault delete SA-only verified_gone, JWT list/get, client wiring m
   assert.ok(html.includes('rpc("tim_list_vault_files", { p_code: _vCode || "" })'),
     "no-code JWT sync wired");
 });
+
+// ---- Batch 5, cells 41-50 (entry / back-button / sessions) ---------
+const sqlEntry23 = fs.readFileSync(path.join(__dirname, "tim_fix23_entry.sql"), "utf8");
+const F5 = load([
+  "timFix23HistState23", "timFix23HistReduce23", "timFix23RestoreDecision23",
+  "timFix23OfflineProofOk23", "timFix23RateBucket23", "timFix23ReturningLabel23",
+  "timFix23AuthEvent23", "timFix23RoleSwitchPlan23",
+]);
+test("cell 41: history push/pop walks screens, overlays close first", () => {
+  let st = F5.timFix23HistReduce23([], { type: "reset", view: "student-portal" });
+  st = F5.timFix23HistReduce23(st, { type: "push-view", view: "library" });
+  st = F5.timFix23HistReduce23(st, { type: "push-view", view: "announcements" });
+  st = F5.timFix23HistReduce23(st, { type: "push-overlay", view: "announcements", overlay: "pdf-viewer" });
+  assert.equal(st.length, 4);
+  st = F5.timFix23HistReduce23(st, { type: "push-overlay", view: "announcements", overlay: "pdf-viewer" });
+  assert.equal(st.length, 4, "duplicate push deduped");
+  st = F5.timFix23HistReduce23(st, { type: "pop" });
+  assert.equal(st[st.length - 1].view, "announcements", "back closes viewer to origin screen");
+  st = F5.timFix23HistReduce23(st, { type: "pop" });
+  assert.equal(st[st.length - 1].view, "library", "back walks screens");
+  st = F5.timFix23HistReduce23(st, { type: "pop" });
+  st = F5.timFix23HistReduce23(st, { type: "pop" });
+  assert.equal(st.length, 1, "root never popped in-app");
+  assert.ok(html.includes("history.pushState") && html.includes('"popstate"'), "real history wiring");
+  assert.ok(extractFn("renderApp").includes("timFix23HistOnRender23"), "every view change pushes");
+  assert.ok(extractFn("openModal").includes('timFix23HistPushOverlay23("modal"'), "modal pushes state");
+  assert.ok(extractFn("navigateBack").includes("history.back()"), "in-app back = phone back stack");
+});
+test("cell 42: PDF opens in-app overlay, no _blank blob anchors remain", () => {
+  assert.ok(!html.includes('id="pdfs-open-tab" href='), "generated-PDF _blank anchor gone");
+  assert.ok(!/window\.open\(u, "_blank"\)/.test(html), "lecture viewer _blank fallback gone");
+  const lf = extractFn("timLfShowInViewer");
+  assert.ok(lf.includes("timFix23OpenBlobViewer23"), "fallback = overlay viewer");
+  assert.ok(lf.includes('timFix23HistPushOverlay23("pdf-viewer"'), "viewer history state");
+  assert.ok(extractFn("vaultOpenPdf").includes('timFix23HistPushOverlay23("pdf-viewer"'), "vault viewer history state");
+  const save = extractFn("savePdfBlobReliably");
+  assert.ok(save.includes("فتح ملف PDF داخل التطبيق") && save.includes("timFix23OpenBlobViewer23(pdfBlob"),
+    "generated PDF opens inside app");
+  const viewer = extractFn("timFix23OpenBlobViewer23");
+  assert.ok(viewer.includes("<iframe") && viewer.includes("timShareOrDownload20"),
+    "iframe overlay + Batch 1 download/share engine");
+  assert.ok(viewer.includes('timFix23HistPushOverlay23("blob-viewer"'), "back closes viewer");
+});
+test("cell 43: student silent restore designed path, new device unchanged", () => {
+  const d = F5.timFix23RestoreDecision23;
+  assert.equal(d({ hasDeviceToken: true, cloud: "ok" }).action, "silent");
+  assert.equal(d({ hasDeviceToken: false, cloud: "ok" }).action, "fallback", "new device: no silent entry");
+  assert.equal(d({ hasDeviceToken: true, cloud: "revoked" }).action, "gate");
+  assert.equal(d({ hasDeviceToken: true, cloud: "offline", hasOfflineProof: true }).action, "offline");
+  assert.equal(d({ hasDeviceToken: true, cloud: "offline", hasOfflineProof: false }).action, "gate");
+  assert.equal(d({ signedOut: true, hasDeviceToken: true, cloud: "ok" }).action, "gate");
+  const auto = extractFn("timGoogleAutoEnterStored");
+  assert.ok(auto.includes("timFix23DeviceRestore23"), "device token is the designed path");
+  assert.ok(auto.includes("timDeviceTrustValid"), "cloud-confirmed trust enters (dead tail revived)");
+  assert.ok(!auto.includes("even a trusted code-protected student gets the"), "Fix 14 code-on-return overruled same-device");
+  assert.ok(sqlEntry23.includes("tim_device_session_verify") && sqlEntry23.includes("linked_student_id"),
+    "server re-verifies link");
+  assert.ok(sqlEntry23.includes("demoted"), "Fix 18 downgrade honoured server-side");
+});
+test("cell 44: Super Admin device session, rotation invalidates, settings SA-only", () => {
+  assert.ok(sqlEntry23.includes("'Super Admin'") && sqlEntry23.includes("super_hash"),
+    "SA fingerprint = current super hash (rotation revokes)");
+  assert.ok(extractFn("timGateEnterSession").includes("timFix23DeviceIssue23(role)"),
+    "proven entry issues token");
+  assert.ok(html.includes('TIM_OFFLINE_ROLES = ["Student", "Doctor", "Admin", "Representative", "Super Admin"]'),
+    "SA offline record exists");
+  assert.ok(extractFn("timOfflineSaveFromCurrentState").includes('role: "Super Admin"'),
+    "SA record saved from live SA session + device proof");
+  assert.ok(sqlEntry23.includes("s.role not in ('Super Admin','Admin','Doctor','Student')"),
+    "device token validates only as its own role");
+  assert.ok(html.includes("الإعدادات للسوبر أدمن فقط"), "settings still SA-only");
+});
+test("cell 45: Admin/Rep restore needs proof, returning-links no longer skip", () => {
+  const restore = extractFn("timGoogleRestoreSession");
+  assert.ok(restore.includes("a remembered email alone is NOT proof"), "PATH 4 proof-gated");
+  assert.ok(restore.includes("timFix23DeviceRestore23"), "device token path in restore");
+  const sched = extractFn("timGoogleScheduleRestore");
+  assert.ok(!sched.includes("timReturningLinksLoad"), "Rep-with-returning-links not skipped");
+  assert.ok(sqlEntry23.includes("v_jwt is null") && sqlEntry23.includes("role_mismatch"),
+    "Google issuance needs JWT + matching cloud role");
+  assert.ok(extractFn("timFix23DeviceRestore23").includes("rep_scope"), "Rep scope restored from cloud");
+});
+test("cell 46: rate buckets bind guesses, correct proof never locked out", () => {
+  const b = F5.timFix23RateBucket23;
+  assert.equal(b("shared", "", ""), "shared-code:global");
+  assert.equal(b("shared", "abc", ""), "shared-code:ip:abc");
+  assert.equal(b("job", "", ""), "job:global");
+  assert.equal(b("personal", "", "Stu@X"), "student:stu@x");
+  assert.ok(!sqlEntry23.includes("'code:' || h") && !sqlEntry23.includes("code:'||"),
+    "guess-hash bucket gone");
+  assert.ok(sqlEntry23.includes("tim_rate_note23('shared-code')"), "shared bucket accumulates");
+  assert.ok(sqlEntry23.includes("tim_rate_note23('job')"), "job RPC throttled server-side");
+  assert.ok(sqlEntry23.includes("Correct code always works"), "personal lockout not weaponisable");
+  assert.ok(sqlEntry23.includes("pg_sleep(1.5)"), "over-threshold attempts slowed");
+  assert.ok(sqlEntry23.includes("x-forwarded-for"), "caller IP bucket when available");
+});
+test("cell 47: offline records proof-bound for every role", () => {
+  const ok = F5.timFix23OfflineProofOk23;
+  assert.equal(ok({ role: "Admin" }, false), false, "legacy proof-free Admin refused");
+  assert.equal(ok({ role: "Representative", deviceProofHash: "x" }, true), true);
+  assert.equal(ok({ role: "Doctor", deviceProofHash: "x" }, false), false, "token must match");
+  assert.equal(ok({ role: "Student", personalCodeHash: "h" }, false), true);
+  assert.equal(ok(null, true), false);
+  const save = extractFn("timOfflineSaveSession");
+  assert.ok(save.includes("NO proof-free saved record"), "save refuses proof-free");
+  const core = extractFn("timOfflineEnterCore");
+  assert.ok(core.includes('"proof-required"'), "entry refuses legacy proof-free record");
+  assert.ok(core.includes("forgeable"), "integrity limit honestly labelled");
+});
+test("cell 48: sign-out revokes + returning disclosure minimised, persona reset", () => {
+  const out = extractFn("timGoogleFullSignOut");
+  assert.ok(out.includes("timFix23DeviceWipe23(true)"), "device token revoked + wiped");
+  assert.ok(out.includes("stored NAMES are purged"), "returning names purged");
+  assert.ok(out.includes('ui.role = "Student"'), "persona reset");
+  assert.ok(out.includes("timFix23HistReset23"), "history reset");
+  assert.equal(F5.timFix23ReturningLabel23(), "حساب محفوظ على هذا الجهاز");
+  const show = extractFn("timUnifiedEntryShowStored");
+  assert.ok(show.includes("no name/رقم القيد disclosed before proof"), "gate shows no identity pre-proof");
+  assert.ok(!show.includes("timGoogleResolveStudentNameFast"), "no name lookup for display");
+});
+test("cell 49: role switch honest, Rep proof path, wrong code preserves role", () => {
+  const plan = F5.timFix23RoleSwitchPlan23;
+  assert.equal(plan("Admin", "Admin", false).action, "noop");
+  assert.equal(plan("Admin", "Representative", false).action, "explain");
+  assert.equal(plan("Admin", "Representative", true).action, "rep-proof");
+  assert.equal(plan("Super Admin", "Student", false).action, "downgrade");
+  assert.equal(plan("Student", "Admin", false).action, "code-gate");
+  assert.ok(html.includes("tim-role-switch-rep"), "switch-to-Rep button exists");
+  assert.ok(extractFn("timFix23SwitchToRep23").includes("timGoogleApplyRole"),
+    "Rep switch cloud-confirmed via Google");
+  assert.ok(html.includes("لم يتغير شيء"), "same-role honest no-op, no fake success");
+  assert.ok(html.includes("أُنهيت جلسة الصلاحية الأعلى"), "Student downgrade is real, labelled");
+  const sw = extractFn("timRoleSwitchSubmit76");
+  assert.ok(sw.includes("صلاحيتك الحالية لم تتغير"), "wrong code preserves role (verified)");
+});
+test("cell 50: session expiry/refresh handled, honest re-auth", () => {
+  const ev = F5.timFix23AuthEvent23;
+  assert.equal(ev("TOKEN_REFRESHED", true, false).action, "keep");
+  assert.equal(ev("TOKEN_REFRESHED", true, false).refreshDoctor, true);
+  assert.equal(ev("SIGNED_OUT", true, false).action, "reauth");
+  assert.equal(ev("SIGNED_OUT", true, true).action, "ignore", "deliberate sign-out no prompt");
+  assert.equal(ev("SIGNED_OUT", false, false).action, "ignore");
+  assert.ok(html.includes("timFix23AuthEvent23(event"), "auth listener handles refresh/sign-out");
+  assert.ok(html.includes("timDoctorSessionRefreshIfNeeded"), "doctor token refresh wired");
+  assert.ok(extractFn("timFix23ReauthPrompt23").includes("انتهت جلستك في السحابة"),
+    "honest re-auth prompt instead of dead tools");
+});
