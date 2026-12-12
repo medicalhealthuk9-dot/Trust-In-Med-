@@ -911,7 +911,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "4effb48c8187";
+  const TIM_BUILD_ID = "2e1d2174ee4a";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -21822,12 +21822,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // FIX 2 (A1): Super Admin reset of a forgotten personal code via
   // the server RPC (audited server-side). Returns {ok} / {ok:false,error}.
-  async function timAdminResetPersonalCode(email, hash) {
+  async function timAdminResetPersonalCode(email, hash, newCode) {
     try {
       if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
       if (!supabaseClient) return { ok: false, error: "cloud_unavailable" };
       const code = (await timAdminEnsureCode(true)) || "";
-      const r = await timWithTimeout(supabaseClient.rpc("tim_admin_reset_personal_code", { p_code: code, p_email: email, p_new_hash: hash }), 8000);
+      const r = newCode
+        ? await timA2CodeFirstRpcA2("tim_admin_reset_personal_code", { p_code: code, p_email: email, p_new_hash: hash, p_new_code: String(newCode) }, { p_code: code, p_email: email, p_new_hash: hash }, 8000)
+        : await timWithTimeout(supabaseClient.rpc("tim_admin_reset_personal_code", { p_code: code, p_email: email, p_new_hash: hash }), 8000);
       if (!r || r.__timTimeout) return { ok: false, error: "cloud_unavailable" };
       if (r.error) {
         const m = String((r.error && r.error.message) || "");
@@ -22629,6 +22631,30 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode("tim::" + String(code)));
       return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
     } catch (e) { return null; }
+  }
+
+  // BUNDLE A2 (2026-12-13) — hash upgrade, client half. Set-code
+  // flows send the new code itself (p_new_code) over the same HTTPS
+  // RPC channel that already carries codes for validate/login, so
+  // the server can store bcrypt (SQL #43) instead of the legacy
+  // single-round SHA-256. Before #43 runs, the p_new_code overload
+  // does not exist: ONLY that missing-function error falls back to
+  // the legacy p_new_hash call (old flow keeps working, stored
+  // legacy hash upgrades on next successful verify). A real server
+  // refusal (weak/duplicate/wrong-current) is never masked by a
+  // fallback retry. The code value is never stored or logged here.
+  function timA2IsMissingRpcA2(err) {
+    if (!err) return false;
+    const m = String((err && err.message) || err || "");
+    return err.code === "PGRST202" || m.indexOf("PGRST202") !== -1 ||
+      /does not exist/i.test(m) || /could not find the function/i.test(m);
+  }
+  async function timA2CodeFirstRpcA2(rpcName, codeArgs, hashArgs, timeoutMs) {
+    const r = await timWithTimeout(supabaseClient.rpc(rpcName, codeArgs), timeoutMs || 7000);
+    if (r && !r.__timTimeout && r.error && timA2IsMissingRpcA2(r.error)) {
+      return await timWithTimeout(supabaseClient.rpc(rpcName, hashArgs), timeoutMs || 7000);
+    }
+    return r;
   }
 
   // OFFLINE 2026-12-07 (start) — OFFLINE PERSONAL PAGE.
@@ -24049,7 +24075,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let saved = false;
     try {
       if (supabaseClient) {
-        const sr = await timWithTimeout(supabaseClient.rpc("tim_doctor_change_own_code", { p_name: name, p_current: cur, p_new_hash: hash }), 7000);
+        const sr = await timA2CodeFirstRpcA2("tim_doctor_change_own_code", { p_name: name, p_current: cur, p_new_hash: hash, p_new_code: a }, { p_name: name, p_current: cur, p_new_hash: hash }, 7000);
         if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) saved = true;
         else if (sr && sr.data && sr.data.error === "wrong_current") return { ok: false, msg: "الرمز الحالي غير صحيح — أدخل رمزك الحالي أولاً." };
         // PHASE 2 FIX 4 (row 26): a card whose name has no §67
@@ -24192,7 +24218,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const hash = await timGoogleSha256Hex(a);
     if (!hash) return { ok: false, msg: "تعذّر تشفير الرمز على هذا الجهاز — جرّب من متصفح حديث عبر اتصال آمن (HTTPS)." };
     let sr;
-    try { sr = await timAttRpc("tim_doctor_set_personal_code", { p_job_number: job, p_session: sess, p_current: cur, p_new_hash: hash }, 10000); } catch (e) { return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — تحقق من الإنترنت وحاول مرة أخرى." }; }
+    try {
+      sr = await timAttRpc("tim_doctor_set_personal_code", { p_job_number: job, p_session: sess, p_current: cur, p_new_hash: hash, p_new_code: a }, 10000);
+      if (sr && !sr.ok && sr.kind === "missing") sr = await timAttRpc("tim_doctor_set_personal_code", { p_job_number: job, p_session: sess, p_current: cur, p_new_hash: hash }, 10000);
+    } catch (e) { return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — تحقق من الإنترنت وحاول مرة أخرى." }; }
     if (!sr || !sr.ok) return { ok: false, msg: "تعذّر حفظ الرمز الجديد في السحابة — لم يُحفظ. تحقق من الإنترنت وحاول مرة أخرى." };
     const d = sr.data || {};
     if (!d.ok) {
@@ -24284,7 +24313,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let saved = false;
     try {
       if (supabaseClient) {
-        const sr = await timWithTimeout(supabaseClient.rpc("tim_google_set_personal_code", { p_new_hash: hash, p_email: em, p_code: cur }), 7000);
+        const sr = await timA2CodeFirstRpcA2("tim_google_set_personal_code", { p_new_hash: hash, p_email: em, p_code: cur, p_new_code: a }, { p_new_hash: hash, p_email: em, p_code: cur }, 7000);
         if (sr && !sr.__timTimeout && !sr.error && sr.data && sr.data.ok) saved = true;
       }
     } catch (e) {}
@@ -27955,12 +27984,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!supabaseClient) { try { await initSupabase(true); } catch (e) {} }
     if (!supabaseClient) { say("تعذّر الوصول إلى السحابة — لم يُحفظ شيء.", true); return false; }
     const _code23 = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("admin") || "") : "";
-    const _res23 = await timWithTimeout(supabaseClient.rpc("tim_sa_save_student23", {
+    const _saArgs23 = {
       p_code: _code23, p_email: em,
       p_row: { name: newName, linked_student_id: newLink,
                prac_group: pracIn || "", theo_group: theoIn || "" },
       p_new_code_hash: hash || null
-    }), 10000);
+    };
+    const _res23 = wantCodeReset
+      ? await timA2CodeFirstRpcA2("tim_sa_save_student23", Object.assign({}, _saArgs23, { p_new_code: newCode }), _saArgs23, 10000)
+      : await timWithTimeout(supabaseClient.rpc("tim_sa_save_student23", _saArgs23), 10000);
     if (!_res23 || _res23.__timTimeout) { say("تعذّر الوصول إلى السحابة — لم يُحفظ شيء. تحقق من الإنترنت وحاول مرة أخرى.", true); return false; }
     if (_res23.error) {
       const _m23 = String((_res23.error && _res23.error.message) || "");
