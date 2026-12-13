@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "7c72d6e59bf7";
+  const TIM_BUILD_ID = "cf146d092a6b";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -41692,9 +41692,7 @@ async function timCodesPollCheck() {
 
   function timAttBindSheetBox() {
     const sh = timAttUi.sheet;
-    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => { if (b.dataset.timDetailsBound57) return; b.dataset.timDetailsBound57 = "1"; b.addEventListener("click", () => {
-      if (typeof timAttOpenStudentDetails53 === "function") timAttOpenStudentDetails53(b.getAttribute("data-timatt-student-details53"));
-    }); });
+    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => timBindDetailsTap58(b));
     document.querySelectorAll("[data-timatt-mark]").forEach(b => b.addEventListener("click", () => {
       if (!timAttUi.sheet) return;
       if (timAttSheetLocked(timAttUi.sheet)) return; // ATTENDANCE_FIX63: read-only for a Doctor
@@ -43224,7 +43222,7 @@ async function timCodesPollCheck() {
     }
     if (!list.length) return `<p class="text-[11px] text-slate-400">لا طلاب مطابقين — جرّب بحثاً آخر أو حدّث الكشوفات.</p>`;
     return `
-    <div class="max-h-[480px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+    <div data-tim-scroll58="totals" class="max-h-[480px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
       ${list.map(r => `
         <button data-timatt-student-details53="${esc(r.key)}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 min-h-[44px] hover:bg-indigo-50/50">
           <span class="min-w-0 flex-1">
@@ -43244,7 +43242,37 @@ async function timCodesPollCheck() {
   // attendance per saved sheet, save to cloud (existing scoped
   // RPCs + read-back verify), student sees it in «ملخص حضوري».
   // No other role renders or edits this panel; server re-enforces.
-  const timAttProp52 = { query: "", key: "", edits: {}, saving: false, returnView53: "", open54: false, returnKey54: "", overlayScroll54: 0 };
+  const timAttProp52 = { query: "", key: "", edits: {}, saving: false, returnView53: "", open54: false, returnKey54: "", overlayScroll54: 0, bgScroll58: 0, innerSnap58: null };
+  // FIX 58: scroll preservation. Full renderApp rebuilds inner
+  // lists (scrollTop resets to 0 -> tap lands on wrong student)
+  // and background page jumped while overlay open.
+  function timScrollSnap58() {
+    const snap = { y: (typeof window !== "undefined" && window.scrollY) || 0, inner: {} };
+    try { document.querySelectorAll("[data-tim-scroll58]").forEach(el => { snap.inner[el.getAttribute("data-tim-scroll58")] = el.scrollTop; }); } catch (e) {}
+    return snap;
+  }
+  function timScrollRestore58(snap) {
+    if (!snap) return;
+    try { document.querySelectorAll("[data-tim-scroll58]").forEach(el => { const v = snap.inner[el.getAttribute("data-tim-scroll58")]; if (typeof v === "number" && v) el.scrollTop = v; }); } catch (e) {}
+  }
+  function timAttLockBg58(on) {
+    try {
+      document.documentElement.style.overflow = on ? "hidden" : "";
+      document.body.style.overflow = on ? "hidden" : "";
+      document.body.style.overscrollBehavior = on ? "none" : "";
+    } catch (e) {}
+  }
+  // Tap guard: remember student pressed at pointerdown; click
+  // opens THAT student even if a re-render shifted the list.
+  function timBindDetailsTap58(b) {
+    if (b.dataset.timDetailsBound57) return; b.dataset.timDetailsBound57 = "1";
+    b.addEventListener("pointerdown", () => { b.dataset.timTapKey58 = b.getAttribute("data-timatt-student-details53") || ""; });
+    b.addEventListener("click", () => {
+      const k = b.dataset.timTapKey58 || b.getAttribute("data-timatt-student-details53");
+      delete b.dataset.timTapKey58;
+      if (typeof timAttOpenStudentDetails53 === "function") timAttOpenStudentDetails53(k);
+    });
+  }
   function timAttPropAllowed52() {
     try { return typeof ui !== "undefined" && ui && ["Super Admin", "Admin", "Representative"].indexOf(ui.role) !== -1; } catch (e) { return false; }
   }
@@ -43289,10 +43317,14 @@ async function timCodesPollCheck() {
     timAttProp52.key = key;
     timAttProp52.edits = {};
     timAttProp52.overlayScroll54 = 0;
+    timAttProp52.bgScroll58 = window.scrollY || 0;
+    timAttProp52.innerSnap58 = timScrollSnap58();
     timAttProp52.open54 = true;
     try { timAttAutoLoadSheets54(); } catch (e) {}
     renderApp();
-    setTimeout(() => { const el = document.getElementById("timatt-prop-close54"); if (el) el.focus(); }, 60);
+    timAttLockBg58(true);
+    window.scrollTo(0, timAttProp52.bgScroll58);
+    setTimeout(() => { const el = document.getElementById("timatt-prop-close54"); if (el) el.focus({ preventScroll: true }); }, 60);
   }
   function timAttCloseStudentDetails54() {
     if (Object.keys(timAttProp52.edits).length && !window.confirm("عندك تعديلات حضور غير محفوظة — إغلاقها سيتركها دون حفظ. متابعة؟")) return;
@@ -43301,16 +43333,17 @@ async function timCodesPollCheck() {
     timAttProp52.key = "";
     timAttProp52.edits = {};
     timAttProp52.returnView53 = "";
+    const bgY58 = timAttProp52.bgScroll58, inner58 = timAttProp52.innerSnap58;
+    timAttLockBg58(false);
     renderApp();
-    // Back to the SAME row the user tapped.
+    // Back to EXACTLY where the user was — no jump.
+    window.scrollTo(0, bgY58);
+    timScrollRestore58(inner58);
     setTimeout(() => {
+      window.scrollTo(0, bgY58); timScrollRestore58(inner58);
       const btns = document.querySelectorAll("[data-timatt-student-details53]");
       for (let i = 0; i < btns.length; i++) {
-        if (btns[i].getAttribute("data-timatt-student-details53") === rk) {
-          btns[i].scrollIntoView({ behavior: "smooth", block: "center" });
-          btns[i].focus();
-          break;
-        }
+        if (btns[i].getAttribute("data-timatt-student-details53") === rk) { btns[i].focus({ preventScroll: true }); break; }
       }
     }, 60);
   }
@@ -43686,7 +43719,7 @@ async function timCodesPollCheck() {
             : '<h4 class="text-xs font-extrabold text-slate-700">🗂️ الكشوفات المحفوظة (' + filteredSheets.length + ')</h4>';
         })()}
         ${filteredSheets.length ? `
-        <div class="max-h-[380px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+        <div data-tim-scroll58="sheets" class="max-h-[380px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
           ${filteredSheets.map(s => {
             const p = (s.payload.present || []).length, a = (s.payload.absent || []).length;
             return `<button data-timatt-sheets-open="${esc(timAttSheetsPortalKey(s))}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 hover:bg-indigo-50/50 ${timAttSheetsPortal.sheetKey === timAttSheetsPortalKey(s) ? "bg-indigo-50" : ""}">
@@ -43717,9 +43750,7 @@ async function timCodesPollCheck() {
   // rows (was: read-only record below the full list). Scope is
   // re-checked inside timAttOpenStudentDetails53.
   function bindTimAttSheetsPortalStudentRows() {
-    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => { if (b.dataset.timDetailsBound57) return; b.dataset.timDetailsBound57 = "1"; b.addEventListener("click", () => {
-      if (typeof timAttOpenStudentDetails53 === "function") timAttOpenStudentDetails53(b.getAttribute("data-timatt-student-details53"));
-    }); });
+    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => timBindDetailsTap58(b));
   }
 
   function bindTimAttSheetsPortalEvents() {
@@ -52989,6 +53020,8 @@ async function timCodesPollCheck() {
 
   let timAttPrevView55 = "";
   function renderApp() {
+    const _scrollSnap58 = (typeof timScrollSnap58 === "function") ? timScrollSnap58() : null;
+    const _scrollView58 = ui.activeView;
     try { timAudit51CheckIdentity(); } catch (e) {} // FIX 51
     // FIX 55: entering an attendance view forces cloud fetch.
     try {
@@ -53155,6 +53188,16 @@ async function timCodesPollCheck() {
     try { timB5Bind(); } catch (e) {} // BUNDLE B5
     try { timCBind(); } catch (e) {} // BUNDLE C
     if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
+    // FIX 58: same-view re-render keeps inner list scroll; overlay
+    // open keeps background locked at its exact position.
+    if (_scrollView58 === ui.activeView) timScrollRestore58(_scrollSnap58);
+    try {
+      if (typeof timAttProp52 !== "undefined" && timAttProp52.open54) {
+        timAttLockBg58(true);
+        window.scrollTo(0, timAttProp52.bgScroll58);
+        timScrollRestore58(timAttProp52.innerSnap58);
+      }
+    } catch (e) {}
   }
 
   // =========================================================================

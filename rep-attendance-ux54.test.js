@@ -11,7 +11,7 @@ test("54-1 details opens overlay in place, no view jump to top panel",()=>{
 });
 test("54-2 close returns to same row, backdrop + back close",()=>{
   assert.match(app,/function timAttCloseStudentDetails54\(\)/);
-  assert.match(app,/data-timatt-student-details53=.*scrollIntoView/s);
+  assert.match(app,/bgScroll58/); // Fix58: exact restore, no jump
   assert.match(app,/timatt-prop-close54/);
 });
 test("54-3 attendance entry auto-loads cloud sheets, honest loading, no manual refresh",()=>{

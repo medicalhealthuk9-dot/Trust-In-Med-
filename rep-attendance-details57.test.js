@@ -19,7 +19,7 @@ test("57-2 no below-list student record remains anywhere",()=>{
 test("57-3 portal binds overlay entry incl. after search re-render",()=>{
   const bind=app.slice(app.indexOf("function bindTimAttSheetsPortalStudentRows"),app.indexOf("function bindTimAttSheetsPortalEvents"));
   assert.match(bind,/\[data-timatt-student-details53\]/);
-  assert.match(bind,/timAttOpenStudentDetails53\(b\.getAttribute\("data-timatt-student-details53"\)\)/);
+  assert.match(bind,/timBindDetailsTap58\(b\)/); // Fix58 tap guard
   assert.match(app,/bindTimAttSheetsPortalStudentRows\(\);/);
 });
 test("57-4 overlay is the edit+cloud panel, scope-gated, close returns to row",()=>{
