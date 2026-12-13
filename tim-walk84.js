@@ -1,6 +1,6 @@
 /* Bundle84 device walkthrough fixes */
 (function(){'use strict';
-var st=document.createElement('style');st.textContent='body{padding-bottom:150px!important}#tim74-dock{opacity:.72;transform:scale(.92);transition:opacity .25s,transform .25s}#tim74-dock:hover,#tim74-dock:focus{opacity:1;transform:scale(1)}#tim74-dock.tim85-dock-hidden{opacity:0;pointer-events:none;transform:translateY(24px) scale(.9)}';document.head.appendChild(st);
+var st=document.createElement('style');st.textContent='body{padding-bottom:190px!important}#tim74-dock{opacity:.72;transform:scale(.92);transition:opacity .25s,transform .25s}#tim74-dock:hover,#tim74-dock:focus{opacity:1;transform:scale(1)}#tim74-dock.tim85-dock-hidden{opacity:0;pointer-events:none;transform:translateY(24px) scale(.9)}';document.head.appendChild(st);
 function role(){var b=window.__tim68Bridge||window.__tim66Bridge;try{return b&&b.role?b.role():'';}catch(e){return '';}}
 function closeDock85(){var m=document.getElementById('tim74-menu');if(m)m.remove();}
 /* Bundle91: ONE modal at a time. Opening notifications closes the
@@ -122,6 +122,7 @@ window.addEventListener('scroll',function(){
  if(y>lastY+8&&y>240)d.classList.add('tim85-dock-hidden');else d.classList.remove('tim85-dock-hidden');
  lastY=y;clearTimeout(idle85);idle85=setTimeout(function(){d.classList.remove('tim85-dock-hidden');},1800);
 },{passive:true});
-setInterval(tick,2500);setTimeout(tick,800);
+function tim93LoaderTimeout(){document.querySelectorAll('div,p').forEach(function(el){if(el.children.length===0&&/^جارٍ (جلب|تحميل)/.test((el.textContent||'').trim())&&!el.dataset.tim93){el.dataset.tim93='1';var t=el;setTimeout(function(){if(t.isConnected&&/^جارٍ (جلب|تحميل)/.test((t.textContent||'').trim()))t.textContent=navigator.onLine?'⚠️ تعذر التحميل — تحقق من الاتصال ثم أعد فتح القسم.':'📴 دون اتصال — تُعرض آخر نسخة محفوظة إن وجدت.';},8000);}});}
+setInterval(function(){tick();tim93LoaderTimeout();},2500);setTimeout(tick,800);
 window.__tim84={notifPanel:notifPanel,tim85ScrollSchedule:tim85ScrollSchedule,hideAccounts85:hideAccounts85,closeOtherModals91:closeOtherModals91,copyAppLink91:copyAppLink91};
 })();

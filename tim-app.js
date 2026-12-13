@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "42df7771bacd";
+  const TIM_BUILD_ID = "4470256dff54";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -17630,7 +17630,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timAnnCanDelete84(a) {
     try {
       const role = (typeof ui !== "undefined" && ui && ui.role) || "";
-      if (role === "Admin" || role === "Super Admin" || role === "Representative") return true;
+      if (role === "Admin" || role === "Super Admin") return true;
       if (role === "Representative") {
         if (!a || a.created_by_role !== "Representative") return false;
         const em = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "").toLowerCase() : "";
