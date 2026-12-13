@@ -27,6 +27,7 @@ function auditButtons(root){
 }
 window.__tim72AuditButtons=auditButtons;
 async function openTenant(){
+  if(role()!=='Super Admin'){toast('🔒 إضافة كلية أو دفعة للمشرف العام فقط — محجوبة عن الطالب والمندوب والدكتور والأدمن.');return;}
   var old=document.getElementById('tim72-box');if(old)old.remove();
   var isSA=role()==='Super Admin',isStudent=role()==='Student';
   var box=document.createElement('div');box.id='tim72-box';box.setAttribute('role','dialog');box.setAttribute('aria-label','الكليات والدفعات');
@@ -53,7 +54,7 @@ async function openTenant(){
    +'<button data-tim72-close type="button" style="width:100%;min-height:44px;border-radius:12px;background:#fff;font-weight:900;border:2px solid #cbd5e1;margin-top:14px">إغلاق</button></div>';
   document.body.appendChild(box);auditButtons(box);
   box.querySelector('[data-tim72-close]').addEventListener('click',function(){box.remove();});
-  var r=await rpc('tim_bundle72_list72',{});
+  var r=await rpc('tim_bundle72_list72',{p_code:creds().p_code});
   var el=box.querySelector('#tim72-list');
   if(!r.ok){el.innerHTML='⚠️ ينتظر تحديث الخادم (SQL #64).';}
   else{
@@ -118,7 +119,7 @@ window.__tim72EyeToggle=eyeToggle72;
 
 function mount(){
   auditButtons(document);eyeToggle72(document);
-  if(role()!=='Super Admin'){var old72=document.getElementById('tim72-btn');if(old72)old72.remove();return;}
+  if(role()!=='Super Admin'){var old72=document.getElementById('tim72-btn');if(old72)old72.remove();var lk=document.getElementById('tim83-locked');if(lk)lk.remove();return;}
   if(document.getElementById('tim72-btn'))return;
   var btn=document.createElement('button');btn.id='tim72-btn';btn.type='button';
   btn.textContent='🏛️';btn.title='الكليات والدفعات';btn.setAttribute('aria-label','الكليات والدفعات');
