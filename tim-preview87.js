@@ -25,7 +25,7 @@ function ensureBtn(){
  btn.hidden=!allowed();
 }
 function openPreview(){
- if(!allowed()){alert('🔒 معاينة الطالب التجريبي للمشرف العام والمندوب فقط.');return;}
+ if(!allowed()){var d=document.createElement('div');d.id='tim88-toast';d.textContent='🔒 معاينة الطالب التجريبي للمشرف العام والمندوب فقط.';d.style.cssText='position:fixed;bottom:150px;inset-inline:14px;z-index:1600;background:#0f172a;color:#fff;border-radius:16px;padding:14px;font-weight:900;text-align:center';document.body.appendChild(d);setTimeout(function(){d.remove();},6000);return;}
  var old=document.getElementById('tim87-preview');if(old)old.remove();
  var box=document.createElement('div');box.id='tim87-preview';box.setAttribute('role','dialog');
  box.setAttribute('aria-label','معاينة كطالب تجريبي');

@@ -3,10 +3,16 @@
 // Vercel, button says not configured — no fake notifications.
 // Dead-8 remain ممنوعة قصدًا (owner decision 2026-12-13).
 (function(){'use strict';
-function toast(m){try{if(typeof showToast==='function')showToast(m,'info');else alert(m);}catch(e){}}
+function toast(m){try{var old=document.getElementById('tim88-toast');if(old)old.remove();
+ var d=document.createElement('div');d.id='tim88-toast';d.setAttribute('role','status');d.setAttribute('aria-live','polite');
+ d.style.cssText='position:fixed;bottom:150px;inset-inline:14px;max-width:520px;margin:auto;z-index:1600;background:#0f172a;color:#fff;border-radius:16px;padding:14px 16px;font-weight:800;font-family:inherit;box-shadow:0 10px 30px rgba(0,0,0,.35);text-align:center';
+ d.textContent=m;var x=document.createElement('button');x.type='button';x.textContent='✕';x.setAttribute('aria-label','إغلاق');
+ x.style.cssText='margin-inline-start:10px;background:#fff;color:#0f172a;border:0;border-radius:999px;width:32px;height:32px;font-weight:900';
+ x.onclick=function(){d.remove();};d.appendChild(x);document.body.appendChild(d);
+ setTimeout(function(){if(d.isConnected)d.remove();},9000);}catch(e){}}
 function b64(s){var p='='.repeat((4-s.length%4)%4);var b=(s+p).replace(/-/g,'+').replace(/_/g,'/');var r=atob(b);var a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a;}
 async function enable(){
-  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){toast('الإشعارات الفورية غير مدعومة في هذا المتصفح.');return;}
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){toast('🔔 مركز الإشعارات داخل التطبيق يعمل. الإشعارات الفورية غير مدعومة في هذا المتصفح — افتح التطبيق في Chrome ثم ثبّت التطبيق (PWA) من قائمة المتصفح: تثبيت التطبيق / إضافة إلى الشاشة الرئيسية، ثم فعّلها.');return;}
   var cfg;try{cfg=await(await fetch('/api/push')).json();}catch(e){cfg=null;}
   if(!cfg||!cfg.configured||!cfg.publicKey){toast('الإشعارات الفورية لم تُفعَّل على الخادم بعد (مفاتيح VAPID) — التنبيهات داخل التطبيق تعمل.');return;}
   var perm=await Notification.requestPermission();

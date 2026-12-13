@@ -12,7 +12,7 @@ function notifPanel(){
  box.innerHTML='<div style="background:#fff;color:#0f172a;border-radius:20px;max-width:480px;width:100%;max-height:90dvh;overflow:auto;padding:20px;font-family:inherit">'
  +'<h2 style="font-weight:900;margin:0 0 8px">🔔 مركز الإشعارات</h2>'
  +'<p style="font-size:13px;color:#475569">'+(offline?'📴 دون اتصال — تُعرض آخر نسخة محفوظة، والتنبيهات الجديدة تصل عند عودة الاتصال.':'✅ متصل. تنبيهات التطبيق: التعاميم الجديدة والمحاضرات والنتائج تظهر داخل أقسامها، وشارة غير المقروء على الأقسام.')+'</p>'
- +'<p style="font-size:13px;color:#475569">الإشعارات الفورية على الهاتف '+(('Notification' in window&&Notification.permission==='granted')?'مسموحة في المتصفح.':'غير مفعّلة بعد — فعّلها من الزر بالأسفل إن ظهر.')+'</p>'
+ +'<p style="font-size:13px;color:#475569">الإشعارات الفورية على الهاتف '+(('Notification' in window&&Notification.permission==='granted')?'مسموحة في المتصفح.':'غير مفعّلة بعد — فعّلها من الزر بالأسفل. إن قال غير مدعومة: افتح في Chrome وثبّت التطبيق (PWA) من قائمة المتصفح (تثبيت التطبيق / إضافة إلى الشاشة الرئيسية) ثم أعد المحاولة. مركز الإشعارات داخل التطبيق يعمل دائمًا.')+'</p>'
  +'<div id="tim85-ann-list" style="margin:10px 0;font-size:13px">جارٍ تحميل التعاميم…</div>'
  +'<button id="tim84-push" type="button" style="width:100%;min-height:48px;border-radius:12px;background:#5B63F6;color:#fff;font-weight:900;border:0">تفعيل الإشعارات الفورية</button>'
  +'<button id="tim84-close" type="button" style="width:100%;min-height:48px;border-radius:12px;background:#fff;font-weight:900;border:2px solid #cbd5e1;margin-top:8px">إغلاق</button></div>';
