@@ -1,0 +1,11 @@
+const test=require('node:test');const assert=require('node:assert');const fs=require('fs');
+const read=f=>fs.existsSync(f)?fs.readFileSync(f,'utf8'):'';
+const js=read('tim-tenant72.js'),sql=read('tim_bundle72_tenant.sql'),idx=read('index.html');
+test('tenant client loaded',()=>{assert.match(idx,/tim-tenant72\.js/);assert.match(js,/الكليات والدفعات/);});
+test('SA manages colleges batches',()=>{assert.match(js,/tim_bundle72_college_add72/);assert.match(js,/tim_bundle72_batch_add72/);assert.match(js,/Super Admin/);});
+test('student scoped own tenant',()=>{assert.match(js,/tim_bundle72_my_tenant72/);assert.match(sql,/tim_fix12_student_proof/);});
+test('seed batch11 default no break',()=>{assert.match(sql,/الدفعة 11/);assert.match(sql,/الطب البشري/);assert.match(sql,/on conflict do nothing/i);});
+test('sql bogus checks + null gate',()=>{assert.match(sql,/bogus/);assert.match(sql,/coalesce\(v_actor->>'kind',''\) is distinct from 'super'/);});
+test('button audit enhancement',()=>{assert.match(js,/data-tim72-audited/);assert.match(js,/aria-label/);assert.match(js,/MutationObserver/);});
+test('codes never revealed note',()=>{assert.match(js,/لا تُعرض الرموز/);assert.match(js,/معالج تدوير الرموز/);});
+test('eye toggle every code field',()=>{assert.match(js,/👁/);assert.match(js,/input\[type="password"\]/);assert.match(js,/aria-pressed/);assert.match(js,/إظهار الرمز/);assert.match(js,/إخفاء الرمز/);});
