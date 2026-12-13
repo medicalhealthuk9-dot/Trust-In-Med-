@@ -60,7 +60,7 @@ function dock(){
 function needsGate(){
   var b=bridge(); if(!b)return false;
   var role='';try{role=b.role();}catch(e){}
-  if(role!=='Student')return false;
+  if(role!=='Student')return false; /*tim102 proven Rep/Admin/Doctor never code-gated*/ try{var _s102=JSON.parse(localStorage.getItem('trust_in_med_google_session_v1')||localStorage.getItem('tim-google-session')||'null');if(_s102&&/Representative|Admin|Doctor|مندوب/.test(String(_s102.role||'')))return false;}catch(e){}
   var reg='';try{reg=b.reg();}catch(e){}
   if(!reg)return false;
   var alive=false;try{alive=sessionStorage.getItem('tim74_alive')==='1';}catch(e){}

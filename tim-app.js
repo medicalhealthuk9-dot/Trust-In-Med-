@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "fdbedc79161c";
+  const TIM_BUILD_ID = "ffb06933ca66";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -23913,7 +23913,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // STILL never comes from Google entry. A Rep row that is deleted
   // or demoted in the cloud therefore stops entering as Rep on the
   // next sign-in.
+  function tim102NormRole(role) {
+    var r = String(role || "").trim().toLowerCase();
+    if (r === "representative" || r === "rep" || r === "مندوب" || r === "مندوبة" || r === "المندوب") return "Representative";
+    if (r === "admin" || r === "مشرف" || r === "أدمن") return "Admin";
+    if (r === "doctor" || r === "دكتور") return "Doctor";
+    if (r === "super admin" || r === "المشرف العام" || r === "المشرف الأعلى") return "Super Admin";
+    return "Student";
+  }
+  async function tim102CloudRoleRecheck(email) {
+    try {
+      if (!supabaseClient) return null;
+      var r = await timWithTimeout(supabaseClient.rpc("tim_bundle102_my_role102", {}), 6000);
+      if (r && !r.__timTimeout && !r.error && r.data && r.data.ok) return r.data;
+      var v = await timGoogleLookup(email, { cloudOnly: true });
+      if (v && v.active !== false && tim102NormRole(v.role) !== "Student") return { ok: true, role: tim102NormRole(v.role), rep_scope: v.repScope || "", linked_student_id: v.linkedStudentId || "", name: v.name || "" };
+    } catch (e) {}
+    return null;
+  }
   function timGoogleClampEntryRole(role, entry) {
+    role = tim102NormRole(role);
     if (role === "Doctor") return "Doctor"; // the doctor branch itself
     // refuses entry when no job number is on record and re-verifies
     // the job number on EVERY sign-in — a Doctor row never silently
@@ -25671,6 +25690,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // Representative NO LONGER drops — see the cloud-confirmation
     // block below; a Rep enters by Google only, cloud-verified.)
     role = timGoogleClampEntryRole(role, entry);
+    if (role === "Student") { var _r102 = await tim102CloudRoleRecheck(email); if (_r102 && tim102NormRole(_r102.role) !== "Student") { role = tim102NormRole(_r102.role); entry = Object.assign({}, entry || {}, { role: role, repScope: _r102.rep_scope || "", linkedStudentId: _r102.linked_student_id || linked0, name: _r102.name || name, active: true }); } }
     // AUDIT2 2026-12-07 (F-02 — forged local Admin row): an Admin role
     // that comes ONLY from the device list is never trusted. Confirm it
     // against the cloud first; anything else (offline, deleted, or a
@@ -27637,6 +27657,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // below, exactly like Admin; an unconfirmed one still drops
       // to Student and the رقم القيد prompt.)
       let role = timGoogleClampEntryRole((local && local.active !== false && local.role) ? local.role : "Student", local);
+      if (role === "Student") { var _d102 = await tim102CloudRoleRecheck(em); if (_d102 && tim102NormRole(_d102.role) !== "Student") { role = tim102NormRole(_d102.role); local = Object.assign({}, local || {}, { role: role, repScope: _d102.rep_scope || "", linkedStudentId: _d102.linked_student_id || "", name: _d102.name || "", active: true }); } }
       const subject = (local && local.subject) || "";
       const name = (local && local.name) || displayName || "";
       const linked = (local && local.linkedStudentId) ? String(local.linkedStudentId).trim() : "";
