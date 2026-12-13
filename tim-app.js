@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "2e82d93d3f92";
+  const TIM_BUILD_ID = "af13e0430a69";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -43229,6 +43229,234 @@ async function timCodesPollCheck() {
     </div>`;
   }
 
+  // FIX 52 (owner mandate 2026-12-13 16:00 +03): student
+  // attendance properties — Super Admin / Admin / gender-scoped
+  // Rep ONLY. Open a student, see attended per subject, edit his
+  // attendance per saved sheet, save to cloud (existing scoped
+  // RPCs + read-back verify), student sees it in «ملخص حضوري».
+  // No other role renders or edits this panel; server re-enforces.
+  const timAttProp52 = { query: "", key: "", edits: {}, saving: false };
+  function timAttPropAllowed52() {
+    try { return typeof ui !== "undefined" && ui && ["Super Admin", "Admin", "Representative"].indexOf(ui.role) !== -1; } catch (e) { return false; }
+  }
+  function timAttPropStudents52() {
+    const roster = (typeof timAttRoster === "function") ? timAttRoster() : { students: [] };
+    let sts = roster.students || [];
+    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      const scope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+      if (!scope) return [];
+      const theo = scope === "girls" ? "A" : "B";
+      sts = sts.filter(s => (typeof timTheoLetterFor === "function") ? timTheoLetterFor(s.gender, s.group) === theo : false);
+    }
+    return sts;
+  }
+  function timAttPropSheets52(student) {
+    const theo = (typeof timTheoLetterFor === "function") ? timTheoLetterFor(student.gender, student.group) : "";
+    return (timAttState.sheets || []).filter(s =>
+      (s.kind === "prac" && String(s.grp) === String(student.group)) ||
+      (s.kind === "theo" && s.grp === theo)
+    ).slice().sort((a, b) => (a.session_date < b.session_date ? 1 : -1));
+  }
+  function timAttPropSig52(s) { return [s.subject, s.kind, s.grp, s.lecture_key, s.session_date].join("|"); }
+  function timAttPropStatus52(student, s) {
+    const sig = timAttPropSig52(s);
+    if (timAttProp52.edits[sig]) return timAttProp52.edits[sig];
+    if ((s.payload.present || []).indexOf(student.key) !== -1) return "P";
+    if ((s.payload.absent || []).indexOf(student.key) !== -1) return "A";
+    return "";
+  }
+  function timAttStudentPropsHtml52() {
+    if (!timAttPropAllowed52()) return "";
+    const esc = escapeHtml;
+    const sts = timAttPropStudents52();
+    const sel = timAttProp52.key ? sts.find(s => s.key === timAttProp52.key) || null : null;
+    let body = "";
+    if (sel) {
+      const sheets = timAttPropSheets52(sel);
+      const bySubj = {};
+      sheets.forEach(s => {
+        const b = bySubj[s.subject] = bySubj[s.subject] || { held: 0, present: 0 };
+        b.held++;
+        if (timAttPropStatus52(sel, s) === "P") b.present++;
+      });
+      const dirty = Object.keys(timAttProp52.edits).length;
+      body = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+          <div>
+            <div class="text-sm font-extrabold text-[#5B63F6]">${esc(sel.name)}</div>
+            <div class="text-[11px] text-slate-500">المجموعة العملية ${esc(sel.group)} • ${esc(sel.gender)}${sel.id ? ' • <span class="font-en">رقم القيد: ' + esc(sel.id) + "</span>" : " • لا رقم قيد مسجل"}</div>
+          </div>
+          <button id="timatt-prop-back52" type="button" class="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600">طالب آخر</button>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          ${Object.keys(bySubj).sort().map(subj => {
+            const b = bySubj[subj];
+            const pct = b.held ? Math.round(b.present * 100 / b.held) : 0;
+            return `<div class="p-2.5 rounded-xl border ${pct < 75 ? "bg-rose-50 border-rose-200" : "bg-emerald-50 border-emerald-200"} text-center">
+              <div class="text-[11px] font-extrabold text-slate-700">${esc(subj)}</div>
+              <div class="text-base font-extrabold ${pct < 75 ? "text-rose-700" : "text-emerald-700"}">حضر ${b.present} من ${b.held}</div>
+              <div class="text-[10px] font-bold text-slate-500">${pct}%</div>
+            </div>`;
+          }).join("") || '<p class="text-[11px] text-slate-400">لا كشوفات محفوظة في نطاق هذا الطالب بعد.</p>'}
+        </div>
+        <div class="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+          ${sheets.map(s => {
+            const st = timAttPropStatus52(sel, s);
+            const sig = timAttPropSig52(s);
+            return `<div class="flex items-center justify-between gap-2 p-2 bg-white">
+              <div class="min-w-0">
+                <div class="text-[11px] font-bold text-slate-700 truncate">${esc(s.subject)} — ${esc(s.payload.lectureTitle || s.lecture_key)} <span class="text-slate-400 font-normal">(${s.kind === "theo" ? "نظري " + esc(s.grp) : "عملي — مجموعة " + esc(s.grp)})</span></div>
+                <div class="text-[10px] text-slate-400">${esc(timAttDateLabel(s.session_date))}${timAttProp52.edits[sig] ? ' • <span class="text-amber-600 font-bold">تعديل غير محفوظ</span>' : ""}</div>
+              </div>
+              <div class="flex gap-1 shrink-0">
+                <button data-timatt-prop-set52="${esc(sig)}|P" type="button" class="text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg border ${st === "P" ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-emerald-700 border-emerald-300"}">حاضر ✓</button>
+                <button data-timatt-prop-set52="${esc(sig)}|A" type="button" class="text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg border ${st === "A" ? "bg-rose-600 text-white border-rose-600" : "bg-white text-rose-700 border-rose-300"}">غائب ✗</button>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
+        <div class="flex flex-wrap gap-2 items-center">
+          <button id="timatt-prop-save52" type="button" ${dirty && !timAttProp52.saving ? "" : "disabled"} class="text-xs font-extrabold px-4 py-2.5 rounded-xl ${dirty ? "bg-[#5B63F6] hover:bg-[#7C83FD] text-white" : "bg-slate-100 text-slate-400"}">💾 حفظ التعديلات ورفعها إلى السحابة${dirty ? " (" + dirty + ")" : ""}</button>
+          <span class="text-[10px] text-slate-400">بعد التحقق من السحابة يرى الطالب التحديث في «ملخص حضوري» بصفحته.</span>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <div class="text-[11px] font-extrabold text-slate-700">بيانات الطالب في الكشف</div>
+          <div class="flex flex-wrap gap-2">
+            <input id="timatt-prop-name52" type="text" value="${esc(sel.name)}" class="flex-1 min-w-40 text-xs p-2 rounded-xl border border-slate-300 bg-white" />
+            <input id="timatt-prop-group52" type="number" min="1" max="19" value="${esc(sel.group)}" class="w-24 text-xs p-2 rounded-xl border border-slate-300 bg-white font-en text-center" />
+            <button id="timatt-prop-data52" type="button" class="text-xs font-extrabold px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white">حفظ البيانات في السحابة</button>
+          </div>
+          <p class="text-[10px] text-slate-400">تغيير الاسم أو المجموعة ينقل الطالب في الكشف؛ سجل حضوره السابق يبقى مرتبطاً باسمه ومجموعته القديمين في الكشوفات المحفوظة.</p>
+        </div>
+      </div>`;
+    } else {
+      const q = timAttProp52.query;
+      const matches = (q && timAttNormName(q).replace(/ /g, "").length >= 3)
+        ? timAttFindStudents(sts, q) : [];
+      body = `
+      <div class="space-y-2">
+        <input id="timatt-prop-query52" type="text" value="${esc(q)}" class="w-full text-sm p-2.5 rounded-xl border border-slate-300 bg-white" placeholder="ابحث باسم الطالب أو رقم قيده…" autocomplete="off" />
+        ${!sts.length ? '<p class="text-[11px] text-rose-600 font-bold">لا طلاب في نطاقك — المندوب بلا نطاق لا يرى أحداً. اطلب من السوبر أدمن تحديد نطاقك.</p>'
+          : q && timAttNormName(q).replace(/ /g, "").length < 3 ? '<p class="text-[11px] text-slate-400">اكتب 3 أحرف على الأقل.</p>'
+          : q && !matches.length ? '<p class="text-[11px] text-rose-600 font-bold">لا طالب مطابق في نطاقك.</p>'
+          : matches.map(st => `<button data-timatt-prop-pick52="${esc(st.key)}" type="button" class="w-full text-right p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-slate-700">${esc(st.name)}</span>
+              <span class="text-[10px] text-slate-400 shrink-0">المجموعة ${esc(st.group)} • ${esc(st.gender)}${st.id ? ' • <span class="font-en">' + esc(st.id) + "</span>" : ""}</span>
+            </button>`).join("")}
+      </div>`;
+    }
+    return `
+    <div class="pt-3 border-t border-slate-100 space-y-2" id="timatt-prop52">
+      <h4 class="text-xs font-extrabold text-slate-700">👤 خصائص حضور الطالب — للسوبر أدمن والأدمن والمندوب فقط</h4>
+      <p class="text-[11px] text-slate-500">افتح أي طالب في نطاقك: كم حضر في كل مادة، وعدّل حضوره كشفاً كشفاً، ثم احفظ وارفع إلى السحابة فيصله التحديث في صفحته.</p>
+      ${body}
+    </div>`;
+  }
+  async function timAttPropSave52() {
+    if (!timAttPropAllowed52() || timAttProp52.saving) return;
+    const sts = timAttPropStudents52();
+    const sel = sts.find(s => s.key === timAttProp52.key) || null;
+    if (!sel) { showToast("اختر الطالب أولاً.", "warning"); return; }
+    const sigs = Object.keys(timAttProp52.edits);
+    if (!sigs.length) return;
+    timAttProp52.saving = true;
+    renderApp();
+    let saved = 0, verified = 0, failed = 0;
+    try {
+      for (const sig of sigs) {
+        const s = timAttPropSheets52(sel).find(x => timAttPropSig52(x) === sig);
+        if (!s) { failed++; continue; }
+        const want = timAttProp52.edits[sig];
+        const present = (s.payload.present || []).filter(k => k !== sel.key);
+        const absent = (s.payload.absent || []).filter(k => k !== sel.key);
+        if (want === "P") present.push(sel.key); else absent.push(sel.key);
+        present.sort(); absent.sort();
+        const rows = (s.payload.rows || []).filter(r => r && r.key !== sel.key);
+        rows.push({ key: sel.key, reg_id: sel.id ? String(sel.id) : "", name: sel.name, group: String(sel.group), present: want === "P" });
+        const regIds = Object.assign({}, s.payload.regIds || {});
+        if (sel.id) regIds[sel.key] = String(sel.id);
+        const payload = { present: present, absent: absent, lectureTitle: s.payload.lectureTitle || "", sessionDate: s.session_date, regIds: regIds, rows: rows };
+        const sheet = { subject: s.subject, kind: s.kind, grp: s.grp, lectureKey: s.lecture_key, date: s.session_date };
+        const code = (typeof timAttStaffCode === "function") ? timAttStaffCode() : null;
+        const res = await timAttSaveSheetRpc(code, sheet, payload);
+        if (res && res.ok) {
+          saved++;
+          delete timAttProp52.edits[sig];
+          const v = await timAttVerifyCloudSave(sheet, payload);
+          if (v === true) verified++;
+          timAttUpsertLocalSheet(sheet, payload);
+        } else {
+          failed++;
+          showToast("تعذّر حفظ كشف " + s.subject + " (" + ((res && res.error) || "رفض الخادم") + ") — التعديل باقٍ هنا، أعد المحاولة.", "error");
+        }
+      }
+    } finally { timAttProp52.saving = false; }
+    if (saved && verified === saved) showToast("✅ حُفظ " + saved + " كشف في السحابة وتم التحقق — يرى الطالب التحديث في «ملخص حضوري».", "success");
+    else if (saved) showToast("حُفظ " + saved + " كشف، وتحققت السحابة من " + verified + " — حدّث الكشوفات للتأكد من الباقي." + (failed ? " وفشل " + failed + "." : ""), "warning");
+    try { await timAttFetchSheets(true); } catch (e) {}
+    renderApp();
+  }
+  function bindTimAttProp52() {
+    if (!timAttPropAllowed52()) return;
+    const q = document.getElementById("timatt-prop-query52");
+    if (q) q.addEventListener("input", () => {
+      timAttProp52.query = q.value;
+      const pos = q.selectionStart;
+      renderApp();
+      const nq = document.getElementById("timatt-prop-query52");
+      if (nq) { nq.focus(); try { nq.setSelectionRange(pos, pos); } catch (e) {} }
+    });
+    document.querySelectorAll("[data-timatt-prop-pick52]").forEach(b => b.addEventListener("click", () => {
+      timAttProp52.key = b.getAttribute("data-timatt-prop-pick52");
+      timAttProp52.edits = {};
+      renderApp();
+    }));
+    const back = document.getElementById("timatt-prop-back52");
+    if (back) back.addEventListener("click", () => { timAttProp52.key = ""; timAttProp52.edits = {}; renderApp(); });
+    document.querySelectorAll("[data-timatt-prop-set52]").forEach(b => b.addEventListener("click", () => {
+      const v = b.getAttribute("data-timatt-prop-set52");
+      const i = v.lastIndexOf("|");
+      timAttProp52.edits[v.slice(0, i)] = v.slice(i + 1);
+      renderApp();
+    }));
+    const save = document.getElementById("timatt-prop-save52");
+    if (save) save.addEventListener("click", timAttPropSave52);
+    const dataBtn = document.getElementById("timatt-prop-data52");
+    if (dataBtn) dataBtn.addEventListener("click", async () => {
+      const sts = timAttPropStudents52();
+      const sel = sts.find(s => s.key === timAttProp52.key) || null;
+      if (!sel) return;
+      const nameEl = document.getElementById("timatt-prop-name52");
+      const grpEl = document.getElementById("timatt-prop-group52");
+      const name = nameEl ? nameEl.value.trim() : sel.name;
+      const grp = grpEl ? Number(grpEl.value) : sel.group;
+      if (!name || !(grp >= 1 && grp <= 19)) { showToast("أدخل اسماً ومجموعة صحيحة (1–19).", "warning"); return; }
+      if (name === sel.name && grp === sel.group) { showToast("لا تغيير في البيانات.", "info"); return; }
+      const isRep = typeof ui !== "undefined" && ui && ui.role === "Representative";
+      const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
+      if (!isRep && !code) { showToast("حفظ البيانات يحتاج جلسة أدمن/سوبر أدمن حية — ادخل برمزك ثم أعد المحاولة.", "error"); return; }
+      dataBtn.disabled = true;
+      const apply = async (action, data) => {
+        if (isRep) {
+          const r = await timAttRpc("tim_rep_set_roster_override", { p_action: action, p_data: data }, 12000);
+          if (!r.ok) return r;
+          return (r.data && r.data.ok === true) ? { ok: true } : { ok: false, error: (r.data && r.data.error) || "رفض الخادم التعديل." };
+        }
+        return timAttOverrideRpc(code, action, data);
+      };
+      const del = await apply("del_student", { name: sel.name, group: sel.group });
+      if (!del.ok) { dataBtn.disabled = false; showToast("تعذّر تحديث البيانات (" + (del.error || timAttReasonText(del)) + ").", "error"); return; }
+      const add = await apply("add_student", { name: name, group: grp, gender: sel.gender, id: sel.id || "" });
+      dataBtn.disabled = false;
+      if (!add.ok) { showToast("حُذف الاسم القديم وتعذّرت إضافة الجديد (" + (add.error || "") + ") — أعد إضافته من «إدارة الكشف» فوراً.", "error"); return; }
+      timAttProp52.key = "";
+      showToast("✅ حُدّثت بيانات الطالب في السحابة — تظهر على كل الأجهزة.", "success");
+      try { await timAttFetchOverrides(true); } catch (e) {}
+      renderApp();
+    });
+  }
+
   function timAttSheetsPortalHtml() {
     const esc = escapeHtml;
     if (!timAttSheetsPortalCanPrint()) {
@@ -43288,6 +43516,7 @@ async function timCodesPollCheck() {
       ${sheetsAvailable === false ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">ميزة التحضير السحابي غير مفعّلة بعد على الخادم (بانتظار تشغيل ملف tim_attendance.sql في Supabase) — ستظهر الكشوفات هنا فور تفعيلها.</p>` : ""}
       ${(typeof timFix19RepScopeBanner19 === "function") ? timFix19RepScopeBanner19() : ""}
       ${(typeof timAttState !== "undefined" && timAttState.sheetsError) ? `<div class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 space-y-2"><p class="font-bold">⚠️ تعذّر جلب الكشوفات من السحابة — العدد الظاهر الآن ليس الحقيقة. السبب: ${esc(timAttState.sheetsError)}</p>${(typeof ui !== "undefined" && ui && ui.role === "Representative") ? `<p>جلستك المحفوظة قد لا تحمل إثبات Google حياً الآن. اضغط الزر التالي لتسجيل الدخول بـ Google مرة واحدة، ثم «تحديث الكشوفات».</p><button id="timatt-sheets-google" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-rose-600 text-white">تسجيل الدخول بـ Google لجلب الكشوفات</button>` : ""}</div>` : ""}
+      ${timAttStudentPropsHtml52()}
       <p class="text-[11px] text-slate-500">زر الطباعة و«حفظ PDF» ينتجان ملفاً حقيقياً يصل لهاتفك (قائمة مشاركة: طابعة / ملفات / تليجرام، أو تنزيل مباشر). التقرير لا يُرفع إلى «ملخصات وملفات الدفعة» لأنها ظاهرة للطلاب وفيه أسماء وأرقام قيد — يُعاد توليده من الكشوفات المحفوظة متى احتجته.</p>
       ${!students.length ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">قائمة الطلاب (الكشف) لم تُحمّل بعد — حدّث الصفحة أو تأكد من الاتصال، ثم أعد فتح البوابة.</p>` : ""}
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -43397,6 +43626,7 @@ async function timCodesPollCheck() {
   function bindTimAttSheetsPortalEvents() {
     if (typeof ui === "undefined" || !ui || ui.activeView !== "attendance-sheets") return;
     if (!timAttSheetsPortalCanPrint()) return;
+    bindTimAttProp52();
     const printBtn = document.getElementById("timatt-sheets-print");
     if (printBtn) printBtn.addEventListener("click", () => { timAttSheetsPrintReport(); });
     const pdfBtn22 = document.getElementById("timatt-sheets-pdf");
