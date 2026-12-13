@@ -18,9 +18,9 @@ async function sync(){
  window.__tim95Unread=d;
 }
 function inject(){
- document.querySelectorAll('[data-fix12-delete],[data-msg-delete]').forEach(function(btn){
+ document.querySelectorAll('[data-fix23-msg-delete],[data-fix12-delete]').forEach(function(btn){
   if(btn.dataset.tim95)return;btn.dataset.tim95='1';
-  var id=btn.getAttribute('data-fix12-delete')||btn.getAttribute('data-msg-delete');
+  var id=btn.getAttribute('data-fix23-msg-delete')||btn.getAttribute('data-fix12-delete')||btn.getAttribute('data-msg-delete');
   var h=document.createElement('button');h.type='button';h.textContent='🗑️ حذف من صندوقي';
   h.style.cssText='min-height:44px;margin:4px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;font-weight:800;font-family:inherit;cursor:pointer';
   h.onclick=async function(){var c=creds();c.p_message_id=id;var d=await rpc('tim_bundle95_hide95',c);h.textContent=d&&d.hidden?'✅ حُذفت من صندوقك':'⚠️ ينتظر تحديث الخادم (SQL #79)';if(d&&d.hidden)sync();};

@@ -7,14 +7,14 @@ begin
  if p_kind='student' then
   if not public.tim_fix12_student_proof(btrim(coalesce(p_reg_id,'')),p_code) then return jsonb_build_object('ok',false,'error','forbidden'); end if;
   v_reader:='student:'||btrim(p_reg_id);
-  select count(*) into v_unread from public.tim_messages m where m.recipient_kind='student' and m.recipient_ref=btrim(p_reg_id) and m.read_at is null and not exists(select 1 from public.tim_message_hidden95 h where h.message_id=m.id and h.reader_key=v_reader);
+  select count(*) into v_unread from public.tim_messages m where m.recipient_kind='student' and m.recipient_ref=btrim(p_reg_id) and m.read_at is null and not exists(select 1 from public.tim_message_reads r where r.message_id=m.id) and not exists(select 1 from public.tim_message_hidden95 h where h.message_id=m.id and h.reader_key=v_reader);
  else
   v_actor:=public.tim_fix23_actor23(p_code);
   if v_actor is null or coalesce(v_actor->>'kind','') not in ('doctor','rep','admin','super') then return jsonb_build_object('ok',false,'error','forbidden'); end if;
   if v_actor->>'kind'='doctor' then
    v_reader:='doctor:'||lower(coalesce(v_actor->>'email',v_actor->>'name',''));
    select count(*) into v_unread from public.tim_messages m where m.recipient_kind='doctor' and (lower(coalesce(m.recipient_email,''))=lower(coalesce(v_actor->>'email','')) or lower(btrim(m.recipient_ref))=lower(btrim(coalesce(v_actor->>'name','')))) and not exists(select 1 from public.tim_message_reads r where r.message_id=m.id) and not exists(select 1 from public.tim_message_hidden95 h where h.message_id=m.id and h.reader_key=v_reader);
-   select count(*) into v_reports from public.tim_message_reports r join public.tim_messages m on m.id=r.message_id where r.status='open' and r.reporter_kind='doctor' and lower(coalesce(r.reporter_email,''))=lower(coalesce(v_actor->>'email',''));
+   v_reports:=0;
   elsif v_actor->>'kind'='rep' then
    if coalesce(v_actor->>'scope','') not in ('boys','girls') then return jsonb_build_object('ok',false,'error','forbidden'); end if;
    v_reader:='rep:'||(v_actor->>'scope');
@@ -52,7 +52,7 @@ grant execute on function public.tim_bundle95_hide95(text,text,text,uuid) to ano
 create or replace function public.tim_bundle95_block95(p_code text,p_reg_id text,p_block boolean) returns jsonb language plpgsql security definer set search_path=public as $$
 declare v_actor jsonb:=public.tim_fix23_actor23(p_code);
 begin
- if v_actor is null or coalesce(v_actor->>'kind','') not in ('admin','super','rep','doctor') then return jsonb_build_object('ok',false,'error','forbidden'); end if;
+ if v_actor is null or coalesce(v_actor->>'kind','') not in ('admin','super','rep') then return jsonb_build_object('ok',false,'error','forbidden'); end if;
  if coalesce(p_block,true) then
   insert into public.tim_message_blocks(blocker_key,blocked_key,blocker_kind,blocked_kind,blocked_name) values('rep:boys','student:'||btrim(p_reg_id),'rep','student',''),('rep:girls','student:'||btrim(p_reg_id),'rep','student','') on conflict(blocker_key,blocked_key) do nothing;
  else delete from public.tim_message_blocks where blocked_key='student:'||btrim(p_reg_id) and blocker_key in ('rep:boys','rep:girls'); end if;
