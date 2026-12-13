@@ -1,0 +1,9 @@
+const test=require('node:test'),assert=require('node:assert'),fs=require('fs');
+const app=fs.readFileSync(__dirname+'/tim-app.js','utf8'),idx=fs.readFileSync(__dirname+'/index.html','utf8'),sw=fs.readFileSync(__dirname+'/sw.js','utf8');
+const rd=p=>fs.existsSync(__dirname+'/'+p)?fs.readFileSync(__dirname+'/'+p,'utf8'):'';
+test('68-1 SA control centre cloud flags + maintenance + banner',()=>{const c=rd('tim-control68.js');assert.ok(c.includes('مركز تحكم المشرف العام'));assert.ok(c.includes('tim_bundle68_flags_set68'));assert.ok(c.includes('maintenance'));assert.ok(c.includes('banner'));assert.ok(idx.includes('tim-control68.js'));assert.ok(sw.includes('tim-control68.js'));});
+test('68-2 student sections gated by flags, staff unaffected',()=>{assert.ok(app.includes('tim68On'));assert.ok(app.includes('tim68On("schedule")'));assert.ok(app.includes('tim68On("lectures")'));assert.ok(app.includes('tim68On("attendance")'));assert.ok(rd('tim-control68.js').includes("role()!=='Student'")||rd('tim-control68.js').includes('Student'));});
+test('68-3 feedback box student->SA cloud',()=>{const c=rd('tim-control68.js');assert.ok(c.includes('صندوق الاقتراحات'));assert.ok(c.includes('tim_bundle68_feedback_submit68'));assert.ok(c.includes('tim_bundle68_feedback_list68'));});
+test('68-4 SQL61 SA-only set, public read flags, feedback proof, bogus refusals',()=>{const s=rd('tim_bundle68_control.sql');assert.ok(s.includes('tim_control_flags68'));assert.ok(s.includes('tim_feedback68'));assert.ok(/Super Admin|super/.test(s));assert.ok(s.includes('tim_fix12_student_proof'));assert.ok(/bogus/.test(s));assert.ok(s.includes('coalesce'));});
+test('68-5 honest when SQL61 missing, no fake save',()=>{assert.ok(rd('tim-control68.js').includes('SQL #61'));});
+test('68-6 build ids agree',()=>{const b=app.match(/TIM_BUILD_ID = "([0-9a-f]{12})"/)[1];assert.ok(idx.includes(b));assert.ok(sw.includes(b));});

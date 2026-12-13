@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "d7224a4abc9f";
+  const TIM_BUILD_ID = "c4cdc8d2e41d";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -35104,7 +35104,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (gsDlFull) gsDlFull.addEventListener("click", () => {
       const payload = { version: 3, exportedAt: new Date().toISOString(), master: state, platform: extState };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      timShareOrDownload20(blob, "TRUST_IN_MED_Full_Backup_v3.json", "نسخة احتياطية شاملة").then(how => { if (how !== "cancelled") showToast("تم تنزيل النسخة الاحتياطية الشاملة v3.", "success"); });
+      timShareOrDownload20(blob, "TRUST_IN_MED_Full_Backup_v3.json", "نسخة احتياطية شاملة").then(how => { if (how === "saved" || how === "shared") showToast("تم حفظ/مشاركة النسخة الاحتياطية الشاملة v3.", "success"); else if (how !== "cancelled") showToast("بدأ التنزيل — تأكد أن الملف وصل جهازك قبل الاعتماد عليه.", "warning"); });
     });
     document.querySelectorAll("[data-restore-snap]").forEach(b => b.addEventListener("click", () => {
       const snap = extState.backupHistory.find(x => x.id === b.getAttribute("data-restore-snap"));
@@ -38786,7 +38786,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${renderAnnouncementsView84()}
       </div>`;
     }
-    return (typeof timFix16NewArrivalsHtml16 === "function" ? timFix16NewArrivalsHtml16() : "") + renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + (typeof timFix16StudentPlanHtml16 === "function" ? timFix16StudentPlanHtml16() : "") + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection() + (typeof renderTimLfStudentSubjectLibrary15 === "function" ? renderTimLfStudentSubjectLibrary15() : "") + renderTimAttStudentSection() + (typeof timFix16AbsenceHtml16 === "function" ? timFix16AbsenceHtml16() : "") + (typeof timBundle63WarnHtml === "function" ? timBundle63WarnHtml() : "") + (typeof timBundle63ExcuseStudentHtml === "function" ? timBundle63ExcuseStudentHtml() : "") + (typeof timFix16NotesHtml16 === "function" ? timFix16NotesHtml16() : "");
+    return (typeof timFix16NewArrivalsHtml16 === "function" ? timFix16NewArrivalsHtml16() : "") + renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + (typeof timFix16StudentPlanHtml16 === "function" ? timFix16StudentPlanHtml16() : "") + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + (tim68On("schedule") ? renderStudentPublishedSchedule() : "") + (tim68On("lectures") ? renderTimLfStudentCloudSection() + (typeof renderTimLfStudentSubjectLibrary15 === "function" ? renderTimLfStudentSubjectLibrary15() : "") : "") + (tim68On("attendance") ? renderTimAttStudentSection() + (typeof timFix16AbsenceHtml16 === "function" ? timFix16AbsenceHtml16() : "") + (typeof timBundle63WarnHtml === "function" ? timBundle63WarnHtml() : "") : "") + (tim68On("excuses") && typeof timBundle63ExcuseStudentHtml === "function" ? timBundle63ExcuseStudentHtml() : "") + (typeof timFix16NotesHtml16 === "function" ? timFix16NotesHtml16() : "");
   }
 
   function renderStudentPortalView() {
@@ -54357,6 +54357,14 @@ async function timCodesPollCheck() {
     if (window.tim64Infra) window.tim64Infra.bind();
   }
   let timAttPrevView55 = "";
+  // BUNDLE 68: SA cloud control — student sections gated, staff never.
+  function tim68On(key) {
+    try {
+      if (typeof ui !== "undefined" && ui && ui.role && ui.role !== "Student") return true;
+      var f = window.__tim68Flags || {};
+      return f[key] !== false;
+    } catch (e) { return true; }
+  }
   function renderApp() {
     const _scrollSnap58 = (typeof timScrollSnap58 === "function") ? timScrollSnap58() : null;
     const _scrollView58 = ui.activeView;
@@ -54366,6 +54374,11 @@ async function timCodesPollCheck() {
       role: function () { return timB1Role(); },
       reg: function () { var pr = timCProf(); return pr.studentId ? String(pr.studentId) : ""; },
       code: function () { return window.__timStudentPersonalCode ? String(window.__timStudentPersonalCode) : ""; } }; } catch (e) {}
+    try { window.__tim68Bridge = { rpc: timLfRpc,
+      role: function () { return timB1Role(); },
+      reg: function () { var pr = timCProf(); return pr.studentId ? String(pr.studentId) : ""; },
+      code: function () { return window.__timStudentPersonalCode ? String(window.__timStudentPersonalCode) : ""; },
+      actorCode: function () { return (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : ""; } }; } catch (e) {}
     // FIX 55: entering an attendance view forces cloud fetch.
     try {
       if (timAttPrevView55 !== ui.activeView && ["attendance-sheets", "progress", "doctor-portal"].indexOf(ui.activeView) !== -1
