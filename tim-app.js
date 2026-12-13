@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "af13e0430a69";
+  const TIM_BUILD_ID = "78b134582a74";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -41658,11 +41658,11 @@ async function timCodesPollCheck() {
                 const mk = sh.marks[st.key] || "";
                 return `
                 <div class="flex items-center justify-between gap-2 p-2 ${mk === 'P' ? 'bg-emerald-50' : mk === 'A' ? 'bg-rose-50' : 'bg-white'}">
-                  <div class="min-w-0">
-                    <div class="text-xs font-bold text-slate-700 truncate">${esc(st.name)}</div>
-                    <div class="text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)}</div>
+                  <div class="min-w-0 flex-1">
+                    ${(typeof timAttPropAllowed52 === "function" && timAttPropAllowed52()) ? `<button data-timatt-student-details53="${esc(st.key)}" type="button" class="block w-full text-right min-h-[44px] py-1"><span class="block text-xs font-bold text-[#5B63F6] underline decoration-dotted truncate">${esc(st.name)}</span><span class="block text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)} • اضغط للتفاصيل</span></button>` : `<div class="text-xs font-bold text-slate-700 truncate">${esc(st.name)}</div><div class="text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)}</div>`}
                   </div>
-                  <div class="flex gap-1.5 shrink-0">
+                  <div class="flex gap-1.5 shrink-0 items-center">
+                    ${(typeof timAttPropAllowed52 === "function" && timAttPropAllowed52()) ? `<button data-timatt-student-details53="${esc(st.key)}" type="button" class="px-3 min-h-[44px] rounded-lg text-[11px] font-extrabold bg-indigo-50 border border-indigo-300 text-[#5B63F6]">👤 التفاصيل</button>` : ""}
                     <button data-timatt-mark="${esc(st.key)}|P" type="button" class="px-4 py-2 rounded-lg text-[11px] font-extrabold ${mk === 'P' ? 'bg-emerald-600 text-white' : 'bg-white border border-emerald-300 text-emerald-700'}${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>✓ حضور</button>
                     <button data-timatt-mark="${esc(st.key)}|A" type="button" class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold ${mk === 'A' ? 'bg-rose-600 text-white' : 'bg-white border border-rose-300 text-rose-700'}${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>غياب</button>
                   </div>
@@ -41686,6 +41686,9 @@ async function timCodesPollCheck() {
 
   function timAttBindSheetBox() {
     const sh = timAttUi.sheet;
+    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => b.addEventListener("click", () => {
+      if (typeof timAttOpenStudentDetails53 === "function") timAttOpenStudentDetails53(b.getAttribute("data-timatt-student-details53"));
+    }));
     document.querySelectorAll("[data-timatt-mark]").forEach(b => b.addEventListener("click", () => {
       if (!timAttUi.sheet) return;
       if (timAttSheetLocked(timAttUi.sheet)) return; // ATTENDANCE_FIX63: read-only for a Doctor
@@ -43235,7 +43238,7 @@ async function timCodesPollCheck() {
   // attendance per saved sheet, save to cloud (existing scoped
   // RPCs + read-back verify), student sees it in «ملخص حضوري».
   // No other role renders or edits this panel; server re-enforces.
-  const timAttProp52 = { query: "", key: "", edits: {}, saving: false };
+  const timAttProp52 = { query: "", key: "", edits: {}, saving: false, returnView53: "" };
   function timAttPropAllowed52() {
     try { return typeof ui !== "undefined" && ui && ["Super Admin", "Admin", "Representative"].indexOf(ui.role) !== -1; } catch (e) { return false; }
   }
@@ -43265,6 +43268,20 @@ async function timCodesPollCheck() {
     if ((s.payload.absent || []).indexOf(student.key) !== -1) return "A";
     return "";
   }
+  // FIX 53 (owner 2026-12-13 16:13 +03): details beside each name
+  // in the sheet opens this panel preloaded. Scope re-checked here
+  // (Rep own gender only); sheet state in timAttUi / portal is
+  // untouched, so back returns to the same sheet as left.
+  function timAttOpenStudentDetails53(key) {
+    if (!timAttPropAllowed52()) return;
+    if (!timAttPropStudents52().some(s => s.key === key)) { showToast("هذا الطالب خارج نطاقك.", "error"); return; }
+    timAttProp52.returnView53 = ui.activeView;
+    timAttProp52.key = key;
+    timAttProp52.edits = {};
+    ui.activeView = "attendance-sheets";
+    renderApp();
+    setTimeout(() => { const el = document.getElementById("timatt-prop52"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
+  }
   function timAttStudentPropsHtml52() {
     if (!timAttPropAllowed52()) return "";
     const esc = escapeHtml;
@@ -43287,7 +43304,7 @@ async function timCodesPollCheck() {
             <div class="text-sm font-extrabold text-[#5B63F6]">${esc(sel.name)}</div>
             <div class="text-[11px] text-slate-500">المجموعة العملية ${esc(sel.group)} • ${esc(sel.gender)}${sel.id ? ' • <span class="font-en">رقم القيد: ' + esc(sel.id) + "</span>" : " • لا رقم قيد مسجل"}</div>
           </div>
-          <button id="timatt-prop-back52" type="button" class="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600">طالب آخر</button>
+          <button id="timatt-prop-back52" type="button" class="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600">${timAttProp52.returnView53 ? "← رجوع إلى الكشف" : "طالب آخر"}</button>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
           ${Object.keys(bySubj).sort().map(subj => {
@@ -43413,7 +43430,7 @@ async function timCodesPollCheck() {
       renderApp();
     }));
     const back = document.getElementById("timatt-prop-back52");
-    if (back) back.addEventListener("click", () => { timAttProp52.key = ""; timAttProp52.edits = {}; renderApp(); });
+    if (back) back.addEventListener("click", () => { const rv = timAttProp52.returnView53; timAttProp52.key = ""; timAttProp52.edits = {}; timAttProp52.returnView53 = ""; if (rv && rv !== ui.activeView) ui.activeView = rv; renderApp(); });
     document.querySelectorAll("[data-timatt-prop-set52]").forEach(b => b.addEventListener("click", () => {
       const v = b.getAttribute("data-timatt-prop-set52");
       const i = v.lastIndexOf("|");
