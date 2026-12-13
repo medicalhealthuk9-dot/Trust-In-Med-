@@ -13,9 +13,9 @@ module.exports = async (req, res) => {
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
   const code = String(body.code || '');
   if (!code) return res.status(401).json({ ok: false, error: 'auth_required' });
-  const rpc = await fetch(SB_URL + '/rest/v1/rpc/tim_bundle88_push_list88', {
+  const rpc = await fetch(SB_URL + '/rest/v1/rpc/tim_bundle94_push_list94', {
     method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ p_code: code })
+    body: JSON.stringify({ p_code: code, p_scope: String(body.scope||'ALL').slice(0,20) })
   });
   const data = await rpc.json().catch(() => null);
   if (!data || !data.ok) return res.status(403).json({ ok: false, error: (data && data.error) || 'forbidden' });

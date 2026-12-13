@@ -24,11 +24,13 @@ async function enable(){
   if(perm!=='granted'){toast('لم تسمح بالإشعارات — يمكنك تفعيلها من إعدادات المتصفح.');return;}
   var reg=await navigator.serviceWorker.ready;
   var sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64(cfg.publicKey)});
-  var b=window.__tim66Bridge;
-  if(b&&b.rpc&&b.reg&&b.reg()&&b.code&&b.code()){
-    var r=await b.rpc('tim_bundle67_push_subscribe67',{p_reg_id:b.reg(),p_code:b.code(),p_subscription:sub.toJSON()},10000).catch(function(){return null;});
+  var b=window.__tim68Bridge||window.__tim66Bridge;
+  var code94='';try{code94=(b&&b.actorCode&&b.actorCode())||(b&&b.code&&b.code())||'';}catch(e){}
+  if(b&&b.rpc&&(code94||(b.reg&&b.reg()))){
+    var r=await b.rpc('tim_bundle94_push_subscribe94',{p_reg_id:(b.reg&&b.reg())||'',p_code:code94,p_role:(b.role&&b.role())||'',p_subscription:sub.toJSON()},10000).catch(function(){return null;});
+    if(!r||!r.ok)r=await b.rpc('tim_bundle67_push_subscribe67',{p_reg_id:(b.reg&&b.reg())||'',p_code:(b.code&&b.code())||'',p_subscription:sub.toJSON()},10000).catch(function(){return null;});
     toast(r&&r.ok?'✅ فُعّلت الإشعارات الفورية وحُفظ اشتراكك في السحابة.':'اشتركت في المتصفح لكن حفظ السحابة لم يكتمل — أعد المحاولة.');
-  }else toast('سجّل دخولك كطالب مربوط برقم القيد أولاً لتفعيل الإشعارات.');
+  }else toast('سجّل دخولك أولاً لتفعيل الإشعارات.');
 }
 function mount(){
   if(document.getElementById('tim-push67-btn'))return;
@@ -39,17 +41,17 @@ function mount(){
   document.body.appendChild(btn);
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
-async function notify(title,body){
+async function notify(title,body,scope){
   var b=window.__tim68Bridge||window.__tim66Bridge;
   var code='';try{code=(b&&b.actorCode&&b.actorCode())||(b&&b.code&&b.code())||'';}catch(e){}
   if(!code)return{ok:false,error:'no_code'};
-  try{var r=await fetch('/api/push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code,title:title,body:body,url:'./'})});
+  try{var r=await fetch('/api/push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code,title:title,body:body,scope:scope||'ALL',url:'./'})});
   return await r.json();}catch(e){return{ok:false,error:'network'};}
 }
 var lastNotify='';
 try{new MutationObserver(function(){
   var t=(document.body&&document.body.innerText)||'';
-  var m=t.match(/(تم إرسال التعميم|نُشر التعميم|تم نشر التعميم|حُفظت \d+ نتيجة|نُشرت المحاضرة|تم رفع المحاضرة)[^\n]{0,80}/);
+  var m=t.match(/(تم إرسال التعميم|نُشر التعميم|تم نشر التعميم|حُذف التعميم نهائياً|انتهى التعميم|حُفظت \d+ نتيجة|نُشرت المحاضرة|تم رفع المحاضرة)[^\n]{0,80}/);
   if(m&&m[0]!==lastNotify){lastNotify=m[0];notify('Trust in Med',m[0]);}
 }).observe(document.documentElement,{childList:true,subtree:true,characterData:true});}catch(e){}
 window.__timPush67={enable:enable,notify:notify};
