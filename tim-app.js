@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "b150b4cc3b3c";
+  const TIM_BUILD_ID = "a4c4c27188f7";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -917,6 +917,8 @@
     if (e === "rate_limited") return "أرسلت رسائل كثيرة في وقت قصير — انتظر قليلاً ثم أعد المحاولة. نصك محفوظ.";
     if (e === "auth_required" || e === "forbidden") return "تعذّر إثبات هويتك من جلستك الحالية — إن استمر ذلك فتحديث الخادم (SQL #35) لم يُشغَّل بعد. لن نطلب منك رمزاً أبداً.";
     if (e === "not_found") return "هذه الرسالة لم تعد موجودة في السحابة.";
+    if (e === "blocked" || /\bblocked\b/.test(e)) return "🚫 المراسلة متوقفة بينكما بسبب حظر قائم — لم تُرسل الرسالة. إلغاء الحظر من قائمة المحظورين في صندوق الرسائل إن كنت أنت من حظر.";
+    if (e === "cannot_block_self") return "لا يمكنك حظر نفسك.";
     if (e === "already_reported") return "بلّغت عن هذه الرسالة من قبل — البلاغ عند الإدارة.";
     return "تعذّر إرسال الرسالة — لم يُحفظ شيء في السحابة، ونصك محفوظ هنا. تحقق من الإنترنت وأعد المحاولة.";
   }
@@ -17485,7 +17487,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // normalise time — a stale/offline cache can no longer show
     // them (badge, banner, list and AI all read this list).
     const _live81 = (typeof timFix23AnnLive23 === "function") ? timFix23AnnLive23(items) : items;
-    return _live81.filter(a => a && a.id).map(a => ({
+    return _live81.filter(a => a && a.id && !(a.publish_at && Date.parse(a.publish_at) > Date.now())).map(a => ({
       id: String(a.id),
       title: String(a.title || ""),
       body: String(a.body || ""),
@@ -17504,6 +17506,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // the legacy ALL default so pre-scope rows stay manageable.
       target_scope: String(a.target_scope || (((typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"))) ? "ALL" : "")),
       created_at: String(a.created_at || ""),
+      publish_at: String(a.publish_at || ""),
       expires_at: String(a.expires_at || "")
     })).sort((x, y) => (Date.parse(y.created_at) || 0) - (Date.parse(x.created_at) || 0));
   }
@@ -17783,6 +17786,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${manage ? '<button id="tim-ann-compose84" type="button" class="px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">✉️ إرسال تعميم</button>' : ""}
       </div>
       <p class="text-[11px] text-slate-500 leading-relaxed">تصل التعاميم إلى الطلاب والدكاترة حسب النطاق الذي يحدده المُرسل (كل المجموعات أو مجموعة واحدة)، وتظهر عند فتحهم صفحة التعاميم — لا يوجد إشعار فوري. تبقى ظاهرة حتى تنتهي المدة التي يحددها المُرسل ثم تُحذف تلقائياً. الحذف والانتهاء يصلان كل قارئ عند أول تحديث ناجح من السحابة (خلال 30 ثانية من فتح التطبيق).</p>
+      <div id="tim-bundle61-sched-wrap">${typeof timBundle61SchedHtml61 === "function" ? timBundle61SchedHtml61() : ""}</div>
       ${(() => { const _st81 = (typeof timFix23AnnStaleLabel23 === "function") ? timFix23AnnStaleLabel23(timAnn84State.loadedAtMs, (typeof navigator === "undefined" || navigator.onLine !== false)) : ""; return _st81 ? '<p class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">' + escapeHtml(_st81) + "</p>" : ""; })()}
       ${body}
     </div>`;
@@ -17816,6 +17820,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <option value="168" selected>أسبوع</option>
             <option value="720">شهر</option>
           </select>
+          <p class="text-[11px] text-slate-400 mt-1">عند الجدولة تُحسب مدة البقاء من وقت النشر.</p>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">🕐 جدولة النشر (اختياري — اتركه فارغاً للإرسال الفوري)</label>
+          <input id="tim-ann-publish61" type="datetime-local" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" dir="ltr">
+          <p class="text-[11px] text-slate-400 mt-1">الوقت بتوقيت اليمن Asia/Aden (UTC+3). التعميم المجدول مخفي عن الطلاب حتى وقته ثم يظهر تلقائياً عند أول فتح — بلا إشعار فوري.</p>
         </div>
       </div>
     `, () => {
@@ -17827,34 +17837,48 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const bodyText = bEl ? String(bEl.value || "").trim() : "";
       const hours = hEl ? (parseInt(hEl.value, 10) || 168) : 168;
       const scope = sEl ? String(sEl.value || "ALL") : "ALL";
+      const pubEl = document.getElementById("tim-ann-publish61");
+      const pubLocal = pubEl ? String(pubEl.value || "").trim() : "";
+      const publishIso = pubLocal && typeof timBundle61AdenToIso61 === "function"
+        ? timBundle61AdenToIso61(pubLocal) : null;
+      if (pubLocal && !publishIso) {
+        showToast("⚠️ وقت الجدولة غير صحيح — اختر تاريخاً ووقتاً صحيحين أو اتركه فارغاً للإرسال الفوري.", "warning");
+        return true;
+      }
+      if (publishIso && Date.parse(publishIso) <= Date.now() + 60000) {
+        showToast("⚠️ وقت الجدولة يجب أن يكون في المستقبل (بتوقيت اليمن) — لم يُرسل شيء.", "warning");
+        return true;
+      }
       if (!title || !bodyText) {
         showToast("⚠️ اكتب عنوان التعميم ونصه أولاً.", "warning");
         return true; // keep the modal open
       }
       try { sessionStorage.setItem("tim_ann_draft24", JSON.stringify({ title, bodyText, hours, scope })); } catch (e) {}
-      timAnnPost84(title, bodyText, hours, scope).then(ok => { if (ok) { try { sessionStorage.removeItem("tim_ann_draft24"); } catch (e) {} } });
+      timAnnPost84(title, bodyText, hours, scope, publishIso).then(ok => { if (ok) { try { sessionStorage.removeItem("tim_ann_draft24"); } catch (e) {} } });
       return true; // FIX 24 keep modal/draft until verified
     }, "📢 إرسال التعميم", "bg-[#5B63F6] hover:bg-[#7C83FD]");
   }
 
-  async function timAnnPost84(title, body, hours, targetScope) {
+  async function timAnnPost84(title, body, hours, targetScope, publishIso) {
     const scope = String(targetScope || "ALL");
     // FIX 23 cell 81: duplicate post prevented explicitly — same
     // active title+body+scope, or a double-tap while posting.
     if (timAnn84State.posting) { showToast("جارٍ إرسال التعميم السابق — انتظر لحظة.", "warning"); return false; }
-    if (typeof timFix23AnnIsDup23 === "function" && timFix23AnnIsDup23(timAnn84State.items, title, body, scope)) {
+    if (!publishIso && typeof timFix23AnnIsDup23 === "function" && timFix23AnnIsDup23(timAnn84State.items, title, body, scope)) {
       showToast("هذا التعميم منشور أصلاً بنفس العنوان والنص والنطاق — لم يُرسل نسخة مكررة. عدّل النص أو احذف القديم أولاً.", "warning");
       try { if (typeof logAudit === "function") logAudit("POST_ANNOUNCEMENT_FAILED", "رفض تعميم مكرر: " + title + " — النطاق: " + scope); } catch (e) {}
       return false;
     }
     timAnn84State.posting = true;
     try {
-      const _ok24 = await timAnnPost84Inner(title, body, hours, scope);
+      const _ok24 = publishIso && typeof timBundle61SchedulePost61 === "function"
+        ? await timBundle61SchedulePost61(title, body, hours, scope, publishIso)
+        : await timAnnPost84Inner(title, body, hours, scope);
       // FIX 24 B3: audit reflects the verified outcome — success
       // only when seen back from cloud, failure otherwise.
       try {
         if (typeof logAudit === "function") {
-          if (_ok24) logAudit("POST_ANNOUNCEMENT", "نشر إعلان: " + title + " — النطاق: " + (typeof timFix3ScopeLabel === "function" ? timFix3ScopeLabel(scope) : scope));
+          if (_ok24) logAudit(publishIso ? "SCHEDULE_ANNOUNCEMENT" : "POST_ANNOUNCEMENT", (publishIso ? "جدولة إعلان: " : "نشر إعلان: ") + title + " — النطاق: " + (typeof timFix3ScopeLabel === "function" ? timFix3ScopeLabel(scope) : scope));
           else logAudit("POST_ANNOUNCEMENT_FAILED", "تعذّر نشر إعلان: " + title + " — النطاق: " + scope);
         }
       } catch (e) {}
@@ -18076,6 +18100,536 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       }
     } catch (e) { /* announcements are additive — never break a render */ }
   }
+
+
+  // ============================================================ BUNDLE61
+  // Bundle 61 communication (owner mandate 2026-12-13): comprehensive
+  // unread badges (announcements + messages + lectures), messaging
+  // block/report, announcement scheduling. SQL #54
+  // (tim_bundle61_communication.sql) carries the server half:
+  // publish_at due-filter on every announcement list, schedule/list/
+  // cancel RPCs, tim_message_blocks + both-ways insert trigger.
+  // Before SQL #54 runs every new RPC feature-detects as "missing"
+  // and the UI says so honestly — nothing is faked, nothing posts
+  // early, no block is claimed. Report queue pre-exists (#35).
+  // Badges: announcements = existing §84 badge (cloud list + seen
+  // ids); messages = cloud read state (tim_list_my_messages unread /
+  // open reports for Admin/SA/Rep); lectures = cloud file list
+  // scoped to this identity vs a per-identity seen set kept on THIS
+  // device (extState.bundle61Seen) — first observation seeds the
+  // baseline so a fresh device is not flooded; opening the Library
+  // marks visible lectures seen. No push notifications (decision
+  // pending) — badges update on app open / render / fetch.
+
+  const timBundle61State = {
+    msgUnread: null,      // null = unknown yet (badge hidden, never fake 0-news)
+    msgIdentity: "",
+    msgLastFetchAt: 0,
+    msgFetching: false,
+    msgSig: "",
+    blocks: null,         // null unknown, [] none, [...] mine
+    blocksKind: "",       // ok | missing | error
+    blocksRole: "",
+    blocksFetching: false,
+    sched: null,          // scheduled announcements (managers)
+    schedKind: "",        // ok | missing | error
+    schedFetching: false,
+    schedLastFetchAt: 0
+  };
+
+  // ---- pure helpers (unit-tested) -----------------------------------
+  function timBundle61Unread61(items, seenIds) {
+    const list = Array.isArray(items) ? items : [];
+    if (!Array.isArray(seenIds)) return 0; // first observation = baseline
+    const seen = {};
+    seenIds.forEach(id => { seen[String(id)] = true; });
+    return list.filter(x => x && x.id && !seen[String(x.id)]).length;
+  }
+  function timBundle61MsgUnread61(msgs, meKind, meRef) {
+    return (Array.isArray(msgs) ? msgs : []).filter(m => {
+      if (!m) return false;
+      const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
+      if (mine) return false;
+      if (typeof m.unread === "boolean") return m.unread;
+      return !m.read_at;
+    }).length;
+  }
+  // datetime-local value is wall time in Asia/Aden (UTC+3, no DST).
+  function timBundle61AdenToIso61(localValue) {
+    const s = String(localValue || "").trim();
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m) return null;
+    const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 3, +m[5], +(m[6] || 0));
+    if (!isFinite(t)) return null;
+    return new Date(t).toISOString();
+  }
+  function timBundle61AdenLabel61(iso) {
+    const t = Date.parse(String(iso || ""));
+    if (!isFinite(t)) return "";
+    const d = new Date(t + 3 * 3600000);
+    const p = n => String(n).padStart(2, "0");
+    return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate())
+      + " " + p(d.getUTCHours()) + ":" + p(d.getUTCMinutes()) + " بتوقيت اليمن (Asia/Aden)";
+  }
+
+  // ---- identity + per-identity seen storage --------------------------
+  function timBundle61Identity61() {
+    try {
+      const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+      const em = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "").toLowerCase() : "";
+      const reg = (typeof extState !== "undefined" && extState && extState.studentProfile && extState.studentProfile.studentId) || "";
+      const doc = (typeof timBoundDoctor === "function" && timBoundDoctor()) ? String(timBoundDoctor().name || "") : "";
+      const scope = (typeof timFix19MyRepScope19 === "function") ? String(timFix19MyRepScope19() || "") : "";
+      return role + "|" + (em || reg || doc || scope || "device");
+    } catch (e) { return "device"; }
+  }
+  function timBundle61SeenBag61() {
+    try {
+      if (typeof extState === "undefined" || !extState) return {};
+      if (!extState.bundle61Seen || typeof extState.bundle61Seen !== "object") extState.bundle61Seen = {};
+      return extState.bundle61Seen;
+    } catch (e) { return {}; }
+  }
+  function timBundle61LectureSeen61() {
+    const rec = timBundle61SeenBag61()[timBundle61Identity61()];
+    return (rec && Array.isArray(rec.lectures)) ? rec.lectures : null;
+  }
+  function timBundle61MarkLecturesSeen61(items) {
+    try {
+      const bag = timBundle61SeenBag61();
+      const k = timBundle61Identity61();
+      const cur = (bag[k] && Array.isArray(bag[k].lectures)) ? bag[k].lectures : [];
+      (items || []).forEach(f => { if (f && f.id && cur.indexOf(String(f.id)) === -1) cur.push(String(f.id)); });
+      bag[k] = { lectures: cur.slice(-1000) };
+      if (typeof saveExtState === "function") saveExtState();
+    } catch (e) {}
+  }
+
+  // Lectures visible to THIS identity (badge scope = library scope):
+  // student own groups (timLfOwnGroupItems, fail-closed unlinked),
+  // Rep own gender only (scopeless = none), Doctor/Admin/SA all
+  // except own uploads never count as news to the uploader.
+  function timBundle61VisibleLectures61() {
+    try {
+      const items = (typeof timLfItems === "function") ? timLfItems() : [];
+      const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+      if (role === "Student") {
+        return (typeof timLfOwnGroupItems === "function") ? timLfOwnGroupItems(items) : [];
+      }
+      if (role === "Representative") {
+        const scope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+        if (!scope || typeof timFix23TargetLabelInRepScope23 !== "function") return [];
+        return items.filter(f => String((f && (f.target_group || f.targetGroup)) || "")
+          .split("|").some(lbl => timFix23TargetLabelInRepScope23(lbl.trim(), scope)));
+      }
+      if (["Doctor", "Admin", "Super Admin"].indexOf(role) === -1) return [];
+      const em = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "").toLowerCase() : "";
+      const doc = (typeof timBoundDoctor === "function" && timBoundDoctor()) ? String(timBoundDoctor().name || "") : "";
+      return items.filter(f => {
+        if (em && String(f.uploaded_by_email || "").toLowerCase() === em) return false;
+        if (doc && String(f.uploaded_by_name || "") === doc) return false;
+        return true;
+      });
+    } catch (e) { return []; }
+  }
+  function timBundle61LectureUnread61() {
+    const items = timBundle61VisibleLectures61();
+    const seen = timBundle61LectureSeen61();
+    if (seen === null) {
+      // First observation for this identity on this device: seed the
+      // baseline (existing lectures are not "new"), badge starts at 0.
+      if (items.length) timBundle61MarkLecturesSeen61(items);
+      return 0;
+    }
+    return timBundle61Unread61(items, seen);
+  }
+
+  // ---- message unread fetch (cloud read state) -----------------------
+  function timBundle61MsgRole61() {
+    const role = (typeof ui !== "undefined" && ui && ui.role) || "";
+    if (role === "Student") return "student";
+    if (role === "Doctor") return "doctor";
+    if (role === "Representative" || role === "Admin" || role === "Super Admin") return "rep";
+    return "";
+  }
+  async function timBundle61MsgFetch61(force) {
+    const role = timBundle61MsgRole61();
+    if (!role || timBundle61State.msgFetching) return;
+    const idKey = timBundle61Identity61();
+    if (timBundle61State.msgIdentity !== idKey) {
+      timBundle61State.msgIdentity = idKey;
+      timBundle61State.msgUnread = null;
+      timBundle61State.msgLastFetchAt = 0;
+    }
+    const now = Date.now();
+    if (!force && now - timBundle61State.msgLastFetchAt < 60000) return;
+    // If the inbox card already loaded cloud messages for this role,
+    // reuse them (opening a thread marks read server-side, then the
+    // reload lands here and the badge clears truthfully).
+    try {
+      if (typeof timFix12MsgState !== "undefined" && timFix12MsgState
+          && timFix12MsgState.role === role && Array.isArray(timFix12MsgState.msgs)) {
+        const meRef = role === "student"
+          ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "")
+          : role === "doctor"
+            ? String((((typeof timBoundDoctor === "function") ? timBoundDoctor() : null) || {}).name || "")
+            : "rep";
+        const _sig61 = role + ":" + timFix12MsgState.msgs.length + ":"
+          + String((timFix12MsgState.msgs[0] || {}).id || "") + ":"
+          + String((timFix12MsgState.reports || []).length);
+        if (_sig61 === timBundle61State.msgSig
+            && now - timBundle61State.msgLastFetchAt >= 60000) {
+          // Same inbox snapshot for a minute: fall through to a real
+          // cloud fetch so new mail still badges without opening it.
+        } else {
+        timBundle61State.msgSig = _sig61;
+        let n = timBundle61MsgUnread61(timFix12MsgState.msgs, role, meRef);
+        if (role === "rep" && Array.isArray(timFix12MsgState.reports)) n += timFix12MsgState.reports.length;
+        timBundle61State.msgUnread = n;
+        timBundle61State.msgLastFetchAt = now;
+        timBundle61BadgeSync61();
+        return;
+        }
+      }
+    } catch (e) {}
+    timBundle61State.msgFetching = true;
+    timBundle61State.msgLastFetchAt = now;
+    try {
+      let n = null;
+      if (role === "student") {
+        const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+        if (prof.studentId) {
+          const m = await timLfRpc("tim_list_my_messages",
+            { p_kind: "student", p_ref: String(prof.studentId), p_code: timFix12StudentCode() || "", p_reg_id: String(prof.studentId) }, 10000);
+          if (m && m.ok && Array.isArray(m.data)) n = timBundle61MsgUnread61(m.data, "student", String(prof.studentId));
+        }
+      } else if (role === "doctor") {
+        const b = (typeof timBoundDoctor === "function") ? timBoundDoctor() : null;
+        if (b && b.name) {
+          const m = await timLfRpc("tim_list_my_messages",
+            { p_kind: "doctor", p_ref: String(b.name), p_code: timFix23MsgProof23("doctor") || "", p_reg_id: "" }, 10000);
+          if (m && m.ok && Array.isArray(m.data)) n = timBundle61MsgUnread61(m.data, "doctor", String(b.name));
+        }
+      } else {
+        const isStaff = ui.role === "Admin" || ui.role === "Super Admin";
+        const code = timFix23MsgProof23("rep") || "";
+        if (isStaff) {
+          // Oversight reading never marks the Rep's mail read, so the
+          // Admin/SA badge counts OPEN REPORTS awaiting them.
+          const rp = await timLfRpc("tim_list_message_reports23", { p_code: code }, 10000);
+          if (rp && rp.ok && rp.data && rp.data.ok) n = (Array.isArray(rp.data.reports) ? rp.data.reports : []).length;
+        } else {
+          const m = await timLfRpc("tim_list_my_messages",
+            { p_kind: "rep", p_ref: "rep", p_code: code, p_reg_id: "" }, 10000);
+          if (m && m.ok && Array.isArray(m.data)) {
+            n = timBundle61MsgUnread61(m.data, "rep", "rep");
+            const rp = await timLfRpc("tim_list_message_reports23", { p_code: code }, 10000);
+            if (rp && rp.ok && rp.data && rp.data.ok) n += (Array.isArray(rp.data.reports) ? rp.data.reports : []).length;
+          }
+        }
+      }
+      if (n !== null && timBundle61State.msgIdentity === idKey) {
+        timBundle61State.msgUnread = n;
+        timBundle61BadgeSync61();
+      }
+    } catch (e) { /* badge is additive — keep last known count */ }
+    timBundle61State.msgFetching = false;
+  }
+
+  function timBundle61SetBadge61(id, n) {
+    try {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const v = (typeof n === "number" && n > 0) ? n : 0;
+      el.textContent = v > 99 ? "99+" : String(v);
+      el.classList.toggle("hidden", v === 0);
+    } catch (e) {}
+  }
+  function timBundle61BadgeSync61() {
+    try {
+      if (typeof document === "undefined" || !document) return;
+      timBundle61SetBadge61("tim-lib-badge61", timBundle61LectureUnread61());
+      const n = timBundle61State.msgUnread;
+      timBundle61SetBadge61("tim-msg-badge61-student", n);
+      timBundle61SetBadge61("tim-msg-badge61-doctor", n);
+      timBundle61SetBadge61("tim-msg-badge61-dash", n);
+      if (typeof timAnnBadgeSync84 === "function") timAnnBadgeSync84();
+    } catch (e) {}
+  }
+
+  // ---- messaging block ------------------------------------------------
+  async function timBundle61BlocksLoad61(role, force) {
+    if (timBundle61State.blocksRole !== role) {
+      timBundle61State.blocksRole = role;
+      timBundle61State.blocks = null;
+      timBundle61State.blocksKind = "";
+    }
+    if (timBundle61State.blocksFetching) return;
+    if (!force && timBundle61State.blocksKind) return;
+    timBundle61State.blocksFetching = true;
+    const reg = role === "student"
+      ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "") : "";
+    const r = await timLfRpc("tim_bundle61_blocks61",
+      { p_kind: role, p_code: timFix23MsgProof23(role) || "", p_reg_id: reg }, 10000);
+    if (r && r.ok && r.data && r.data.ok) {
+      timBundle61State.blocks = Array.isArray(r.data.blocks) ? r.data.blocks : [];
+      timBundle61State.blocksKind = "ok";
+    } else if (r && r.kind === "missing") {
+      timBundle61State.blocks = null;
+      timBundle61State.blocksKind = "missing";
+    } else {
+      timBundle61State.blocksKind = "error";
+    }
+    timBundle61State.blocksFetching = false;
+    try { timFix12RefreshDom("tim-fix12-msg-wrap-" + role,
+      () => '<div id="tim-fix12-msg-wrap-' + role + '">' + timFix12MsgCardHtml(role) + "</div>"); } catch (e) {}
+  }
+  function timBundle61IsBlocked61(otherKind, otherRef, otherKey) {
+    const blocks = timBundle61State.blocks;
+    if (!Array.isArray(blocks)) return false;
+    return blocks.some(b => {
+      if (!b || b.blocked_kind !== otherKind) return false;
+      const k = String(b.blocked_key || "");
+      if (otherKind === "student") return k === "student:" + String(otherRef);
+      if (otherKind === "rep") return k.indexOf("rep:") === 0;
+      // doctor: email-hash key from the message row, or name key
+      if (otherKey && k.indexOf("doctor:email:") === 0) {
+        // client cannot md5 the email; name match below is the UI hint,
+        // the server trigger is the enforcement either way.
+      }
+      return k === "doctor:name:" + String(otherRef || "").trim().toLowerCase()
+        || String(b.blocked_name || "") === String(otherRef || "");
+    });
+  }
+  async function timBundle61BlockAction61(role, otherKind, otherRef, otherKey, action) {
+    const reg = role === "student"
+      ? String(((typeof extState !== "undefined" && extState.studentProfile) || {}).studentId || "") : "";
+    const r = await timLfRpc("tim_bundle61_block61",
+      { p_kind: role, p_code: timFix23MsgProof23(role) || "", p_reg_id: reg,
+        p_other_kind: otherKind, p_other_ref: otherRef, p_other_key: otherKey || "",
+        p_action: action }, 10000);
+    if (r && r.kind === "missing") {
+      showToast("الحظر ينتظر تحديث الخادم (SQL #54) — لم يُحظر أحد بعد. البلاغ للإدارة يعمل الآن.", "error");
+      return false;
+    }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      showToast(timFix23MsgErrorText23((r && r.data && r.data.error) || "error"), "error");
+      return false;
+    }
+    if (action === "block" && r.data.verified !== true) {
+      showToast("⚠️ الخادم قبل الحظر لكن تعذّر التأكد منه في السحابة — حدّث القائمة.", "error");
+      return false;
+    }
+    if (action === "unblock" && r.data.verified_gone !== true) {
+      showToast("⚠️ الخادم قبل إلغاء الحظر لكن تعذّر التأكد من زواله — حدّث القائمة.", "error");
+      return false;
+    }
+    showToast(action === "block"
+      ? "🚫 تم الحظر وتأكدنا منه في السحابة — لا رسائل بينكما في الاتجاهين حتى تلغي الحظر."
+      : "✅ أُلغي الحظر وتأكدنا من زواله في السحابة — عادت المراسلة ممكنة.", "success");
+    timBundle61State.blocksKind = "";
+    await timBundle61BlocksLoad61(role, true);
+    return true;
+  }
+  // Block button + blocked list, rendered inside the message card.
+  function timBundle61BlockBtnHtml61(role, open) {
+    try {
+      const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"));
+      if (isAdminUi || !open) return "";
+      let otherKey = "";
+      (open.items || []).forEach(m => {
+        const mine = m.sender_kind === role;
+        const k = mine ? m.recipient_ref_key : m.sender_ref_key;
+        if (k) otherKey = String(k);
+      });
+      const blocked = timBundle61IsBlocked61(open.otherKind, open.otherRef, otherKey);
+      return '<button data-bundle61-block="' + (blocked ? "unblock" : "block") + '"'
+        + ' data-bundle61-role="' + escapeHtml(role) + '"'
+        + ' data-bundle61-kind="' + escapeHtml(open.otherKind) + '"'
+        + ' data-bundle61-ref="' + escapeHtml(encodeURIComponent(open.otherRef)) + '"'
+        + ' data-bundle61-key="' + escapeHtml(otherKey) + '" type="button"'
+        + ' class="text-[11px] font-bold ' + (blocked ? "text-emerald-700" : "text-rose-700") + ' underline">'
+        + (blocked ? "✅ إلغاء حظر " : "🚫 حظر ") + escapeHtml(open.otherName) + "</button>";
+    } catch (e) { return ""; }
+  }
+  function timBundle61BlocksHtml61(role) {
+    try {
+      const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"));
+      if (isAdminUi) return "";
+      if (timBundle61State.blocksRole !== role || !timBundle61State.blocksKind) {
+        timBundle61BlocksLoad61(role, false);
+        return "";
+      }
+      if (timBundle61State.blocksKind === "missing") {
+        return '<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">🚫 الحظر ينتظر تحديث الخادم (SQL #54) — البلاغ للإدارة يعمل الآن من زر «تبليغ الإدارة» بجانب أي رسالة وصلتك.</p>';
+      }
+      const blocks = timBundle61State.blocks || [];
+      if (!blocks.length) return "";
+      return '<div class="border-t border-slate-200 pt-3 space-y-1.5">'
+        + '<div class="font-extrabold text-xs text-rose-700">🚫 المحظورون عندك (' + blocks.length + ') — لا رسائل بينك وبينهم في الاتجاهين</div>'
+        + blocks.map(b => '<div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-rose-50 border border-rose-200 text-xs">'
+          + '<span class="font-bold text-slate-800">' + escapeHtml(b.blocked_name || b.blocked_kind) + "</span>"
+          + '<button data-bundle61-unblock-list="1" data-bundle61-role="' + escapeHtml(role) + '"'
+          + ' data-bundle61-kind="' + escapeHtml(b.blocked_kind) + '"'
+          + ' data-bundle61-ref="' + escapeHtml(encodeURIComponent(
+              b.blocked_kind === "student" ? String(b.blocked_key || "").replace(/^student:/, "")
+              : b.blocked_kind === "rep" ? "rep" : String(b.blocked_name || ""))) + '"'
+          + ' type="button" class="text-[10px] font-bold text-emerald-700 underline">إلغاء الحظر</button></div>').join("")
+        + "</div>";
+    } catch (e) { return ""; }
+  }
+
+  // ---- announcement scheduling ----------------------------------------
+  async function timBundle61SchedLoad61(force) {
+    if (!timAnnCanPost84() || timBundle61State.schedFetching) return;
+    const now = Date.now();
+    if (!force && timBundle61State.schedKind && now - timBundle61State.schedLastFetchAt < 30000) return;
+    timBundle61State.schedFetching = true;
+    timBundle61State.schedLastFetchAt = now;
+    try {
+      const code = (typeof timAnnSessionCode84 === "function") ? (timAnnSessionCode84() || "") : "";
+      const r = await timAnnRpc84("tim_bundle61_list_scheduled61", { p_code: code }, 12000);
+      if (r && r.ok && r.data && r.data.ok) {
+        timBundle61State.sched = Array.isArray(r.data.items) ? r.data.items : [];
+        timBundle61State.schedKind = "ok";
+      } else if (r && r.kind === "missing") {
+        timBundle61State.sched = null;
+        timBundle61State.schedKind = "missing";
+      } else {
+        timBundle61State.schedKind = "error";
+      }
+      const el = document.getElementById("tim-bundle61-sched-wrap");
+      if (el) { el.innerHTML = timBundle61SchedHtml61(); timBundle61BindSched61(); }
+    } catch (e) {}
+    timBundle61State.schedFetching = false;
+  }
+  function timBundle61SchedHtml61() {
+    try {
+      if (!timAnnCanPost84()) return "";
+      if (!timBundle61State.schedKind) { timBundle61SchedLoad61(false); return ""; }
+      if (timBundle61State.schedKind === "missing") {
+        return '<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">🕐 جدولة التعاميم تنتظر تحديث الخادم (SQL #54) — الإرسال الفوري يعمل كما هو، ولن يُجدول شيء حتى يُشغَّل التحديث.</p>';
+      }
+      if (timBundle61State.schedKind === "error") {
+        return '<p class="text-[11px] text-amber-700 font-bold bg-amber-50 border border-amber-200 rounded-xl p-2.5">تعذّر جلب التعاميم المجدولة من السحابة — اضغط تحديث الصفحة للمحاولة.</p>';
+      }
+      const items = timBundle61State.sched || [];
+      if (!items.length) return "";
+      return '<div class="tim-gloss-card rounded-2xl border border-indigo-200 p-4 space-y-2">'
+        + '<h3 class="text-sm font-extrabold text-[#5B63F6]">🕐 تعاميم مجدولة (' + items.length + ') — مخفية عن الطلاب حتى وقت نشرها</h3>'
+        + items.map(a => '<div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs space-y-1">'
+          + '<div class="flex items-start justify-between gap-2"><span class="font-extrabold text-slate-800">📢 ' + escapeHtml(a.title) + "</span>"
+          + '<button data-bundle61-cancel-sched="' + escapeHtml(a.id) + '" type="button" class="text-[10px] font-bold text-rose-700 underline shrink-0">إلغاء الجدولة</button></div>'
+          + '<div class="text-slate-600">' + escapeHtml(String(a.body || "").slice(0, 160)) + "</div>"
+          + '<div class="text-[11px] text-slate-500">ينشر: <strong>' + escapeHtml(timBundle61AdenLabel61(a.publish_at)) + "</strong>"
+          + " — يصل إلى: " + escapeHtml((typeof timFix3ScopeLabel === "function") ? timFix3ScopeLabel(a.target_scope || "ALL") : (a.target_scope || "ALL"))
+          + " — ✍️ " + escapeHtml(timAnnSenderLabel84(a)) + "</div></div>").join("")
+        + "</div>";
+    } catch (e) { return ""; }
+  }
+  function timBundle61BindSched61() {
+    try {
+      document.querySelectorAll("[data-bundle61-cancel-sched]").forEach(b =>
+        b.addEventListener("click", async () => {
+          const id = b.getAttribute("data-bundle61-cancel-sched");
+          if (typeof window !== "undefined" && window.confirm
+              && !window.confirm("إلغاء هذا التعميم المجدول نهائياً قبل نشره؟")) return;
+          const code = (typeof timAnnSessionCode84 === "function") ? (timAnnSessionCode84() || "") : "";
+          const r = await timAnnRpc84("tim_bundle61_cancel_scheduled61",
+            { p_code: code, p_id: id }, 12000);
+          if (r && r.kind === "missing") {
+            showToast("إلغاء الجدولة ينتظر تحديث الخادم (SQL #54) — لم يُلغَ شيء.", "error");
+            return;
+          }
+          if (!r || !r.ok || !r.data || r.data.ok === false || r.data.verified_gone !== true) {
+            showToast("تعذّر إلغاء الجدولة — " + ((r && r.data && r.data.error) || (r && r.error) || "خطأ غير معروف"), "error");
+            return;
+          }
+          showToast("✅ أُلغي التعميم المجدول وتأكدنا من اختفائه من السحابة — لن يصل الطلاب.", "success");
+          timBundle61State.schedKind = "";
+          await timBundle61SchedLoad61(true);
+          if (typeof renderApp === "function") renderApp();
+        }));
+    } catch (e) {}
+  }
+  // Schedule instead of posting now. Verified by re-listing the
+  // scheduled queue from the cloud; missing SQL = honest refusal,
+  // the announcement is NOT posted immediately as a fallback.
+  async function timBundle61SchedulePost61(title, body, hours, scope, publishIso) {
+    const isRep = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+    if (isRep) {
+      const repScope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+      const allowed = (typeof timFix23AnnScopeValuesForRep23 === "function")
+        ? timFix23AnnScopeValuesForRep23(repScope) : [];
+      if (allowed.indexOf(scope) === -1) {
+        showToast(repScope
+          ? "هذا النطاق خارج جنسك — المندوب يرسل لمجموعات جنسه فقط."
+          : "حسابك بلا نطاق — اطلب من السوبر أدمن تحديد نطاقك قبل إرسال أي تعميم.", "error");
+        return false;
+      }
+    }
+    const r = isRep
+      ? await timAnnRpc84("tim_bundle61_rep_schedule_announcement61",
+          { p_title: title, p_body: body, p_hours: hours,
+            p_target_scope: scope, p_publish_at: publishIso }, 12000)
+      : await timAnnRpc84("tim_bundle61_schedule_announcement61",
+          { p_code: timAnnSessionCode84() || "", p_title: title, p_body: body,
+            p_hours: hours, p_target_scope: scope === "ALL" ? null : scope,
+            p_publish_at: publishIso }, 12000);
+    if (r && r.kind === "missing") {
+      showToast("جدولة التعاميم تنتظر تحديث الخادم (SQL #54) — لم يُجدول ولم يُرسل شيء، ونصك محفوظ في النموذج.", "error");
+      return false;
+    }
+    if (!r || !r.ok || !r.data || r.data.ok === false) {
+      showToast("تعذّر جدولة التعميم — " + ((r && r.data && r.data.error) || (r && r.error) || "خطأ غير معروف"), "error");
+      return false;
+    }
+    const newId = String(r.data.id || "");
+    timBundle61State.schedKind = "";
+    await timBundle61SchedLoad61(true);
+    const seen = newId && Array.isArray(timBundle61State.sched)
+      && timBundle61State.sched.some(a => String(a.id) === newId);
+    if (seen) {
+      showToast("🕐 جُدول التعميم وتأكدنا من وجوده في السحابة — مخفي عن الطلاب حتى "
+        + timBundle61AdenLabel61(publishIso) + " ثم يظهر تلقائياً عند أول فتح. يصل إلى: "
+        + timFix3ScopeLabel(scope) + ".", "success");
+    } else {
+      showToast("قبل الخادم الجدولة لكن تعذّر التأكد من ظهورها في قائمة المجدولة — افتح التعاميم للتأكد قبل الاعتماد عليها.", "warning");
+    }
+    if (typeof renderApp === "function") renderApp();
+    return !!seen;
+  }
+
+  // ---- bind (called from renderApp) -----------------------------------
+  function timBundle61Bind61() {
+    try {
+      timBundle61MsgFetch61(false);
+      // Opening the Library = viewing lectures: clear its badge.
+      if (typeof ui !== "undefined" && ui && ui.activeView === "library") {
+        timBundle61MarkLecturesSeen61(timBundle61VisibleLectures61());
+      }
+      timBundle61BadgeSync61();
+      timBundle61BindSched61();
+      if (typeof document === "undefined" || !document) return;
+      document.querySelectorAll("[data-bundle61-block],[data-bundle61-unblock-list]").forEach(b => {
+        if (b.__tim61Bound) return;
+        b.__tim61Bound = true;
+        b.addEventListener("click", async () => {
+          const role = b.getAttribute("data-bundle61-role");
+          const kind = b.getAttribute("data-bundle61-kind");
+          let ref = b.getAttribute("data-bundle61-ref") || "";
+          try { ref = decodeURIComponent(ref); } catch (e) {}
+          const key = b.getAttribute("data-bundle61-key") || "";
+          const action = b.hasAttribute("data-bundle61-unblock-list")
+            ? "unblock" : b.getAttribute("data-bundle61-block");
+          if (action === "block" && typeof window !== "undefined" && window.confirm
+              && !window.confirm("حظر هذا الشخص؟ ستتوقف الرسائل بينكما في الاتجاهين حتى تلغي الحظر. البلاغ للإدارة خيار آخر من زر «تبليغ الإدارة».")) return;
+          await timBundle61BlockAction61(role, kind, ref, key, action);
+        });
+      });
+    } catch (e) { /* communication extras never break a render */ }
+  }
+
 
   // ============================================================ SUBJECTLIB85
   // §85 — subject-first Academic Library (owner, 2026-12-05:
@@ -36670,7 +37224,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"));
     const title = role === "student" ? "💬 راسل دكتورك / المندوب" : role === "doctor" ? "💬 رسائل طلابك" : "💬 رسائل الطلاب إلى المندوب";
     const hint = role === "student"
-      ? "تراسل دكتور مجموعتك فقط (حسب مادته ومجموعتك) أو مندوب جنسك — لا مراسلة بين الطلاب، ولا يرى رسالتك إلا من راسلته. يمكنك حذف رسالتك أنت، أو التبليغ عن رسالة وصلتك."
+      ? "تراسل دكتور مجموعتك فقط (حسب مادته ومجموعتك) أو مندوب جنسك — لا مراسلة بين الطلاب، ولا يرى رسالتك إلا من راسلته. يمكنك حذف رسالتك أنت، أو التبليغ عن رسالة وصلتك، أو حظر مرسلها فتتوقف الرسائل بينكما في الاتجاهين."
       : role === "doctor"
       ? "رسائل طلاب مجموعتك فقط، وبدء محادثة جديدة لطالب في نطاقك بمادتك المعيّنة فقط. الرد يصل الطالب نفسه فقط."
       : isAdminUi
@@ -36705,7 +37259,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const replyDraft = (st.drafts.reply && st.drafts.reply[open.key]) || "";
         threadHtml = `<div class="border-t border-slate-200 pt-3 space-y-2">
           <div class="flex items-center justify-between"><div class="font-extrabold text-xs text-[#5B63F6]">محادثة: ${escapeHtml(open.otherName)}${open.subject ? " — " + escapeHtml(open.subject) : ""}</div>
-          <button data-fix12-thread-close type="button" class="text-[11px] font-bold text-slate-500 underline">إغلاق</button></div>
+          <span class="flex items-center gap-3">${typeof timBundle61BlockBtnHtml61 === "function" ? timBundle61BlockBtnHtml61(role, open) : ""}<button data-fix12-thread-close type="button" class="text-[11px] font-bold text-slate-500 underline">إغلاق</button></span></div>
           <div class="space-y-1.5 max-h-64 overflow-y-auto">${open.items.map(m => {
             const mine = m.sender_kind === meKind && String(m.sender_ref) === String(meRef);
             const canDelete = mine || role !== "student";
@@ -36806,7 +37360,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           reportsHtml = `<p class="text-[11px] text-slate-500 border-t border-slate-200 pt-3">🚩 لا بلاغات مفتوحة.</p>`;
         }
       }
-      body = truncHtml + listHtml + threadHtml + composeHtml + reportsHtml;
+      body = truncHtml + listHtml + threadHtml + composeHtml + reportsHtml + (typeof timBundle61BlocksHtml61 === "function" ? timBundle61BlocksHtml61(role) : "");
     }
     return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -53221,6 +53775,7 @@ async function timCodesPollCheck() {
     bindTimRoleSwitch76Events();
     bindTimGateSwitch79Events();
     bindTimAnn84Events();
+    try { if (typeof timBundle61Bind61 === "function") timBundle61Bind61(); } catch (e) {} // BUNDLE61
     timUpdateRender92();
     timNotifyTestRender93();
     timRosterEnsure94();
