@@ -340,9 +340,22 @@ section("3. Static wiring — Rep roster/save/verify chains + no stale gates");
       const normEnd = lines.findIndex((l, i) => i > normStart && /^  \}$/.test(l) && lines.slice(normStart, i + 1).join("\n").includes("return \"\";"));
       return !lines.some((l, i) => {
         if (l.length > 1200) return false;
-        if (!/===\s*"(أنثى|ذكر)"/.test(l)) return false;
+        const m = /([A-Za-z_$][\w$]*)\s*===\s*"(أنثى|ذكر)"/.exec(l);
+        if (!m) return false;
         // the normalizer itself compares the NORMALISED string — allowed
         if (i >= normStart && i <= normEnd) return false;
+        // A later helper may compare "ذكر" (unchanged by hamza/ya
+        // folding) ONLY if the compared variable was itself folded
+        // the same way timGenderNorm folds (أإآ->ا and ى->ي) in its
+        // assignment just above — e.g. timA1StudentScopeA1's `g`.
+        // "أنثى" is never allowed here: folding strips its hamza,
+        // so a strict compare against it is dead/buggy by design.
+        // A raw field (gender === "ذكر") still fails this check.
+        if (m[2] === "ذكر") {
+          const before = lines.slice(Math.max(0, i - 4), i).join("\n");
+          const assign = new RegExp("(?:const|let|var)?\\s*" + m[1] + "\\s*=([\\s\\S]*)$").exec(before);
+          if (assign && /replace\(\/\[أإآ\]\/g/.test(assign[1]) && /replace\(\/ى\/g/.test(assign[1])) return false;
+        }
         return true;
       });
     })());

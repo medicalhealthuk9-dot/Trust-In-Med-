@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "c4cdc8d2e41d";
+  const TIM_BUILD_ID = "7ee946579b07";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1232,7 +1232,8 @@
       if (theo && theo !== "A" && theo !== "B") reasons.push("مجموعة نظرية غير صحيحة");
       if (theo === "A" && !isNaN(prac) && prac > 9) reasons.push("نظري A مع عملي عيال");
       if (theo === "B" && !isNaN(prac) && prac < 10) reasons.push("نظري B مع عملي بنات");
-      if ((gender === "ذكر" && theo === "A") || (gender === "أنثى" && theo === "B") || (gender === "انثى" && theo === "B")) reasons.push("الجنس يناقض النظري");
+      const _g69 = gender.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ى/g, "ي");
+      if (((_g69 === "ذكر" || _g69 === "m" || _g69 === "male") && theo === "A") || ((_g69 === "انثي" || _g69 === "f" || _g69 === "female") && theo === "B")) reasons.push("الجنس يناقض النظري");
       if (reasons.length) out.push({ name: name || "بدون اسم", regId: reg, theo: theo, prac: isNaN(prac) ? "" : prac, gender: gender, reasons: reasons });
     });
     return out;

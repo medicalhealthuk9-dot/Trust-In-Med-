@@ -128,7 +128,10 @@ check("role-switch to Rep shows Google-only toast (no code gate)", (html.match(/
 section("7. Wiring — lecture upload (local-only short-circuit gone)");
 check("rep-local-only short-circuit is gone", !/rep-local-only/.test(html));
 check("timLfUploadForRole router exists", /function timLfUploadForRole/.test(html));
-check("timLfRepUpload calls tim_rep_upload_lecture", /function timLfRepUpload[\s\S]{0,3000}?tim_rep_upload_lecture/.test(html));
+// Brace-matched body, not a fixed char window: the function grew
+// (dedupe/session/target gates) and the RPC call now sits past
+// 3000 chars — a window would either miss it or match a later fn.
+check("timLfRepUpload calls tim_rep_upload_lecture", extractFn(html, "timLfRepUpload").includes("tim_rep_upload_lecture"));
 check("upload success is cloud-verified (timLfVerifyInCloud)", /function timLfVerifyInCloud/.test(html));
 check("delete has a cloud-verified-gone check (timLfVerifyGoneFromCloud)", /function timLfVerifyGoneFromCloud/.test(html));
 check("library list has a Rep branch (tim_rep_list_lecture_files)", /tim_rep_list_lecture_files/.test(html));

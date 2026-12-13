@@ -119,7 +119,10 @@ const TEMPLATES = {
   "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
   "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
   "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
-  "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false }
+  // Bundle 60: Student canExportReports tightened true -> false in
+  // the client template, aligned server-side by
+  // tim_fix60_template_enforcement.sql (student_export_must_false).
+  "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: false, canAccessSettings: false }
 };
 function emptyPerms() { const o = {}; KEYS.forEach(k => { o[k] = false; }); return o; }
 
@@ -523,15 +526,17 @@ section("12. Static wiring — the features are actually connected");
 section("13. Main script compiles");
 {
   try {
-    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
-    const big = scripts.reduce((a, b) => a.length > b.length ? a : b);
-    fs.writeFileSync(path.join(ROOT, ".fix16-main-check.js"), big);
-    execSync("node --check " + JSON.stringify(path.join(ROOT, ".fix16-main-check.js")), { stdio: "ignore" });
-    fs.unlinkSync(path.join(ROOT, ".fix16-main-check.js"));
-    check("M: main inline <script> compiles (node --check)", true);
+    // External split: main script is tim-app.js (linked from
+    // index.html) — node --check it directly, plus inline blocks.
+    const indexHtml = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+    if (!/<script[^>]+src="\/tim-app\.js"/.test(indexHtml)) throw new Error("index.html does not link /tim-app.js");
+    execSync("node --check " + JSON.stringify(path.join(ROOT, "tim-app.js")), { stdio: "ignore" });
+    [...indexHtml.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+      .filter(m => !/src\s*=/.test(m[1]) && !/type\s*=\s*["']application\/ld\+json/.test(m[1]))
+      .forEach((m, i) => { new vm.Script(m[2], { filename: "index.html:inline-script-" + i }); });
+    check("M: main script tim-app.js + inline blocks compile (node --check)", true);
   } catch (e) {
-    try { fs.unlinkSync(path.join(ROOT, ".fix16-main-check.js")); } catch (e2) {}
-    check("M: main inline <script> compiles (node --check)", false, String(e && e.message || e));
+    check("M: main script tim-app.js + inline blocks compile (node --check)", false, String(e && e.message || e));
   }
 }
 

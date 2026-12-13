@@ -233,7 +233,7 @@ async function sectionAnnouncements() {
       return { ok: false, kind: "missing" };
     };
     const fns = loadFns(
-      ["timFix23AnnScopeParse23", "timFix23RepTheo23", "timFix23AnnVisibleForRep23", "timFix23AnnVisibleForDoctor23", "timFix23AnnVisibleForStudent23", "timFix23AnnVisibleItems23", "timFix23AnnScopeValuesForRep23", "timAnnFetch84", "timAnnFetchMy84", "timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timAnnOnFetch84", "timAnnUnread84", "timAnnSeenMarker84", "timAnnSetSeenMarker84", "timAnnInitMarker84", "timAnnSetInitMarker84", "timAnnBadgeSync84", "timAnnSessionCode84", "timFix23AnnLive23", "timFix23AnnDupKey23", "timFix23AnnIsDup23", "timAnnPost84", "timAnnPost84Inner", "timAnnMarkSeen84", "timFix3ScopeLabel"],
+      ["timFix23AnnScopeParse23", "timFix23RepTheo23", "timFix23AnnVisibleForRep23", "timFix23AnnVisibleForDoctor23", "timFix23AnnVisibleForStudent23", "timFix23AnnVisibleItems23", "timFix23AnnScopeValuesForRep23", "timAnnFetch84", "timAnnFetch84Inner24", "timAnnFetchMy84", "timAnnNormalize84", "timAnnScopeVisibleForStudent84", "timAnnOnFetch84", "timAnnUnread84", "timAnnSeenMarker84", "timAnnSetSeenMarker84", "timAnnInitMarker84", "timAnnSetInitMarker84", "timAnnBadgeSync84", "timAnnSessionCode84", "timFix23AnnLive23", "timFix23AnnDupKey23", "timFix23AnnIsDup23", "timAnnPost84", "timAnnPost84Inner", "timAnnMarkSeen84", "timFix24AnnIdentity24", "timFix24AnnMarkIds24", "timFix3ScopeLabel"],
       {
         ui: ui, extState: extState, timAnn84State: annState,
         timLinkedStudentGroups: () => (regId && GROUPS[String(regId)] ? { prac: String(GROUPS[String(regId)].prac), theo: GROUPS[String(regId)].theo, batch: "Batch 11" } : null),
@@ -581,7 +581,11 @@ function sectionStatic() {
   check("A1: Coordination Center form has the scope picker", html.indexOf('id="ann-scope"') !== -1 && html.indexOf('timFix3AnnScopeOptionsHtml("ALL")') !== -1);
   check("A1: form submit + republish read the picker and forward it", html.indexOf('document.getElementById("ann-scope")') !== -1 && html.indexOf("timAnnPost84(title, body, 168, scope)") !== -1);
   check("A1: republish button no longer says 'انشر للجميع'", html.indexOf("انشر للجميع") === -1);
-  const fetchSrc = extractFn(html, "timAnnFetch84");
+  // timAnnFetch84 is now a single-flight wrapper; the routing body
+  // lives in timAnnFetch84Inner24 — trace that, and pin the wrapper
+  // delegation so the two cannot drift apart.
+  check("A2: timAnnFetch84 wrapper delegates to timAnnFetch84Inner24", extractFn(html, "timAnnFetch84").indexOf("timAnnFetch84Inner24(force") !== -1);
+  const fetchSrc = extractFn(html, "timAnnFetch84Inner24");
   check("A2: fetch routes students through the scoped RPC (source)", fetchSrc.indexOf("timAnnFetchMy84") !== -1 && fetchSrc.indexOf("tim_list_my_announcements") !== -1 || extractFn(html, "timAnnFetchMy84").indexOf("tim_list_my_announcements") !== -1);
   check("A2: fetch calls the unscoped list exactly once (staff only)", (fetchSrc.match(/"tim_list_announcements"/g) || []).length === 1);
   check("A2: fetch keeps the Fix 12 Representative branch first", fetchSrc.indexOf("tim_rep_list_announcements") !== -1 && fetchSrc.indexOf("tim_rep_list_announcements") < fetchSrc.indexOf('"tim_list_announcements"'));
@@ -630,13 +634,22 @@ function sectionStatic() {
     const added = diff.split("\n").filter(l => l.startsWith("+") && !l.startsWith("+++")).join("\n");
     return !/أنثى|انثى|ذكر|أنثي/.test(added);
   })());
-  check("JS syntax: every inline <script> block compiles (incl. the main block with TIM_BUILD_ID)", (function () {
-    const blocks = [...html.matchAll(/<script>\n([\s\S]*?)\n\s*<\/script>/g)].map(m => m[1]);
-    if (blocks.length < 2) return false;
-    const main = blocks.find(b => b.indexOf("TIM_BUILD_ID") !== -1);
-    if (!main) return false;
-    try { blocks.forEach((b, i) => { new vm.Script(b, { filename: "index.html:inline-script-" + i }); }); return true; }
-    catch (e) { console.log("    syntax error: " + e.message); return false; }
+  check("JS syntax: main script (tim-app.js, TIM_BUILD_ID) + every inline <script> block compiles", (function () {
+    // External split: the main block moved to tim-app.js; index.html
+    // keeps only small inline blocks. Compile both, and require the
+    // build id to live in the main external script.
+    const indexHtml = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+    const main = fs.readFileSync(path.join(ROOT, "tim-app.js"), "utf8");
+    if (main.indexOf("TIM_BUILD_ID") === -1) return false;
+    if (!/<script[^>]+src="\/tim-app\.js"/.test(indexHtml)) return false;
+    const blocks = [...indexHtml.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+      .filter(m => !/src\s*=/.test(m[1]) && !/type\s*=\s*["']application\/ld\+json/.test(m[1]))
+      .map(m => m[2]);
+    try {
+      new vm.Script(main, { filename: "tim-app.js" });
+      blocks.forEach((b, i) => { new vm.Script(b, { filename: "index.html:inline-script-" + i }); });
+      return true;
+    } catch (e) { console.log("    syntax error: " + e.message); return false; }
   })());
 }
 

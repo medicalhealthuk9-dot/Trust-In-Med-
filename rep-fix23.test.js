@@ -16,7 +16,13 @@ const vm = require("node:vm");
 const htmlPath = [path.join(__dirname, "index.html"),
                   path.join(__dirname, "repo", "index.html")]
   .find(p => fs.existsSync(p));
-const html = fs.readFileSync(htmlPath, "utf8") + (fs.existsSync(path.join(path.dirname(htmlPath),"tim-app.js"))?fs.readFileSync(path.join(path.dirname(htmlPath),"tim-app.js"),"utf8"):"");
+// External split: app JS lives in tim-app.js and the stylesheet in
+// tim-style.css (both linked from index.html) — source traces must
+// read all three, or CSS rules (e.g. cell 87 dark/large coverage)
+// look missing when they only moved files.
+const html = fs.readFileSync(htmlPath, "utf8")
+  + (fs.existsSync(path.join(path.dirname(htmlPath),"tim-app.js"))?fs.readFileSync(path.join(path.dirname(htmlPath),"tim-app.js"),"utf8"):"")
+  + (fs.existsSync(path.join(path.dirname(htmlPath),"tim-style.css"))?fs.readFileSync(path.join(path.dirname(htmlPath),"tim-style.css"),"utf8"):"");
 
 function extractFn(name) {
   const i = html.indexOf("function " + name + "(");

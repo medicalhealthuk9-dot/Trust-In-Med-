@@ -72,7 +72,10 @@ test("Excel: multi-mirror loader + real xlsx blob + CSV fallback; ledger real xl
 });
 
 test("CSV helper: BOM + quoting + CRLF", () => {
-  const fn = eval("(" + extractFn("timCsvText20").replace(/^function timCsvText20/, "function") + ")");
+  // timCsvText20 delegates cell escaping to timFix23CsvCell23
+  // (Fix 24 formula-injection guard) — extract the dependency too,
+  // or the isolated function throws ReferenceError.
+  const fn = eval("(function () {\n" + extractFn("timFix23CsvCell23") + "\nreturn " + extractFn("timCsvText20") + ";\n})()");
   const csv = fn(["الاسم", "ملاحظة"], [["محمد", 'قال "نعم"'], ["سارة", null]]);
   assert.ok(csv.startsWith("\uFEFF"));
   assert.ok(csv.includes('"قال ""نعم"""'));
@@ -88,11 +91,18 @@ test("table PDF column widths: proportional, clamped, sum within page", () => {
   assert.ok(w[1] > w[0], "longer content gets a wider column");
 });
 
-test("text wrap: splits and caps lines", () => {
+test("text wrap: splits, never silently truncates (Fix 24)", () => {
   const fn = eval("(" + extractFn("timWrapLines20").replace(/^function timWrapLines20/, "function") + ")");
   const ctx = { measureText: s => ({ width: s.length * 10 }) };
-  const lines = fn(ctx, "كلمة ".repeat(30).trim(), 120, 4);
-  assert.ok(lines.length <= 4 && lines.length > 1);
+  // Fix 24 removed the maxLines cap on purpose: rows paginate
+  // instead of dropping text. The old "caps at 4 lines" expectation
+  // asserted the silent-truncation bug; assert the new contract —
+  // every word survives, each line fits the width.
+  const text = "كلمة ".repeat(30).trim();
+  const lines = fn(ctx, text, 120, 4);
+  assert.ok(lines.length > 4, "no line cap: got " + lines.length);
+  assert.equal(lines.join(" "), text);
+  lines.forEach(l => assert.ok(ctx.measureText(l).width <= 120, "line fits: " + l));
   assert.deepEqual(fn(ctx, "", 120, 4), [""]);
 });
 

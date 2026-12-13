@@ -26,9 +26,15 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("node:vm");
 
+// This file now lives IN the repo root (the old default assumed a
+// fix folder beside a ./repo clone, giving repo/repo/index.html).
+// Env/argv override still wins. External split: app JS is in the
+// sibling tim-app.js and CSS in tim-style.css — read all three.
 const HTML_PATH = process.env.TIM19_HTML || process.argv[2] ||
-  path.join(__dirname, "repo", "index.html");
-const html = fs.readFileSync(HTML_PATH, "utf8");
+  (fs.existsSync(path.join(__dirname, "index.html")) ? path.join(__dirname, "index.html") : path.join(__dirname, "repo", "index.html"));
+const html = fs.readFileSync(HTML_PATH, "utf8")
+  + (fs.existsSync(path.join(path.dirname(HTML_PATH), "tim-app.js")) ? fs.readFileSync(path.join(path.dirname(HTML_PATH), "tim-app.js"), "utf8") : "")
+  + (fs.existsSync(path.join(path.dirname(HTML_PATH), "tim-style.css")) ? fs.readFileSync(path.join(path.dirname(HTML_PATH), "tim-style.css"), "utf8") : "");
 
 let pass = 0, fail = 0, skipped = 0;
 const failures = [];

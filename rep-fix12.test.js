@@ -79,6 +79,10 @@ function loadFns(names, globals, consts) {
   const sandbox = Object.assign({ console: console }, globals || {});
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
+  // Expose the sandbox realm's Date: app code checks
+  // `instanceof Date`, which a host-realm Date fails inside vm —
+  // tests passing a Date in must construct it from this.
+  sandbox.__out.__Date = vm.runInContext("Date", sandbox);
   return sandbox.__out;
 }
 function esc(s) {
@@ -165,7 +169,7 @@ check("theo letter from theoGroup/gender", PURE.timFix12TheoLetterOf({ theoGroup
 
 {
   check("parseTime: 08:30, 2:15 PM, junk", JSON.stringify(PURE.timFix12ParseTime("08:30")) === JSON.stringify({ h: 8, m: 30 }) && JSON.stringify(PURE.timFix12ParseTime("2:15 PM")) === JSON.stringify({ h: 14, m: 15 }) && PURE.timFix12ParseTime("غداً") === null);
-  const base = new Date(2026, 11, 10, 9, 0, 0); // Thu 2026-12-10
+  const base = new PURE.__Date(2026, 11, 10, 9, 0, 0); // Thu 2026-12-10, vm-realm Date (instanceof check in timFix12BuildIcs)
   const sat = PURE.timFix12NextWeekdayDate("Saturday", base);
   check("next Saturday from Thu 2026-12-10 is 2026-12-12", sat && sat.getFullYear() === 2026 && sat.getMonth() === 11 && sat.getDate() === 12, sat && sat.toDateString());
   check("next Thursday from Thu is today", PURE.timFix12NextWeekdayDate("Thursday", base).getDate() === 10);
@@ -332,19 +336,29 @@ function finish() {
   // =====================================================================
   // 5. JS syntax check
   // =====================================================================
-  section("5. JS syntax check (all inline <script> blocks compile)");
+  section("5. JS syntax check (inline blocks + local external scripts compile)");
+  // External split: the app JS lives in tim-app.js et al., linked
+  // from index.html. Parse index.html ONLY (tim-app.js contains
+  // "<script ...>" template strings for print docs), compile every
+  // inline block, and compile every LOCAL external script it links
+  // (a missing file is a failure, not a skip). CDN scripts are the
+  // only ones not compiled here.
+  const indexHtml = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const scriptRe = /<script([^>]*)>([\s\S]*?)<\/script>/gi;
   let m, nScripts = 0, nBad = 0;
-  while ((m = scriptRe.exec(html)) !== null) {
+  while ((m = scriptRe.exec(indexHtml)) !== null) {
     const attrs = m[1] || "";
     const type = /type\s*=\s*["']([^"']+)["']/i.exec(attrs);
     if (type && !/javascript|ecmascript|module/.test(type[1])) continue; // JSON-LD etc. is not JS
-    if (/src\s*=/.test(attrs)) continue; // external script
+    const src = /src\s*=\s*["']([^"']+)["']/i.exec(attrs);
     nScripts++;
-    try { new vm.Script(m[2], { filename: "index.html:inline-script-" + nScripts }); }
-    catch (e) { nBad++; console.log("  FAIL inline script #" + nScripts + " — " + String((e && e.message) || e).slice(0, 200)); fail++; }
+    try {
+      if (src && /^https?:\/\//i.test(src[1])) { nScripts--; continue; } // CDN, not local code
+      const code = src ? fs.readFileSync(path.join(ROOT, src[1].replace(/^\//, "")), "utf8") : m[2];
+      new vm.Script(code, { filename: src ? src[1] : "index.html:inline-script-" + nScripts });
+    } catch (e) { nBad++; console.log("  FAIL script #" + nScripts + " — " + String((e && e.message) || e).slice(0, 200)); fail++; }
   }
-  check("inline scripts found and all compile (" + nScripts + " blocks)", nScripts > 0 && nBad === 0);
+  check("scripts found and all compile (" + nScripts + " inline+local external)", nScripts > 0 && nBad === 0);
 
   console.log("\nPASS " + pass + "  FAIL " + fail + (failures.length ? "\nFAILURES:\n- " + failures.join("\n- ") : ""));
   process.exit(fail ? 1 : 0);

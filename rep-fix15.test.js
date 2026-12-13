@@ -345,17 +345,20 @@ section("5. Behavioural — auto-download fetches only in-scope, unsaved files (
     const src = extractFn(html, "renderTimLibLocalSection83");
     return src.indexOf("fetch(") === -1 && src.indexOf("timLfRpc") === -1 && src.indexOf(".rpc(") === -1;
   })());
-  // Main inline script compiles.
+  // Main script compiles. External split: it lives in tim-app.js
+  // now (linked from index.html), so node --check that file
+  // directly — no temp copy — and compile index.html's inline
+  // blocks too.
   try {
-    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
-    const big = scripts.reduce((a, b) => a.length > b.length ? a : b);
-    fs.writeFileSync(path.join(ROOT, ".fix15-main-check.js"), big);
-    execSync("node --check " + JSON.stringify(path.join(ROOT, ".fix15-main-check.js")), { stdio: "ignore" });
-    fs.unlinkSync(path.join(ROOT, ".fix15-main-check.js"));
-    check("G: main inline <script> compiles (node --check)", true);
+    const indexHtml = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+    if (!/<script[^>]+src="\/tim-app\.js"/.test(indexHtml)) throw new Error("index.html does not link /tim-app.js");
+    execSync("node --check " + JSON.stringify(path.join(ROOT, "tim-app.js")), { stdio: "ignore" });
+    [...indexHtml.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+      .filter(m => !/src\s*=/.test(m[1]) && !/type\s*=\s*["']application\/ld\+json/.test(m[1]))
+      .forEach((m, i) => { new vm.Script(m[2], { filename: "index.html:inline-script-" + i }); });
+    check("G: main script tim-app.js + inline blocks compile (node --check)", true);
   } catch (e) {
-    try { fs.unlinkSync(path.join(ROOT, ".fix15-main-check.js")); } catch (e2) {}
-    check("G: main inline <script> compiles (node --check)", false, String(e && e.message || e));
+    check("G: main script tim-app.js + inline blocks compile (node --check)", false, String(e && e.message || e));
   }
 
   // ================= SUMMARY =======================================

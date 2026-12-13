@@ -461,7 +461,11 @@ section("6. Unit — Rep group parsing (Fix 1b retry/outbox fix)");
   check("encoded single value parses back into TWO labels", JSON.stringify(F.timRepUploadGroups({ targetGroup: "Practical Group 05 | Practical Group 17" })) === JSON.stringify(["Practical Group 05", "Practical Group 17"]));
   check("encoded theo pair parses", JSON.stringify(F.timRepUploadGroups({ targetGroup: "Group A – البنات | Group B – العيال" })) === JSON.stringify(["Group A – البنات", "Group B – العيال"]));
   check("single label stays single", JSON.stringify(F.timRepUploadGroups({ targetGroup: "Practical Group 05" })) === JSON.stringify(["Practical Group 05"]));
-  check("empty meta falls back to All (never empty)", JSON.stringify(F.timRepUploadGroups({})) === JSON.stringify(["All"]));
+  // Fix 11 (L1) reversed this on purpose: a lost/empty target used
+  // to default to ["All"], publishing to everyone. Now it returns
+  // [] and the caller refuses the upload (fail closed); only an
+  // EXPLICIT "All" passes through (next check).
+  check("empty meta fails closed to [] (Fix 11 L1, never All)", JSON.stringify(F.timRepUploadGroups({})) === JSON.stringify([]));
   check("All stays All", JSON.stringify(F.timRepUploadGroups({ targetGroup: "All" })) === JSON.stringify(["All"]));
 }
 
@@ -533,10 +537,14 @@ check("empty state now mentions the مندوب, not only the doctor", /عندم�
 check("cloud card explains an undated file in plain Arabic", /بدون تاريخ محدد — ملف مكتبة حديث/.test(html));
 check("timRepUploadGroups helper exists", /function timRepUploadGroups/.test(html));
 check("timLfRepUpload uses the helper (no whole-encoded fallback)", /function timLfRepUpload[\s\S]{0,4000}?timRepUploadGroups\(m\)/.test(html));
-check("timLfRepUpload translates missing to rpc_missing_rep", /function timLfRepUpload[\s\S]{0,4000}?error: "rpc_missing_rep"/.test(html));
+// Brace-matched body: timLfRepUpload grew past the old 4000-char
+// window (dedupe/session/target/scope gates before the RPC call).
+check("timLfRepUpload translates missing to rpc_missing_rep", extractFn(html, "timLfRepUpload").includes('error: "rpc_missing_rep"'));
 check("timLfReasonText maps rpc_missing_rep to the named-files text", /function timLfReasonText[\s\S]{0,800}?rpc_missing_rep/.test(html));
 check("timRepDeleteLectureRpc translates missing to rpc_missing_rep", /function timRepDeleteLectureRpc[\s\S]{0,800}?error: "rpc_missing_rep"/.test(html));
-check("manual retry toasts honestly for a Rep failure", /data-timlf-retry[\s\S]{0,2000}?تعذّرت إعادة الرفع إلى السحابة/.test(html));
+// Anchor at the click HANDLER, not the first data-timlf-retry
+// occurrence (the button template, far from the handler).
+check("manual retry toasts honestly for a Rep failure", /querySelectorAll\("\[data-timlf-retry\]"\)[\s\S]{0,3000}?تعذّرت إعادة الرفع إلى السحابة/.test(html));
 check("Rep publish bundle RPC exists (schedule atomic path)", /function timRepPublishBundleRpc/.test(html));
 check("Rep publish scope RPC exists (schedule per-scope fallback)", /function timRepPublishScopeRpc/.test(html));
 check("Rep get-published-scopes exists (publish verify)", /function timRepGetPublishedScopes/.test(html));
