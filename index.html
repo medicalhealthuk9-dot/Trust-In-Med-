@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="23841a18f3af" />
+  <meta name="tim-build" content="081bbdcedcf0" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <!-- A3 SRI: Lucide pinned below. Step 52: Tailwind 3.4.17 vendored
        same-origin (/tim-tailwind.js). Google Fonts CSS varies by user-agent,
@@ -91,7 +91,7 @@
       </div>
     </div>
   </header>
-  <div class="bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex justify-center"><button id="tim81-features-strip" type="button" class="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-extrabold px-4 py-2 rounded-full shadow-sm min-h-[44px]" aria-label="الميزات الجديدة">✨ الميزات الجديدة 🚀 🌍</button></div>
+  <div class="bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex justify-center"><button id="tim81-features-strip" type="button" class="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-extrabold px-4 py-2 rounded-full shadow-sm min-h-[44px]" aria-label="الميزات الجديدة">✨ الميزات</button></div>
 
   <!-- DEMO PREVIEW NOTICE (Hidden unless explicitly enabled by user) -->
   <div id="demo-banner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
@@ -134,18 +134,18 @@
       <nav class="p-3 space-y-4 flex-1 overflow-y-auto" aria-label="التنقل الرئيسي">
         <!-- ADD_HUB95: one main ADD hub (Admin / Super Admin only — hidden for
              every other role by applyRoleSidebarScope + timViewBlockedForRole). -->
-        <button id="tim79-features-nav" type="button" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] text-slate-900 bg-amber-300 hover:bg-amber-200 font-extrabold text-right shadow-sm mb-2"><span class="text-base shrink-0">✨</span><span class="truncate">الميزات الجديدة 🚀 🌍</span></button>
+        <button id="tim79-features-nav" type="button" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] text-slate-900 bg-amber-300 hover:bg-amber-200 font-extrabold text-right shadow-sm mb-2"><span class="text-base shrink-0">✨</span><span class="truncate">الميزات</span></button>
         <button data-view="add-hub" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] text-white bg-[#5B63F6] hover:bg-[#4a52d8] font-extrabold text-right shadow-sm">
           <span class="text-base shrink-0">➕</span>
           <span class="truncate">إضافة (دكتور / مادة)</span>
         </button>
         <!-- Group 1: Scheduling -->
         <div>
-          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">التنظيم والجداول</div>
+          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">📅 الجداول</div>
           <div class="space-y-1">
             <button data-view="master-schedule" type="button" class="nav-btn active w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="table-2" class="w-4 h-4 text-[#7C83FD] shrink-0"></i>
-              <span class="truncate">الجدول الرئيسي (Master)</span>
+              <span class="truncate">الجدول الرئيسي</span>
             </button>
             <button data-view="quick-entry" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="zap" class="w-4 h-4 text-amber-500 shrink-0"></i>
@@ -153,38 +153,38 @@
             </button>
             <button data-view="progress" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="bar-chart-3" class="w-4 h-4 text-emerald-600 shrink-0"></i>
-              <span class="truncate">تقدم المجموعات الـ19</span>
+              <span class="truncate">تقدم المجموعات</span>
             </button>
           </div>
         </div>
 
         <!-- Group 2: Administration -->
         <div>
-          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">الموارد والإدارة</div>
+          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">👥 الطلاب والدكاترة</div>
           <div class="space-y-1">
             <button data-view="dashboard" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="layout-dashboard" class="w-4 h-4 text-[#0EA5A4] shrink-0"></i>
-              <span class="truncate">لوحة التحكم (Dashboard)</span>
+              <span class="truncate">لوحة المتابعة</span>
               <span id="tim-msg-badge61-dash" title="رسائل/بلاغات غير مقروءة" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">0</span>
             </button>
             <button data-view="labs" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="flask-round" class="w-4 h-4 text-teal-600 shrink-0"></i>
-              <span class="truncate">إدارة المعامل (Labs)</span>
+              <span class="truncate">المعامل</span>
             </button>
             <button data-view="doctors" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="stethoscope" class="w-4 h-4 text-indigo-600 shrink-0"></i>
-              <span class="truncate">إدارة الدكاترة (Doctors)</span>
+              <span class="truncate">الدكاترة</span>
             </button>
           </div>
         </div>
 
         <!-- Group 3: Output & System -->
         <div>
-          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">التصدير والنظام</div>
+          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">🧭 الطباعة والنظام</div>
           <div class="space-y-1">
             <button data-view="print-export" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="printer" class="w-4 h-4 text-[#5B63F6] shrink-0"></i>
-              <span class="truncate">الطباعة وتصدير PDF/Excel</span>
+              <span class="truncate">الطباعة والتصدير</span>
             </button>
             <button data-view="settings" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="settings" class="w-4 h-4 text-slate-500 shrink-0"></i>
@@ -199,23 +199,23 @@
       
         <!-- Group 4: TRUST IN MED Complete Academic Platform -->
         <div>
-          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-rose-500">المنصة الأكاديمية المتكاملة</div>
+          <div class="px-2.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-rose-500">📚 المحاضرات والتعاميم</div>
           <div class="space-y-1">
             
             
             <button data-view="batch-vault" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="folder-heart" class="w-4 h-4 text-rose-600 shrink-0"></i>
-              <span class="truncate">ملخصات وملفات الدفعة (Vault)</span>
+              <span class="truncate">ملفات الدفعة</span>
             </button>
 
             <button data-view="student-portal" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="calendar-clock" class="w-4 h-4 text-rose-600 shrink-0"></i>
-              <span class="truncate">بوابة الطالب (محاضرات غداً)</span>
+              <span class="truncate">صفحتي — محاضرات غدًا</span>
               <span id="tim-msg-badge61-student" title="رسائل غير مقروءة" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">0</span>
             </button>
             <button data-view="doctor-portal" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="presentation" class="w-4 h-4 text-indigo-600 shrink-0"></i>
-              <span class="truncate">بوابة الدكتور (تحضير غداً)</span>
+              <span class="truncate">صفحتي — تحضير غدًا</span>
               <span id="tim-msg-badge61-doctor" title="رسائل غير مقروءة" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">0</span>
             </button>
 
@@ -225,7 +225,7 @@
             </button>
             <button data-view="library" data-module="library" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="book-open-check" class="w-4 h-4 text-red-600 shrink-0"></i>
-              <span class="truncate">المكتبة الأكاديمية (PDF)</span>
+              <span class="truncate">المكتبة</span>
               <span id="tim-lib-badge61" title="محاضرات جديدة لمجموعتك منذ آخر فتح للمكتبة على هذا الجهاز" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">0</span>
             </button>
             <button data-view="announcements" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
@@ -235,7 +235,7 @@
             </button>
             <button data-view="google-users" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="users" class="w-4 h-4 text-indigo-600 shrink-0"></i>
-              <span class="truncate">المستخدمون (Google)</span>
+              <span class="truncate">المستخدمون</span>
               <span id="tim-gu-badge" class="hidden ms-auto min-w-[20px] text-center text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-indigo-600 text-white">0</span>
             </button>
             <button data-view="attendance-sheets" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
@@ -244,7 +244,7 @@
             </button>
             <button data-view="students" data-module="students" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="graduation-cap" class="w-4 h-4 text-sky-600 shrink-0"></i>
-              <span class="truncate">الطلاب والمجموعات A/B</span>
+              <span class="truncate">الطلاب والمجموعات</span>
             </button>
             <button data-view="coordination" data-module="coordination" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="clipboard-check" class="w-4 h-4 text-amber-600 shrink-0"></i>
@@ -252,7 +252,7 @@
             </button>
             <button data-view="reports" data-module="reports" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="file-bar-chart-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
-              <span class="truncate">مركز التقارير الشاملة</span>
+              <span class="truncate">التقارير</span>
             </button>
             <button data-view="accounts" data-module="accounts" type="button" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-700 hover:bg-slate-50 text-right">
               <i data-lucide="users-round" class="w-4 h-4 text-violet-600 shrink-0"></i>
@@ -583,5 +583,6 @@
 <script src="/tim-cells96.js?v=96" defer></script>
 <script src="/tim-update97.js?v=97" defer></script>
 <script src="/tim-walk99.js?v=99" defer></script>
+<script src="/tim-simple100.js?v=100" defer></script>
 </body>
 </html>
