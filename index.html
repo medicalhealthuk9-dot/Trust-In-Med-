@@ -19,371 +19,14 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="3fc2447eae09" />
+  <meta name="tim-build" content="112d17753703" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <!-- A3 SRI: Lucide pinned below. Step 52: Tailwind 3.4.17 vendored
        same-origin (/tim-tailwind.js). Google Fonts CSS varies by user-agent,
        so it cannot carry a stable SRI hash. -->
   <script src="/tim-tailwind.js"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
-  <style>
-    :root {
-      --navy: #5B63F6;
-      --med-blue: #7C83FD;
-      --med-blue-soft: #EBF4FB;
-      --turq: #0EA5A4;
-      --turq-soft: #E6F8F8;
-      --canvas: #F1F5F9;
-      --border: #E2E8F0;
-    }
-    * { box-sizing: border-box; }
-    body {
-      font-family: 'Cairo', 'Inter', system-ui, -apple-system, sans-serif;
-      background-color: var(--canvas);
-      color: #0F172A;
-      margin: 0;
-    }
-    .font-en { font-family: 'Inter', 'Cairo', sans-serif; }
-
-    /* Sleek scrollbars */
-    .excel-scroll::-webkit-scrollbar { height: 9px; width: 9px; }
-    .excel-scroll::-webkit-scrollbar-track { background: #E2E8F0; border-radius: 999px; }
-    .excel-scroll::-webkit-scrollbar-thumb { background: #94A3B8; border-radius: 999px; }
-    .excel-scroll::-webkit-scrollbar-thumb:hover { background: #7C83FD; }
-
-    /* Master Excel Grid */
-    .master-table {
-      border-collapse: separate;
-      border-spacing: 0;
-    }
-    .excel-scroll { position: relative; isolation: isolate; z-index: 1; }
-    .master-table thead th {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      background: #5B63F6;
-      color: #FFFFFF;
-      border-bottom: 2px solid #0EA5A4;
-      border-left: 1px solid rgba(255,255,255,0.12);
-      font-weight: 700;
-    }
-    .master-table th.sticky-col,
-    .master-table td.sticky-col {
-      position: sticky;
-      right: 0;
-      z-index: 8;
-    }
-    .master-table thead th.sticky-col {
-      z-index: 15;
-      background: #4F46E5;
-    }
-    .master-table tbody tr:nth-child(even) td.sticky-col { background-color: #F8FAFC; }
-    .master-table tbody tr:nth-child(odd) td.sticky-col { background-color: #FFFFFF; }
-    .master-table tbody td {
-      border-bottom: 1px solid #E2E8F0;
-      border-left: 1px solid #E2E8F0;
-      vertical-align: top;
-    }
-
-    /* Compact controls */
-    .cell-input {
-      width: 100%;
-      font-size: 11.5px;
-      padding: 4px 7px;
-      border: 1px solid #CBD5E1;
-      border-radius: 7px;
-      background: #FFFFFF;
-      color: #0F172A;
-      transition: all 0.15s ease;
-    }
-    .cell-input:focus {
-      outline: none;
-      border-color: #7C83FD;
-      box-shadow: 0 0 0 2px rgba(18, 84, 136, 0.14);
-    }
-    .cell-input:disabled {
-      background: #F1F5F9;
-      color: #64748B;
-      cursor: not-allowed;
-    }
-
-    /* Lecture card hover actions */
-    .lec-card .lec-actions {
-      opacity: 0;
-      transition: opacity 0.15s ease;
-    }
-    .lec-card:hover .lec-actions,
-    .lec-card:focus-within .lec-actions {
-      opacity: 1;
-    }
-    @media (max-width: 1024px) {
-      .lec-card .lec-actions { opacity: 1; }
-    }
-
-    .swap-source {
-      outline: 2px dashed #0EA5A4 !important;
-      background-color: #E6F8F8 !important;
-    }
-    .conflict-ring {
-      box-shadow: inset 0 0 0 2px #EF4444 !important;
-      background-color: #FEF2F2 !important;
-    }
-    .drag-over {
-      outline: 2px dashed #7C83FD !important;
-      background-color: #EBF4FB !important;
-    }
-
-    /* Sidebar active pill */
-    .nav-btn {
-      position: relative;
-      transition: all 0.15s ease;
-    }
-    .nav-btn.active {
-      background: #EBF4FB;
-      color: #5B63F6;
-      font-weight: 700;
-    }
-    .nav-btn.active::before {
-      content: "";
-      position: absolute;
-      right: 0;
-      top: 6px;
-      bottom: 6px;
-      width: 3.5px;
-      border-radius: 4px;
-      background: #0EA5A4;
-    }
-
-    /* Drawer animation */
-    .drawer-panel {
-      transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-
-    /* Strict A4 Landscape Print Engine */
-    #print-sheet-root { display: none; }
-    @media print {
-      @page {
-        size: A4 landscape;
-        margin: 8mm;
-      }
-      html, body {
-        background: #FFFFFF !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        -webkit-print-color-adjust: exact !important;
-        print-color-adjust: exact !important;
-      }
-      #app-shell, #toast-container, #modal-backdrop, #editor-drawer-backdrop {
-        display: none !important;
-      }
-      #print-sheet-root {
-        display: block !important;
-        width: 100% !important;
-        color: #0F172A !important;
-      }
-      .print-table {
-        width: 100%;
-        border-collapse: collapse;
-        table-layout: fixed;
-        font-size: 9px;
-      }
-      .print-table thead { display: table-header-group; }
-      .print-table tr { break-inside: avoid; page-break-inside: avoid; }
-      .print-table th, .print-table td {
-        border: 1px solid #94A3B8;
-        padding: 4px 5px;
-        vertical-align: top;
-        word-wrap: break-word;
-      }
-      .print-table th {
-        background-color: #5B63F6 !important;
-        color: #FFFFFF !important;
-        font-weight: 700;
-      }
-      .print-table tbody tr:nth-child(even) {
-        background-color: #F8FAFC !important;
-      }
-    }
-  
-    /* =====================================================================
-       TRUST IN MED v3 — Bright Glossy Light-Red Background & Theme System
-       ===================================================================== */
-    :root {
-      --canvas: #ff8593;
-      --tim-primary: #5B63F6;
-      --tim-accent: #0EA5A4;
-      --tim-font: 'Cairo', 'Inter', system-ui, -apple-system, sans-serif;
-    }
-    body {
-      font-family: var(--tim-font);
-      background-color: #ff7b8b;
-      background-image:
-        radial-gradient(ellipse 68% 42% at 15% 8%, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0) 62%),
-        radial-gradient(ellipse 55% 38% at 86% 14%, rgba(255, 224, 229, 0.55) 0%, rgba(255, 255, 255, 0) 60%),
-        radial-gradient(ellipse 60% 45% at 50% 96%, rgba(255, 196, 206, 0.45) 0%, rgba(255, 255, 255, 0) 65%),
-        linear-gradient(135deg, #ff7082 0%, #ff95a3 32%, #ff667a 66%, #ffa6b2 100%);
-      background-attachment: fixed;
-      min-height: 100vh;
-    }
-    body.theme-classic {
-      background-image: none;
-      background-color: #F1F5F9;
-    }
-    body.theme-dark {
-      background-image: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
-      color: #F1F5F9;
-    }
-    body.theme-dark .bg-white {
-      background-color: #1E293B !important;
-      color: #F1F5F9 !important;
-      border-color: #334155 !important;
-    }
-    body.theme-dark .bg-slate-50, body.theme-dark .bg-slate-100 {
-      background-color: #0F172A !important;
-      color: #E2E8F0 !important;
-    }
-    body.theme-dark .text-slate-700, body.theme-dark .text-slate-600, body.theme-dark .text-\[\#5B63F6\] {
-      color: #E2E8F0 !important;
-    }
-    body.theme-dark input, body.theme-dark select, body.theme-dark textarea {
-      background-color: #0F172A !important;
-      color: #F8FAFC !important;
-      border-color: #475569 !important;
-    }
-    #sidebar {
-      background: rgba(255, 255, 255, 0.94);
-      backdrop-filter: blur(10px);
-    }
-    body.theme-dark #sidebar {
-      background: rgba(30, 41, 59, 0.96);
-    }
-    body.tim-large-text { font-size: 112.5%; }
-    /* BUNDLE C5 accessibility: visible focus, reduced motion, targets */
-    :focus-visible { outline: 3px solid #5B63F6; outline-offset: 2px; }
-    button, [role="button"] { min-height: 36px; }
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { animation-duration: 0.01ms !important;
-        transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
-    }
-    /* FIX 23 cell 87: dark coverage pass — cards, modals, tables,
-       coloured surfaces, text and borders (was ~6 selector groups;
-       most cards stayed light with dark text on dark). */
-    body.theme-dark .tim-gloss-card, body.theme-dark #modal-box,
-    body.theme-dark #pdf-viewer-box, body.theme-dark #pdf-save-box,
-    body.theme-dark .drawer-panel {
-      background: #1E293B !important; color: #F1F5F9 !important; border-color: #334155 !important;
-    }
-    body.theme-dark .bg-amber-50, body.theme-dark .bg-emerald-50,
-    body.theme-dark .bg-indigo-50, body.theme-dark .bg-sky-50,
-    body.theme-dark .bg-rose-50, body.theme-dark .bg-teal-50,
-    body.theme-dark .bg-slate-50\/70 { background-color: #0F172A !important; color: #E2E8F0 !important; }
-    body.theme-dark .text-slate-800, body.theme-dark .text-slate-500,
-    body.theme-dark .text-slate-400, body.theme-dark .text-amber-800,
-    body.theme-dark .text-emerald-800, body.theme-dark .text-indigo-700,
-    body.theme-dark .text-sky-700, body.theme-dark .text-rose-700 {
-      color: #E2E8F0 !important;
-    }
-    body.theme-dark .border-slate-200, body.theme-dark .border-slate-100,
-    body.theme-dark .border-amber-200, body.theme-dark .border-emerald-200,
-    body.theme-dark .border-indigo-200 { border-color: #334155 !important; }
-    body.theme-dark table th { background-color: #0F172A !important; color: #F1F5F9 !important; }
-    body.theme-dark table td { color: #E2E8F0 !important; border-color: #334155 !important; }
-    body.theme-dark .nav-btn { color: #E2E8F0 !important; }
-    body.theme-dark .nav-btn:hover { background-color: #334155 !important; }
-    /* Larger text must scale the fixed-px Tailwind sizes too. */
-    body.tim-large-text .text-\[10px\], body.tim-large-text .text-\[11px\] { font-size: 13px !important; }
-    body.tim-large-text .text-xs { font-size: 14px !important; }
-    body.tim-large-text .text-\[13px\] { font-size: 15px !important; }
-    body.tim-large-text .text-sm { font-size: 16px !important; }
-    body.tim-large-text input, body.tim-large-text select,
-    body.tim-large-text textarea, body.tim-large-text button { font-size: 15px; }
-    .tim-gloss-card {
-      background: rgba(255, 255, 255, 0.96);
-      backdrop-filter: blur(8px);
-      box-shadow: 0 8px 24px -6px rgba(153, 27, 47, 0.16), 0 1px 2px rgba(255, 255, 255, 0.6) inset;
-    }
-    .tim-tab-btn.active {
-      background: #5B63F6;
-      color: #FFFFFF;
-      border-color: #5B63F6;
-    }
-    body.sidebar-compact #sidebar { width: 13.5rem; }
-    #pdf-viewer-backdrop { z-index: 75; }
-
-  
-  /* ===== ENTERPRISE LAYERED PAGE TRANSITIONS & INTERACTIVE DRILL-DOWN ===== */
-  @keyframes timPageSlideForward {
-    from { opacity: 0; transform: translateX(-22px) scale(0.992); }
-    to { opacity: 1; transform: translateX(0) scale(1); }
-  }
-  @keyframes timPageSlideBack {
-    from { opacity: 0; transform: translateX(22px) scale(0.992); }
-    to { opacity: 1; transform: translateX(0) scale(1); }
-  }
-  .tim-page-enter-forward {
-    animation: timPageSlideForward 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  .tim-page-enter-back {
-    animation: timPageSlideBack 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  .tim-layered-card {
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
-    cursor: pointer;
-  }
-  .tim-layered-card:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 14px 30px -10px rgba(11, 53, 88, 0.16);
-    border-color: rgba(225, 29, 72, 0.35);
-  }
-  .tim-layered-card:active {
-    transform: translateY(0) scale(0.99);
-  }
-
-  /* HEADER78 (§78): the shared modal's action row (openModal's
-     last box child — إلغاء / تأكيد) stays pinned to the panel's
-     bottom while the panel scrolls on short viewports, so a
-     modal's buttons can never be pushed out of reach. Pure
-     reachability: no visual change when the content fits. */
-  #modal-box > div:last-child {
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-  }
-
-  /* GATEFIX 2026-12-07 (login gate layout): the gate is now in normal flow
-     (relative, not a fixed overlay), so while it is open the app's main
-     content row is hidden — header and footer stay reachable and the gate
-     card can never be clipped by the viewport. */
-  #app-shell.tim-gate-open > div.flex.flex-1 { display: none; }
-
-  /* SCROLLFIX2 (login-page top): while the gate is open the shell must
-     NOT reserve 100vh — its content row is hidden, so min-h-screen left
-     a ~940px empty pink void above the login card and pushed the card
-     below the fold. Collapse the shell to its content (the header) so
-     the card sits right under the header. */
-  #app-shell.tim-gate-open { min-height: auto; }
-
-  /* SCROLLFIX2 (login-page pink): the app body wears the glossy pink
-     gradient by default, which painted the whole login page pink around
-     the card. While the gate is open the body uses the plain light
-     classic background instead — no pink anywhere on the login page.
-     The class is removed when the gate closes, so the app keeps its
-     own theme after sign-in. */
-  body.tim-login-page { background-image: none; background-color: #F1F5F9; }
-
-  /* PDFFIX81 (§81): on phones the header's whole top row
-     (the ☰ menu button at the right included) rides up into
-     the battery/status zone — give the header container real
-     top room below sm: at least 10px, and the device's
-     safe-area inset when it is larger. Desktop untouched. */
-  @media (max-width: 639.5px) {
-    header > div {
-      padding-top: max(env(safe-area-inset-top, 0px), 10px) !important;
-    }
-  }
-
-.tim-name-full{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
-</style>
+  <link rel="stylesheet" href="/tim-style.css" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -397,7 +40,7 @@
 <div id="app-shell" class="min-h-screen flex flex-col">
 
   <!-- SLIM EXECUTIVE TOP HEADER -->
-  <header class="text-white border-b border-white/20 sticky top-0 z-30 shadow-sm" style="background:linear-gradient(135deg,#6366F1 0%,#818CF8 100%);">
+  <header class="text-white border-b border-white/20 sticky top-0 z-30 shadow-sm tim-grad-a">
     <div class="max-w-[1920px] mx-auto px-3 sm:px-5 min-h-14 py-1.5 flex items-center justify-between gap-3">
       <!-- Brand Identity -->
       <div class="flex items-center gap-2.5 min-w-0 flex-wrap">
@@ -681,7 +324,7 @@
 
 
 <!-- SUPER ADMIN / ROLE ACCESS GATE OVERLAY (Active once Super Admin Lock is enabled) -->
-<div id="tim-access-gate" class="fixed inset-0 z-[85] hidden items-center justify-center p-4" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+<div id="tim-access-gate" class="fixed inset-0 z-[85] hidden items-center justify-center p-4 tim-grad-b">
   <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 space-y-4">
     <div class="text-center space-y-1">
       <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#5B63F6] to-rose-600 text-white flex items-center justify-center font-extrabold text-xl font-en shadow-md">TM</div>
@@ -727,7 +370,7 @@
          from the login page — no benefit. The app can still be installed
          from the browser menu; the manifest, service worker and the early
          beforeinstallprompt capture in <head> are kept. -->
-    <button id="tim-google-signin-btn" type="button" class="hidden w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center" style="color:#4285F4">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
+    <button id="tim-google-signin-btn" type="button" class="hidden w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opacity-95 text-white font-extrabold text-sm py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2"><span class="font-en font-extrabold text-lg bg-white rounded-full w-7 h-7 flex items-center justify-center tim-g-blue">G</span> الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)</button>
     <p id="tim-google-signin-note" class="hidden text-[11px] text-slate-500 font-bold text-center leading-relaxed">الخيار الثاني والمفضّل — أي طالب يدخل بإيميل Google مباشرة إلى بوابة الطلاب، بدون رمز وبدون إضافة مسبقة.</p>
     <!-- UNIFIED-ENTRY 2026-12-08 (owner — "اجعليهن 2 × 1"): ONE
          code-entry box for every returning student. The three old
@@ -817,14 +460,14 @@
      reach it. Page order is now header → gate card → footer, so the footer
      is reached by normal scrolling; when logged in the gate is hidden and
      the footer follows the app content exactly as before. -->
-  <footer class="text-white text-center py-2 px-3 text-[11px] font-bold border-t border-white/20" style="background:linear-gradient(135deg,#6366F1 0%,#818CF8 100%);">المؤسس والمطور: محمد صادق منيف • طالب كلية الطب • TRUST IN MED • النسخة: <span data-tim-build-id></span></footer>
+  <footer class="text-white text-center py-2 px-3 text-[11px] font-bold border-t border-white/20 tim-grad-a">المؤسس والمطور: محمد صادق منيف • طالب كلية الطب • TRUST IN MED • النسخة: <span data-tim-build-id></span></footer>
 
 <!-- GOOGLE STUDENT-ID LINK SCREEN (§Google-ID, 2026-12-07): after Google sign-in,
      an unlinked student enters his رقم القيد once; the app verifies it against
      the existing student records (attendance roster id / extState.students
      studentCode) and opens HIS OWN personal student page. Shown above the
      gate (z-96) because the generic modal (z-60) sits under the gate. -->
-<div id="tim-google-regid-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+<div id="tim-google-regid-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4 tim-grad-b">
   <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 sm:p-8 space-y-4">
     <div class="text-center space-y-1.5">
       <div class="text-4xl">🎓</div>
@@ -865,7 +508,7 @@
      a Google-signed-in doctor whose record has a job number confirms
      it once; afterwards the prompt is skipped on this device. Shown
      above the gate (z-96) like the رقم القيد screen. -->
-<div id="tim-google-jobnum-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+<div id="tim-google-jobnum-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4 tim-grad-b">
   <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 sm:p-8 space-y-4">
     <div class="text-center space-y-1.5">
       <div class="text-4xl">👨‍⚕️</div>
@@ -891,7 +534,7 @@
      phone, رقم القيد alone never opens the page: Google sign-in +
      رقم القيد + this code (or email + code from the login screen).
      The code is stored hashed only, never shown. -->
-<div id="tim-google-code-setup-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4" style="background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%);">
+<div id="tim-google-code-setup-screen" class="fixed inset-0 z-[96] hidden items-center justify-center p-4 tim-grad-b">
   <div class="bg-white rounded-3xl shadow-2xl border border-white/50 w-full max-w-md p-6 sm:p-8 space-y-4">
     <div class="text-center space-y-1.5">
       <div class="text-4xl">🔑</div>

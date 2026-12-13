@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "3fc2447eae09";
+  const TIM_BUILD_ID = "112d17753703";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -29999,7 +29999,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </div>
           <div class="flex flex-wrap gap-2 items-center">
             <button id="tim-results-del-btn" type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4 py-2 rounded-xl shadow-sm">🗑️ حذف النتيجة</button>
+            <button type="button" data-bundle65-delete-all="1" class="bg-rose-800 hover:bg-rose-900 text-white font-extrabold px-4 py-2 rounded-xl shadow-sm">🗑️ حذف نتائج جميع الطلاب (الكل)</button>
           </div>
+          <p class="text-[11px] text-slate-500">حذف الكل للمشرف العام والأدمن فقط، وبعده تستطيع الرفع من جديد. حذف طالب واحد أو اختبار واحد من الأعلى، والتحديث يكون بإعادة الرفع (يستبدل نفس الاختبار والمادة).</p>
           <div id="tim-results-del-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
         </div>
         <div id="tim-results-status" class="hidden text-xs font-bold p-2.5 rounded-xl border"></div>
@@ -30364,7 +30366,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!byExam[k]) { byExam[k] = { exam: k, date: r.uploaded_at || "", items: [] }; groups.push(byExam[k]); }
       byExam[k].items.push(r);
     });
-    return `<div class="space-y-2">` + groups.map(g => `
+    try { window.__timBundle65MyRows = rows; } catch (e) {}
+    return `<div class="flex flex-wrap gap-2 mb-2">
+      <button type="button" data-bundle65-my-pdf="1" class="text-[11px] font-bold text-white bg-rose-600 px-3 py-1.5 rounded-xl">🖨️ نتيجتي PDF</button>
+      <button type="button" data-bundle65-my-doc="1" class="text-[11px] font-bold text-white bg-blue-700 px-3 py-1.5 rounded-xl">📄 Word</button>
+      <button type="button" data-bundle65-my-xlsx="1" class="text-[11px] font-bold text-white bg-emerald-700 px-3 py-1.5 rounded-xl">📗 Excel</button>
+    </div><div class="space-y-2">` + groups.map(g => `
       <div class="p-3 rounded-xl bg-white border border-emerald-200">
         <div class="font-extrabold text-emerald-700">${escapeHtml(g.exam)}</div>
         <div class="text-slate-500 text-[11px] mb-1">${g.date ? escapeHtml(String(g.date).slice(0, 10)) : ""}</div>
@@ -37912,6 +37919,218 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) {}
     return timFix12QuizState.draft;
   }
+
+  // ===== BUNDLE 65 results + quiz-file import + dean report =====
+  function timBundle65HtmlToText(html) {
+    let t = String(html || "");
+    t = t.replace(/<script[\s\S]*?<\/script>/gi, "\n")
+         .replace(/<style[\s\S]*?<\/style>/gi, "\n")
+         .replace(/<!--[\s\S]*?-->/g, "\n")
+         .replace(/<\/(p|div|li|tr|h[1-6]|option)>/gi, "\n")
+         .replace(/<br\s*\/?>/gi, "\n")
+         .replace(/<[^>]+>/g, " ");
+    t = t.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
+         .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+         .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'");
+    return t.split("\n").map(x => x.replace(/\s+/g, " ").trim())
+      .filter(Boolean).join("\n");
+  }
+  function timBundle65ParseQuizText(text) {
+    const lines = String(text || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    const questions = []; let cur = null;
+    const qRe = /^(?:Q\s*)?\d{1,3}\s*[.)\-:]\s*(.+)$/i;
+    const cRe = /^([A-Da-dأ-د])\s*[.)\-:]\s*(.+)$/;
+    const aRe = /^(?:answer|correct answer|الإجابة(?: الصحيحة)?|الجواب)\s*[:\-]?\s*([A-Da-dأ-د])/i;
+    const idx = ch => "abcd".indexOf(String(ch).toLowerCase()) >= 0
+      ? "abcd".indexOf(String(ch).toLowerCase())
+      : "أبجد".indexOf(ch);
+    lines.forEach(line => {
+      const am = line.match(aRe);
+      if (am && cur) { cur.answer = idx(am[1]); return; }
+      const cm = line.match(cRe);
+      if (cm && cur && cur.choices.length < 4 && idx(cm[1]) === cur.choices.length) {
+        cur.choices.push(cm[2].trim()); return;
+      }
+      const qm = line.match(qRe);
+      if (qm) {
+        if (cur) questions.push(cur);
+        cur = { type: "mcq", q: qm[1].trim(), choices: [], answer: null, explain: "" };
+        return;
+      }
+      if (cur && !cur.choices.length) cur.q += " " + line;
+    });
+    if (cur) questions.push(cur);
+    const out = questions.filter(q => q.q && q.choices.length >= 2).map(q => {
+      const tf = q.choices.length === 2 &&
+        /^(true|صح|صحيح)$/i.test(q.choices[0]) && /^(false|خطأ|خاطئ)$/i.test(q.choices[1]);
+      if (tf) return { type: "tf", q: q.q, choices: ["صح", "خطأ"],
+        answer: (q.answer === 0 || q.answer === 1) ? q.answer : null, explain: "" };
+      while (q.choices.length < 4) q.choices.push("");
+      return { type: "mcq", q: q.q, choices: q.choices.slice(0, 4),
+        answer: (q.answer >= 0 && q.answer <= 3) ? q.answer : null, explain: "" };
+    });
+    return { questions: out.slice(0, 10), found: out.length,
+      missingAnswers: out.filter(q => q.answer == null).length };
+  }
+  function timBundle65MyResultRows(rows) {
+    const out = [["الاختبار", "المادة", "النتيجة", "الدرجة"]];
+    (rows || []).forEach(r => out.push([String(r.exam_name || ""),
+      String(r.subject || "النتيجة"), String(r.result == null ? "" : r.result),
+      r.score == null ? "—" : String(r.score)]));
+    return out;
+  }
+  function timBundle65DeanAnalysis(data) {
+    const d = data || {};
+    const subjects = (d.subjects || []).filter(x => x && x.avg != null)
+      .slice().sort((a, b) => Number(a.avg) - Number(b.avg));
+    const questions = (d.questions || []).filter(x => x && Number(x.total) > 0)
+      .map(x => Object.assign({}, x, { wrongPct: Math.round(100 * Number(x.wrong) / Number(x.total)) }))
+      .sort((a, b) => b.wrongPct - a.wrongPct);
+    const recs = [];
+    subjects.filter(x => Number(x.avg) < 70).slice(0, 3).forEach(x =>
+      recs.push("تقوية عاجلة في " + x.subject + ": متوسط " + x.avg + " — حصص مراجعة وحل أسئلة قبل الاختبار القادم."));
+    questions.filter(x => x.wrongPct >= 50).slice(0, 3).forEach(x =>
+      recs.push("إعادة شرح سؤال «" + String(x.q).slice(0, 80) + "» — أخطأ فيه " + x.wrongPct + "% من الطلاب."));
+    if (!recs.length) recs.push("لا مؤشر ضعف حاد في البيانات الحالية — الاستمرار بالمراجعة الدورية والاختبارات القصيرة.");
+    return { weakSubjects: subjects.slice(0, 5), hardQuestions: questions.slice(0, 10),
+      recommendations: recs,
+      method: "تحليل قواعد محلي (rule-based) من أرقام السحابة — ليس ذكاءً اصطناعياً خارجياً" };
+  }
+  async function timBundle65MyExport(kind) {
+    const rows = (typeof window !== "undefined" && window.__timBundle65MyRows) || [];
+    if (!rows.length) { showToast("لا نتائج لتصديرها بعد.", "warning"); return; }
+    const matrix = timBundle65MyResultRows(rows);
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    const title = "نتيجتي — " + (prof.name || "") + " (" + (prof.studentId || "") + ")";
+    try {
+      if (kind === "pdf") { await timExportTablePdf20(title, matrix[0], matrix.slice(1), "TRUST_IN_MED_My_Result.pdf", "الدفعة 11 — نتيجتي فقط"); return; }
+      if (kind === "xlsx") {
+        const XLSX = (typeof timResultsLoadXlsx === "function") ? await timResultsLoadXlsx() : null;
+        if (!XLSX) { showToast("مكتبة Excel غير متاحة الآن — جرّب PDF أو Word.", "warning"); return; }
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matrix), "نتيجتي");
+        const blob = new Blob([XLSX.write(wb, { bookType: "xlsx", type: "array" })],
+          { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+        const how = await timShareOrDownload20(blob, "TRUST_IN_MED_My_Result.xlsx", title);
+        showToast(timFix23Outcome23(how).toast, timFix23Outcome23(how).tone); return;
+      }
+      const html = "<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word'><head><meta charset='utf-8'><title>" +
+        escapeHtml(title) + "</title></head><body dir='rtl'><h2>" + escapeHtml(title) +
+        "</h2><table border='1' cellspacing='0' cellpadding='6'>" +
+        matrix.map((r, i) => "<tr>" + r.map(c => (i ? "<td>" : "<th>") + escapeHtml(c) + (i ? "</td>" : "</th>")).join("") + "</tr>").join("") +
+        "</table><p>Trust in Med — الدفعة 11</p></body></html>";
+      const blob = new Blob(["\uFEFF" + html], { type: "application/msword;charset=utf-8" });
+      const how = await timShareOrDownload20(blob, "TRUST_IN_MED_My_Result.doc", title);
+      showToast(timFix23Outcome23(how).toast, timFix23Outcome23(how).tone);
+    } catch (e) { showToast("تعذّر التصدير — جرّب صيغة أخرى.", "error"); }
+  }
+  async function timBundle65DeleteAll() {
+    const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23("admin") : "";
+    const r = await timLfRpc("tim_bundle65_delete_all_results65", { p_code: code || "" }, 20000);
+    if (r && r.kind === "missing") { showToast("حذف الكل ينتظر تحديث الخادم (SQL #58) — لم يُحذف شيء.", "error"); return; }
+    if (r && r.ok && r.data && r.data.ok) {
+      try { timResultsSaveLocal([]); } catch (e) {}
+      showToast("حُذفت كل النتائج من السحابة (" + r.data.deleted + " صف) وتأكدنا أنها صفر الآن. ارفع من جديد متى شئت.", "success");
+    } else showToast("رفض الخادم حذف الكل — لم يتغير شيء.", "error");
+  }
+  const timBundle65DeanState = { data: null, kind: "" };
+  async function timBundle65DeanLoad() {
+    const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23("admin") : "";
+    const r = await timLfRpc("tim_bundle65_dean_report65", { p_code: code || "" }, 15000);
+    if (r && r.ok && r.data && r.data.ok) { timBundle65DeanState.data = r.data; timBundle65DeanState.kind = "ok"; }
+    else if (r && r.kind === "missing") timBundle65DeanState.kind = "missing";
+    else timBundle65DeanState.kind = "error";
+    renderApp();
+  }
+  function timBundle65DeanHtml() {
+    if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
+    if (ui.activeView !== "reports") return "";
+    const st = timBundle65DeanState;
+    let body = "";
+    if (st.kind === "missing") body = `<p class="text-[11px] text-amber-700 font-bold">تقرير العمادة ينتظر تحديث الخادم (SQL #58) — لا أرقام مخترعة هنا.</p>`;
+    else if (st.kind === "error") body = `<p class="text-[11px] text-rose-700 font-bold">تعذّر جلب تقرير العمادة — أعد المحاولة.</p>`;
+    else if (!st.data) body = `<p class="text-[11px] text-slate-500">اضغط «إنشاء التقرير» لجلب نتائج الطلاب وأخطاء الأسئلة من السحابة${ui.role === "Representative" ? " (لجنسك فقط)" : ""}.</p>`;
+    else {
+      const a = timBundle65DeanAnalysis(st.data);
+      body = `<div class="text-[11px] space-y-2">
+        <div class="font-bold text-slate-700">طلاب لهم نتائج: ${st.data.students_with_results} • صفوف نتائج: ${st.data.result_rows} • محاولات كويز رسمية: ${st.data.official_attempts} (بإجابات محفوظة: ${st.data.attempts_with_answers})</div>
+        <div><b>أضعف المواد:</b> ${a.weakSubjects.length ? a.weakSubjects.map(x => escapeHtml(x.subject) + " (" + x.avg + ")").join(" • ") : "لا درجات رقمية بعد"}</div>
+        <div><b>أكثر الأسئلة خطأً:</b>${a.hardQuestions.length ? a.hardQuestions.map(x => `<div class="border-t border-slate-100 pt-1">${escapeHtml(String(x.q).slice(0, 120))} — خطأ ${x.wrong}/${x.total} (${x.wrongPct}%)</div>`).join("") : " لا إجابات أسئلة محفوظة بعد — تظهر بعد أول كويز يُحل بعد تحديث الخادم."}</div>
+        <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2"><b>ما يحتاجه الطلاب للتقوية:</b>${a.recommendations.map(x => `<div>• ${escapeHtml(x)}</div>`).join("")}<div class="text-slate-500 mt-1">${escapeHtml(a.method)}</div></div>
+      </div>`;
+    }
+    return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3 mt-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">🏛️ تقرير العمادة — النتائج والأخطاء والتقوية</h3>
+        <span class="flex gap-2"><button type="button" data-bundle65-dean="1" class="text-[11px] font-bold text-white bg-[#5B63F6] px-3 py-1.5 rounded-xl">إنشاء التقرير</button>
+        <button type="button" data-bundle65-dean-pdf="1" class="text-[11px] font-bold text-white bg-rose-600 px-3 py-1.5 rounded-xl">تصدير PDF</button></span>
+      </div>${body}</div>`;
+  }
+  async function timBundle65QuizFile(file, who) {
+    try {
+      let text = "";
+      if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
+        const lines = await timResultsExtractPdfText(await file.arrayBuffer());
+        text = (lines || []).join("\n");
+      } else {
+        const raw = await file.text();
+        text = /\.html?$/i.test(file.name) || /<html|<body|<p[\s>]/i.test(raw)
+          ? timBundle65HtmlToText(raw) : raw;
+      }
+      const parsed = timBundle65ParseQuizText(text);
+      if (!parsed.questions.length) {
+        showToast("لم أجد أسئلة اختيار من متعدد في الملف — الصيغة المطلوبة: سؤال مرقّم ثم A) B) C) D) وAnswer: B. لم يُنشر شيء.", "error");
+        return;
+      }
+      try { timFix12QuizDraftCapture(); } catch (e) {}
+      const draft = timFix12QuizState.draft || {};
+      draft.questions = parsed.questions;
+      if (!draft.title) draft.title = file.name.replace(/\.[^.]+$/, "").slice(0, 80);
+      timFix12QuizState.draft = draft;
+      renderApp();
+      showToast("حُوّل الملف إلى " + parsed.questions.length + " سؤال تفاعلي في المسودة" +
+        (parsed.found > 10 ? " (وُجد " + parsed.found + " — أخذنا أول 10)" : "") +
+        (parsed.missingAnswers ? " — " + parsed.missingAnswers + " سؤال بلا إجابة صحيحة في الملف: حدّدها بنفسك قبل النشر، لن نخترعها." : " — راجعها وعدّلها ثم انشر للنطاق المختار."),
+        parsed.missingAnswers ? "warning" : "success");
+    } catch (e) {
+      showToast("تعذّرت قراءة الملف (PDF ممسوح ضوئياً بلا نص؟) — جرّب HTML أو PDF نصياً. لم يُنشر شيء.", "error");
+    }
+  }
+  if (typeof document !== "undefined" && !document.__timBundle65Bound) {
+    document.__timBundle65Bound = true;
+    document.addEventListener("click", e => {
+      const t = e.target && e.target.closest ? e.target : null;
+      if (!t) return;
+      if (t.closest("[data-bundle65-my-pdf]")) timBundle65MyExport("pdf");
+      else if (t.closest("[data-bundle65-my-doc]")) timBundle65MyExport("doc");
+      else if (t.closest("[data-bundle65-my-xlsx]")) timBundle65MyExport("xlsx");
+      else if (t.closest("[data-bundle65-delete-all]")) {
+        if (typeof openModal === "function") openModal("حذف نتائج جميع الطلاب؟",
+          `<p class="text-xs font-bold text-rose-700 leading-relaxed">سيُحذف كل صف نتيجة لكل طالب وكل اختبار وكل مادة من السحابة نهائياً، ولن يرى أي طالب نتيجته. يمكنك الرفع من جديد بعدها. لا يمكن التراجع.</p>`,
+          () => timBundle65DeleteAll(), "حذف الكل نهائياً");
+      }
+      else if (t.closest("[data-bundle65-dean]")) timBundle65DeanLoad();
+      else if (t.closest("[data-bundle65-dean-pdf]")) {
+        const st = timBundle65DeanState;
+        if (!st.data) { showToast("أنشئ التقرير أولاً ثم صدّره.", "warning"); return; }
+        const a = timBundle65DeanAnalysis(st.data);
+        const rows = a.weakSubjects.map(x => ["مادة", x.subject, String(x.avg), String(x.n)])
+          .concat(a.hardQuestions.map(x => ["سؤال", String(x.q).slice(0, 100), x.wrongPct + "% خطأ", x.wrong + "/" + x.total]))
+          .concat(a.recommendations.map(x => ["تقوية", x, "", ""]));
+        timExportTablePdf20("تقرير العمادة — النتائج والأخطاء والتقوية",
+          ["النوع", "التفصيل", "المؤشر", "العدد"], rows,
+          "TRUST_IN_MED_Dean_Report.pdf", a.method).catch(() => showToast("تعذّر تصدير PDF.", "error"));
+      }
+    });
+    document.addEventListener("change", e => {
+      if (e.target && e.target.id === "tim-bundle65-quiz-file" && e.target.files && e.target.files[0]) {
+        const who = (typeof ui !== "undefined" && ui && ui.role === "Doctor") ? "doctor" : "admin";
+        timBundle65QuizFile(e.target.files[0], who);
+        e.target.value = "";
+      }
+    });
+  }
+
   function timFix12CreateQuizHtml(who) {
     let role = "";
     if (who === "doctor") {
@@ -38009,6 +38228,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <select id="tim-fix12-cq-scope" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold">${scopeOpts.join("") || `<option value="">لا نطاق متاح</option>`}</select>
         </div>
         ${multiHtml}
+        <div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-1">
+          <label class="font-extrabold text-indigo-700 block">📥 رفع ملف اختبار (PDF أو HTML) وتحويله لأسئلة تفاعلية</label>
+          <input id="tim-bundle65-quiz-file" type="file" accept=".pdf,.html,.htm,.txt,application/pdf,text/html,text/plain" class="w-full p-2 rounded-xl border border-slate-300 bg-white text-xs" />
+          <p class="text-[10px] text-slate-500">يُقرأ النص فقط — لا يُنفَّذ أي كود من ملف HTML أبداً. الصيغة: سؤال مرقّم ثم A) B) C) D) وسطر Answer: B. تظهر الأسئلة في المسودة للمراجعة والتعديل قبل النشر، وتنشرها للنطاق المختار أعلاه فقط. الطالب لا يدخل إلا مسجلاً بـ Google ومرتبطاً برقم قيده، ويرى نتيجته هو فقط.</p>
+        </div>
         <div id="tim-fix12-cq-questions" class="space-y-2">
           ${draftQs.map((q, i) => timFix12CqQuestionHtml(i, q)).join("")}
         </div>
@@ -54059,6 +54283,19 @@ async function timCodesPollCheck() {
                 p_build: (typeof TIM_BUILD_ID !== "undefined") ? TIM_BUILD_ID : "" }, 8000);
           } catch (e) {}
         });
+        window.addEventListener("unhandledrejection", ev => {
+          try {
+            const msg = timC5ErrorNorm(ev && ev.reason);
+            const log = JSON.parse(localStorage.getItem("tim_c5_errors_v1") || "[]");
+            log.unshift({ at: new Date().toISOString(), msg: msg,
+              build: (typeof TIM_BUILD_ID !== "undefined") ? TIM_BUILD_ID : "" });
+            localStorage.setItem("tim_c5_errors_v1", JSON.stringify(log.slice(0, 20)));
+            const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+            if (code) timLfRpc("tim_c5_error_log",
+              { p_code: code, p_message: msg,
+                p_build: (typeof TIM_BUILD_ID !== "undefined") ? TIM_BUILD_ID : "" }, 8000);
+          } catch (e) {}
+        });
       }
     } catch (e) {}
   }
@@ -54100,6 +54337,30 @@ async function timCodesPollCheck() {
     timAudit51Identity = key;
   }
 
+  // BUNDLE64 lazy infra split: tim-infra64.js loads only when SA
+  // opens Settings; other roles never download it.
+  let tim64Loading64 = false;
+  function tim64EnsureInfra() {
+    if (window.tim64Infra || tim64Loading64) return;
+    tim64Loading64 = true;
+    window.__tim64Bridge = { rpc: timLfRpc, esc: escapeHtml,
+      code: function () { return (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : ""; },
+      role: function () { return timB1Role(); }, fmt: timB1FmtWhen };
+    const s = document.createElement("script");
+    s.src = "/tim-infra64.js";
+    s.onload = function () { tim64Loading64 = false; try { renderApp(); } catch (e) {} };
+    s.onerror = function () { tim64Loading64 = false; };
+    document.head.appendChild(s);
+  }
+  function tim64InfraHtml64() {
+    if (timB1Role() !== "Super Admin") return "";
+    if (window.tim64Infra) return window.tim64Infra.html();
+    tim64EnsureInfra();
+    return '<section dir="rtl" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4"><p class="text-xs text-slate-500">جارٍ تحميل وحدة البنية (مراقبة الأخطاء والنسخ المجدول)…</p></section>';
+  }
+  function tim64Bind64() {
+    if (window.tim64Infra) window.tim64Infra.bind();
+  }
   let timAttPrevView55 = "";
   function renderApp() {
     const _scrollSnap58 = (typeof timScrollSnap58 === "function") ? timScrollSnap58() : null;
@@ -54202,14 +54463,14 @@ async function timCodesPollCheck() {
           <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الإعدادات والمزامنة وإدارة الرموز للسوبر أدمن وحده. إذا كنت تحتاج تغييراً في الإعدادات، اطلبه من المشرف العام.</p>
         </div>`;
       } else {
-        container.innerHTML = timB1HealthHtml() + timB4BackupHtml() + renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
+        container.innerHTML = timB1HealthHtml() + timB4BackupHtml() + tim64InfraHtml64() + renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
       }
     }
     else if (ui.activeView === "all-schedules") container.innerHTML = renderAllSchedulesView();
     else if (ui.activeView === "library") container.innerHTML = timCLibraryHtml() + renderLibraryView() + timC4HelpHtml();
     else if (ui.activeView === "students") container.innerHTML = renderStudentsView();
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
-    else if (ui.activeView === "reports") container.innerHTML = timB4ArchiveHtml() + renderReportsView() + timFix12ResultsSummaryHtml();
+    else if (ui.activeView === "reports") container.innerHTML = timB4ArchiveHtml() + renderReportsView() + timFix12ResultsSummaryHtml() + timBundle65DeanHtml();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
     else if (ui.activeView === "student-portal") container.innerHTML = timCStudentHtml() + timFix5StudentPortalHtml();
     else if (ui.activeView === "doctor-portal") container.innerHTML = timB3DoctorHtml() + renderDoctorPortalView() + timC4HelpHtml() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timFix12DoctorCardsHtml() + timAssistantPortalButtonHtml("doctor") + ((typeof timFix16DoctorCardsHtml16 === "function") ? timFix16DoctorCardsHtml16() : "");
@@ -54273,6 +54534,7 @@ async function timCodesPollCheck() {
     try { timB2Bind(); } catch (e) {} // BUNDLE B2
     try { timB3Bind(); } catch (e) {} // BUNDLE B3
     try { timB4Bind(); } catch (e) {} // BUNDLE B4
+    try { tim64Bind64(); } catch (e) {} // BUNDLE64 lazy infra
     try { timB5Bind(); } catch (e) {} // BUNDLE B5
     try { timCBind(); } catch (e) {} // BUNDLE C
     if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
