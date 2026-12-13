@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "82ab09d1b017";
+  const TIM_BUILD_ID = "bcb27a740035";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -54366,6 +54366,11 @@ async function timCodesPollCheck() {
     const _scrollSnap58 = (typeof timScrollSnap58 === "function") ? timScrollSnap58() : null;
     const _scrollView58 = ui.activeView;
     try { timAudit51CheckIdentity(); } catch (e) {} // FIX 51
+    // BUNDLE 66 bridge: a11y prefs cloud sync (student own proof).
+    try { window.__tim66Bridge = { rpc: timLfRpc,
+      role: function () { return timB1Role(); },
+      reg: function () { var pr = timCProf(); return pr.studentId ? String(pr.studentId) : ""; },
+      code: function () { return window.__timStudentPersonalCode ? String(window.__timStudentPersonalCode) : ""; } }; } catch (e) {}
     // FIX 55: entering an attendance view forces cloud fetch.
     try {
       if (timAttPrevView55 !== ui.activeView && ["attendance-sheets", "progress", "doctor-portal"].indexOf(ui.activeView) !== -1

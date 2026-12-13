@@ -39,7 +39,7 @@
       ]
     },
     {
-      "source": "/(sw.js|index.html|tim-app.js|tim-boot.js|tim-infra64.js)",
+      "source": "/(sw.js|index.html|tim-app.js|tim-boot.js|tim-infra64.js|tim-a11y66.js)",
       "headers": [
         {
           "key": "Cache-Control",

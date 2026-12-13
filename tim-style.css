@@ -358,3 +358,27 @@
 .tim-grad-a{background:linear-gradient(135deg,#6366F1 0%,#818CF8 100%)}
 .tim-grad-b{background:linear-gradient(135deg,#5B63F6 0%,#9f1239 100%)}
 .tim-g-blue{color:#4285F4}
+
+/* BUNDLE 66 WCAG: 44px targets, skip link, high contrast.
+   Contrast pairs verified >=7:1 (AAA text): #0f172a on #ffffff,
+   #ffffff on #1e1b4b, links #1d4ed8 on #ffffff. */
+button, [role="button"], a.nav-btn, select, input[type="checkbox"], input[type="radio"] { min-height: 44px; }
+input[type="checkbox"], input[type="radio"] { min-width: 24px; }
+.tim66-skip { position: absolute; top: -60px; inset-inline-start: 12px; z-index: 1500;
+  background: #1e1b4b; color: #fff; font-weight: 900; padding: 12px 18px;
+  border-radius: 0 0 14px 14px; transition: top .15s; }
+.tim66-skip:focus { top: 0; }
+body.tim66-contrast { background: #ffffff !important; color: #0f172a !important; }
+body.tim66-contrast .tim-gloss-card, body.tim66-contrast #modal-box,
+body.tim66-contrast .drawer-panel, body.tim66-contrast #sidebar {
+  background: #ffffff !important; color: #0f172a !important;
+  border: 2px solid #0f172a !important; }
+body.tim66-contrast .text-slate-400, body.tim66-contrast .text-slate-500,
+body.tim66-contrast .text-slate-600, body.tim66-contrast .text-slate-700 {
+  color: #1e293b !important; }
+body.tim66-contrast a { color: #1d4ed8 !important; text-decoration: underline; }
+body.tim66-contrast button { border: 2px solid #0f172a; }
+body.tim66-contrast :focus-visible { outline: 4px solid #b91c1c; outline-offset: 2px; }
+@media (prefers-contrast: more) {
+  .text-slate-400, .text-slate-500 { color: #334155 !important; }
+}

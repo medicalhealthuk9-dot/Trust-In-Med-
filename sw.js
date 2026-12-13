@@ -5,7 +5,7 @@
 // offline the app renders styled and iconed, not bare HTML.
 const TIM_SW_BUILD = '82ab09d1b017';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
   'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap'
 ];
