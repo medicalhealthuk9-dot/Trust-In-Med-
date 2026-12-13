@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "3b2713ea9fa3";
+  const TIM_BUILD_ID = "7c72d6e59bf7";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -41692,9 +41692,9 @@ async function timCodesPollCheck() {
 
   function timAttBindSheetBox() {
     const sh = timAttUi.sheet;
-    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => { if (b.dataset.timDetailsBound57) return; b.dataset.timDetailsBound57 = "1"; b.addEventListener("click", () => {
       if (typeof timAttOpenStudentDetails53 === "function") timAttOpenStudentDetails53(b.getAttribute("data-timatt-student-details53"));
-    }));
+    }); });
     document.querySelectorAll("[data-timatt-mark]").forEach(b => b.addEventListener("click", () => {
       if (!timAttUi.sheet) return;
       if (timAttSheetLocked(timAttUi.sheet)) return; // ATTENDANCE_FIX63: read-only for a Doctor
@@ -43053,7 +43053,7 @@ async function timCodesPollCheck() {
   // handler) and again server-side by tim_validate_code inside
   // tim_save_attendance, so a hand-crafted call cannot bypass it.
   // =====================================================================
-  const timAttSheetsPortal = { subject: "", kind: "all", grp: "", query: "", sheetKey: "", studentReg: "", openedKey: "" }; // FIX 22 all kinds default
+  const timAttSheetsPortal = { subject: "", kind: "all", grp: "", query: "", sheetKey: "", openedKey: "" }; // FIX 22 all kinds default
 
   // PHASE 2 FIX 8 (owner decision 2026-12-10): the Representative
   // OPENS the full sheet and EDITS it, like Admin / Super Admin —
@@ -43226,14 +43226,14 @@ async function timCodesPollCheck() {
     return `
     <div class="max-h-[480px] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
       ${list.map(r => `
-        <button data-timatt-sheets-student="${esc(r.reg_id)}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 hover:bg-indigo-50/50">
+        <button data-timatt-student-details53="${esc(r.key)}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 min-h-[44px] hover:bg-indigo-50/50">
           <span class="min-w-0 flex-1">
             <span class="block text-xs font-bold text-slate-700 truncate">${esc(r.name)}</span>
             <span class="block text-[10px] text-slate-400"><span class="font-en" dir="ltr">${esc(r.reg_id || "—")}</span> • المجموعة ${esc(String(r.group == null ? "—" : r.group))} • ${esc(r.gender || "")}</span>
             ${(typeof ui !== "undefined" && ui && ui.role === "Representative") ? "" : `<span class="block text-[10px] ${r.linkedEmail ? "text-emerald-700" : "text-slate-400"}">${r.linkedEmail ? "🔗 مرتبط بإيميل Google: " + esc(r.linkedEmail) : "— حساب Google غير مرتبط بعد"}</span>`}
           </span>
           <span class="shrink-0 text-[11px] font-extrabold px-2.5 py-1 rounded-full ${r.total ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}">${r.total ? "حضر " + r.present + " من " + r.total : "لا بيانات"}</span>
-          <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">التفاصيل ←</span>
+          <span class="shrink-0 text-[11px] font-extrabold px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-300 text-[#5B63F6]">👤 التفاصيل</span>
         </button>`).join("")}
     </div>`;
   }
@@ -43620,11 +43620,6 @@ async function timCodesPollCheck() {
       ? timFix23FilterSheetsKind23(sheets, fKind, fSubj) : sheets;
     const totals = timAttSheetsPortalTotals(students, _countSheets23, linkedByReg);
     const selSheet = timAttSheetsPortal.sheetKey ? sheets.find(s => timAttSheetsPortalKey(s) === timAttSheetsPortal.sheetKey) || null : null;
-    const selStudent = timAttSheetsPortal.studentReg ? totals.find(r => String(r.reg_id) === String(timAttSheetsPortal.studentReg)) || null : null;
-    let studentSheets = [];
-    if (selStudent) {
-      studentSheets = sheets.filter(s => (s.payload.present || []).indexOf(selStudent.key) !== -1 || (s.payload.absent || []).indexOf(selStudent.key) !== -1).slice().sort((a, b) => (a.session_date < b.session_date ? 1 : -1));
-    }
     return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -43678,32 +43673,9 @@ async function timCodesPollCheck() {
       ${(typeof timAttState !== "undefined" && !timAttState.sheetsFetchedOk && !timAttState.sheetsError) ? '<p class="text-xs font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-2.5">⏳ جارٍ جلب الكشوفات من السحابة… الأعداد تظهر فور وصولها، دون ضغط أي زر.</p>' : ""}
       <div class="pt-3 border-t border-slate-100 space-y-2">
         <h4 class="text-xs font-extrabold text-slate-700">👨‍🎓 كم حضر كل طالب؟ (${totals.length} طالباً)${fKind !== "all" || fSubj ? " — حسب التصفية: " + (fKind === "prac" ? "عملي فقط" : fKind === "theo" ? "نظري فقط" : "الكل") + (fSubj ? " • " + esc(fSubj) : "") + " (" + _countSheets23.length + " كشفاً)" : ""}</h4>
-        <p class="text-[11px] text-slate-500">اضغط على أي طالب لترى تفصيل حضوره في كل مادة والكشوفات التي سُجّل فيها — كل سطر مرتبط برقم قيده وحساب Google.</p>
+        <p class="text-[11px] text-slate-500">اضغط «👤 التفاصيل» بجانب أي طالب تفتح خصائص حضوره في مكانك: كم حضر في كل مادة، وتعديل حاضر/غائب وبياناته وحفظها في السحابة فتصله في صفحته.</p>
         <div id="timatt-sheets-totals-box">${(typeof timAttState !== "undefined" && (!timAttState.sheetsFetchedOk || timAttState.sheetsFetchedFor55 !== timAttIdentityKey55()) && !timAttState.sheetsError) ? '<p class="text-xs font-bold text-slate-500">⏳ جارٍ جلب الكشوفات من السحابة… لا أعداد بعد، وليست صفراً.</p>' : timAttSheetsPortalTotalsHtml(totals, timAttSheetsPortal.query)}</div>
       </div>
-      ${selStudent ? `
-      <div class="pt-3 border-t border-slate-100 space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <h4 class="text-xs font-extrabold text-slate-700">📄 سجل ${esc(selStudent.name)} — <span class="font-en" dir="ltr">${esc(selStudent.reg_id || "—")}</span></h4>
-          <button data-timatt-sheets-back type="button" class="text-[11px] font-bold text-[#5B63F6] hover:underline">← رجوع للقائمة</button>
-        </div>
-        <p class="text-[11px] ${selStudent.linkedEmail ? "text-emerald-700" : "text-slate-400"}">${selStudent.linkedEmail ? "🔗 حساب Google المرتبط: " + esc(selStudent.linkedEmail) : "— حساب Google غير مرتبط بعد"}</p>
-        <div class="flex flex-wrap gap-1.5">
-          ${Object.keys(selStudent.subjects).length ? Object.keys(selStudent.subjects).sort().map(subj => `<span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">${esc(subj)}: حضر ${selStudent.subjects[subj].present} من ${selStudent.subjects[subj].total}</span>`).join("") : `<span class="text-[11px] text-slate-400">لم يُسجَّل له حضور أو غياب في أي كشف بعد.</span>`}
-        </div>
-        ${studentSheets.length ? `
-        <div class="rounded-xl border border-slate-200 divide-y divide-slate-100">
-          ${studentSheets.map(s => {
-            const isP = (s.payload.present || []).indexOf(selStudent.key) !== -1;
-            return `<button data-timatt-sheets-open="${esc(timAttSheetsPortalKey(s))}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 hover:bg-indigo-50/50">
-              <span class="min-w-0 flex-1"><span class="block text-xs font-bold text-slate-700">${esc(s.subject)} — ${esc(s.payload.lectureTitle || s.lecture_key)} (${esc(s.kind === "theo" ? "نظري " + s.grp : "عملي — المجموعة " + s.grp)})</span>
-              <span class="block text-[10px] text-slate-400">${esc(timAttDateLabel(s.session_date))}</span></span>
-              <span class="shrink-0 text-[11px] font-extrabold px-2.5 py-1 rounded-full ${isP ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}">${isP ? "✓ حاضر" : "✕ غائب"}</span>
-              <span class="shrink-0 text-[11px] font-bold text-[#5B63F6]">فتح الكشف ←</span>
-            </button>`;
-          }).join("")}
-        </div>` : ""}
-      </div>` : ""}
       <div class="pt-3 border-t border-slate-100 space-y-2">
         ${(() => { const _ls23 = (typeof timFix23SheetsListState23 === "function" && typeof timAttState !== "undefined")
             ? timFix23SheetsListState23({ fetching: timAttState.fetchingSheets, fetchedOk: timAttState.sheetsFetchedOk,
@@ -43741,13 +43713,13 @@ async function timCodesPollCheck() {
     </div>`;
   }
 
+  // FIX 57: totals-list details = same in-place overlay as sheet
+  // rows (was: read-only record below the full list). Scope is
+  // re-checked inside timAttOpenStudentDetails53.
   function bindTimAttSheetsPortalStudentRows() {
-    document.querySelectorAll("[data-timatt-sheets-student]").forEach(b => b.addEventListener("click", () => {
-      if (!timAttSheetsPortalCanPrint()) return;
-      timAttSheetsPortal.studentReg = b.getAttribute("data-timatt-sheets-student");
-      timAttSheetsPortal.sheetKey = "";
-      renderApp();
-    }));
+    document.querySelectorAll("[data-timatt-student-details53]").forEach(b => { if (b.dataset.timDetailsBound57) return; b.dataset.timDetailsBound57 = "1"; b.addEventListener("click", () => {
+      if (typeof timAttOpenStudentDetails53 === "function") timAttOpenStudentDetails53(b.getAttribute("data-timatt-student-details53"));
+    }); });
   }
 
   function bindTimAttSheetsPortalEvents() {
@@ -43802,12 +43774,10 @@ async function timCodesPollCheck() {
       const _nk = b.getAttribute("data-timatt-sheets-open");
       if (timAttUi.sheet && timAttUi.sheet.dirty && timAttSheetsPortal.openedKey && timAttSheetsPortal.openedKey !== _nk && !window.confirm("عندك تعديلات غير محفوظة على الكشف الحالي — فتح كشف آخر سيتركها مسودة على هذا الجهاز. متابعة؟")) return; // FIX 22
       timAttSheetsPortal.sheetKey = _nk;
-      timAttSheetsPortal.studentReg = "";
       renderApp();
     }));
     document.querySelectorAll("[data-timatt-sheets-back]").forEach(b => b.addEventListener("click", () => {
       timAttSheetsPortal.sheetKey = "";
-      timAttSheetsPortal.studentReg = "";
       renderApp();
     }));
   }
