@@ -918,7 +918,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "9a9248f1cd17";
+  const TIM_BUILD_ID = "c0129fbd2a36";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -51856,6 +51856,152 @@ async function timCodesPollCheck() {
     openModal("كيفية استخدام التطبيق", timHelpGuideHtml(), null);
   }
 
+  // ============================================================ BUNDLE B1
+  // SA health dashboard (2026-12-13, owner approved Bundle B).
+  // One card at the top of Settings (Super Admin only — Settings
+  // itself is SA-only, and the card re-checks the role): cloud
+  // counts from SQL #45 tim_b1_health (SA-only server-side).
+  // Before #45 runs the card says exactly that — never fake zeros.
+  const timB1State = { data: null, fetching: false, fetched: false };
+  function timB1HealthDecision(data, role) {
+    if (role !== "Super Admin") return { show: false, state: "refused", text: "" };
+    if (!data) return { show: true, state: "loading", text: "جارٍ جلب صحة السحابة…" };
+    if (data.missing) return { show: true, state: "missing",
+      text: "لوحة الصحة غير مهيأة في السحابة بعد — يلزم تشغيل SQL #45 (tim_bundle_b1_health.sql). لا نعرض أصفاراً وهمية قبلها." };
+    if (data.error) return { show: true, state: "refused",
+      text: "رفضت السحابة طلب الصحة (" + String(data.error) + ") — اللوحة للسوبر أدمن وحده." };
+    if (data.offline) return { show: true, state: "offline",
+      text: "تعذّر الوصول إلى السحابة الآن — أعد المحاولة عند عودة الاتصال." };
+    return { show: true, state: "ok", text: "" };
+  }
+  function timB1FmtBytes(n) {
+    const v = Number(n) || 0;
+    if (v >= 1048576) return (v / 1048576).toFixed(1) + " MB";
+    if (v >= 1024) return (v / 1024).toFixed(1) + " KB";
+    return v + " B";
+  }
+  function timB1FmtWhen(iso) {
+    if (!iso) return "لا يوجد بعد";
+    try {
+      const t = Date.parse(String(iso));
+      if (!isFinite(t)) return "لا يوجد بعد";
+      return new Date(t).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    } catch (e) { return "لا يوجد بعد"; }
+  }
+  function timB1HealthRows(d) {
+    const x = d || {};
+    const num = v => String(Number(v) || 0);
+    const missing = Array.isArray(x.missing_scopes) ? x.missing_scopes : [];
+    const rows = [
+      { key: "students", label: "طلاب القائمة (سحابة)", value: num(x.students), kind: "ok", note: "" },
+      { key: "closed_rows", label: "صفوف مغلقة بالتناسق (#41)", value: num(x.closed_rows),
+        kind: Number(x.closed_rows) > 0 ? "warn" : "ok",
+        note: Number(x.closed_rows) > 0 ? "مخفية عن المندوب حتى تُصلح مجموعاتها" : "" },
+      { key: "duplicate_reg_ids", label: "أرقام قيد مكررة في المصدر", value: num(x.duplicate_reg_ids),
+        kind: Number(x.duplicate_reg_ids) > 0 ? "warn" : "ok", note: "" },
+      { key: "duplicate_job_numbers", label: "أرقام وظيفة مكررة", value: num(x.duplicate_job_numbers),
+        kind: Number(x.duplicate_job_numbers) > 0 ? "warn" : "ok", note: "" },
+      { key: "google_users", label: "حسابات Google", value: num(x.google_users), kind: "ok", note: "" },
+      { key: "doctors", label: "دكاترة مسجلون", value: num(x.doctors), kind: "ok",
+        note: Number(x.doctors_no_groups) > 0 ? (num(x.doctors_no_groups) + " بلا مجموعات مُسندة") : "" },
+      { key: "doctors_no_groups", label: "دكاترة بلا مجموعات", value: num(x.doctors_no_groups),
+        kind: Number(x.doctors_no_groups) > 0 ? "warn" : "ok", note: "" },
+      { key: "lecture_files", label: "ملفات محاضرات (كلها)", value: num(x.lecture_files), kind: "ok",
+        note: num(x.lecture_expired) + " خارج نافذة 48 ساعة" },
+      { key: "lecture_bytes", label: "حجم ملفات المحاضرات", value: timB1FmtBytes(x.lecture_bytes), kind: "ok", note: "" },
+      { key: "attendance_sheets", label: "كشوف حضور محفوظة", value: num(x.attendance_sheets), kind: "ok", note: "" },
+      { key: "announcements_active", label: "تعاميم نشطة", value: num(x.announcements_active), kind: "ok", note: "" },
+      { key: "published_scopes", label: "نطاقات جدول منشورة", value: num(x.published_scopes) + " / 21", kind: "ok", note: "" },
+      { key: "missing_scopes", label: "نطاقات جدول ناقصة", value: String(missing.length),
+        kind: missing.length ? "warn" : "ok", note: missing.join("، ") },
+      { key: "last_publish", label: "آخر نشر جدول", value: timB1FmtWhen(x.last_publish_at), kind: "ok", note: "" },
+      { key: "last_lecture", label: "آخر رفع محاضرة", value: timB1FmtWhen(x.last_lecture_at), kind: "ok", note: "" },
+      { key: "last_sheet", label: "آخر كشف حضور", value: timB1FmtWhen(x.last_sheet_at), kind: "ok", note: "" },
+      { key: "results_rows", label: "صفوف نتائج", value: num(x.results_rows), kind: "ok", note: "" },
+      { key: "failed_7d", label: "أحداث فشل مسجلة (7 أيام)", value: num(x.failed_7d),
+        kind: Number(x.failed_7d) > 0 ? "warn" : "ok", note: "من سجل التدقيق: " + num(x.audit_7d) + " حدث" },
+      { key: "codes", label: "رموز الدخول", value: "نسخة " + (x.codes_version == null ? "؟" : num(x.codes_version)),
+        kind: x.all_rotated === true ? "ok" : "warn",
+        note: x.all_rotated === true ? "اكتمل تدوير الأربعة ✓"
+          : x.all_rotated === false ? "تدوير الأربعة لم تكتمل بعد — غير مُدوَّرة كلها"
+          : "إثبات التدوير غير متاح بعد (SQL #44)" }
+    ];
+    return rows;
+  }
+  function timB1HealthVerdict(d) {
+    if (!d || d.ok !== true) return { kind: "unknown", warnings: 0,
+      text: "حالة السحابة غير معروف بعد — لا حكم قبل وصول البيانات." };
+    const warnings = timB1HealthRows(d).filter(r => r.kind === "warn").length;
+    if (!warnings) return { kind: "ok", warnings: 0, text: "✅ السحابة سليمة — لا تنبيهات." };
+    return { kind: "warn", warnings: warnings,
+      text: "⚠️ " + warnings + " تنبيه يحتاج نظرك (بالأصفر بالأسفل)." };
+  }
+  function timB1Role() {
+    try { return (typeof ui !== "undefined" && ui && ui.role) ? String(ui.role) : ""; } catch (e) { return ""; }
+  }
+  async function timB1Fetch(force) {
+    if (timB1Role() !== "Super Admin") return null;
+    if (timB1State.fetching) return timB1State.data;
+    if (timB1State.fetched && !force) return timB1State.data;
+    timB1State.fetching = true;
+    try {
+      const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+      const r = await timLfRpc("tim_b1_health", { p_code: code }, 12000);
+      if (!r.ok) timB1State.data = r.kind === "missing" ? { missing: true } : { offline: true };
+      else if (!r.data || r.data.ok !== true) timB1State.data = { error: (r.data && r.data.error) || "refused" };
+      else timB1State.data = r.data;
+      timB1State.fetched = true;
+      const el = document.getElementById("tim-b1-health");
+      if (el) el.innerHTML = timB1HealthInner();
+      return timB1State.data;
+    } catch (e) {
+      timB1State.data = { offline: true }; timB1State.fetched = true;
+      return timB1State.data;
+    } finally { timB1State.fetching = false; }
+  }
+  function timB1HealthInner() {
+    const d = timB1State.data;
+    const dec = timB1HealthDecision(d, timB1Role());
+    const head = '<div class="flex flex-wrap items-center justify-between gap-2">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">🩺 صحة التطبيق والسحابة — لوحة السوبر أدمن</h3>'
+      + '<button id="tim-b1-refresh" type="button" class="text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-white px-3 py-1.5 rounded-lg">↻ تحديث من السحابة</button></div>'
+      + '<p class="text-[11px] text-slate-500">البناء الحالي: <span class="font-en font-bold">'
+      + escapeHtml((typeof TIM_BUILD_ID !== "undefined" && TIM_BUILD_ID) ? TIM_BUILD_ID : "—")
+      + '</span> — الأعداد من السحابة مباشرة، للسوبر أدمن وحده.</p>';
+    if (dec.state !== "ok")
+      return head + '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">' + escapeHtml(dec.text) + "</p>";
+    const v = timB1HealthVerdict(d);
+    const cells = timB1HealthRows(d).map(r =>
+      '<div class="rounded-xl border px-3 py-2 ' + (r.kind === "warn" ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white") + '">'
+      + '<div class="text-[10.5px] font-bold text-slate-500">' + escapeHtml(r.label) + "</div>"
+      + '<div class="text-base font-extrabold ' + (r.kind === "warn" ? "text-amber-800" : "text-slate-800") + '">' + escapeHtml(r.value) + "</div>"
+      + (r.note ? '<div class="text-[10px] text-slate-500 leading-snug">' + escapeHtml(r.note) + "</div>" : "")
+      + "</div>").join("");
+    return head
+      + '<p class="text-xs font-extrabold ' + (v.kind === "ok" ? "text-emerald-700" : "text-amber-800") + '">' + escapeHtml(v.text) + "</p>"
+      + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">' + cells + "</div>"
+      + '<p class="text-[10px] text-slate-400">وقت الخادم: ' + escapeHtml(timB1FmtWhen(d.server_time)) + "</p>";
+  }
+  function timB1HealthHtml() {
+    if (timB1Role() !== "Super Admin") return "";
+    return '<section id="tim-b1-health" dir="rtl" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-3">'
+      + timB1HealthInner() + "</section>";
+  }
+  function timB1Bind() {
+    try {
+      if (timB1Role() !== "Super Admin") return;
+      const el = document.getElementById("tim-b1-health");
+      if (!el) return;
+      const btn = document.getElementById("tim-b1-refresh");
+      if (btn && !btn.dataset.timB1Bound) {
+        btn.dataset.timB1Bound = "1";
+        btn.addEventListener("click", () => { timB1State.fetched = false; timB1Fetch(true); });
+      }
+      if (!timB1State.fetched && !timB1State.fetching) timB1Fetch(false);
+    } catch (e) {}
+  }
+  // ============================================================ BUNDLE B1 END
+
   function renderApp() {
     // HIDE_VIEWS + ABOUT_SA_ONLY final safety net: whatever code
     // path set ui.activeView, a Student/Doctor session never renders
@@ -51948,7 +52094,7 @@ async function timCodesPollCheck() {
           <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الإعدادات والمزامنة وإدارة الرموز للسوبر أدمن وحده. إذا كنت تحتاج تغييراً في الإعدادات، اطلبه من المشرف العام.</p>
         </div>`;
       } else {
-        container.innerHTML = renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
+        container.innerHTML = timB1HealthHtml() + renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
       }
     }
     else if (ui.activeView === "all-schedules") container.innerHTML = renderAllSchedulesView();
@@ -52007,6 +52153,7 @@ async function timCodesPollCheck() {
     bindTimGoogleAccountsEvents();
     bindTimGoogleUsersPanelEvents();
     bindTimSaStudentPageEvents(); // SA-STUDENT-PAGE 2026-12-08
+    try { timB1Bind(); } catch (e) {} // BUNDLE B1
     if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
   }
 
