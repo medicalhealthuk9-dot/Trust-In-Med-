@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "97110d9fe0fb";
+  const TIM_BUILD_ID = "0a166a0e3094";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -465,7 +465,7 @@
     const list = Array.isArray(items) ? items : [];
     let role = "";
     try { role = (typeof ui !== "undefined" && ui && ui.role) ? String(ui.role) : ""; } catch (e) {}
-    if (role === "Admin" || role === "Super Admin") return list;
+    if (role === "Admin" || role === "Super Admin") return list; // Rep gender-scoped below
     if (role === "Representative") {
       const scope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
       const myEmail = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "").toLowerCase() : "";
@@ -1048,8 +1048,9 @@
       if (["Super Admin", "Doctor", "Admin"].indexOf(targetRole) !== -1) return { ok: false, settings: false };
       return { ok: !newRole || ["Representative", "Student", "Doctor"].indexOf(newRole) !== -1, settings: false };
     }
-    if (actorRole === "Representative") {
-      return { ok: targetRole === "Student" && (!newRole || newRole === "Student"), settings: false };
+    if (actorRole === "Representative") { // Bundle82 owner: Rep = Admin except Settings
+      if (["Super Admin", "Doctor", "Admin"].indexOf(targetRole) !== -1) return { ok: false, settings: false };
+      return { ok: !newRole || ["Representative", "Student", "Doctor"].indexOf(newRole) !== -1, settings: false };
     }
     return { ok: false, settings: false };
   }
@@ -3543,7 +3544,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---------------- Settings editor card (Admin + Super Admin ONLY) --------
   function renderProgressLedgerCard() {
-    if (ui.role !== "Admin" && ui.role !== "Super Admin") return "";
+    if (ui.role !== "Admin" && ui.role !== "Super Admin" && ui.role !== "Representative") return "";
     const L = ensureProgressLedger();
     const subjects = timLedgerSubjectNames();
     const gk = String(ledgerUi.settingsGroup || "1");
@@ -3841,7 +3842,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (tgSel) tgSel.addEventListener("change", e => { ledgerUi.settingsTheoGroup = e.target.value; renderApp(); });
     const saveBtn = document.getElementById("pl-save-btn");
     if (saveBtn) saveBtn.addEventListener("click", async () => {
-      if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("تعديل سجل التقدم للإدارة فقط.", "error"); return; }
+      if (ui.role !== "Admin" && ui.role !== "Super Admin" && ui.role !== "Representative") { showToast("تعديل سجل التقدم للإدارة فقط.", "error"); return; }
       const L = timLedgerReadSettingsInputs();
       // LEDGER_REPORTS auto-publish: saving IS publishing — the
       // student snapshot (prac + theo) refreshes immediately.
@@ -3853,7 +3854,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
     const pubBtn = document.getElementById("pl-publish-btn");
     if (pubBtn) pubBtn.addEventListener("click", async () => {
-      if (ui.role !== "Admin" && ui.role !== "Super Admin") { showToast("نشر التقدم للإدارة فقط.", "error"); return; }
+      if (ui.role !== "Admin" && ui.role !== "Super Admin" && ui.role !== "Representative") { showToast("نشر التقدم للإدارة فقط.", "error"); return; }
       const L = timLedgerReadSettingsInputs();
       // FIX 7a: the toast waits for the cloud publish to CONFIRM.
       timLedgerAutoPublish(L, { skipKick: true });
@@ -3976,7 +3977,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <li><strong>🖨️ كشوف الحضور:</strong> من «كشوف الحضور والغياب» — يمكنك عرض الكشوفات وطباعتها. التحضير (وضع العلامات) متوقف حالياً إلا إذا فعّله الأدمن من لوحة «التحكم بالتحضير».</li>
           <li><strong>↩️ أخطأت في شيء؟</strong> المحاضرة الخطأ: احذفها من بطاقتها في المكتبة («حذف من السحابة») ثم ارفع الصحيحة. الجدول الخطأ: ألغِ نشر نطاقه من نافذة النشر ثم أعد النشر.</li>
         </ul>
-        <p class="text-[11px] text-emerald-700 leading-relaxed">ما لا تستطيع فعله: الإعدادات (للسوبر أدمن وحده)، تغيير صلاحيات أي حساب، نشر التعاميم، وحذف محاضرة لم ترفعها أنت.</p>
+        <p class="text-[11px] text-emerald-700 leading-relaxed">صلاحياتك كالأدمن: نشر الجداول والتعاميم والمحاضرات وإدارة الطلاب والدكاترة ضمن نطاق جنسك. ما لا تستطيع فعله: الإعدادات والكليات وتدوير الرموز (للسوبر أدمن وحده).</p>
       </div>`;
   }
 
@@ -4704,7 +4705,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // his session IS an Admin-code session, which is what the
     // publish RPC validates. Student / Doctor personas are
     // still refused here (and their codes server-side anyway).
-    if (ui.role !== "Admin" && ui.role !== "Super Admin" && ui.role !== "Representative") {
+    if (ui.role !== "Admin" && ui.role !== "Super Admin" && ui.role !== "Representative" && ui.role !== "Representative") {
       showToast("النشر للمندوب والأدمن والسوبر أدمن فقط", "error");
       return;
     }
@@ -5157,7 +5158,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // BATCH_BUNDLE (section 28): Admin + Super Admin can edit a row's
     // lesson title / doctor inline and toggle its taken status right
     // here; everyone else sees the plain read-only table.
-    const canEditRows = ui.role === "Admin" || ui.role === "Super Admin";
+    const canEditRows = ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative";
     const detailGroups = entries
       .map(e => ({ entry: e, rows: timReportRowsFor(e.kind, e.id, subj) }))
       .filter(x => x.rows.length);
@@ -5285,7 +5286,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="lr-print-prac-btn" type="button" class="px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text-[#5B63F6] hover:bg-indigo-50 text-xs font-bold shadow-sm transition">طباعة العملي فقط</button>
           <button id="lr-print-theo-btn" type="button" class="px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text-[#5B63F6] hover:bg-indigo-50 text-xs font-bold shadow-sm transition">طباعة النظري فقط</button>
           <button id="lr-print-subject-btn" type="button" class="px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text-[#5B63F6] hover:bg-indigo-50 text-xs font-bold shadow-sm transition">طباعة تقرير المادة الحالية</button>
-          ${(ui.role === "Representative" || ui.role === "Admin" || ui.role === "Super Admin") ? `<button id="lr-publish-report-btn" type="button" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition">📣 نشر التقرير</button>` : ''}
+          ${(ui.role === "Representative" || ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative") ? `<button id="lr-publish-report-btn" type="button" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition">📣 نشر التقرير</button>` : ''}
         </div>
       </div>
       ${renderLedgerTheoTable()}
@@ -5701,11 +5702,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---------------- Shared gates + time conversion -------------------------
   function timCanManageCatalog() {
-    return ui.role === "Admin" || ui.role === "Super Admin";
+    return ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative";
   }
 
   function timCanEditLedgerInline() {
-    return ui.role === "Admin" || ui.role === "Super Admin";
+    return ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative";
   }
 
   // The app stores lecture times as 12-hour strings ("08:00 AM");
@@ -9403,7 +9404,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   async function timSaveFinalTotalsFromCard() {
-    const canManage = (typeof timCanManageCatalog === "function") ? timCanManageCatalog() : (ui.role === "Admin" || ui.role === "Super Admin");
+    const canManage = (typeof timCanManageCatalog === "function") ? timCanManageCatalog() : (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative");
     if (!canManage) { showToast("حفظ الإجماليات النهائية متاح للإدارة فقط.", "error"); return; }
     const map = {};
     document.querySelectorAll("[data-final-prac]").forEach(inp => { const s = inp.getAttribute("data-final-prac"); if (!s) return; map[s] = map[s] || {}; map[s].prac = inp.value; });
@@ -12126,7 +12127,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timLfCanDeleteCloudRow(item) {
     try {
       const role = (typeof ui !== "undefined" && ui && ui.role) || "";
-      if (role === "Admin" || role === "Super Admin") return { ok: true };
+      if (role === "Admin" || role === "Super Admin" || role === "Representative") return { ok: true };
       if (role === "Representative") {
         if (timLfIsRepOwnUpload(item)) return { ok: true };
         return { ok: false, reason: "المندوب يحذف فقط الملفات التي رفعها هو." };
@@ -12464,7 +12465,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // ---- render: shared cloud card ----------------------------------------
   function timLfCardHtml(f, opts) {
     const canDownload = typeof hasPerm === "function" ? hasPerm("canDownloadFiles") : true;
-    const isAdmin = ui.role === "Admin" || ui.role === "Super Admin";
+    const isAdmin = ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative";
     // PHASE 2 FIX 1: a Representative sees the delete button ONLY on
     // his own uploads (ownership proven by the stamped uploader
     // email) — and the card says so plainly, with how to correct a
@@ -13058,7 +13059,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!parsed.ok) return { ok: false, error: "target_group_invalid" };
     const role = String(o.role || "");
     if (role === "Admin" || role === "Super Admin") return { ok: true };
-    if (role === "Representative") {
+    if (role === "Representative") { // admin powers, gender scope for student content
       const scope = String(o.repScope || "");
       if (scope !== "boys" && scope !== "girls") return { ok: false, error: "rep_scope_required" };
       for (let i = 0; i < parsed.keys.length; i++) {
@@ -13113,7 +13114,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timA1CanManageClientA1(item, info) {
     const o = info || {};
     const role = String(o.role || "");
-    if (role === "Admin" || role === "Super Admin") return true;
+    if (role === "Admin" || role === "Super Admin" || role === "Representative") return true;
     const em = String(o.email || "").trim().toLowerCase();
     const up = String((item && item.uploaded_by_email) || "").trim().toLowerCase();
     if (role === "Representative") {
@@ -16716,7 +16717,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
   function timFix16TransferHtml16() {
     try {
-      if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin"].indexOf(ui.role) === -1) return "";
+      if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
       if (typeof hasPerm === "function" && !hasPerm("canEdit")) return "";
       const students = (typeof extState !== "undefined" && Array.isArray(extState.students)) ? extState.students : [];
       if (!students.length) return "";
@@ -17590,7 +17591,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timAnnCanManage84() {
     try {
       return typeof ui !== "undefined" && ui &&
-        ["Admin", "Super Admin"].indexOf(ui.role) !== -1;
+        ["Admin", "Super Admin", "Representative"].indexOf(ui.role) !== -1;
     } catch (e) { return false; }
   }
 
@@ -17601,7 +17602,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timAnnCanPost84() {
     try {
       if (typeof ui === "undefined" || !ui) return false;
-      if (ui.role === "Admin" || ui.role === "Super Admin") return true;
+      if (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative") return true;
       // FIX 23 cell 25: a scopeless Rep cannot compose at all.
       if (ui.role === "Representative") {
         return (typeof timFix19MyRepScope19 === "function") ? !!timFix19MyRepScope19() : true;
@@ -17619,7 +17620,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timAnnCanDelete84(a) {
     try {
       const role = (typeof ui !== "undefined" && ui && ui.role) || "";
-      if (role === "Admin" || role === "Super Admin") return true;
+      if (role === "Admin" || role === "Super Admin" || role === "Representative") return true;
       if (role === "Representative") {
         if (!a || a.created_by_role !== "Representative") return false;
         const em = (typeof timSessionActorEmail === "function") ? String(timSessionActorEmail() || "").toLowerCase() : "";
@@ -18559,7 +18560,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (m && m.ok && Array.isArray(m.data)) n = timBundle61MsgUnread61(m.data, "doctor", String(b.name));
         }
       } else {
-        const isStaff = ui.role === "Admin" || ui.role === "Super Admin";
+        const isStaff = ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative";
         const code = timFix23MsgProof23("rep") || "";
         if (isStaff) {
           // Oversight reading never marks the Rep's mail read, so the
@@ -18682,7 +18683,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // Block button + blocked list, rendered inside the message card.
   function timBundle61BlockBtnHtml61(role, open) {
     try {
-      const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"));
+      const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative"));
       if (isAdminUi || !open) return "";
       let otherKey = "";
       (open.items || []).forEach(m => {
@@ -18702,7 +18703,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
   function timBundle61BlocksHtml61(role) {
     try {
-      const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"));
+      const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative"));
       if (isAdminUi) return "";
       if (timBundle61State.blocksRole !== role || !timBundle61State.blocksKind) {
         timBundle61BlocksLoad61(role, false);
@@ -27930,7 +27931,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // ("غيّر رمزه").
   function timGoogleUsersPanelHtml() {
     const isSA = ui.role === "Super Admin";
-    const isAdmin = ui.role === "Admin";
+    const isAdmin = ui.role === "Admin" || ui.role === "Representative"; // Bundle82
     const isRep = ui.role === "Representative";
     if (!isSA && !isAdmin && !isRep) {
       return `
@@ -31398,7 +31399,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // --- SCREEN 4: LABORATORIES MANAGEMENT ---
   function renderLabsView() {
-    const editable = (ui.role === "Admin" || ui.role === "Super Admin"); // BATCH_BUNDLE (section 30): catalog CRUD is Admin/Super Admin only
+    const editable = (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative"); // BATCH_BUNDLE (section 30): catalog CRUD is Admin/Super Admin only
     const labUsage = {};
     state.groups.forEach(g => g.lectures.forEach(l => { if (l.lab) labUsage[l.lab] = (labUsage[l.lab] || 0) + 1; }));
 
@@ -31462,7 +31463,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // --- SCREEN 5: DOCTORS MANAGEMENT ---
   function renderDoctorsView() {
-    const editable = (ui.role === "Admin" || ui.role === "Super Admin"); // BATCH_BUNDLE (section 30): catalog CRUD is Admin/Super Admin only
+    const editable = (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative"); // BATCH_BUNDLE (section 30): catalog CRUD is Admin/Super Admin only
     const docUsage = {};
     state.groups.forEach(g => g.lectures.forEach(l => { if (l.doctor) docUsage[l.doctor] = (docUsage[l.doctor] || 0) + 1; }));
 
@@ -37488,7 +37489,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const st = timFix12MsgState;
     if (st.role && st.role !== role) { st.msgs = null; st.contacts = null; st.recipients = null; st.reports = null; st.openThread = null; st.kind = ""; }
     if (st.msgs === null && !st.loading && !st.kind) { try { timFix12MsgLoad(role, false); } catch (e) {} }
-    const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"));
+    const isAdminUi = (typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative"));
     const title = role === "student" ? "💬 راسل دكتورك / المندوب" : role === "doctor" ? "💬 رسائل طلابك" : "💬 رسائل الطلاب إلى المندوب";
     const hint = role === "student"
       ? "تراسل دكتور مجموعتك فقط (حسب مادته ومجموعتك) أو مندوب جنسك — لا مراسلة بين الطلاب، ولا يرى رسالتك إلا من راسلته. يمكنك حذف رسالتك أنت، أو التبليغ عن رسالة وصلتك، أو حظر مرسلها فتتوقف الرسائل بينكما في الاتجاهين."
@@ -41004,7 +41005,7 @@ function timGetAnySessionCode() {
 const timValidateCodeImpl44 = timValidateCode;
 timValidateCode = async function (code) {
   const role = await timValidateCodeImpl44(code);
-  if (role === "Admin" || role === "Super Admin") {
+  if (role === "Admin" || role === "Super Admin" || role === "Representative") {
     window.__timSessionCode = (code || "").trim();
     window.__timDoctorCode = null;
     window.__timStudentCode = null;
@@ -42563,7 +42564,7 @@ async function timCodesPollCheck() {
   }
 
   function timAttCanManageGroups() {
-    return ["Admin", "Super Admin"].indexOf(ui.role) !== -1;
+    return ["Admin", "Super Admin", "Representative"].indexOf(ui.role) !== -1;
   }
 
   function renderTimAttStaffSection(origin) {
@@ -45137,7 +45138,7 @@ async function timCodesPollCheck() {
   }
 
   function timAttCtlCanControl() {
-    return typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin");
+    return typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative");
   }
 
   // ---------------- flags: cloud fetch (throttled) ------------------------
@@ -46599,7 +46600,7 @@ async function timCodesPollCheck() {
   // only on the doctors view, like the §65 plans channel. Missing
   // RPC → available=false and the list silently uses catalog data.
   async function timDoctorAcctFetchAdminList(force) {
-    if (!(typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin"))) return;
+    if (!(typeof ui !== "undefined" && ui && (ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative"))) return;
     const code = (typeof timGetSessionCode === "function") ? timGetSessionCode() : null;
     if (!code) return;
     const now = Date.now();
@@ -46738,7 +46739,7 @@ async function timCodesPollCheck() {
   function bindDoctorAccounts67Events() {
     if (typeof ui === "undefined" || !ui) return;
     if (ui.activeView !== "doctors") return;
-    if (!(ui.role === "Admin" || ui.role === "Super Admin")) return;
+    if (!(ui.role === "Admin" || ui.role === "Super Admin" || ui.role === "Representative")) return;
     timDoctorAcctFetchAdminList(false);
     // Catalog deletion (the base handler) removes the doctor from
     // state.doctors; this second listener removes his server account
@@ -53860,7 +53861,7 @@ async function timCodesPollCheck() {
     ];
     if (role === "Doctor") base.push(
       { q: "كيف أرفع محاضرة وأحضّر؟", a: "من بوابة الدكتور: ارفع المحاضرة لمجموعاتك المعينة فقط، وكشف الحضور يُقفل بعد الحفظ." });
-    if (role === "Admin" || role === "Super Admin") base.push(
+    if (role === "Admin" || role === "Super Admin" || role === "Representative") base.push(
       { q: "أين صحة السحابة والنسخة الاحتياطية؟", a: "من الإعدادات (السوبر أدمن): لوحة الصحة، تصدير النسخة السحابية، وتجربة الاستعادة الجافة. أرشيف تقارير الطاقم في التقارير." },
       { q: "كيف أصلح محاضرة منشورة؟", a: "من المكتبة: تصحيح العنوان والمجموعات بلا إعادة رفع، مع إشعار للطلاب المتأثرين." });
     if (role === "Representative") base.push(

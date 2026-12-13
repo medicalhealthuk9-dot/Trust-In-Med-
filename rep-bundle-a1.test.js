@@ -97,12 +97,12 @@ test("a1-5 notice scopes = old union new, malzama = ALL", () => {
   assert.deepEqual([...F.timA1NoticeScopesA1(["bogus"], [])], [], "unknown yields no scope");
 });
 
-test("a1-6 manage rights mirror: Admin/SA any, Rep/doctor own only, student none", () => {
+test("a1-6 manage rights mirror: Admin/SA/Rep any (Bundle82), doctor own only, student none", () => {
   const F = load(["timA1CanManageClientA1"]);
   const row = { uploaded_by_email: "rep@x", uploaded_by_role: "Representative", doctor_name: "Dr A" };
   assert.equal(F.timA1CanManageClientA1(row, { role: "Admin" }), true);
   assert.equal(F.timA1CanManageClientA1(row, { role: "Representative", email: "rep@x" }), true);
-  assert.equal(F.timA1CanManageClientA1(row, { role: "Representative", email: "other@x" }), false);
+  assert.equal(F.timA1CanManageClientA1(row, { role: "Representative", email: "other@x" }), true, "Bundle82 Rep=Admin");
   assert.equal(F.timA1CanManageClientA1({ doctor_name: "Dr A", uploaded_by_email: "" }, { role: "Doctor", name: "Dr A" }), true);
   assert.equal(F.timA1CanManageClientA1({ doctor_name: "Dr B", uploaded_by_email: "" }, { role: "Doctor", name: "Dr A" }), false);
   assert.equal(F.timA1CanManageClientA1(row, { role: "Student", email: "rep@x" }), false);

@@ -11,7 +11,7 @@ test('79 dock dynamic: recollects late buttons, menu rebuilt on open',()=>{
 });
 test('79 admin/colleges/health not on front: role-gated mounts',()=>{
  const tenant=read('tim-tenant72.js'),audit=read('tim-audit77.js'),org=read('tim-organize74.js');
- assert.match(tenant,/Super Admin/); assert.match(tenant,/tim79|role\(\)!=='Super Admin'&&role\(\)!=='Admin'/);
+ assert.match(tenant,/Super Admin/); assert.match(tenant,/role\(\)!=='Super Admin'/);
  assert.match(audit,/Super Admin|Admin/); assert.match(audit,/role79|__tim68Bridge/);
  // dock admin group only SA/Admin
  assert.match(org,/إدارتي/); assert.match(org,/Super Admin/); assert.match(org,/isAdmin79|admin79/);

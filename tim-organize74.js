@@ -10,16 +10,17 @@ var GROUPS=[
  {title:'✨ ميزات جديدة',items:[['tim75-btn','✨ ميزات جديدة — ساعات مكتبية وبطاقات وخطة اختبار'],['tim76-btn','🚀 مراجع وميزات ٢ — كتب وفيديو وتقييم وQR'],['tim78-btn','🌍 نظامي العالمي — واجبات وتقدمي ومجموعات']]},
  {title:'📚 دراستي',items:[['tim69-btn','📚 خطة مذاكرتي وملاحظاتي'],['tim70-btn','🃏 بطاقاتي وعلاماتي ولوحة الخدمات']]},
  {title:'🧭 خدماتي',items:[['tim71-btn','🔗 مشاركة وتكاملات'],['tim-push67-btn','🔔 إشعارات'],['tim68-fb-btn','💬 اقتراحاتي للمشرف العام']]},
- {title:'🎛️ إدارتي',admin79:true,items:[['tim68-sa-btn','🎛️ مركز تحكم المشرف العام'],['tim72-btn','🏛️ الكليات والدفعات — إضافة كلية'],['tim77-btn','🩺 صحة النظام والتدقيق']]}
+ {title:'🎛️ إدارتي',admin79:true,items:[['tim68-sa-btn','🎛️ مركز تحكم المشرف العام','saOnly'],['tim72-btn','🏛️ الكليات والدفعات — إضافة كلية','saOnly'],['tim77-btn','🩺 صحة النظام والتدقيق']]}
 ];
 function role79(){var b=bridge();try{return (b&&b.role&&b.role())||'';}catch(e){return '';}}
 function signedIn79(){if(!role79())return false;var g=document.getElementById('prod-access-gate');if(g&&!g.classList.contains('hidden'))return false;return true;}
-function isAdmin79(){var r=role79();return r==='Super Admin'||r==='Admin';}
+function isAdmin79(){var r=role79();return r==='Super Admin'||r==='Admin'||r==='Representative';} function isSA79(){return role79()==='Super Admin';}
 function collect(){
   var found=[];
   GROUPS.forEach(function(g){
-    if(g.admin79&&!isAdmin79()){g.items.forEach(function(it){var e=document.getElementById(it[0]);if(e)e.style.setProperty('display','none','important');});return;}
+    if(g.admin79&&!isAdmin79()){g.items.forEach(function(it){var e=document.getElementById(it[0]);if(e)e.style.setProperty('display','none','important');});return;} if(g.admin79){g.items.forEach(function(it){if(it[2]==='saOnly'&&!isSA79()){var e=document.getElementById(it[0]);if(e)e.style.setProperty('display','none','important');}});}
     g.items.forEach(function(it){
+      if(it[2]==='saOnly'&&!isSA79())return;
       var el=document.getElementById(it[0]);
       if(el){el.style.setProperty('display','none','important');found.push({group:g.title,id:it[0],label:it[1]});}
     });
