@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert'),fs=require('fs');
 const app=fs.readFileSync(__dirname+'/tim-app.js','utf8');
 const org=fs.readFileSync(__dirname+'/tim-organize74.js','utf8');
 test('82 Rep is admin-like except settings/colleges/rotation',()=>{
- assert.match(app,/actorRole === "Representative"[\s\S]{0,300}\["Representative", "Student", "Doctor"\]/);
+ assert.match(app,/actorRole === "Representative"[\s\S]{0,300}\["Representative", "Student", "Doctor", "Admin"\]/);
  assert.match(app,/canEditRows = ui\.role === "Admin" \|\| ui\.role === "Super Admin" \|\| ui\.role === "Representative"/);
  assert.match(org,/isAdmin79[\s\S]{0,120}Representative/);
  assert.match(org,/tim72-btn[\s\S]{0,80}saOnly|saOnly[\s\S]{0,80}tim72-btn/);

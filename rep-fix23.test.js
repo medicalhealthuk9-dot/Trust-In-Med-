@@ -1076,9 +1076,10 @@ test("cell 68: permission matrix agrees UI/server, settings SA-only", () => {
   assert.equal(F7.timFix23PermMatrix23("Super Admin", "Doctor", "Admin").settings, true);
   assert.equal(F7.timFix23PermMatrix23("Admin", "Student", "Doctor").ok, true);
   assert.equal(F7.timFix23PermMatrix23("Admin", "Doctor", "Student").ok, false);
-  assert.equal(F7.timFix23PermMatrix23("Admin", "Student", "Admin").ok, false);
+  assert.equal(F7.timFix23PermMatrix23("Admin", "Student", "Admin").ok, true); // Bundle98 owner
   assert.equal(F7.timFix23PermMatrix23("Representative", "Student", "Student").ok, true);
-  assert.equal(F7.timFix23PermMatrix23("Representative", "Student", "Admin").ok, false);
+  assert.equal(F7.timFix23PermMatrix23("Representative", "Student", "Admin").ok, true); // Bundle98 owner: Rep adds Admins
+  assert.equal(F7.timFix23PermMatrix23("Representative", "Student", "Super Admin").ok, false);
   assert.equal(F7.timFix23PermMatrix23("Student", "Student", "Student").ok, false);
   assert.equal(F7.timFix23PermMatrix23("Admin", "Student", "Doctor").settings, false);
   assert.ok(html.includes('["Doctor", "👨‍⚕️ دكتور"]'), "Admin offered Doctor like server");

@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "599c33296f48";
+  const TIM_BUILD_ID = "503d11bb9f82";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1046,11 +1046,11 @@
     if (actorRole === "Super Admin") return { ok: newRole !== "Super Admin", settings: true };
     if (actorRole === "Admin") {
       if (["Super Admin", "Doctor", "Admin"].indexOf(targetRole) !== -1) return { ok: false, settings: false };
-      return { ok: !newRole || ["Representative", "Student", "Doctor"].indexOf(newRole) !== -1, settings: false };
+      return { ok: !newRole || ["Representative", "Student", "Doctor", "Admin"].indexOf(newRole) !== -1, settings: false };
     }
     if (actorRole === "Representative") { // Bundle82 owner: Rep = Admin except Settings
       if (["Super Admin", "Doctor", "Admin"].indexOf(targetRole) !== -1) return { ok: false, settings: false };
-      return { ok: !newRole || ["Representative", "Student", "Doctor"].indexOf(newRole) !== -1, settings: false };
+      return { ok: !newRole || ["Representative", "Student", "Doctor", "Admin"].indexOf(newRole) !== -1, settings: false }; // Bundle98 owner: Rep adds Admins
     }
     return { ok: false, settings: false };
   }
@@ -4046,7 +4046,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <ul class="text-xs text-emerald-900 leading-relaxed list-disc ps-5 space-y-1">
           <li><strong>📣 نشر الجدول والتقرير:</strong> زر «نشر الجدول للطلاب» أعلاه — ينشر الجدول والتقرير معاً لكل الطلاب والدكاترة، ويمكنك إلغاء نشر أي مجموعة من النافذة نفسها.</li>
           <li><strong>📚 رفع محاضرة:</strong> من «المكتبة الأكاديمية» في القائمة الجانبية — اختر المادة والمجموعات (يمكنك اختيار أكثر من مجموعة)، وستظهر المحاضرة لطلاب تلك المجموعات فقط.</li>
-          <li><strong>👥 إدارة المستخدمين:</strong> من «المستخدمون (Google)» — كالأدمن: إدارة الطلاب والمندوبين ورفع الصلاحية إلى مندوب أو دكتور وحذف طالب أو مندوب، لطلاب جنسك فقط. لا أدمن ولا سوبر أدمن، ولا حذف حساب دكتور أو أدمن.</li>
+          <li><strong>👥 إدارة المستخدمين:</strong> من «المستخدمون (Google)» — كالأدمن: إدارة الطلاب والمندوبين ورفع الصلاحية إلى مندوب أو دكتور أو أدمن (إضافة مشرفين بالإيميل) وحذف طالب أو مندوب، لطلاب جنسك فقط في بيانات الطلاب. لا سوبر أدمن، ولا حذف حساب دكتور أو أدمن قائم.</li>
           <li><strong>🖨️ كشوف الحضور:</strong> من «كشوف الحضور والغياب» — يمكنك عرض الكشوفات وطباعتها. التحضير (وضع العلامات) متوقف حالياً إلا إذا فعّله الأدمن من لوحة «التحكم بالتحضير».</li>
           <li><strong>↩️ أخطأت في شيء؟</strong> المحاضرة الخطأ: احذفها من بطاقتها في المكتبة («حذف من السحابة») ثم ارفع الصحيحة. الجدول الخطأ: ألغِ نشر نطاقه من نافذة النشر ثم أعد النشر.</li>
         </ul>
@@ -28015,8 +28015,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       return { ok: true };
     }
     if (actorRole === "Admin" || actorRole === "Representative") {
-      if (["Representative", "Student", "Doctor"].indexOf(newRole) !== -1) return { ok: true };
-      return { ok: false, reason: "الأدمن والمندوب يرفعان إلى مندوب أو دكتور فقط (أو يُعيدان المندوب طالباً) — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده." };
+      if (["Representative", "Student", "Doctor", "Admin"].indexOf(newRole) !== -1) return { ok: true }; // Bundle98: add Admin, never SA
+      return { ok: false, reason: "السوبر أدمن لا يُمنح لإيميل Google — جلسة رمز فقط." };
     }
     return { ok: false, reason: "لا تملك صلاحية تغيير الصلاحيات." };
   }
@@ -28065,9 +28065,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // FIX 23 cell 68: Admin options match the server matrix —
     // Admin may ASSIGN Doctor (new/Student target) but never manage
     // an existing Doctor/Admin/SA row.
-    const roleOptions = isSA
-      ? [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"]]
-      : [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"]];
+    const roleOptions = [["Student", "🎓 طالب"], ["Representative", "🤝 مندوب"], ["Doctor", "👨‍⚕️ دكتور"], ["Admin", "🛡️ أدمن"]]; // Bundle98 Rep/Admin add Admins
     const subjects = (state.subjects || []).map(x => x.name);
     // FIX 23 cell 73: duplicate reg_id surfaced to SA/Admin with
     // exact numbers + names + groups; no silent merge, entry/results/
@@ -28120,7 +28118,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <label class="font-extrabold text-[#5B63F6] block mb-1">الاسم (يُملأ تلقائياً من القائمة)</label>
               <input id="tim-gu-name" type="text" placeholder="اسم المستخدم" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
             </div>
-            ${isRep ? `<div class="sm:col-span-2"><p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">المندوب كالأدمن هنا: يرفع إلى مندوب أو دكتور ويدير الطلاب والمندوبين — لا أدمن ولا سوبر أدمن، وطلاب جنسه فقط.</p></div>` : ""}
+            ${isRep ? `<div class="sm:col-span-2"><p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">المندوب كالأدمن هنا: يضيف مشرفين (أدمن) بالإيميل ويرفع إلى مندوب أو دكتور ويدير الطلاب والمندوبين — لا سوبر أدمن أبدًا، وطلاب جنسه فقط في بيانات الطلاب.</p></div>` : ""}
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">الصلاحية الجديدة</label>
               <select id="tim-gu-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
@@ -28208,6 +28206,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <span id="tim-gu-promote-msg" class="text-[11px] font-bold text-slate-400"></span>
               <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">💾 حفظ التعديلات</button>
             </div>
+          </form>
+          <form id="tim-gu-add-admin-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
+            <div class="sm:col-span-2"><h3 class="font-extrabold text-[#5B63F6]">🛡️ إضافة مشرف جديد بالإيميل</h3>
+            <p class="text-[11px] text-slate-500 mt-0.5">للمندوب والأدمن والمشرف العام: أدخل إيميل Google واسم المشرف، فيدخل بصلاحية أدمن. لا يمكن إضافة سوبر أدمن بالإيميل، ولا تعديل أو حذف مشرف قائم من هنا.</p></div>
+            <div><label class="font-extrabold text-[#5B63F6] block mb-1">إيميل Google للمشرف *</label>
+            <input id="tim-gu-add-admin-email" type="email" dir="ltr" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" /></div>
+            <div><label class="font-extrabold text-[#5B63F6] block mb-1">اسم المشرف *</label>
+            <input id="tim-gu-add-admin-name" type="text" required placeholder="اسم المشرف" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+            <div class="sm:col-span-2 flex flex-wrap justify-end items-center gap-2"><span id="tim-gu-add-admin-msg" class="text-[11px] font-bold text-slate-400"></span>
+            <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">🛡️ إضافة مشرف</button></div>
           </form>
           <form id="tim-gu-add-student-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
             <div class="sm:col-span-2">
@@ -28923,7 +28931,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // kept, even if the manager typed one (or the email belonged to
       // a student before). Clearing it here also clears it in the
       // cloud (timGoogleSaveUser sends linked_student_id: null).
-      if (finalRole === "Doctor" && newLink) { linkChanged = true; newLink = ""; }
+      if ((finalRole === "Doctor" || finalRole === "Admin") && newLink) { linkChanged = true; newLink = ""; } // Bundle98
       // DOCTOR-GROUPS 2026-12-07: the owner's assigned practical
       // groups (multi-select above). Only applies to a Doctor; any
       // other role keeps the stored value.
@@ -29066,6 +29074,27 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // FIX 2026-12-07: "إضافة طالب جديد" — pre-link a student by
     // Google email + رقم القيد, so his first Google sign-in opens his
     // personal page straight away (no رقم القيد prompt).
+    const addAdminForm98 = document.getElementById("tim-gu-add-admin-form");
+    if (addAdminForm98) addAdminForm98.addEventListener("submit", async e => {
+      e.preventDefault();
+      const msg98 = document.getElementById("tim-gu-add-admin-msg");
+      const setMsg98 = t => { if (msg98) msg98.textContent = t; };
+      if (["Super Admin", "Admin", "Representative"].indexOf(ui.role) === -1) { showToast("إضافة المشرفين للمندوب والأدمن والمشرف العام فقط.", "error"); return; }
+      const email98 = timGoogleNormEmail(document.getElementById("tim-gu-add-admin-email").value);
+      const name98 = (document.getElementById("tim-gu-add-admin-name").value || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email98)) { showToast("أدخل إيميل Google صحيحاً للمشرف.", "error"); return; }
+      if (!name98) { showToast("أدخل اسم المشرف.", "error"); return; }
+      const prev98 = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email98);
+      if (prev98 && ["Admin", "Doctor", "Super Admin"].indexOf(prev98.role || "") !== -1) { showToast("هذا الحساب له دور قائم (" + prev98.role + ") — لا يُعدَّل من إضافة مشرف.", "error"); return; }
+      if (!window.confirm("إضافة " + name98 + " (" + email98 + ") مشرفًا (أدمن)؟")) return;
+      setMsg98("جارٍ الحفظ في السحابة…");
+      const saved98 = await timGoogleAdminSaveUser({ email: email98, name: name98, role: "Admin", subject: "", linkedStudentId: "", group: "", active: true, jobNumber: "", doctorType: "", pracGroup: "", theoGroups: "", repScope: "" });
+      if (!saved98.ok) { setMsg98("لم يُحفظ — " + timGoogleAdminRpcErrorText(saved98.error)); showToast("تعذّرت إضافة المشرف — " + timGoogleAdminRpcErrorText(saved98.error), "error"); return; }
+      try { if (typeof logAudit === "function") logAudit("ADD_ADMIN98", email98 + " بواسطة " + ui.role); } catch (e2) {}
+      setMsg98("✅ أُضيف المشرف " + name98 + " — " + email98 + " (تم التحقق من السحابة)");
+      showToast("✅ أُضيف المشرف " + name98 + " بصلاحية أدمن.", "success");
+      renderApp();
+    });
     const addForm = document.getElementById("tim-gu-add-student-form");
     if (addForm) addForm.addEventListener("submit", async e => {
       e.preventDefault();

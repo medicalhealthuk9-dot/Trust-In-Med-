@@ -80,9 +80,9 @@ section("3. Unit — timGoogleRoleChangeAllowed (Admin→Doctor now consistent)"
   check("Admin may add Doctor", f("Admin", "Doctor").ok === true);
   check("Admin may add Representative", f("Admin", "Representative").ok === true);
   check("Admin may demote to Student", f("Admin", "Student").ok === true);
-  check("Admin may NOT add Admin", f("Admin", "Admin").ok === false);
+  check("Admin may add Admin (Bundle98)", f("Admin", "Admin").ok === true);
   check("Admin may NOT add Super Admin", f("Admin", "Super Admin").ok === false);
-  check("Rep may change role like Admin (Bundle96)", f("Representative", "Student").ok === true && f("Representative", "Doctor").ok === true && f("Representative", "Admin").ok === false);
+  check("Rep may change role like Admin (Bundle96)", f("Representative", "Student").ok === true && f("Representative", "Doctor").ok === true && f("Representative", "Admin").ok === true && f("Representative", "Super Admin").ok === false);
   check("Super Admin may add Doctor", f("Super Admin", "Doctor").ok === true);
   check("Super Admin may NOT grant Super Admin by email", f("Super Admin", "Super Admin").ok === false);
   check("empty newRole is a no-op ok", f("Admin", "").ok === true);

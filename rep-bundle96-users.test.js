@@ -16,15 +16,15 @@ test('96 cell21 list Rep: staff rows + own-gender students only, masked links/co
 });
 test('96 cell22 manage/promote Rep = Admin matrix, gender-scoped, audited',()=>{
  assert.match(app,/function timGoogleManagePermission[\s\S]{0,900}actorRole === "Admin" \|\| actorRole === "Representative"/,'manage perm Rep=Admin');
- assert.match(app,/function timGoogleRoleChangeAllowed[\s\S]{0,900}actorRole === "Admin" \|\| actorRole === "Representative"[\s\S]{0,300}\["Representative", "Student", "Doctor"\]/,'promote Rep=Admin');
+ assert.match(app,/function timGoogleRoleChangeAllowed[\s\S]{0,900}actorRole === "Admin" \|\| actorRole === "Representative"[\s\S]{0,300}\["Representative", "Student", "Doctor", "Admin"\]/,'promote Rep=Admin');
  assert.ok(!app.includes('if (clean.role !== "Student") return { ok: false, error: "forbidden" };'),'Rep save not student-only');
  assert.match(sql,/p_actor_role in \('Admin', 'Representative'\)/,'server can_manage Rep=Admin');
  assert.match(sql,/tim_google_admin_upsert[\s\S]*rep_scope_mismatch/,'upsert gender guard');
  assert.match(sql,/USER_UPSERT[\s\S]{0,200}actor/,'upsert audit with actor');
 });
-test('96 cell23 manage Admin: same ceiling, cannot make SA/Admin',()=>{
+test('96 cell23 manage Admin: same ceiling, can make Admin, never SA',()=>{
  assert.match(sql,/no_google_super_admin/,'SA never for Google email');
- assert.match(sql,/p_new_role in \('Representative', 'Student', 'Doctor'\)/,'Admin/Rep assign ceiling');
+ assert.match(sql,/p_new_role in \('Representative', 'Student', 'Doctor', 'Admin'\)/,'Admin/Rep assign ceiling');
  assert.ok(!/create or replace function public\.tim_set_role_permissions/.test(sql),'settings untouched');
  assert.ok(!/tim_colleges72|tim_batches72/.test(sql),'colleges untouched');
 });

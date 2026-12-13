@@ -19,7 +19,7 @@ begin
   if p_actor_role in ('Admin', 'Representative') then
     if p_target_role in ('Super Admin', 'Doctor', 'Admin') then return false; end if;
     if p_new_role is null then return true; end if;
-    return p_new_role in ('Representative', 'Student', 'Doctor');
+    return p_new_role in ('Representative', 'Student', 'Doctor', 'Admin');
   end if;
   return false;
 end;
