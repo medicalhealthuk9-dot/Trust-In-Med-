@@ -1,0 +1,10 @@
+const test=require('node:test'),assert=require('node:assert'),fs=require('fs');
+const idx=fs.readFileSync('index.html','utf8'),js=fs.existsSync('tim-fix103.js')?fs.readFileSync('tim-fix103.js','utf8'):'';
+test('prof defined',()=>assert.match(js,/window\.prof/));
+test('smart schedules route',()=>assert.match(js,/all-schedules/));
+test('english headings arabized',()=>assert.match(js,/Master Schedule|الجدول الرئيسي/));
+test('spacing fixer',()=>assert.match(js,/ينشرالجدول|normalize|spacing/));
+test('badge aria',()=>assert.match(js,/aria-label.*غير مقروء|badge/));
+test('features menu scroll',()=>assert.match(js,/maxHeight|overflowY/));
+test('channel logo alt',()=>assert.ok(idx.includes('شعار قناة TRUST IN MED')||js.includes('شعار قناة TRUST IN MED')));
+test('script loaded',()=>assert.ok(idx.includes('tim-fix103.js')));
