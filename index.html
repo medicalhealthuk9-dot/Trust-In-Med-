@@ -259,6 +259,13 @@
       background: rgba(30, 41, 59, 0.96);
     }
     body.tim-large-text { font-size: 112.5%; }
+    /* BUNDLE C5 accessibility: visible focus, reduced motion, targets */
+    :focus-visible { outline: 3px solid #5B63F6; outline-offset: 2px; }
+    button, [role="button"] { min-height: 36px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+    }
     /* FIX 23 cell 87: dark coverage pass — cards, modals, tables,
        coloured surfaces, text and borders (was ~6 selector groups;
        most cards stayed light with dark text on dark). */
@@ -918,7 +925,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "c0129fbd2a36";
+  const TIM_BUILD_ID = "444e4b9cea71";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -51952,7 +51959,7 @@ async function timCodesPollCheck() {
       else timB1State.data = r.data;
       timB1State.fetched = true;
       const el = document.getElementById("tim-b1-health");
-      if (el) el.innerHTML = timB1HealthInner();
+      if (el) { el.innerHTML = timB1HealthInner(); timB1Bind(); }
       return timB1State.data;
     } catch (e) {
       timB1State.data = { offline: true }; timB1State.fetched = true;
@@ -52002,6 +52009,1266 @@ async function timCodesPollCheck() {
   }
   // ============================================================ BUNDLE B1 END
 
+  // ============================================================ BUNDLE B2
+  // Rep «اليوم لمجموعتي» today board (2026-12-13, Bundle B).
+  // Top of the Rep home (master-schedule): today's lectures from
+  // the Rep's OWN published schedule scopes, absence chase list
+  // (<75%, server-scoped), pending publishes (missing own scopes),
+  // recent own lecture files + sheets, quick actions. Server:
+  // SQL #46 tim_b2_rep_today (Rep + gender scope only, scopeless
+  // refused). Before #46 the card says so — no device-local fake.
+  const timB2State = { data: null, fetching: false, fetched: false };
+  function timB2DayName(d) {
+    return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][(d || new Date()).getDay()];
+  }
+  function timB2Decision(data, role, scope) {
+    if (role !== "Representative" || (scope !== "boys" && scope !== "girls"))
+      return { show: false, state: "refused", text: "" };
+    if (!data) return { show: true, state: "loading", text: "جارٍ جلب يوم مجموعتك من السحابة…" };
+    if (data.missing) return { show: true, state: "missing",
+      text: "لوحة «اليوم لمجموعتي» غير مهيأة في السحابة بعد — يلزم تشغيل SQL #46 (tim_bundle_b2_rep_today.sql)." };
+    if (data.error) return { show: true, state: "refused",
+      text: "رفضت السحابة لوحة اليوم (" + String(data.error) + ") — للمندوب صاحب النطاق وحده." };
+    if (data.offline) return { show: true, state: "offline",
+      text: "تعذّر الوصول إلى السحابة الآن — لوحة اليوم تحتاج اتصالاً." };
+    return { show: true, state: "ok", text: "" };
+  }
+  function timB2TodayLectures(published, dayName) {
+    const out = [];
+    (Array.isArray(published) ? published : []).forEach(row => {
+      const p = row && row.payload;
+      if (!p || typeof p !== "object") return;
+      (Array.isArray(p.prac) ? p.prac : []).forEach(g => {
+        if (!g || g.day !== dayName) return;
+        (Array.isArray(g.lectures) ? g.lectures : []).forEach(l => {
+          if (l && String(l.subject || "").trim())
+            out.push({ subject: String(l.subject), doctor: String(l.doctor || ""),
+              time: String(l.startTime || ""), group: "عملي " + String(g.id) });
+        });
+      });
+      const theo = (p.theo && typeof p.theo === "object") ? p.theo : {};
+      Object.keys(theo).forEach(letter => {
+        const days = theo[letter] || {};
+        (Array.isArray(days[dayName]) ? days[dayName] : []).forEach(l => {
+          if (l && String(l.subject || "").trim())
+            out.push({ subject: String(l.subject), doctor: String(l.doctor || ""),
+              time: String(l.startTime || ""), group: "نظري " + letter });
+        });
+      });
+    });
+    return out.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+  }
+  function timB2ChaseRows(list) {
+    return (Array.isArray(list) ? list : [])
+      .map(r => {
+        const held = Number(r && r.held) || 0;
+        const attended = Number(r && r.attended) || 0;
+        return { name: String((r && r.name) || ""), reg_id: String((r && r.reg_id) || ""),
+          prac: (r && r.prac) != null ? String(r.prac) : "", held: held,
+          attended: attended, pct: held > 0 ? Math.round(attended * 100 / held) : null };
+      })
+      .filter(r => r.held > 0 && r.pct < 75)
+      .sort((a, b) => a.pct - b.pct || a.name.localeCompare(b.name));
+  }
+  function timB2Scope() {
+    try { return (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : ""; }
+    catch (e) { return ""; }
+  }
+  async function timB2Fetch(force) {
+    if (timB1Role() !== "Representative") return null;
+    if (timB2State.fetching) return timB2State.data;
+    if (timB2State.fetched && !force) return timB2State.data;
+    timB2State.fetching = true;
+    try {
+      const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+      const r = await timLfRpc("tim_b2_rep_today", { p_code: code }, 15000);
+      if (!r.ok) timB2State.data = r.kind === "missing" ? { missing: true } : { offline: true };
+      else if (!r.data || r.data.ok !== true) timB2State.data = { error: (r.data && r.data.error) || "refused" };
+      else timB2State.data = r.data;
+      timB2State.fetched = true;
+      const el = document.getElementById("tim-b2-today");
+      if (el) { el.innerHTML = timB2TodayInner(); timB2Bind(); }
+      return timB2State.data;
+    } catch (e) {
+      timB2State.data = { offline: true }; timB2State.fetched = true;
+      return timB2State.data;
+    } finally { timB2State.fetching = false; }
+  }
+  function timB2TodayInner() {
+    const scope = timB2Scope();
+    const dec = timB2Decision(timB2State.data, timB1Role(), scope);
+    const who = scope === "boys" ? "مندوب العيال — نظري B وعملي 10–19" : "مندوبة البنات — نظري A وعملي 1–9";
+    const head = '<div class="flex flex-wrap items-center justify-between gap-2">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">📅 اليوم لمجموعتي</h3>'
+      + '<button id="tim-b2-refresh" type="button" class="text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-white px-3 py-1.5 rounded-lg">↻ تحديث</button></div>'
+      + '<p class="text-[11px] text-slate-500">' + escapeHtml(who) + " — كل ما بالأسفل لنطاقك فقط، من السحابة.</p>";
+    const actions = '<div class="flex flex-wrap gap-1.5"><span class="text-[11px] font-extrabold text-slate-600 py-1.5">إجراءات سريعة:</span>'
+      + [["attendance-sheets", "📋 كشوف الحضور"], ["announcements", "📢 تعميم"], ["library", "📚 المكتبة"],
+         ["master-schedule", "🗓️ الجدول"], ["google-users", "👥 المستخدمون"]]
+        .map(a => '<button type="button" data-tim-b2-go="' + a[0] + '" class="text-[11px] font-bold bg-white border border-slate-300 hover:border-[#5B63F6] px-2.5 py-1.5 rounded-lg">' + a[1] + "</button>").join("")
+      + "</div>";
+    if (dec.state !== "ok")
+      return head + '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">'
+        + escapeHtml(dec.text) + "</p>" + actions;
+    const d = timB2State.data;
+    const today = timB2TodayLectures(d.published, timB2DayName(new Date()));
+    const chase = timB2ChaseRows(d.chase);
+    const missing = Array.isArray(d.missing_scopes) ? d.missing_scopes : [];
+    const lecRows = today.length ? today.map(l =>
+      '<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">'
+      + '<span class="font-extrabold text-slate-800">' + escapeHtml(l.subject)
+      + (l.doctor ? ' <span class="font-semibold text-slate-500">— ' + escapeHtml(l.doctor) + "</span>" : "") + "</span>"
+      + '<span class="font-bold text-[#5B63F6]">' + escapeHtml(l.group) + (l.time ? " · " + escapeHtml(l.time) : "") + "</span></div>").join("")
+      : '<p class="text-xs text-slate-500 bg-white border border-dashed border-slate-300 rounded-xl px-3 py-2">لا محاضرات في جدولك المنشور اليوم'
+        + (missing.length ? " (ونطاقات ناقصة بالأسفل قد تخفي محاضرات)" : "") + ".</p>";
+    const chaseRows = chase.length ? chase.slice(0, 20).map(r =>
+      '<div class="flex flex-wrap items-center justify-between gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 text-xs">'
+      + '<span class="font-bold text-slate-800">' + escapeHtml(r.name)
+      + ' <span class="text-slate-500 font-en">' + escapeHtml(r.reg_id) + "</span>"
+      + (r.prac ? ' <span class="text-slate-500">عملي ' + escapeHtml(r.prac) + "</span>" : "") + "</span>"
+      + '<span class="font-extrabold text-rose-700">' + r.pct + "% (" + r.attended + "/" + r.held + ")</span></div>").join("")
+      + (chase.length > 20 ? '<p class="text-[11px] text-slate-500">…و' + (chase.length - 20) + " آخرون تحت 75%.</p>" : "")
+      : '<p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">✅ لا أحد من نطاقك تحت 75% في الكشوف المحفوظة.</p>';
+    const pending = missing.length
+      ? '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">⏳ نطاقات جدول لم تُنشر بعد لنطاقك: '
+        + escapeHtml(missing.join("، ")) + " — انشرها حتى يرى الطلاب جدولهم.</p>"
+      : '<p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">✅ كل نطاقات جدولك منشورة.</p>';
+    const recent = (Array.isArray(d.lectures_recent) ? d.lectures_recent : []).slice(0, 5).map(l =>
+      '<div class="text-xs bg-white border border-slate-200 rounded-xl px-3 py-2"><span class="font-bold">'
+      + escapeHtml(l.title || l.subject || "محاضرة") + '</span> <span class="text-slate-500">'
+      + escapeHtml(l.target_group || "") + "</span></div>").join("");
+    return head + actions
+      + '<div class="grid grid-cols-3 gap-2 text-center">'
+      + '<div class="bg-white border border-slate-200 rounded-xl px-2 py-2"><div class="text-[10px] font-bold text-slate-500">طلاب نطاقك</div><div class="text-base font-extrabold">' + (Number(d.students) || 0) + "</div></div>"
+      + '<div class="bg-white border border-slate-200 rounded-xl px-2 py-2"><div class="text-[10px] font-bold text-slate-500">محاضرات اليوم</div><div class="text-base font-extrabold">' + today.length + "</div></div>"
+      + '<div class="bg-white border border-slate-200 rounded-xl px-2 py-2"><div class="text-[10px] font-bold text-slate-500">كشوف اليوم</div><div class="text-base font-extrabold">' + (Number(d.sheets_today) || 0) + "</div></div></div>"
+      + '<div class="space-y-1.5"><div class="text-xs font-extrabold text-slate-700">محاضرات اليوم في جدولك المنشور</div>' + lecRows + "</div>"
+      + '<div class="space-y-1.5"><div class="text-xs font-extrabold text-rose-700">🎯 متابعة الغياب — أقل من 75% (' + chase.length + ")</div>" + chaseRows + "</div>"
+      + pending
+      + (recent ? '<div class="space-y-1.5"><div class="text-xs font-extrabold text-slate-700">أحدث ملفات وصلت نطاقك (7 أيام)</div>' + recent + "</div>" : "");
+  }
+  function timB2TodayHtml() {
+    if (timB1Role() !== "Representative") return "";
+    const scope = timB2Scope();
+    if (scope !== "boys" && scope !== "girls") return "";
+    return '<section id="tim-b2-today" dir="rtl" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-3">'
+      + timB2TodayInner() + "</section>";
+  }
+  function timB2Bind() {
+    try {
+      const el = document.getElementById("tim-b2-today");
+      if (!el) return;
+      const btn = document.getElementById("tim-b2-refresh");
+      if (btn && !btn.dataset.timB2Bound) {
+        btn.dataset.timB2Bound = "1";
+        btn.addEventListener("click", () => { timB2State.fetched = false; timB2Fetch(true); });
+      }
+      el.querySelectorAll("[data-tim-b2-go]").forEach(b => {
+        if (b.dataset.timB2Bound) return;
+        b.dataset.timB2Bound = "1";
+        b.addEventListener("click", () => {
+          try { ui.activeView = b.getAttribute("data-tim-b2-go"); renderApp(); } catch (e) {}
+        });
+      });
+      if (!timB2State.fetched && !timB2State.fetching) timB2Fetch(false);
+    } catch (e) {}
+  }
+  // ============================================================ BUNDLE B2 END
+
+  // ============================================================ BUNDLE B3
+  // Doctor tools (2026-12-13, Bundle B): my lectures timeline with
+  // aggregate opens (unique devices unknown — not stored, said
+  // honestly), and smart attendance clone: pick one of my sheets,
+  // clone structure only or pre-mark yesterday's absent, complete
+  // every mark, save through the EXISTING timAttSaveSheetRpc so
+  // completeness + doctor lock rules apply unchanged. Server:
+  // SQL #47 (bound doctor only; shared Doctor code refused).
+  const timB3State = { data: null, fetching: false, fetched: false,
+    draft: null, draftMsg: "", busy: false, lectureKey: "", date: "" };
+  function timB3Bound() {
+    try { return !!(typeof timBoundDoctor === "function" && timBoundDoctor()); }
+    catch (e) { return false; }
+  }
+  function timB3Decision(data, role, bound) {
+    if (role !== "Doctor" || !bound) return { show: false, state: "refused", text: "" };
+    if (!data) return { show: true, state: "loading", text: "جارٍ جلب محاضراتك من السحابة…" };
+    if (data.missing) return { show: true, state: "missing",
+      text: "أدوات الدكتور غير مهيأة في السحابة بعد — يلزم تشغيل SQL #47 (tim_bundle_b3_doctor_tools.sql)." };
+    if (data.error) return { show: true, state: "refused",
+      text: "رفضت السحابة أدوات الدكتور (" + String(data.error) + ") — للدكتور المعرَّف برقم الوظيفة وحده." };
+    if (data.offline) return { show: true, state: "offline",
+      text: "تعذّر الوصول إلى السحابة الآن — أدوات الدكتور تحتاج اتصالاً." };
+    return { show: true, state: "ok", text: "" };
+  }
+  function timB3TimelineRows(list) {
+    return (Array.isArray(list) ? list : []).map(l => ({
+      id: String((l && l.id) || ""), subject: String((l && l.subject) || ""),
+      title: String((l && l.title) || ""), target: String((l && l.target_group) || ""),
+      createdAt: (l && l.created_at) || null,
+      opens: Number(l && l.opens) || 0,
+      uniqueDevices: (l && l.unique_devices) == null ? null : Number(l.unique_devices),
+      expired: !!(l && l.expired)
+    })).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  }
+  function timB3DraftMarks(roster, absentKeys, mode) {
+    const absent = {};
+    if (mode === "absent_yesterday")
+      (Array.isArray(absentKeys) ? absentKeys : []).forEach(k => { absent[String(k)] = 1; });
+    return (Array.isArray(roster) ? roster : []).map(r => ({
+      key: String((r && r.key) || ""), name: String((r && r.name) || ""),
+      reg_id: String((r && r.reg_id) || ""),
+      mark: absent[String((r && r.key) || "")] ? "absent" : ""
+    })).filter(m => m.key);
+  }
+  function timB3DraftValid(marks, lectureKey, date) {
+    const errors = [];
+    const list = Array.isArray(marks) ? marks : [];
+    if (!list.length) errors.push("empty");
+    if (list.some(m => m.mark !== "present" && m.mark !== "absent")) errors.push("unmarked");
+    if (!/^L[0-9]{1,3}$/i.test(String(lectureKey || "").trim())) errors.push("lecture_key");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || "").trim())) errors.push("date");
+    return { ok: errors.length === 0, errors: errors };
+  }
+  async function timB3Fetch(force) {
+    if (timB1Role() !== "Doctor" || !timB3Bound()) return null;
+    if (timB3State.fetching) return timB3State.data;
+    if (timB3State.fetched && !force) return timB3State.data;
+    timB3State.fetching = true;
+    try {
+      const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+      const r = await timLfRpc("tim_b3_doctor_timeline", { p_code: code }, 15000);
+      if (!r.ok) timB3State.data = r.kind === "missing" ? { missing: true } : { offline: true };
+      else if (!r.data || r.data.ok !== true) timB3State.data = { error: (r.data && r.data.error) || "refused" };
+      else timB3State.data = r.data;
+      timB3State.fetched = true;
+      const el = document.getElementById("tim-b3-doctor");
+      if (el) { el.innerHTML = timB3DoctorInner(); timB3Bind(); }
+      return timB3State.data;
+    } catch (e) {
+      timB3State.data = { offline: true }; timB3State.fetched = true;
+      return timB3State.data;
+    } finally { timB3State.fetching = false; }
+  }
+  async function timB3CloneFetch(sheetId, mode) {
+    const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+    const r = await timLfRpc("tim_b3_clone_draft",
+      { p_code: code, p_sheet_id: sheetId, p_mode: mode }, 15000);
+    if (!r.ok) return { ok: false, kind: r.kind, error: r.error };
+    if (!r.data || r.data.ok !== true)
+      return { ok: false, kind: "rejected", error: (r.data && r.data.error) || "refused" };
+    return { ok: true, data: r.data };
+  }
+  async function timB3DraftSave() {
+    const d = timB3State.draft;
+    if (!d || timB3State.busy) return;
+    const keyEl = document.getElementById("tim-b3-lecture-key");
+    const dateEl = document.getElementById("tim-b3-date");
+    const lectureKey = keyEl ? String(keyEl.value || "").trim().toUpperCase() : "";
+    const date = dateEl ? String(dateEl.value || "").trim() : "";
+    const v = timB3DraftValid(d.marks, lectureKey, date);
+    if (!v.ok) {
+      timB3State.draftMsg = v.errors.includes("unmarked")
+        ? "علّم كل طالب حاضراً أو غائباً أولاً — الكشف الناقص لا يُحفظ ولا يُقفل."
+        : "أكمل رقم المحاضرة (مثل L3) وتاريخ اليوم أولاً.";
+      timB3Rerender(); return;
+    }
+    timB3State.busy = true; timB3State.draftMsg = "جارٍ الحفظ في السحابة…"; timB3Rerender();
+    try {
+      const sheet = { subject: d.source.subject, kind: d.source.kind,
+        grp: d.source.grp, lectureKey: lectureKey, date: date };
+      const payload = { sessionDate: date,
+        present: d.marks.filter(m => m.mark === "present").map(m => m.key),
+        absent: d.marks.filter(m => m.mark === "absent").map(m => m.key) };
+      const code = (typeof timAttStaffCode === "function") ? timAttStaffCode() : "";
+      const res = await timAttSaveSheetRpc(code, sheet, payload);
+      timB3State.busy = false;
+      if (res && res.ok) {
+        timB3State.draft = null;
+        timB3State.draftMsg = "✅ حُفظ الكشف في السحابة وقُفل عليك كالمعتاد — التصحيح بعده للإدارة.";
+        timB3State.fetched = false; timB3Fetch(true);
+      } else {
+        timB3State.draftMsg = "لم يُحفظ: " + String((res && res.error) || "رفض الخادم الحفظ.")
+          + " — مسودتك باقية كما هي.";
+      }
+    } catch (e) {
+      timB3State.busy = false;
+      timB3State.draftMsg = "لم يُحفظ — تعذّر الاتصال بالسحابة، ومسودتك باقية.";
+    }
+    timB3Rerender();
+  }
+  function timB3CaptureInputs() {
+    try {
+      const k = document.getElementById("tim-b3-lecture-key");
+      const dEl = document.getElementById("tim-b3-date");
+      if (k) timB3State.lectureKey = String(k.value || "");
+      if (dEl) timB3State.date = String(dEl.value || "");
+    } catch (e) {}
+  }
+  function timB3Rerender() {
+    timB3CaptureInputs();
+    const el = document.getElementById("tim-b3-doctor");
+    if (el) { el.innerHTML = timB3DoctorInner(); timB3Bind(); }
+  }
+  function timB3DoctorInner() {
+    const dec = timB3Decision(timB3State.data, timB1Role(), timB3Bound());
+    const head = '<div class="flex flex-wrap items-center justify-between gap-2">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">🩺 أدواتي — محاضراتي والحضور الذكي</h3>'
+      + '<button id="tim-b3-refresh" type="button" class="text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-white px-3 py-1.5 rounded-lg">↻ تحديث</button></div>';
+    if (dec.state !== "ok")
+      return head + '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">'
+        + escapeHtml(dec.text) + "</p>";
+    const d = timB3State.data;
+    const rows = timB3TimelineRows(d.lectures);
+    const lec = rows.length ? rows.slice(0, 15).map(l =>
+      '<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">'
+      + '<span class="font-bold text-slate-800">' + escapeHtml(l.title || l.subject || "محاضرة")
+      + ' <span class="text-slate-500">' + escapeHtml(l.target) + "</span>"
+      + (l.expired ? ' <span class="text-amber-700 font-bold">خارج 48 ساعة</span>' : "") + "</span>"
+      + '<span class="font-extrabold text-[#5B63F6]">👁️ فتحات: ' + l.opens
+      + (l.uniqueDevices == null ? ' <span class="text-slate-400 font-semibold">(أجهزة فريدة: غير معروف)</span>'
+                                 : " · أجهزة: " + l.uniqueDevices) + "</span></div>").join("")
+      : '<p class="text-xs text-slate-500 bg-white border border-dashed border-slate-300 rounded-xl px-3 py-2">لا محاضرات مرفوعة باسمك بعد.</p>';
+    const sheets = Array.isArray(d.sheets) ? d.sheets : [];
+    const sheetOpts = sheets.map(s =>
+      '<option value="' + escapeHtml(s.id) + '">' + escapeHtml(s.subject) + " — "
+      + (s.kind === "theo" ? "نظري " : "عملي ") + escapeHtml(s.grp) + " · "
+      + escapeHtml(s.lecture_key) + " · " + escapeHtml(s.session_date) + "</option>").join("");
+    const cloneBox = sheets.length
+      ? '<div class="space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-3">'
+        + '<div class="text-xs font-extrabold text-slate-700">⚡ استنساخ كشف حضور ذكي</div>'
+        + '<select id="tim-b3-source" class="w-full text-xs border border-slate-300 rounded-lg px-2 py-2 bg-white">' + sheetOpts + "</select>"
+        + '<div class="flex flex-wrap gap-1.5">'
+        + '<button type="button" data-tim-b3-clone="structure" class="text-[11px] font-bold bg-white border border-slate-300 px-3 py-2 rounded-lg">هيكل فقط (بلا علامات)</button>'
+        + '<button type="button" data-tim-b3-clone="absent_yesterday" class="text-[11px] font-bold bg-white border border-slate-300 px-3 py-2 rounded-lg">غائبو الأمس مُعلَّمون غياباً</button></div>'
+        + '<p class="text-[10.5px] text-slate-500 leading-relaxed">الاستنساخ مسودة فقط — لا يُحفظ شيء حتى تعلّم كل طالب وتحفظ بنفسك، وقاعدة القفل كما هي: الكشف المحفوظ مقفل عليك وتصحيحه للإدارة.</p></div>'
+      : '<p class="text-xs text-slate-500 bg-white border border-dashed border-slate-300 rounded-xl px-3 py-2">لا كشوف حضور محفوظة باسمك بعد للاستنساخ منها.</p>';
+    let draftHtml = "";
+    const dr = timB3State.draft;
+    if (dr) {
+      const today = new Date().toISOString().slice(0, 10);
+      draftHtml = '<div class="space-y-2 bg-indigo-50 border border-indigo-200 rounded-xl p-3">'
+        + '<div class="text-xs font-extrabold text-indigo-800">مسودة كشف جديد — ' + escapeHtml(dr.source.subject)
+        + " · " + (dr.source.kind === "theo" ? "نظري " : "عملي ") + escapeHtml(dr.source.grp) + "</div>"
+        + '<div class="flex flex-wrap gap-2 items-center text-xs">'
+        + '<label class="font-bold">رقم المحاضرة <input id="tim-b3-lecture-key" dir="ltr" placeholder="L3" value="' + escapeHtml(timB3State.lectureKey || "") + '" class="border border-slate-300 rounded-lg px-2 py-1.5 w-20 bg-white" /></label>'
+        + '<label class="font-bold">التاريخ <input id="tim-b3-date" type="date" value="' + escapeHtml(timB3State.date || today) + '" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white" /></label>'
+        + '<button type="button" id="tim-b3-all-present" class="text-[11px] font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">الكل حاضر ثم الاستثناءات</button></div>'
+        + '<div class="space-y-1 max-h-72 overflow-y-auto">'
+        + dr.marks.map((m, i) =>
+          '<div class="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">'
+          + '<span class="font-semibold">' + escapeHtml(m.name) + "</span>"
+          + '<span class="flex gap-1">'
+          + '<button type="button" data-tim-b3-mark="' + i + ':present" class="px-2.5 py-1 rounded-lg font-bold '
+          + (m.mark === "present" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600") + '">حاضر</button>'
+          + '<button type="button" data-tim-b3-mark="' + i + ':absent" class="px-2.5 py-1 rounded-lg font-bold '
+          + (m.mark === "absent" ? "bg-rose-600 text-white" : "bg-slate-100 text-slate-600") + '">غائب</button>'
+          + "</span></div>").join("")
+        + "</div>"
+        + '<div class="flex flex-wrap gap-1.5">'
+        + '<button type="button" id="tim-b3-save" class="text-xs font-extrabold bg-[#5B63F6] text-white px-4 py-2 rounded-lg"'
+        + (timB3State.busy ? " disabled" : "") + ">💾 حفظ الكشف في السحابة</button>"
+        + '<button type="button" id="tim-b3-discard" class="text-xs font-bold bg-white border border-slate-300 px-3 py-2 rounded-lg">إلغاء المسودة</button></div></div>';
+    }
+    return head
+      + '<div class="space-y-1.5"><div class="text-xs font-extrabold text-slate-700">📚 محاضراتي — الخط الزمني والفتحات</div>' + lec + "</div>"
+      + cloneBox + draftHtml
+      + (timB3State.draftMsg ? '<p class="text-xs font-bold text-slate-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">'
+          + escapeHtml(timB3State.draftMsg) + "</p>" : "");
+  }
+  function timB3DoctorHtml() {
+    if (timB1Role() !== "Doctor" || !timB3Bound()) return "";
+    return '<section id="tim-b3-doctor" dir="rtl" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-3">'
+      + timB3DoctorInner() + "</section>";
+  }
+  function timB3Bind() {
+    try {
+      const el = document.getElementById("tim-b3-doctor");
+      if (!el) return;
+      const btn = document.getElementById("tim-b3-refresh");
+      if (btn && !btn.dataset.timB3Bound) {
+        btn.dataset.timB3Bound = "1";
+        btn.addEventListener("click", () => { timB3State.fetched = false; timB3Fetch(true); });
+      }
+      el.querySelectorAll("[data-tim-b3-clone]").forEach(b => {
+        if (b.dataset.timB3Bound) return;
+        b.dataset.timB3Bound = "1";
+        b.addEventListener("click", async () => {
+          const sel = document.getElementById("tim-b3-source");
+          if (!sel || !sel.value) return;
+          timB3State.draftMsg = "جارٍ تجهيز المسودة من السحابة…"; timB3Rerender();
+          const r = await timB3CloneFetch(sel.value, b.getAttribute("data-tim-b3-clone"));
+          if (r.ok) {
+            timB3State.draft = { source: r.data.source,
+              marks: timB3DraftMarks(r.data.roster, r.data.absent_keys, r.data.mode) };
+            timB3State.draftMsg = "المسودة جاهزة — علّم كل طالب ثم احفظ. لم يُحفظ شيء بعد.";
+          } else {
+            timB3State.draftMsg = r.kind === "missing"
+              ? "الاستنساخ غير مهيأ في السحابة بعد — يلزم تشغيل SQL #47."
+              : "تعذّر الاستنساخ: " + String(r.error || "رفض الخادم.");
+          }
+          timB3Rerender();
+        });
+      });
+      el.querySelectorAll("[data-tim-b3-mark]").forEach(b => {
+        if (b.dataset.timB3Bound) return;
+        b.dataset.timB3Bound = "1";
+        b.addEventListener("click", () => {
+          const parts = String(b.getAttribute("data-tim-b3-mark")).split(":");
+          const i = Number(parts[0]);
+          if (timB3State.draft && timB3State.draft.marks[i]) {
+            timB3State.draft.marks[i].mark = parts[1];
+            timB3Rerender();
+          }
+        });
+      });
+      const all = document.getElementById("tim-b3-all-present");
+      if (all && !all.dataset.timB3Bound) {
+        all.dataset.timB3Bound = "1";
+        all.addEventListener("click", () => {
+          if (timB3State.draft) timB3State.draft.marks.forEach(m => { if (!m.mark) m.mark = "present"; });
+          timB3Rerender();
+        });
+      }
+      const save = document.getElementById("tim-b3-save");
+      if (save && !save.dataset.timB3Bound) {
+        save.dataset.timB3Bound = "1";
+        save.addEventListener("click", () => timB3DraftSave());
+      }
+      const disc = document.getElementById("tim-b3-discard");
+      if (disc && !disc.dataset.timB3Bound) {
+        disc.dataset.timB3Bound = "1";
+        disc.addEventListener("click", () => {
+          timB3State.draft = null; timB3State.draftMsg = "أُلغيت المسودة — لم يُحفظ شيء.";
+          timB3Rerender();
+        });
+      }
+      if (!timB3State.fetched && !timB3State.fetching) timB3Fetch(false);
+    } catch (e) {}
+  }
+  // ============================================================ BUNDLE B3 END
+
+  // ============================================================ BUNDLE B4
+  // SA cloud backup + restore dry-run + staff report archive
+  // (2026-12-13, Bundle B). Backup card in Settings (SA only):
+  // export one JSON envelope from the cloud (no hashes, no
+  // lecture file bytes — metadata only, said plainly), dry-run a
+  // backup file (preview counts, writes NOTHING), last export /
+  // dry-run status. Archive card in Reports (SA/Admin all, Rep
+  // own gender only, never student-visible, not the Vault).
+  // Server: SQL #48. Before #48 both cards say so honestly.
+  const timB4State = { status: null, fetching: false, fetched: false,
+    msg: "", dry: null, archive: null, archFetching: false, archFetched: false,
+    archMsg: "", archBody: null };
+  function timB4BackupDecision(data, role) {
+    if (role !== "Super Admin") return { show: false, state: "refused", text: "" };
+    if (data && data.missing) return { show: true, state: "missing",
+      text: "النسخة السحابية والأرشيف غير مهيأة بعد — يلزم تشغيل SQL #48 (tim_bundle_b4_backup_archive.sql)." };
+    if (data && data.offline) return { show: true, state: "offline",
+      text: "تعذّر الوصول إلى السحابة الآن." };
+    return { show: true, state: "ok", text: "" };
+  }
+  function timB4ArchiveDecision(role, scope) {
+    if (role === "Super Admin" || role === "Admin") return { show: true, scope: "all" };
+    if (role === "Representative" && (scope === "boys" || scope === "girls"))
+      return { show: true, scope: scope };
+    return { show: false, scope: "" };
+  }
+  function timB4BackupShape(obj) {
+    const errors = [];
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, errors: ["not_object"] };
+    if (obj.app !== "trust-in-med" || obj.kind !== "cloud-backup") errors.push("envelope");
+    if (!obj.data || typeof obj.data !== "object" || Array.isArray(obj.data)) errors.push("data");
+    else {
+      Object.keys(obj.data).forEach(k => {
+        if (!Array.isArray(obj.data[k])) errors.push("table_" + k);
+      });
+      const text = JSON.stringify(obj.data);
+      if (/personal_code_hash|code_hash|data_base64/.test(text)) errors.push("secrets_or_file_bytes");
+    }
+    return { ok: errors.length === 0, errors: errors };
+  }
+  function timB4DryRunRows(dry) {
+    const list = dry && Array.isArray(dry.preview) ? dry.preview : [];
+    return list.map(r => {
+      const inFile = Number(r && r.in_file) || 0;
+      const current = Number(r && r.current) || 0;
+      return { table: String((r && r.table) || ""), inFile: inFile,
+        current: current, delta: inFile - current };
+    });
+  }
+  async function timB4Rpc(name, args) {
+    const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+    const r = await timLfRpc(name, Object.assign({ p_code: code }, args || {}), 30000);
+    if (!r.ok) return r;
+    if (!r.data || r.data.ok !== true)
+      return { ok: false, kind: "rejected", error: (r.data && r.data.error) || "refused" };
+    return { ok: true, data: r.data };
+  }
+  async function timB4FetchStatus(force) {
+    if (timB1Role() !== "Super Admin") return null;
+    if (timB4State.fetching) return timB4State.status;
+    if (timB4State.fetched && !force) return timB4State.status;
+    timB4State.fetching = true;
+    try {
+      const r = await timB4Rpc("tim_b4_backup_status", {});
+      timB4State.status = r.ok ? r.data
+        : (r.kind === "missing" ? { missing: true } : { offline: true });
+      timB4State.fetched = true;
+      const el = document.getElementById("tim-b4-backup");
+      if (el) { el.innerHTML = timB4BackupInner(); timB4Bind(); }
+      return timB4State.status;
+    } finally { timB4State.fetching = false; }
+  }
+  async function timB4Export() {
+    timB4State.msg = "جارٍ تصدير النسخة من السحابة…"; timB4RerenderBackup();
+    const r = await timB4Rpc("tim_b4_backup_export", {});
+    if (!r.ok) {
+      timB4State.msg = r.kind === "missing"
+        ? "التصدير غير مهيأ بعد — يلزم تشغيل SQL #48."
+        : "تعذّر التصدير: " + String(r.error || "رفض الخادم.");
+      timB4RerenderBackup(); return;
+    }
+    const blob = new Blob([JSON.stringify(r.data, null, 2)], { type: "application/json" });
+    const name = "TRUST_IN_MED_Cloud_Backup_" + new Date().toISOString().slice(0, 10) + ".json";
+    let how = "";
+    try { how = await timShareOrDownload20(blob, name, "نسخة سحابية — Trust in Med"); }
+    catch (e) { how = "failed"; }
+    timB4State.msg = how === "cancelled"
+      ? "أُلغي حفظ الملف — النسخة صُدّرت من السحابة لكن لم تُحفظ على جهازك."
+      : "✅ صُدّرت النسخة السحابية وحُفظت (" + name + "). بلا رموز وبلا ملفات محاضرات — بيانات وصفية فقط.";
+    timB4State.fetched = false; timB4FetchStatus(true);
+    timB4RerenderBackup();
+  }
+  async function timB4DryRun(file) {
+    if (!file) return;
+    let parsed = null;
+    try { parsed = JSON.parse(await file.text()); } catch (e) { parsed = null; }
+    const shape = timB4BackupShape(parsed);
+    if (!shape.ok) {
+      timB4State.dry = null;
+      timB4State.msg = "هذا الملف ليس نسخة سحابية صالحة (" + shape.errors.join("، ") + ") — لم يُرسل شيء.";
+      timB4RerenderBackup(); return;
+    }
+    timB4State.msg = "جارٍ فحص النسخة في السحابة (تجربة جافة — لا يكتب شيئاً)…";
+    timB4RerenderBackup();
+    const r = await timB4Rpc("tim_b4_restore_dry_run", { p_backup: parsed });
+    if (!r.ok) {
+      timB4State.dry = null;
+      timB4State.msg = r.kind === "missing"
+        ? "التجربة الجافة غير مهيأة بعد — يلزم تشغيل SQL #48."
+        : "رفضت السحابة الفحص: " + String(r.error || "");
+    } else {
+      timB4State.dry = r.data;
+      timB4State.msg = "✅ اكتملت التجربة الجافة — لم يُكتب أي شيء في جداول التطبيق (writes=0)."
+        + (r.data.checksum_ok === true ? " البصمة سليمة ✓"
+           : r.data.checksum_ok === false ? " ⚠️ البصمة لا تطابق — الملف معدَّل أو تالف."
+           : " لا بصمة في الملف للتحقق منها.");
+      timB4State.fetched = false; timB4FetchStatus(true);
+    }
+    timB4RerenderBackup();
+  }
+  function timB4RerenderBackup() {
+    const el = document.getElementById("tim-b4-backup");
+    if (el) { el.innerHTML = timB4BackupInner(); timB4Bind(); }
+  }
+  function timB4BackupInner() {
+    const dec = timB4BackupDecision(timB4State.status, timB1Role());
+    const head = '<h3 class="text-sm font-extrabold text-[#5B63F6]">💾 النسخة السحابية وتجربة الاستعادة — السوبر أدمن</h3>';
+    if (dec.state === "missing" || dec.state === "offline")
+      return head + '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">'
+        + escapeHtml(dec.text) + "</p>";
+    const st = timB4State.status || {};
+    const lastExport = st.last_export && st.last_export.at ? timB1FmtWhen(st.last_export.at) : "لا يوجد بعد";
+    const lastDry = st.last_dry_run && st.last_dry_run.at ? timB1FmtWhen(st.last_dry_run.at) : "لا يوجد بعد";
+    const dryRows = timB4DryRunRows(timB4State.dry);
+    const dryHtml = dryRows.length
+      ? '<div class="space-y-1"><div class="text-xs font-extrabold text-slate-700">معاينة التجربة الجافة — في الملف مقابل السحابة الآن</div>'
+        + dryRows.map(r => '<div class="flex justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs">'
+            + '<span class="font-en font-bold">' + escapeHtml(r.table) + "</span>"
+            + "<span>في الملف: <strong>" + r.inFile + "</strong> · الآن: <strong>" + r.current + "</strong> · الفرق: <strong>"
+            + (r.delta > 0 ? "+" : "") + r.delta + "</strong></span></div>").join("")
+        + '<p class="text-[10.5px] text-slate-500">هذه معاينة فقط — الاستعادة الفعلية قرار يدوي منفصل، والتجربة لا يكتب أي شيء.</p></div>'
+      : "";
+    return head
+      + '<p class="text-[11px] text-slate-500 leading-relaxed">تصدير واحد JSON من السحابة: الطلاب والحسابات والجدول والتعاميم وكشوف الحضور والنتائج — <strong>بلا رموز أو بصمات رموز، وبلا ملفات المحاضرات نفسها</strong> (بياناتها الوصفية فقط). تجربة الاستعادة تفحص ملفاً وتعرض ما سيتغير، و<strong>لا يكتب</strong> أي شيء.</p>'
+      + '<div class="flex flex-wrap gap-2 items-center">'
+      + '<button id="tim-b4-export" type="button" class="text-xs font-extrabold bg-[#5B63F6] text-white px-4 py-2 rounded-lg">⬇️ تصدير نسخة سحابية (JSON)</button>'
+      + '<label class="text-xs font-bold bg-white border border-slate-300 px-3 py-2 rounded-lg cursor-pointer">🧪 تجربة استعادة جافة<input id="tim-b4-dry-file" type="file" accept=".json,application/json" class="hidden" /></label></div>'
+      + '<p class="text-[11px] text-slate-600">آخر تصدير: <strong>' + escapeHtml(lastExport)
+      + "</strong> · آخر تجربة جافة: <strong>" + escapeHtml(lastDry)
+      + "</strong> · تقارير مؤرشفة: <strong>" + (Number(st.archive_rows) || 0) + "</strong></p>"
+      + dryHtml
+      + (timB4State.msg ? '<p class="text-xs font-bold text-slate-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">'
+          + escapeHtml(timB4State.msg) + "</p>" : "");
+  }
+  function timB4BackupHtml() {
+    if (timB1Role() !== "Super Admin") return "";
+    return '<section id="tim-b4-backup" dir="rtl" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-3">'
+      + timB4BackupInner() + "</section>";
+  }
+  async function timB4ArchiveFetch(force) {
+    const dec = timB4ArchiveDecision(timB1Role(), timB2Scope());
+    if (!dec.show) return null;
+    if (timB4State.archFetching) return timB4State.archive;
+    if (timB4State.archFetched && !force) return timB4State.archive;
+    timB4State.archFetching = true;
+    try {
+      const r = await timB4Rpc("tim_b4_archive_list", {});
+      timB4State.archive = r.ok ? r.data
+        : (r.kind === "missing" ? { missing: true } : { offline: true });
+      timB4State.archFetched = true;
+      const el = document.getElementById("tim-b4-archive");
+      if (el) { el.innerHTML = timB4ArchiveInner(); timB4Bind(); }
+      return timB4State.archive;
+    } finally { timB4State.archFetching = false; }
+  }
+  function timB4ArchiveInner() {
+    const dec = timB4ArchiveDecision(timB1Role(), timB2Scope());
+    const head = '<h3 class="text-sm font-extrabold text-[#5B63F6]">🗄️ أرشيف تقارير الطاقم</h3>'
+      + '<p class="text-[11px] text-slate-500">تقارير الحضور والغياب بأسماء وأرقام قيد تُحفظ هنا للطاقم فقط — <strong>لا يراه الطلاب</strong> أبداً، وليس في خزنة الدفعة. '
+      + (dec.scope === "all" ? "ترى كل النطاقات." : "ترى نطاقك فقط.") + "</p>";
+    const a = timB4State.archive;
+    if (!a) return head + '<p class="text-xs text-slate-500">جارٍ جلب الأرشيف من السحابة…</p>';
+    if (a.missing) return head + '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">الأرشيف غير مهيأ في السحابة بعد — يلزم تشغيل SQL #48 (tim_bundle_b4_backup_archive.sql).</p>';
+    if (a.offline) return head + '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">تعذّر الوصول إلى السحابة الآن.</p>';
+    const items = Array.isArray(a.items) ? a.items : [];
+    const scopeOpts = dec.scope === "all"
+      ? '<option value="all">الكل</option><option value="boys">العيال</option><option value="girls">البنات</option>'
+      : '<option value="' + dec.scope + '">' + (dec.scope === "boys" ? "العيال (نطاقي)" : "البنات (نطاقي)") + "</option>";
+    const rows = items.length ? items.map(it =>
+      '<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">'
+      + '<span class="font-bold">' + escapeHtml(it.title)
+      + ' <span class="text-slate-500">(' + escapeHtml(it.scope === "all" ? "الكل" : it.scope === "boys" ? "العيال" : "البنات")
+      + " · " + escapeHtml(timB1FmtWhen(it.created_at)) + ")</span></span>"
+      + '<span class="flex gap-1"><button type="button" data-tim-b4-open="' + escapeHtml(it.id)
+      + '" class="px-2.5 py-1 rounded-lg font-bold bg-slate-100">فتح</button>'
+      + '<button type="button" data-tim-b4-del="' + escapeHtml(it.id)
+      + '" class="px-2.5 py-1 rounded-lg font-bold bg-rose-50 text-rose-700">حذف</button></span></div>').join("")
+      : '<p class="text-xs text-slate-500 bg-white border border-dashed border-slate-300 rounded-xl px-3 py-2">لا تقارير مؤرشفة في نطاقك بعد.</p>';
+    return head
+      + '<div class="space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-3">'
+      + '<div class="flex flex-wrap gap-2"><input id="tim-b4-arch-title" placeholder="عنوان التقرير" class="flex-1 min-w-[160px] text-xs border border-slate-300 rounded-lg px-2 py-2 bg-white" />'
+      + '<select id="tim-b4-arch-scope" class="text-xs border border-slate-300 rounded-lg px-2 py-2 bg-white">' + scopeOpts + "</select></div>"
+      + '<textarea id="tim-b4-arch-body" rows="4" placeholder="الصق نص التقرير هنا…" class="w-full text-xs border border-slate-300 rounded-lg px-2 py-2 bg-white"></textarea>'
+      + '<button id="tim-b4-arch-save" type="button" class="text-xs font-extrabold bg-[#5B63F6] text-white px-4 py-2 rounded-lg">حفظ في الأرشيف السحابي</button></div>'
+      + '<div class="space-y-1.5">' + rows + "</div>"
+      + (timB4State.archBody ? '<div class="bg-white border border-slate-300 rounded-xl p-3 space-y-2">'
+          + '<div class="text-xs font-extrabold">' + escapeHtml(timB4State.archBody.title || "") + "</div>"
+          + '<pre dir="rtl" class="text-xs whitespace-pre-wrap break-words max-h-80 overflow-y-auto">'
+          + escapeHtml(timB4State.archBody.body || "") + "</pre></div>" : "")
+      + (timB4State.archMsg ? '<p class="text-xs font-bold text-slate-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">'
+          + escapeHtml(timB4State.archMsg) + "</p>" : "");
+  }
+  function timB4ArchiveHtml() {
+    const dec = timB4ArchiveDecision(timB1Role(), timB2Scope());
+    if (!dec.show) return "";
+    return '<section id="tim-b4-archive" dir="rtl" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-3">'
+      + timB4ArchiveInner() + "</section>";
+  }
+  function timB4RerenderArchive() {
+    const el = document.getElementById("tim-b4-archive");
+    if (el) { el.innerHTML = timB4ArchiveInner(); timB4Bind(); }
+  }
+  function timB4Bind() {
+    try {
+      const exp = document.getElementById("tim-b4-export");
+      if (exp && !exp.dataset.timB4Bound) {
+        exp.dataset.timB4Bound = "1";
+        exp.addEventListener("click", () => timB4Export());
+      }
+      const dry = document.getElementById("tim-b4-dry-file");
+      if (dry && !dry.dataset.timB4Bound) {
+        dry.dataset.timB4Bound = "1";
+        dry.addEventListener("change", () => { if (dry.files && dry.files[0]) timB4DryRun(dry.files[0]); });
+      }
+      if (document.getElementById("tim-b4-backup")
+          && !timB4State.fetched && !timB4State.fetching) timB4FetchStatus(false);
+      const save = document.getElementById("tim-b4-arch-save");
+      if (save && !save.dataset.timB4Bound) {
+        save.dataset.timB4Bound = "1";
+        save.addEventListener("click", async () => {
+          const title = (document.getElementById("tim-b4-arch-title") || {}).value || "";
+          const scope = (document.getElementById("tim-b4-arch-scope") || {}).value || "";
+          const body = (document.getElementById("tim-b4-arch-body") || {}).value || "";
+          if (!String(title).trim() || !String(body).trim()) {
+            timB4State.archMsg = "اكتب عنواناً ونص التقرير أولاً."; timB4RerenderArchive(); return;
+          }
+          const r = await timB4Rpc("tim_b4_archive_save",
+            { p_title: title, p_scope: scope, p_body: body });
+          timB4State.archMsg = r.ok ? "✅ حُفظ التقرير في أرشيف الطاقم السحابي."
+            : r.kind === "missing" ? "الأرشيف غير مهيأ بعد — يلزم تشغيل SQL #48."
+            : "لم يُحفظ: " + String(r.error || "رفض الخادم.");
+          if (r.ok) { timB4State.archFetched = false; timB4ArchiveFetch(true); }
+          timB4RerenderArchive();
+        });
+      }
+      document.querySelectorAll("[data-tim-b4-open]").forEach(b => {
+        if (b.dataset.timB4Bound) return;
+        b.dataset.timB4Bound = "1";
+        b.addEventListener("click", async () => {
+          const r = await timB4Rpc("tim_b4_archive_get", { p_id: b.getAttribute("data-tim-b4-open") });
+          timB4State.archBody = r.ok ? r.data : null;
+          timB4State.archMsg = r.ok ? "" : "تعذّر فتح التقرير: " + String(r.error || "");
+          timB4RerenderArchive();
+        });
+      });
+      document.querySelectorAll("[data-tim-b4-del]").forEach(b => {
+        if (b.dataset.timB4Bound) return;
+        b.dataset.timB4Bound = "1";
+        b.addEventListener("click", async () => {
+          const r = await timB4Rpc("tim_b4_archive_delete", { p_id: b.getAttribute("data-tim-b4-del") });
+          timB4State.archMsg = r.ok ? "حُذف التقرير من الأرشيف."
+            : "لم يُحذف: " + String(r.error || "رفض الخادم.");
+          if (r.ok) { timB4State.archBody = null; timB4State.archFetched = false; timB4ArchiveFetch(true); }
+          timB4RerenderArchive();
+        });
+      });
+      if (document.getElementById("tim-b4-archive")
+          && !timB4State.archFetched && !timB4State.archFetching) timB4ArchiveFetch(false);
+    } catch (e) {}
+  }
+  // ============================================================ BUNDLE B4 END
+
+  // ============================================================ BUNDLE B5
+  // Announcement read receipts + publish watchtower (2026-12-13,
+  // Bundle B). Staff card atop Announcements: SA/Admin all,
+  // Rep own gender only. Students mark receipts when they OPEN
+  // the announcements view (not on background fetch — read means
+  // read). Server: SQL #49. Before #49 the card says so and
+  // marking silently no-ops (never blocks reading).
+  const timB5State = { data: null, fetching: false, fetched: false,
+    markedSig: "", openReaders: "" };
+  function timB5Decision(data, role, scope) {
+    const staff = role === "Super Admin" || role === "Admin"
+      || (role === "Representative" && (scope === "boys" || scope === "girls"));
+    if (!staff) return { show: false, state: "refused", text: "" };
+    if (data && data.missing) return { show: true, state: "missing",
+      text: "إيصالات القراءة وبرج المراقبة غير مهيأة في السحابة بعد — يلزم تشغيل SQL #49 (tim_bundle_b5_receipts_watchtower.sql)." };
+    if (data && data.offline) return { show: true, state: "offline",
+      text: "تعذّر الوصول إلى السحابة الآن." };
+    if (!data) return { show: true, state: "loading", text: "جارٍ جلب برج المراقبة…" };
+    return { show: true, state: "ok", text: "" };
+  }
+  function timB5ReceiptRows(list) {
+    return (Array.isArray(list) ? list : []).map(r => {
+      const reads = Number(r && r.reads) || 0;
+      const eligible = (r && r.eligible) == null ? null : Number(r.eligible);
+      return { id: String((r && r.id) || ""), title: String((r && r.title) || ""),
+        scope: String((r && r.target_scope) || "ALL"),
+        reads: reads, eligible: eligible,
+        pct: eligible && eligible > 0 ? Math.round(reads * 100 / eligible) : null,
+        readers: Array.isArray(r && r.readers) ? r.readers : [] };
+    });
+  }
+  function timB5FeedRows(list) {
+    const labels = { lecture: "📚 محاضرة", announcement: "📢 تعميم",
+      schedule: "🗓️ جدول", sheet: "📋 كشف حضور", audit: "🧾 تدقيق" };
+    return (Array.isArray(list) ? list : [])
+      .filter(r => r && r.kind && String(r.title || "").trim())
+      .map(r => ({ kind: String(r.kind), label: labels[r.kind] || String(r.kind),
+        title: String(r.title), scope: String(r.scope || ""),
+        at: r.at || null, by: String(r.by || "") }))
+      .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  }
+  function timB5MarkIds(items) {
+    const seen = {}; const out = [];
+    (Array.isArray(items) ? items : []).forEach(a => {
+      const id = String((a && a.id) || "");
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+          && !seen[id] && out.length < 100) { seen[id] = 1; out.push(id); }
+    });
+    return out;
+  }
+  async function timB5Fetch(force) {
+    const dec = timB5Decision(null, timB1Role(), timB2Scope());
+    if (!dec.show) return null;
+    if (timB5State.fetching) return timB5State.data;
+    if (timB5State.fetched && !force) return timB5State.data;
+    timB5State.fetching = true;
+    try {
+      const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+      const w = await timLfRpc("tim_b5_watchtower", { p_code: code }, 15000);
+      if (!w.ok) {
+        timB5State.data = w.kind === "missing" ? { missing: true } : { offline: true };
+      } else if (!w.data || w.data.ok !== true) {
+        timB5State.data = { offline: true };
+      } else {
+        const r = await timLfRpc("tim_b5_ann_receipts", { p_code: code }, 15000);
+        timB5State.data = { feed: w.data.feed || [],
+          receipts: (r.ok && r.data && r.data.ok) ? (r.data.items || []) : null };
+      }
+      timB5State.fetched = true;
+      const el = document.getElementById("tim-b5-watch");
+      if (el) { el.innerHTML = timB5WatchInner(); timB5Bind(); }
+      return timB5State.data;
+    } finally { timB5State.fetching = false; }
+  }
+  async function timB5MarkSeen() {
+    try {
+      if (timB1Role() !== "Student") return;
+      if (typeof ui === "undefined" || !ui || ui.activeView !== "announcements") return;
+      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile)
+        ? extState.studentProfile : {};
+      const regId = prof.studentId ? String(prof.studentId) : "";
+      if (!regId) return;
+      const items = (typeof timAnn84State !== "undefined" && timAnn84State)
+        ? timAnn84State.items : [];
+      const ids = timB5MarkIds(items);
+      if (!ids.length) return;
+      const sig = regId + ":" + ids.join(",");
+      if (timB5State.markedSig === sig) return;
+      timB5State.markedSig = sig;
+      const pc = (typeof window !== "undefined" && window.__timStudentPersonalCode)
+        ? String(window.__timStudentPersonalCode) : null;
+      await timLfRpc("tim_b5_mark_ann_read",
+        { p_reg_id: regId, p_code: pc, p_ann_ids: ids }, 10000);
+    } catch (e) { /* receipts never block reading */ }
+  }
+  function timB5WatchInner() {
+    const dec = timB5Decision(timB5State.data, timB1Role(), timB2Scope());
+    const head = '<div class="flex flex-wrap items-center justify-between gap-2">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">🗼 برج مراقبة النشر وإيصالات قراءة التعاميم</h3>'
+      + '<button id="tim-b5-refresh" type="button" class="text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-white px-3 py-1.5 rounded-lg">↻ تحديث</button></div>'
+      + '<p class="text-[11px] text-slate-500">'
+      + (timB1Role() === "Representative" ? "نطاقك فقط." : "كل النطاقات.")
+      + " الإيصال يُسجَّل عندما يفتح الطالب صفحة التعاميم فعلاً.</p>";
+    if (dec.state !== "ok")
+      return head + '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">'
+        + escapeHtml(dec.text) + "</p>";
+    const feed = timB5FeedRows(timB5State.data.feed);
+    const receipts = timB5State.data.receipts == null ? null
+      : timB5ReceiptRows(timB5State.data.receipts);
+    const feedHtml = feed.length ? feed.slice(0, 20).map(f =>
+      '<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">'
+      + '<span class="font-bold">' + escapeHtml(f.label) + " — " + escapeHtml(f.title)
+      + (f.scope ? ' <span class="text-slate-500">' + escapeHtml(f.scope) + "</span>" : "") + "</span>"
+      + '<span class="text-slate-500">' + escapeHtml(timB1FmtWhen(f.at))
+      + (f.by ? " · " + escapeHtml(f.by) : "") + "</span></div>").join("")
+      : '<p class="text-xs text-slate-500 bg-white border border-dashed border-slate-300 rounded-xl px-3 py-2">لا أحداث نشر في آخر 14 يوماً في نطاقك.</p>';
+    const recHtml = receipts == null
+      ? '<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">تعذّر جلب الإيصالات الآن.</p>'
+      : receipts.length ? receipts.map(r =>
+        '<div class="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs space-y-1">'
+        + '<div class="flex flex-wrap items-center justify-between gap-2">'
+        + '<span class="font-bold">' + escapeHtml(r.title)
+        + ' <span class="text-slate-500">(' + escapeHtml(r.scope) + ")</span></span>"
+        + '<span class="font-extrabold text-[#5B63F6]">قرأها ' + r.reads
+        + (r.eligible == null ? " (العدد المستهدف غير معروف)"
+           : " من " + r.eligible + (r.pct == null ? "" : " — " + r.pct + "%")) + "</span></div>"
+        + (r.readers.length
+            ? '<button type="button" data-tim-b5-readers="' + escapeHtml(r.id)
+              + '" class="text-[11px] font-bold text-[#5B63F6] underline">من قرأ؟ (' + r.readers.length + ")</button>"
+              + (timB5State.openReaders === r.id
+                  ? '<div class="text-[11px] text-slate-600 leading-relaxed">'
+                    + r.readers.map(x => escapeHtml(x.name || x.reg_id || "")
+                        + (x.prac ? " (عملي " + escapeHtml(String(x.prac)) + ")" : "")).join("، ")
+                    + "</div>" : "")
+            : '<span class="text-[11px] text-slate-400">لا قراء بعد.</span>')
+        + "</div>").join("")
+      : '<p class="text-xs text-slate-500 bg-white border border-dashed border-slate-300 rounded-xl px-3 py-2">لا تعاميم نشطة في نطاقك.</p>';
+    return head
+      + '<div class="space-y-1.5"><div class="text-xs font-extrabold text-slate-700">أحدث ما نُشر (14 يوماً)</div>' + feedHtml + "</div>"
+      + '<div class="space-y-1.5"><div class="text-xs font-extrabold text-slate-700">📬 إيصالات قراءة التعاميم النشطة</div>' + recHtml + "</div>";
+  }
+  function timB5WatchHtml() {
+    const dec = timB5Decision(null, timB1Role(), timB2Scope());
+    if (!dec.show) return "";
+    return '<section id="tim-b5-watch" dir="rtl" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-3">'
+      + timB5WatchInner() + "</section>";
+  }
+  function timB5Bind() {
+    try {
+      timB5MarkSeen();
+      const el = document.getElementById("tim-b5-watch");
+      if (!el) return;
+      const btn = document.getElementById("tim-b5-refresh");
+      if (btn && !btn.dataset.timB5Bound) {
+        btn.dataset.timB5Bound = "1";
+        btn.addEventListener("click", () => { timB5State.fetched = false; timB5Fetch(true); });
+      }
+      el.querySelectorAll("[data-tim-b5-readers]").forEach(b => {
+        if (b.dataset.timB5Bound) return;
+        b.dataset.timB5Bound = "1";
+        b.addEventListener("click", () => {
+          const id = b.getAttribute("data-tim-b5-readers");
+          timB5State.openReaders = timB5State.openReaders === id ? "" : id;
+          el.innerHTML = timB5WatchInner(); timB5Bind();
+        });
+      });
+      if (!timB5State.fetched && !timB5State.fetching) timB5Fetch(false);
+    } catch (e) {}
+  }
+  // ============================================================ BUNDLE B5 END
+
+  // ============================================================ BUNDLE C
+  // Student experience (2026-12-13): C1 settings (in-app notif
+  // prefs — honest: لا توجد إشعارات دفع, font scale, dark,
+  // downloads/devices, change-code entry), C2 my week + exam
+  // countdown (own scoped schedule only), C3 smart library
+  // (search/favourites/recent/expiry over already-scoped files),
+  // C4 Arabic help + role-scoped global search, C5 a11y +
+  // in-app error log (no external service). Cloud sync of
+  // prefs/favourites + error log: SQL #50; before it runs the
+  // cards say so and local prefs still work on this device.
+  const timCState = { q3: "", q4: "", favs: null, sync: "", helpOpen: "" };
+  function timC1PrefsNorm(p) {
+    const src = (p && typeof p === "object") ? p : {};
+    const n = (src.notif && typeof src.notif === "object") ? src.notif : {};
+    let fs2 = Number(src.fontScale);
+    if (!isFinite(fs2)) fs2 = 100;
+    fs2 = Math.max(90, Math.min(130, Math.round(fs2)));
+    return { fontScale: fs2, dark: src.dark === true,
+      notif: { lecture: n.lecture !== false, announcement: n.announcement !== false,
+        exam: n.exam !== false, schedule: n.schedule !== false } };
+  }
+  function timC1Decision(role, regId) {
+    const show = role === "Student" && Boolean(String(regId || "").trim());
+    return { show: show, state: show ? "ok" : "refused" };
+  }
+  function timC2WeekRows(items) {
+    const order = ["Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+    const by = {};
+    (Array.isArray(items) ? items : []).forEach(it => {
+      if (!it || !it.day) return;
+      (by[it.day] = by[it.day] || []).push(it);
+    });
+    return order.filter(d => by[d]).map(d => ({ day: d,
+      items: by[d].slice().sort((a, b) =>
+        String(a.startTime || "").localeCompare(String(b.startTime || ""))) }));
+  }
+  function timC2Countdown(exams, todayIso) {
+    const t = Date.parse(String(todayIso || "") + "T00:00:00Z");
+    if (!isFinite(t)) return null;
+    let best = null;
+    (Array.isArray(exams) ? exams : []).forEach(e => {
+      const d = Date.parse(String((e && e.exam_date) || "") + "T00:00:00Z");
+      if (!isFinite(d) || d < t) return;
+      const days = Math.round((d - t) / 86400000);
+      if (!best || days < best.days) best = { exam: e, days: days };
+    });
+    return best;
+  }
+  function timC3LibraryRows(files, query, favs, recent, nowMs) {
+    const q = String(query || "").trim().toLowerCase();
+    const favSet = {}; (Array.isArray(favs) ? favs : []).forEach(x => { favSet[String(x)] = 1; });
+    const recSet = {}; (Array.isArray(recent) ? recent : []).forEach(x => { recSet[String(x)] = 1; });
+    const now = Number(nowMs) || Date.now();
+    return (Array.isArray(files) ? files : [])
+      .filter(f => f && f.id && !f.deleted)
+      .filter(f => !q || (String(f.title || "") + " " + String(f.subject || "")
+        + " " + String(f.doctor || f.doctor_name || "")).toLowerCase().indexOf(q) !== -1)
+      .map(f => {
+        const created = Date.parse(f.created_at || f.createdAt || "");
+        let expiry = "مدة السحابة غير معروفة لهذا الملف";
+        if (isFinite(created)) {
+          const leftH = Math.ceil((created + 48 * 3600000 - now) / 3600000);
+          expiry = leftH > 0 ? "ينتهي من السحابة بعد " + leftH + " ساعة"
+            : "انتهت مدة السحابة (48 ساعة) — نسختك على الجهاز تبقى";
+        }
+        return { id: String(f.id), title: String(f.title || f.fileName || "ملف"),
+          subject: String(f.subject || ""), fav: Boolean(favSet[String(f.id)]),
+          recent: Boolean(recSet[String(f.id)]), expiry: expiry };
+      })
+      .sort((a, b) => (b.fav - a.fav) || (b.recent - a.recent)
+        || a.title.localeCompare(b.title));
+  }
+  function timC4Search(entries, query, role) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return [];
+    const staff = role === "Super Admin" || role === "Admin" || role === "Representative";
+    return (Array.isArray(entries) ? entries : [])
+      .filter(e => e && e.title && (staff || e.kind !== "staff"))
+      .filter(e => String(e.title).toLowerCase().indexOf(q) !== -1)
+      .slice(0, 30);
+  }
+  function timC4HelpTopics(role) {
+    const base = [
+      { q: "كيف أرى محاضرات مجموعتي؟", a: "من صفحتك الشخصية: اليوم / غداً / الأسبوع كامل — تظهر محاضرات مجموعتك فقط." },
+      { q: "أين ملفات المحاضرات؟", a: "في المكتبة، وتُحفظ نسخة على جهازك تلقائياً. ملف السحابة يبقى 48 ساعة ونسخة الجهاز تبقى بعدها." },
+      { q: "كيف أعرف حضوري ونتيجتي؟", a: "من صفحتك الشخصية: ملخص حضوري وزر نتيجتي — بياناتك أنت فقط." },
+      { q: "نسيت رمزي الشخصي؟", a: "ادخل بـGoogle ثم غيّر رمزك من إعدادات الطالب، أو اطلب من المشرف العام تصفيره." },
+      { q: "لماذا لا تصلني إشعارات والهاتف مغلق؟", a: "لا توجد إشعارات دفع بعد — التنبيهات داخل التطبيق عند فتحه فقط، وهذا معلن بصدق." }
+    ];
+    if (role === "Doctor") base.push(
+      { q: "كيف أرفع محاضرة وأحضّر؟", a: "من بوابة الدكتور: ارفع المحاضرة لمجموعاتك المعينة فقط، وكشف الحضور يُقفل بعد الحفظ." });
+    if (role === "Representative") base.push(
+      { q: "ما نطاقي؟", a: "مندوب العيال: نظري B وعملي 10–19. مندوبة البنات: نظري A وعملي 1–9. لا يظهر لك غير نطاقك." });
+    return base;
+  }
+  function timC5ErrorNorm(e) {
+    let s = String((e && e.message) || e || "error");
+    s = s.replace(/[A-Za-z0-9_\-]{24,}/g, "[محذوف]")
+         .replace(/\b\d{8,}\b/g, "[محذوف]");
+    return s.slice(0, 300);
+  }
+  function timC1Prefs() {
+    try { return timC1PrefsNorm(JSON.parse(localStorage.getItem("tim_c1_prefs_v1") || "null")); }
+    catch (e) { return timC1PrefsNorm(null); }
+  }
+  function timC1Apply(p) {
+    try { document.documentElement.style.fontSize = p.fontScale + "%"; } catch (e) {}
+    try {
+      if (typeof extState !== "undefined" && extState && extState.settings) {
+        extState.settings.appearance.darkMode = p.dark;
+        if (typeof saveExtState === "function") saveExtState();
+        if (typeof applyGlobalSettingsToDom === "function") applyGlobalSettingsToDom();
+      }
+    } catch (e) {}
+  }
+  function timCProf() {
+    return (typeof extState !== "undefined" && extState && extState.studentProfile)
+      ? extState.studentProfile : {};
+  }
+  async function timC1Sync(p) {
+    const prof = timCProf();
+    if (!prof.studentId) return;
+    const pc = (typeof window !== "undefined" && window.__timStudentPersonalCode)
+      ? String(window.__timStudentPersonalCode) : null;
+    const r = await timLfRpc("tim_c1_prefs_set",
+      { p_reg_id: String(prof.studentId), p_code: pc, p_prefs: p }, 10000);
+    timCState.sync = r.ok && r.data && r.data.ok
+      ? "☁️ حُفظت تفضيلاتك في السحابة — تتبعك على أي جهاز."
+      : (r.kind === "missing"
+        ? "محفوظة على هذا الجهاز فقط — مزامنة السحابة تنتظر SQL #50."
+        : "محفوظة على هذا الجهاز — تعذّرت مزامنة السحابة الآن.");
+    const el = document.getElementById("tim-c1-sync");
+    if (el) el.textContent = timCState.sync;
+  }
+  function timCStudentHtml() {
+    const prof = timCProf();
+    if (!timC1Decision(timB1Role(), prof.studentId).show) return "";
+    const p = timC1Prefs();
+    const dl = (typeof extState !== "undefined" && extState && Array.isArray(extState.libraryFiles))
+      ? extState.libraryFiles.filter(f => f && !f.deleted).length : 0;
+    let week = [];
+    try { week = timC2WeekRows(collectStudentLectures(prof, "week")); } catch (e) {}
+    let cd = null;
+    try {
+      if (typeof timExamDatesState !== "undefined" && timExamDatesState
+          && !timExamDatesState.data && !timExamDatesState.loading
+          && typeof timFix9ExamDatesLoad === "function") timFix9ExamDatesLoad(false);
+      cd = timC2Countdown((typeof timExamDatesState !== "undefined" && timExamDatesState)
+        ? timExamDatesState.data : [],
+        new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Aden" }));
+    } catch (e) {}
+    const dayAr = { Saturday: "السبت", Sunday: "الأحد", Monday: "الاثنين",
+      Tuesday: "الثلاثاء", Wednesday: "الأربعاء", Thursday: "الخميس", Friday: "الجمعة" };
+    const notifBox = (k, label) =>
+      '<label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-tim-c1-notif="'
+      + k + '" ' + (p.notif[k] ? "checked" : "") + ' aria-label="تنبيه ' + label + '" /><span>' + label + "</span></label>";
+    return '<section id="tim-c2-week" dir="rtl" aria-label="أسبوعي والعد التنازلي" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-2">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">🗓️ أسبوعي — مجموعتي فقط</h3>'
+      + (cd ? '<p class="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">⏳ أقرب اختبار: '
+          + escapeHtml(cd.exam.title || "اختبار")
+          + (cd.exam.subject ? " — " + escapeHtml(cd.exam.subject) : "")
+          + " · " + (cd.days === 0 ? "اليوم" : cd.days === 1 ? "غداً" : "بعد " + cd.days + " يوم") + "</p>"
+        : '<p class="text-xs text-slate-500">لا موعد اختبار قادم منشور بعد — سيظهر هنا فور نشره.</p>')
+      + (week.length ? week.map(d =>
+          '<div class="text-xs"><span class="font-extrabold">' + escapeHtml(dayAr[d.day] || d.day)
+          + " (" + d.items.length + "):</span> "
+          + d.items.map(it => escapeHtml(it.subject || "")
+              + (it.startTime ? ' <span class="text-slate-500" dir="ltr">' + escapeHtml(it.startTime) + "</span>" : "")).join("، ")
+          + "</div>").join("")
+        : '<p class="text-xs text-slate-500">لا محاضرات منشورة لمجموعتك هذا الأسبوع بعد.</p>')
+      + "</section>"
+      + '<section id="tim-c1-settings" dir="rtl" aria-label="إعدادات الطالب" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-3">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">⚙️ إعداداتي</h3>'
+      + '<div class="space-y-1"><div class="text-xs font-extrabold">🔔 تنبيهات داخل التطبيق</div>'
+      + '<p class="text-[11px] text-slate-500">لا توجد إشعارات دفع تصل والهاتف مغلق بعد — هذه التنبيهات تظهر داخل التطبيق عند فتحه فقط.</p>'
+      + '<div class="flex flex-wrap gap-3 text-xs font-bold">'
+      + notifBox("lecture", "محاضرة جديدة") + notifBox("announcement", "تعميم")
+      + notifBox("exam", "اختبار") + notifBox("schedule", "جدول") + "</div></div>"
+      + '<div class="flex flex-wrap items-center gap-3 text-xs font-bold">'
+      + '<label>حجم الخط <input id="tim-c1-font" type="range" min="90" max="130" step="5" value="'
+      + p.fontScale + '" aria-label="حجم الخط" /> <span id="tim-c1-font-val">' + p.fontScale + "%</span></label>"
+      + '<label class="inline-flex items-center gap-1.5 cursor-pointer"><input id="tim-c1-dark" type="checkbox" '
+      + (p.dark ? "checked" : "") + ' aria-label="الوضع الداكن" /><span>الوضع الداكن</span></label></div>'
+      + '<div class="text-xs text-slate-600 space-y-1">'
+      + "<div>📥 ملفات محفوظة على هذا الجهاز: <strong>" + dl + "</strong> — تبقى بدون إنترنت.</div>"
+      + "<div>📱 هذا الجهاز: جلستك محفوظة ولن يُطلب رمزك من جديد هنا. أجهزة أخرى: ادخل بـGoogle أو رمزك الشخصي.</div>"
+      + '<div id="tim-c1-sync" class="font-bold text-slate-500">' + escapeHtml(timCState.sync) + "</div></div>"
+      + '<button id="tim-c1-code" type="button" class="text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 py-2 rounded-xl">🔑 تغيير رمزي الشخصي</button>'
+      + "</section>" + timC4HelpHtml();
+  }
+  function timC4Entries() {
+    const out = [];
+    try {
+      const prof = timCProf();
+      if (timB1Role() === "Student" && prof.studentId)
+        collectStudentLectures(prof, "week").forEach(it =>
+          out.push({ kind: "lecture", title: (it.subject || "") + " — " + (it.topic || it.day || "") }));
+    } catch (e) {}
+    try {
+      const items = (typeof timAnn84State !== "undefined" && timAnn84State) ? timAnn84State.items : [];
+      (items || []).forEach(a => out.push({ kind: "announcement", title: String(a.title || "") }));
+    } catch (e) {}
+    try {
+      if (timB1Role() !== "Student")
+        (extState.libraryFiles || []).filter(f => f && !f.deleted).slice(0, 200)
+          .forEach(f => out.push({ kind: "lecture", title: String(f.title || "") + " — " + String(f.subject || "") }));
+    } catch (e) {}
+    return out;
+  }
+  function timC4HelpHtml() {
+    const topics = timC4HelpTopics(timB1Role());
+    const results = timC4Search(timC4Entries(), timCState.q4, timB1Role());
+    return '<section id="tim-c4-help" dir="rtl" aria-label="المساعدة والبحث" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-2">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">🆘 مركز المساعدة والبحث</h3>'
+      + '<input id="tim-c4-q" type="search" value="' + escapeHtml(timCState.q4)
+      + '" placeholder="🔎 ابحث في محاضراتك وتعاميمك…" aria-label="بحث عام في نطاقك" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />'
+      + (timCState.q4 ? (results.length
+          ? results.map(r => '<div class="text-xs bg-white border border-slate-200 rounded-xl px-3 py-2">'
+              + (r.kind === "announcement" ? "📢 " : "📚 ") + escapeHtml(r.title) + "</div>").join("")
+          : '<p class="text-xs text-slate-500">لا نتائج في نطاقك — البحث لا يتجاوز مجموعتك أبداً.</p>') : "")
+      + topics.map((t, i) =>
+          '<div class="text-xs"><button type="button" data-tim-c4-topic="' + i
+          + '" aria-expanded="' + (timCState.helpOpen === String(i)) + '" class="font-extrabold text-[#5B63F6] text-right">'
+          + escapeHtml(t.q) + "</button>"
+          + (timCState.helpOpen === String(i)
+              ? '<p class="text-slate-600 mt-1 leading-relaxed">' + escapeHtml(t.a) + "</p>" : "")
+          + "</div>").join("")
+      + "</section>";
+  }
+  function timCLibraryHtml() {
+    let files = [];
+    try {
+      files = (typeof timLfOwnGroupItems === "function")
+        ? timLfOwnGroupItems((extState.libraryFiles || []).filter(f => f && !f.deleted
+            && (timB1Role() !== "Student" || f.published)))
+        : [];
+      const scope = (typeof timB2Scope === "function") ? timB2Scope() : "";
+      if (timB1Role() === "Representative" && scope
+          && typeof timFix23LibraryFileVisibleForRep23 === "function")
+        files = files.filter(f => timFix23LibraryFileVisibleForRep23(f, scope));
+      if (timB1Role() === "Representative" && !scope) files = [];
+    } catch (e) { files = []; }
+    let favs = timCState.favs, recent = [];
+    try { if (!favs) favs = JSON.parse(localStorage.getItem("tim_c3_favs_v1") || "[]"); } catch (e) { favs = []; }
+    try { recent = JSON.parse(localStorage.getItem("tim_c3_recent_v1") || "[]"); } catch (e) {}
+    const rows = timC3LibraryRows(files, timCState.q3, favs, recent, Date.now());
+    return '<section id="tim-c3-library" dir="rtl" aria-label="مكتبة ذكية" class="tim-gloss-card rounded-2xl border border-slate-200 p-4 mb-4 space-y-2">'
+      + '<h3 class="text-sm font-extrabold text-[#5B63F6]">⭐ مكتبتي الذكية — نطاقي فقط</h3>'
+      + '<input id="tim-c3-q" type="search" value="' + escapeHtml(timCState.q3)
+      + '" placeholder="🔎 ابحث: مادة / دكتور / عنوان…" aria-label="بحث في المكتبة" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />'
+      + (rows.length ? rows.slice(0, 30).map(r =>
+          '<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">'
+          + "<span><strong>" + escapeHtml(r.title) + "</strong>"
+          + (r.subject ? ' <span class="text-slate-500">' + escapeHtml(r.subject) + "</span>" : "")
+          + (r.recent ? ' <span class="text-sky-700 font-bold">· فُتح مؤخراً</span>' : "")
+          + '<br /><span class="text-[11px] text-slate-500">' + escapeHtml(r.expiry) + "</span></span>"
+          + '<button type="button" data-tim-c3-fav="' + escapeHtml(r.id)
+          + '" aria-label="' + (r.fav ? "إزالة من المفضلة" : "إضافة إلى المفضلة") + " " + escapeHtml(r.title)
+          + '" aria-pressed="' + r.fav + '" class="text-base">' + (r.fav ? "⭐" : "☆") + "</button></div>").join("")
+        : '<p class="text-xs text-slate-500">لا ملفات مطابقة في نطاقك بعد.</p>')
+      + "</section>";
+  }
+  function timCBind() {
+    try {
+      const save = () => {
+        const p = timC1Prefs();
+        document.querySelectorAll("[data-tim-c1-notif]").forEach(cb => {
+          p.notif[cb.getAttribute("data-tim-c1-notif")] = cb.checked; });
+        const f = document.getElementById("tim-c1-font");
+        if (f) p.fontScale = Number(f.value);
+        const d = document.getElementById("tim-c1-dark");
+        if (d) p.dark = d.checked;
+        const norm = timC1PrefsNorm(p);
+        try { localStorage.setItem("tim_c1_prefs_v1", JSON.stringify(norm)); } catch (e) {}
+        timC1Apply(norm);
+        const v = document.getElementById("tim-c1-font-val");
+        if (v) v.textContent = norm.fontScale + "%";
+        timC1Sync(norm);
+      };
+      document.querySelectorAll("[data-tim-c1-notif]").forEach(cb => {
+        if (!cb.dataset.timCBound) { cb.dataset.timCBound = "1"; cb.addEventListener("change", save); } });
+      const f = document.getElementById("tim-c1-font");
+      if (f && !f.dataset.timCBound) { f.dataset.timCBound = "1"; f.addEventListener("input", save); }
+      const d = document.getElementById("tim-c1-dark");
+      if (d && !d.dataset.timCBound) { d.dataset.timCBound = "1"; d.addEventListener("change", save); }
+      const codeBtn = document.getElementById("tim-c1-code");
+      if (codeBtn && !codeBtn.dataset.timCBound) {
+        codeBtn.dataset.timCBound = "1";
+        codeBtn.addEventListener("click", () => {
+          const b = document.getElementById("sp-change-code-btn");
+          if (b) { b.click(); b.scrollIntoView({ behavior: "smooth", block: "center" }); }
+          else if (typeof showToast === "function")
+            showToast("تغيير الرمز من صفحتك الشخصية بعد ربط رقم القيد.", "info");
+        });
+      }
+      const q3 = document.getElementById("tim-c3-q");
+      if (q3 && !q3.dataset.timCBound) {
+        q3.dataset.timCBound = "1";
+        q3.addEventListener("input", () => {
+          timCState.q3 = q3.value;
+          const sec = document.getElementById("tim-c3-library");
+          if (sec) { const pos = q3.selectionStart; sec.outerHTML = timCLibraryHtml(); timCBind();
+            const nq = document.getElementById("tim-c3-q"); if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); } }
+        });
+      }
+      document.querySelectorAll("[data-tim-c3-fav]").forEach(b => {
+        if (b.dataset.timCBound) return; b.dataset.timCBound = "1";
+        b.addEventListener("click", async () => {
+          const id = b.getAttribute("data-tim-c3-fav");
+          let favs = [];
+          try { favs = JSON.parse(localStorage.getItem("tim_c3_favs_v1") || "[]"); } catch (e) {}
+          favs = favs.indexOf(id) !== -1 ? favs.filter(x => x !== id) : favs.concat([id]);
+          timCState.favs = favs;
+          try { localStorage.setItem("tim_c3_favs_v1", JSON.stringify(favs)); } catch (e) {}
+          const prof = timCProf();
+          if (prof.studentId && timB1Role() === "Student") {
+            const pc = (typeof window !== "undefined" && window.__timStudentPersonalCode)
+              ? String(window.__timStudentPersonalCode) : null;
+            const r = await timLfRpc("tim_c3_fav_toggle",
+              { p_reg_id: String(prof.studentId), p_code: pc, p_file_id: id }, 10000);
+            if ((!r.ok || !r.data || !r.data.ok) && typeof showToast === "function")
+              showToast(r.kind === "missing"
+                ? "المفضلة محفوظة على هذا الجهاز — مزامنة السحابة تنتظر SQL #50."
+                : "المفضلة على هذا الجهاز — تعذّرت مزامنة السحابة.", "info");
+          }
+          const sec = document.getElementById("tim-c3-library");
+          if (sec) { sec.outerHTML = timCLibraryHtml(); timCBind(); }
+        });
+      });
+      const q4 = document.getElementById("tim-c4-q");
+      if (q4 && !q4.dataset.timCBound) {
+        q4.dataset.timCBound = "1";
+        q4.addEventListener("input", () => {
+          timCState.q4 = q4.value;
+          const sec = document.getElementById("tim-c4-help");
+          if (sec) { const pos = q4.selectionStart; sec.outerHTML = timC4HelpHtml(); timCBind();
+            const nq = document.getElementById("tim-c4-q"); if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); } }
+        });
+      }
+      document.querySelectorAll("[data-tim-c4-topic]").forEach(b => {
+        if (b.dataset.timCBound) return; b.dataset.timCBound = "1";
+        b.addEventListener("click", () => {
+          const i = b.getAttribute("data-tim-c4-topic");
+          timCState.helpOpen = timCState.helpOpen === i ? "" : i;
+          const sec = document.getElementById("tim-c4-help");
+          if (sec) { sec.outerHTML = timC4HelpHtml(); timCBind(); }
+        });
+      });
+      // C5: in-app error log (local ring + cloud when SQL #50 live)
+      if (!window.__timC5Hooked) {
+        window.__timC5Hooked = true;
+        window.addEventListener("error", ev => {
+          try {
+            const msg = timC5ErrorNorm(ev && ev.message);
+            const log = JSON.parse(localStorage.getItem("tim_c5_errors_v1") || "[]");
+            log.unshift({ at: new Date().toISOString(), msg: msg,
+              build: (typeof TIM_BUILD_ID !== "undefined") ? TIM_BUILD_ID : "" });
+            localStorage.setItem("tim_c5_errors_v1", JSON.stringify(log.slice(0, 20)));
+            const code = (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : "";
+            if (code) timLfRpc("tim_c5_error_log",
+              { p_code: code, p_message: msg,
+                p_build: (typeof TIM_BUILD_ID !== "undefined") ? TIM_BUILD_ID : "" }, 8000);
+          } catch (e) {}
+        });
+      }
+    } catch (e) {}
+  }
+  // ============================================================ BUNDLE C END
+
   function renderApp() {
     // HIDE_VIEWS + ABOUT_SA_ONLY final safety net: whatever code
     // path set ui.activeView, a Student/Doctor session never renders
@@ -52046,7 +53313,7 @@ async function timCodesPollCheck() {
 
     const conflicts = computeConflicts();
     const container = document.getElementById("view-container");
-    if (ui.activeView === "master-schedule") container.innerHTML = renderMasterSchedule(conflicts);
+    if (ui.activeView === "master-schedule") container.innerHTML = timB2TodayHtml() + renderMasterSchedule(conflicts);
     else if (ui.activeView === "dashboard") {
       // FIX 23 cells 16-18: dashboard counts carry their source;
       // announcements come from the SAME cloud items as the badge
@@ -52094,19 +53361,19 @@ async function timCodesPollCheck() {
           <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الإعدادات والمزامنة وإدارة الرموز للسوبر أدمن وحده. إذا كنت تحتاج تغييراً في الإعدادات، اطلبه من المشرف العام.</p>
         </div>`;
       } else {
-        container.innerHTML = timB1HealthHtml() + renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
+        container.innerHTML = timB1HealthHtml() + timB4BackupHtml() + renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
       }
     }
     else if (ui.activeView === "all-schedules") container.innerHTML = renderAllSchedulesView();
-    else if (ui.activeView === "library") container.innerHTML = renderLibraryView();
+    else if (ui.activeView === "library") container.innerHTML = timCLibraryHtml() + renderLibraryView();
     else if (ui.activeView === "students") container.innerHTML = renderStudentsView();
     else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
-    else if (ui.activeView === "reports") container.innerHTML = renderReportsView() + timFix12ResultsSummaryHtml();
+    else if (ui.activeView === "reports") container.innerHTML = timB4ArchiveHtml() + renderReportsView() + timFix12ResultsSummaryHtml();
     else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = timFix5StudentPortalHtml();
-    else if (ui.activeView === "doctor-portal") container.innerHTML = renderDoctorPortalView() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timFix12DoctorCardsHtml() + timAssistantPortalButtonHtml("doctor") + ((typeof timFix16DoctorCardsHtml16 === "function") ? timFix16DoctorCardsHtml16() : "");
+    else if (ui.activeView === "student-portal") container.innerHTML = timCStudentHtml() + timFix5StudentPortalHtml();
+    else if (ui.activeView === "doctor-portal") container.innerHTML = timB3DoctorHtml() + renderDoctorPortalView() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timFix12DoctorCardsHtml() + timAssistantPortalButtonHtml("doctor") + ((typeof timFix16DoctorCardsHtml16 === "function") ? timFix16DoctorCardsHtml16() : "");
     else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
-    else if (ui.activeView === "announcements") container.innerHTML = renderAnnouncementsView84();
+    else if (ui.activeView === "announcements") container.innerHTML = timB5WatchHtml() + renderAnnouncementsView84();
     else if (ui.activeView === "google-users") container.innerHTML = timGoogleUsersPanelHtml();
     else if (ui.activeView === "sa-student-page") container.innerHTML = timSaStudentPageHtml(); // SA-STUDENT-PAGE 2026-12-08
     else if (ui.activeView === "attendance-sheets") container.innerHTML = timAttSheetsPortalHtml();
@@ -52154,6 +53421,11 @@ async function timCodesPollCheck() {
     bindTimGoogleUsersPanelEvents();
     bindTimSaStudentPageEvents(); // SA-STUDENT-PAGE 2026-12-08
     try { timB1Bind(); } catch (e) {} // BUNDLE B1
+    try { timB2Bind(); } catch (e) {} // BUNDLE B2
+    try { timB3Bind(); } catch (e) {} // BUNDLE B3
+    try { timB4Bind(); } catch (e) {} // BUNDLE B4
+    try { timB5Bind(); } catch (e) {} // BUNDLE B5
+    try { timCBind(); } catch (e) {} // BUNDLE C
     if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
   }
 
