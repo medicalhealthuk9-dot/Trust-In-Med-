@@ -51,8 +51,8 @@ async function notify(title,body,scope){
 var lastNotify='';
 try{new MutationObserver(function(){
   var t=(document.body&&document.body.innerText)||'';
-  var m=t.match(/(تم إرسال التعميم|نُشر التعميم|تم نشر التعميم|حُذف التعميم نهائياً|انتهى التعميم|حُفظت \d+ نتيجة|نُشرت المحاضرة|تم رفع المحاضرة)[^\n]{0,80}/);
-  if(m&&m[0]!==lastNotify){lastNotify=m[0];notify('Trust in Med',m[0]);}
+  var m=t.match(/(تم إرسال التعميم|نُشر التعميم|تم نشر التعميم|حُذف التعميم نهائياً|انتهى التعميم|حُفظت \d+ نتيجة|نُشرت المحاضرة|تم رفع المحاضرة|تم إرسال رسالتك)[^\n]{0,80}/);
+  if(m&&m[0]!==lastNotify){lastNotify=m[0];notify('Trust in Med',m[0].indexOf('رسالتك')>=0?'💬 رسالة جديدة وصلت':m[0]);}
 }).observe(document.documentElement,{childList:true,subtree:true,characterData:true});}catch(e){}
 window.__timPush67={enable:enable,notify:notify};
 })();
