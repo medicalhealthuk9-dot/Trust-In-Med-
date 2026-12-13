@@ -102,7 +102,7 @@ section("1. Pure helpers (timFix12*)");
 let PURE = null;
 try {
   PURE = loadFns([
-    "timFix12NormName", "timGenderNorm", "timTheoLetterFor", "timFix12TheoLetterOf", "timFix12QuizScopeMatch",
+    "timFix12NormName", "timGenderNorm", "timTheoLetterFor", "timFix12TheoLetterOf", "timFix12QuizScopeMatch", "timBundle96QuizConsistent96",
     "timFix12GradeQuiz", "timFix12QuizScopeLabel", "timFix12ResultsTrend",
     "timFix12ResultsTrendHtml", "timFix12AttAnalytics", "timFix12ParseTime",
     "timFix12NextWeekdayDate", "timFix12IcsEscape", "timFix12IcsDateTime",
@@ -115,7 +115,7 @@ if (PURE) {
 
 check("scope: all matches anyone", PURE.timFix12QuizScopeMatch({ scope_kind: "all" }, 17, "B") === true);
 check("scope: prac-17 matches 17, not 5", PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "17" }, 17, "B") === true && PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "17" }, 5, "B") === false);
-check("scope: theo-A matches A only", PURE.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 17, "A") === true && PURE.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 17, "B") === false);
+check("scope: theo-A matches A only (Bundle96 #41: prac17+theoA contradictory = closed)", PURE.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 3, "A") === true && PURE.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 17, "B") === false && PURE.timFix12QuizScopeMatch({ scope_kind: "theo", scope_value: "A" }, 17, "A") === false);
 check("scope: unknown client scope fails closed (Fix 23 cell 53)", PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "17" }, null, "") === false && PURE.timFix12QuizScopeMatch({ scope_kind: "all" }, null, "") === true && PURE.timFix12QuizScopeMatch({ scope_kind: "prac", scope_value: "05,5" }, 5, "A") === true);
 check("scope labels prac/theo/all", PURE.timFix12QuizScopeLabel({ scope_kind: "prac", scope_value: "3" }) === "عملي — المجموعة 3" && PURE.timFix12QuizScopeLabel({ scope_kind: "theo", scope_value: "b" }) === "نظري — Group B" && PURE.timFix12QuizScopeLabel({ scope_kind: "all" }) === "كل الدفعة");
 check("theo letter from theoGroup/gender", PURE.timFix12TheoLetterOf({ theoGroup: "Group A" }) === "A" && PURE.timFix12TheoLetterOf({ gender: "ذكر" }) === "B" && PURE.timFix12TheoLetterOf({}) === "");

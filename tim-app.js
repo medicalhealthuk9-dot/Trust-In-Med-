@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "df1a23f353fe";
+  const TIM_BUILD_ID = "599c33296f48";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1175,6 +1175,79 @@
     if (typeof conflictFn === "function") { const c = conflictFn(it); if (c) return c; }
     return null;
   }
+  // BUNDLE 96 cells 25-27 (pure, harness-tested).
+  // Cell 25: DELETE ceiling is its own guard, split from manage:
+  // Admin/Rep delete Student + Representative rows only (Rep = Admin
+  // parity, Bundle 82/96); Doctor/Admin/Super Admin rows and self
+  // are refused here AND server-side (tim_delete_user_atomic23).
+  // Super Admin deletes any non-SA row. Unknown target = refused.
+  function timBundle96DeletePerm96(actorRole, target, actorEmail) {
+    const tRole = (target && target.role) || "";
+    const tEmail = String((target && target.email) || "").trim().toLowerCase();
+    const aEmail = String(actorEmail || "").trim().toLowerCase();
+    if (!target || !tEmail) return { ok: false, reason: "الحساب غير معروف — حدّث القائمة من السحابة أولاً." };
+    if (aEmail && tEmail === aEmail) return { ok: false, reason: "لا يمكنك حذف حسابك أنت — حماية من قفل نفسك خارجاً." };
+    if (tRole === "Super Admin") return { ok: false, reason: "لا يمكن حذف سوبر أدمن من هنا." };
+    if (actorRole === "Super Admin") return { ok: true };
+    if (actorRole === "Admin" || actorRole === "Representative") {
+      if (tRole === "Student" || tRole === "Representative") return { ok: true };
+      return { ok: false, reason: "حذف حسابات الدكاترة والأدمن للسوبر أدمن وحده — الأدمن والمندوب يحذفان الطلاب والمندوبين فقط." };
+    }
+    return { ok: false, reason: "لا تملك صلاحية حذف حسابات Google." };
+  }
+  // Cell 26: what a Rep CSV export may contain — exactly his list
+  // visibility (Bundle 96 cell 21): staff rows + own-gender Student
+  // rows, with #41 consistency (gender + prac range + theo agree,
+  // exactly one roster row; contradictory/duplicate/unlinked student
+  // rows closed) and a staff row's linked رقم القيد masked unless
+  // that student is himself own-gender consistent. Scopeless = [].
+  function timBundle96CsvVisible96(users, roster, scope) {
+    if (scope !== "boys" && scope !== "girls") return [];
+    const byReg = {};
+    (Array.isArray(roster) ? roster : []).forEach(st => {
+      const id = String((st && (st.studentCode || st.reg_id || st.regId || st.id)) || "").trim();
+      if (id) (byReg[id] = byReg[id] || []).push(st);
+    });
+    const ownConsistent = reg => {
+      const m = byReg[String(reg || "").trim()] || [];
+      if (m.length !== 1) return false;
+      const st = m[0];
+      const g = String(st.gender || "").trim().toLowerCase().replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+      const isGirl = ["انثي", "f", "female"].indexOf(g) !== -1;
+      const isBoy = ["ذكر", "m", "male"].indexOf(g) !== -1;
+      if (scope === "girls" ? !isGirl : !isBoy) return false;
+      const prac = parseInt(String(st.pracGroup != null && String(st.pracGroup) !== "" ? st.pracGroup : st.prac_group != null && String(st.prac_group) !== "" ? st.prac_group : st.group != null ? st.group : ""), 10);
+      if (isNaN(prac)) return false;
+      if (scope === "girls" ? !(prac >= 1 && prac <= 9) : !(prac >= 10 && prac <= 19)) return false;
+      const theo = String(st.theoGroup || st.theo_group || "").trim().toUpperCase();
+      const theoLetter = theo === "A" || /GROUP A|البنات/.test(theo) ? "A" : theo === "B" || /GROUP B|العيال/.test(theo) ? "B" : "";
+      if (theoLetter && theoLetter !== (scope === "girls" ? "A" : "B")) return false;
+      return true;
+    };
+    const out = [];
+    (Array.isArray(users) ? users : []).forEach(u => {
+      if (!u) return;
+      const role = u.role || "Student";
+      const reg = String(u.linkedStudentId || u.regId || "").trim();
+      if (role === "Student") {
+        if (reg && ownConsistent(reg)) out.push(u);
+        return;
+      }
+      // Staff row: visible to the Rep (cell 21), link masked unless own.
+      out.push(reg && ownConsistent(reg) ? u : Object.assign({}, u, { linkedStudentId: "", regId: "" }));
+    });
+    return out;
+  }
+  // Cell 27: student quiz scope consistency (#41 mirror): prac and
+  // theo must agree (girls A + 1-9, boys B + 10-19). A contradictory
+  // or group-less student gets batch-wide quizzes only, client belt
+  // and server (tim_fix12_student_scope, SQL #80) alike.
+  function timBundle96QuizConsistent96(pracGroup, theoLetter) {
+    const n = parseInt(String(pracGroup == null ? "" : pracGroup).replace(/\D/g, ""), 10);
+    const t = String(theoLetter || "").trim().toUpperCase();
+    if (!(n >= 1 && n <= 19)) return false;
+    return n <= 9 ? t === "A" : t === "B";
+  }
   function timFix23UsersCsv23(users, roster) {
     const byReg = {};
     (Array.isArray(roster) ? roster : []).forEach(st => {
@@ -1343,7 +1416,7 @@
     return out;
   }
   // Cell 77: normalized job number (spaces/dashes folded).
-  function timFix23NormJob23(v) { return String(v || "").replace(/[\s-]/g, "").trim(); }
+  function timFix23NormJob23(v) { return String(v || "").replace(/[٠-٩]/g, function (d) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); }).replace(/[۰-۹]/g, function (d) { return String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)); }).replace(/[\s-]/g, "").trim(); }
   // Cell 79: weak personal codes refused client-side (server cannot
   // see plaintext length from a hash; it enforces hash format +
   // uniqueness + current proof + audit).
@@ -3973,7 +4046,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <ul class="text-xs text-emerald-900 leading-relaxed list-disc ps-5 space-y-1">
           <li><strong>📣 نشر الجدول والتقرير:</strong> زر «نشر الجدول للطلاب» أعلاه — ينشر الجدول والتقرير معاً لكل الطلاب والدكاترة، ويمكنك إلغاء نشر أي مجموعة من النافذة نفسها.</li>
           <li><strong>📚 رفع محاضرة:</strong> من «المكتبة الأكاديمية» في القائمة الجانبية — اختر المادة والمجموعات (يمكنك اختيار أكثر من مجموعة)، وستظهر المحاضرة لطلاب تلك المجموعات فقط.</li>
-          <li><strong>👥 إدارة الطلاب:</strong> من «المستخدمون (Google)» — إضافة طالب جديد أو تغيير رقم قيده أو حذف حساب طالب. لا يمكنك تغيير صلاحيات أحد ولا حذف حساب دكتور أو أدمن.</li>
+          <li><strong>👥 إدارة المستخدمين:</strong> من «المستخدمون (Google)» — كالأدمن: إدارة الطلاب والمندوبين ورفع الصلاحية إلى مندوب أو دكتور وحذف طالب أو مندوب، لطلاب جنسك فقط. لا أدمن ولا سوبر أدمن، ولا حذف حساب دكتور أو أدمن.</li>
           <li><strong>🖨️ كشوف الحضور:</strong> من «كشوف الحضور والغياب» — يمكنك عرض الكشوفات وطباعتها. التحضير (وضع العلامات) متوقف حالياً إلا إذا فعّله الأدمن من لوحة «التحكم بالتحضير».</li>
           <li><strong>↩️ أخطأت في شيء؟</strong> المحاضرة الخطأ: احذفها من بطاقتها في المكتبة («حذف من السحابة») ثم ارفع الصحيحة. الجدول الخطأ: ألغِ نشر نطاقه من نافذة النشر ثم أعد النشر.</li>
         </ul>
@@ -22135,8 +22208,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         if (clean.doctorType === "theo") { const c = timFix23CanonGroups23("theo", clean.theoGroups); if (c.ok) { clean.theoGroups = c.value; clean.pracGroup = ""; } }
       }
       if (clean.role !== "Doctor") { clean.subject = clean.role === "Doctor" ? clean.subject : clean.subject; }
-      if (!(typeof ui !== "undefined" && ui && ui.role === "Representative")
-          && typeof timFix23UserSaveValid23 === "function") {
+      if (typeof timFix23UserSaveValid23 === "function") { // Bundle96: same validation mirror for Rep
         const _v = timFix23UserSaveValid23(clean);
         if (!_v.ok) return { ok: false, error: _v.error };
       }
@@ -22151,12 +22223,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // not_found for a new email — "never a create"). The legacy
       // code RPC stays only as a fallback while the Fix 1 SQL has
       // not run yet.
-      if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative"
+          && clean.role === "Student" && (!prev || (prev.role || "Student") === "Student")) {
         // FIX 23 cell 66: proven-actor Rep save (device token /
         // session / JWT) — name/reg/group edits persist atomically
         // server-side; the returned row is verified before the
-        // local cache moves. No code is ever asked.
-        if (clean.role !== "Student") return { ok: false, error: "forbidden" };
+        // local cache moves. No code is ever asked. Bundle96:
+        // promote/manage beyond Student goes through the Admin
+        // upsert below, where the server re-checks Rep=Admin.
         let _rr = await timRepSaveStudent23Rpc(clean);
         if (!_rr.ok && _rr.error === "rpc_missing_rep") _rr = await timRepSaveStudentJwtRpc(clean);
         if (!_rr.ok) return _rr;
@@ -22208,9 +22282,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // cloud confirms.
       const _target = timGoogleLoadUsers().find(u => timGoogleNormEmail(u.email) === em) || null;
       if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
-        if (_target && (_target.role || "Student") !== "Student") return { ok: false, error: "forbidden" };
-        const _tg = (typeof timFix19StudentGender19 === "function") ? timFix19StudentGender19(_target && _target.linkedStudentId ? _target.linkedStudentId : "") : "";
-        if (!_tg || (typeof timFix19RepCanSeeStudent19 === "function" && !timFix19RepCanSeeStudent19(timFix19MyRepScope19(), _tg))) return { ok: false, error: "rep_scope_mismatch" };
+        // Bundle96 delete (cell24): Rep = Admin ceiling — own-gender
+        // Student or Representative target; Doctor/Admin/SA refused
+        // here and again server-side; self-delete refused server-side.
+        const _tRole96 = (_target && _target.role) || "Student";
+        if (_tRole96 === "Student") {
+          if (!_target || !timBundle96RepSeesUser96(_target)) return { ok: false, error: "rep_scope_mismatch" };
+        } else if (_tRole96 !== "Representative") return { ok: false, error: "forbidden" };
       }
       // FIX 23 cell 69: ONE atomic server transaction (google row,
       // roster, results, attempts, messages, attendance refs,
@@ -24396,7 +24474,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // SELECT stays only while the SQL is not run yet.
       // FIX 2 (A4): the list comes ONLY from the server RPC. A
       // Google-signed-in admin/مندوب uses the JWT-bound list first
-      // (no code needed — and a مندوب gets student rows only,
+      // (no code needed — and a مندوب gets staff rows plus own-gender students,
       // server-side). The direct SELECT fallback is gone: it 42501s
       // for anon and hands the full list to a مندوب device.
       try {
@@ -25265,7 +25343,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // sectioned by practical group) or 'prac' (عملي — attendance: his
   // practical group only). A doctor with NO subject assigned is NOT
   // bound (generic doctor portal, as before §Google-Doctor).
-  function timGoogleNormJobNum(v) { return String(v == null ? "" : v).trim().replace(/[\s\-]/g, ""); }
+  function timGoogleNormJobNum(v) { return String(v == null ? "" : v).replace(/[٠-٩]/g, function (d) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); }).replace(/[۰-۹]/g, function (d) { return String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)); }).trim().replace(/[\s\-]/g, ""); }
 
   // DOCTOR JOB-NUMBER — FIRST SIGN-IN ONLY (2026-12-07, owner):
   // the first Google sign-in asks for the exact job number the owner
@@ -27890,32 +27968,45 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   //   Super Admin: everything.
   //   Admin: Student + Representative rows only — NEVER delete or
   //     demote a Super Admin row, and never touch a Doctor/Admin row.
-  //   Representative (مندوب): Student rows only — never Admin / Super
-  //     Admin (and never Doctor / Representative rows).
+  //   Representative (مندوب): same as Admin (Bundle96), with student
+  //     rows gender-scoped — never Doctor / Admin / Super Admin rows.
+  // Bundle96 cells21-24: Rep = Admin in the users panel too (the
+  // Bundle82 matrix), except Settings/colleges; student data stays
+  // gender-scoped. Nobody below Super Admin makes SA or Admin.
+  function timBundle96RepSeesUser96(u) {
+    if (!u) return false;
+    if ((u.role || "Student") !== "Student") return true; // staff rows: Admin-like list
+    var scope = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
+    if (scope !== "boys" && scope !== "girls") return false;
+    var reg = u.linkedStudentId || "";
+    if (!reg) return false;
+    var gender = (typeof timFix19StudentGender19 === "function") ? timFix19StudentGender19(reg) : "";
+    if (gender && typeof timFix19RepCanSeeStudent19 === "function") return timFix19RepCanSeeStudent19(scope, gender);
+    try {
+      var info = (typeof timGoogleStudentInfoByRegId === "function") ? timGoogleStudentInfoByRegId(reg) : null;
+      if (info && info.theoGroup) return scope === "girls" ? /Group A/.test(info.theoGroup) : /Group B/.test(info.theoGroup);
+      var prac = info ? parseInt(String(info.group || "").match(/(\d{1,2})/)?.[1] || "", 10) : NaN;
+      if (prac >= 1 && prac <= 9) return scope === "girls";
+      if (prac >= 10 && prac <= 19) return scope === "boys";
+    } catch (e) {}
+    return false;
+  }
   function timGoogleManagePermission(actorRole, target) {
     const tRole = (target && target.role) || "Student";
     if (actorRole === "Super Admin") return { ok: true };
-    if (actorRole === "Admin") {
+    if (actorRole === "Admin" || actorRole === "Representative") {
       if (tRole === "Super Admin") return { ok: false, reason: "لا يمكن حذف أو تنزيل سوبر أدمن — هذا للسوبر أدمن وحده." };
-      if (tRole === "Doctor" || tRole === "Admin") return { ok: false, reason: "الأدمن يدير الطلاب والمندوبين فقط — حسابات الدكاترة والأدمن للسوبر أدمن." };
-      return { ok: true };
-    }
-    if (actorRole === "Representative") {
-      if (tRole !== "Student") return { ok: false, reason: "المندوب يدير حسابات الطلاب فقط." };
+      if (tRole === "Doctor" || tRole === "Admin") return { ok: false, reason: "الأدمن والمندوب يديران الطلاب والمندوبين فقط — حسابات الدكاترة والأدمن للسوبر أدمن." };
+      if (actorRole === "Representative" && tRole === "Student" && typeof timBundle96RepSeesUser96 === "function" && !timBundle96RepSeesUser96(target)) {
+        return { ok: false, reason: "خارج نطاقك — هذا الطالب من الجنس الآخر أو بلا رقم قيد مرتبط. المندوب يدير طلاب جنسه فقط." };
+      }
       return { ok: true };
     }
     return { ok: false, reason: "لا تملك صلاحية إدارة حسابات Google." };
   }
-  // Which NEW roles an actor may assign. Super Admin may assign
-  // Student / Representative / Doctor / Admin — never Super Admin for
-  // a Google email (code session only). Admin may assign
-  // Representative, Student, or Doctor (FIX 1: adding a Doctor is
-  // now allowed server-side too — tim_admin_can_manage_doctor.sql —
-  // so the client and server agree; he still cannot touch an
-  // EXISTING Doctor/Admin row, and granting Admin stays Super Admin
-  // only). A مندوب may not change any role — he edits the linked
-  // رقم القيد of student accounts only. Empty newRole = no role
-  // change requested.
+  // Which NEW roles an actor may assign: SA any except SA itself
+  // (code session only); Admin and Rep alike Representative /
+  // Student / Doctor — never Admin, never Super Admin.
   function timGoogleRoleChangeAllowed(actorRole, newRole) {
     if (!newRole) return { ok: true };
     if (actorRole === "Super Admin") {
@@ -27923,11 +28014,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (["Student", "Representative", "Doctor", "Admin"].indexOf(newRole) === -1) return { ok: false, reason: "دور غير معروف." };
       return { ok: true };
     }
-    if (actorRole === "Admin") {
-      if (newRole === "Representative" || newRole === "Student" || newRole === "Doctor") return { ok: true };
-      return { ok: false, reason: "الأدمن يرفع إلى مندوب أو دكتور فقط (أو يُعيد المندوب طالباً) — رفع الأدمن للسوبر أدمن وحده." };
+    if (actorRole === "Admin" || actorRole === "Representative") {
+      if (["Representative", "Student", "Doctor"].indexOf(newRole) !== -1) return { ok: true };
+      return { ok: false, reason: "الأدمن والمندوب يرفعان إلى مندوب أو دكتور فقط (أو يُعيدان المندوب طالباً) — رفع الأدمن والسوبر أدمن للسوبر أدمن وحده." };
     }
-    return { ok: false, reason: "المندوب لا يغيّر الصلاحيات — يعدّل رقم القيد للطلاب فقط." };
+    return { ok: false, reason: "لا تملك صلاحية تغيير الصلاحيات." };
   }
 
   // ---- NEW PANEL: المستخدمون (Google) — under التعاميم (§Google-Users, 2026-12-07) ----
@@ -27962,7 +28053,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // the gender comes from the linked رقم القيد in the roster; an
     // unlinked row, or a row whose gender cannot be resolved, is
     // hidden from the Rep (fail closed). Admin/Super Admin see all.
-    const users = isRep ? allUsers.filter(u => (u.role || "Student") === "Student" && (typeof timFix19RepCanSeeStudent19 === "function") && timFix19RepCanSeeStudent19(timFix19MyRepScope19(), timFix19StudentGender19(u.linkedStudentId || ""))) : allUsers;
+    const users = isRep ? allUsers.filter(u => timBundle96RepSeesUser96(u)) : allUsers; // Bundle96 cell21: staff + own-gender students
     const roleLabel = { "Student": "طالب", "Doctor": "دكتور", "Admin": "أدمن", "Representative": "مندوب", "Super Admin": "سوبر أدمن" };
     const now = Date.now();
     const isNew = u => { try { const t = new Date(u.firstSeen || u.lastSeen || "").getTime(); return t && (now - t) < 7 * 24 * 3600 * 1000; } catch (e) { return false; } };
@@ -27983,7 +28074,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // quiz/messages/announcements/attendance fail closed server-side
     // (SQL #36) until the owner resolves which student owns the number.
     let dupPanel23 = ""; let _roster60 = []; try { _roster60 = (typeof timAttRoster === "function" && timAttRoster().students) || (state && state.students) || []; } catch (e) {}
-    if ((isSA || isAdmin) && typeof timFix23DupRegList23 === "function") {
+    if ((isSA || ui.role === "Admin") && typeof timFix23DupRegList23 === "function") { // Bundle96: dup regs are cross-gender student data
       try {
         let _roster23 = [];
         try { _roster23 = (typeof timAttRoster === "function" && timAttRoster().students) || []; } catch (e) {}
@@ -28005,7 +28096,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 class="text-base font-extrabold text-[#5B63F6]">👥 المستخدمون — الداخلون بإيميل Google (${users.length})</h2>
-              <p class="text-xs text-slate-500 leading-relaxed">كل من دخل التطبيق بإيميل Google: إيميله، اسمه، رقم قيده، مجموعته، وأول دخول وآخر دخول. ${isSA ? "يمكنك إدارة أي حساب من هنا: تغيير دوره أو رقم قيده، أو حذفه نهائياً (يُحذف من السحابة أيضاً، ويُطلب من صاحبه رقم القيد من جديد)." : isAdmin ? "يمكنك إدارة الطلاب والمندوبين: تغيير دورهم أو رقم قيدهم، أو حذفهم — حسابات الدكاترة والأدمن والسوبر أدمن للسوبر أدمن وحده." : "أنت تدير حسابات الطلاب فقط: تغيير رقم القيد أو حذف حساب طالب — تغيير الصلاحيات وحسابات الأدمن للسوبر أدمن والأدمن."}</p>
+              <p class="text-xs text-slate-500 leading-relaxed">كل من دخل التطبيق بإيميل Google: إيميله، اسمه، رقم قيده، مجموعته، وأول دخول وآخر دخول. ${isSA ? "يمكنك إدارة أي حساب من هنا: تغيير دوره أو رقم قيده، أو حذفه نهائياً (يُحذف من السحابة أيضاً، ويُطلب من صاحبه رقم القيد من جديد)." : "يمكنك إدارة الطلاب والمندوبين: تغيير دورهم أو رقم قيدهم، أو حذفهم — حسابات الدكاترة والأدمن والسوبر أدمن للسوبر أدمن وحده." + (isRep ? " طلاب جنسك فقط يظهرون لك؛ بقية الحسابات (دكاترة/أدمن/مندوبون) تظهر دون رقم قيد الطالب المرتبط إن كان من الجنس الآخر." : "")}</p>
               ${newCount ? `<p class="text-xs font-extrabold text-emerald-700 mt-1">🆕 ${newCount} دخلوا لأول مرة خلال آخر 7 أيام.</p>` : ""}
             </div>
             <button id="tim-gu-refresh" type="button" class="text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-2 rounded-xl">🔄 تحديث من السحابة (يدوي)</button>
@@ -28013,7 +28104,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </div>
           <p id="tim-gu-list-status" class="hidden text-xs font-bold p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800"></p>
           ${dupPanel23}
-          ${(isSA || isAdmin) && typeof timBundle60ClosedPanel60 === "function" ? timBundle60ClosedPanel60(_roster60) : ""}
+          ${(isSA || ui.role === "Admin") && typeof timBundle60ClosedPanel60 === "function" ? timBundle60ClosedPanel60(_roster60) : ""}
           <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
             <div class="sm:col-span-2">
               <h3 class="font-extrabold text-[#5B63F6]">✏️ إدارة حساب — تغيير الدور أو رقم القيد</h3>
@@ -28029,7 +28120,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <label class="font-extrabold text-[#5B63F6] block mb-1">الاسم (يُملأ تلقائياً من القائمة)</label>
               <input id="tim-gu-name" type="text" placeholder="اسم المستخدم" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
             </div>
-            ${isRep ? `<div class="sm:col-span-2"><p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">المندوب يعدّل رقم القيد للطلاب فقط — تغيير الصلاحيات للسوبر أدمن والأدمن.</p></div>` : `
+            ${isRep ? `<div class="sm:col-span-2"><p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">المندوب كالأدمن هنا: يرفع إلى مندوب أو دكتور ويدير الطلاب والمندوبين — لا أدمن ولا سوبر أدمن، وطلاب جنسه فقط.</p></div>` : ""}
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">الصلاحية الجديدة</label>
               <select id="tim-gu-role" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
@@ -28050,7 +28141,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               <label class="font-extrabold text-[#5B63F6] block mb-1">المادة (للدكتور فقط)</label>
               <input id="tim-gu-subject" type="text" list="tim-gu-subject-list" placeholder="اختر المادة..." class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" />
               <datalist id="tim-gu-subject-list">${subjects.map(x => `<option value="${escapeHtml(x)}"></option>`).join("")}</datalist>
-            </div>`}
+            </div>
             ${isRep ? `<div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">مجموعة الطالب العملية (اختياري)</label>
               <select id="tim-gu-student-prac" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
@@ -28066,7 +28157,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 <option value="B">Group B – العيال</option>
               </select>
               <p class="text-[11px] text-slate-400 mt-1">تعديلات الاسم ورقم القيد والمجموعة تُحفظ في السحابة وتظهر في صفحة الطالب — لطلاب جنسك فقط.</p>
-            </div>` : `<div>
+            </div>` : ""}
+            <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">حالة الحساب</label>
               <select id="tim-gu-active" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold">
                 <option value="">— بدون تغيير —</option>
@@ -28107,7 +28199,6 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
                 <label class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-sky-200 bg-sky-50 font-extrabold text-sky-700"><input type="checkbox" data-tim-gu-theo="B" class="w-4 h-4 accent-sky-600" /> B — العيال</label>
               </div>
             </div>
-            `}
             <div>
               <label class="font-extrabold text-[#5B63F6] block mb-1">رقم القيد المرتبط</label>
               <input id="tim-gu-regid" type="text" inputmode="numeric" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الربط الحالي" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" />
@@ -28145,7 +28236,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             </div>
           </form>
         </div>
-        ${(isSA || isAdmin) ? `<div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3">
+        ${(isSA || ui.role === "Admin") ? `<div class="tim-gloss-card rounded-2xl border-2 border-emerald-300 p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 class="text-base font-extrabold text-[#5B63F6]">☁️ قائمة الطلاب السحابية (Supabase)</h3>
@@ -28174,19 +28265,20 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         </div>` : ""}
         <div class="space-y-2">
           ${users.length ? users.map(u => {
-            const info = u.linkedStudentId ? timGoogleStudentInfoByRegId(u.linkedStudentId) : null;
+            const _linkVisible96 = !isRep || timBundle96RepSeesUser96({ role: "Student", linkedStudentId: u.linkedStudentId || "" });
+            const info = (u.linkedStudentId && _linkVisible96) ? timGoogleStudentInfoByRegId(u.linkedStudentId) : null;
             const groupTxt = info ? [info.theoGroup, (info.group ? "عملي " + info.group : "")].filter(Boolean).join(" • ") : (u.group || "—");
             return `
             <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div class="min-w-0">
                 <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
                 <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.role === "Representative" ? " • " + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(u.repScope || "") : (u.repScope || "بلا نطاق")) : ""}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
-                <div class="text-slate-600 mt-0.5">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(u.linkedStudentId || "—"))}</span> • المجموعة: ${escapeHtml(groupTxt)}</div>
+                <div class="text-slate-600 mt-0.5">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(_linkVisible96 ? (u.linkedStudentId || "—") : "—"))}</span> • المجموعة: ${escapeHtml(_linkVisible96 ? groupTxt : "—")}</div>
                 <div class="text-slate-500 mt-0.5">أول دخول: ${escapeHtml(timGoogleFmtDate(u.firstSeen))} • آخر دخول: ${escapeHtml(timGoogleFmtDate(u.lastSeen))}</div>
                 ${u.codeChangedAt && isSA ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                ${timGoogleManagePermission(ui.role, u).ok ? `<button data-gu-fill="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">✏️ إدارة</button><button data-gu-del="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold">🗑️ حذف</button>` : ""}
+                ${timGoogleManagePermission(ui.role, u).ok ? `<button data-gu-fill="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">✏️ إدارة</button>` : ""}${timGoogleManagePermission(ui.role, u).ok && timBundle96DeletePerm96(ui.role, u, (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "").ok ? `<button data-gu-del="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold">🗑️ حذف</button>` : ""}
                 ${isSA ? `<button data-gu-quick-rep="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">مندوب ✓</button>` : ""}
                 ${isSA && (u.role || "Student") === "Student" ? `<button data-gu-sa-view="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold">👁️ دخول صفحة الطالب</button>` : ""}
               </div>
@@ -28573,11 +28665,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           if (!okStale) { csvBtn.disabled = false; showToast("أُلغي التصدير — لم يُنشأ ملف.", "warning"); return; }
         }
         const all = timGoogleLoadUsers().slice().sort((a, b) => String(b.lastSeen || b.firstSeen || "").localeCompare(String(a.lastSeen || a.firstSeen || "")));
-        const visible = (ui.role === "Representative") ? all.filter(u => (u.role || "Student") === "Student" && (typeof timFix19RepCanSeeStudent19 === "function") && timFix19RepCanSeeStudent19(timFix19MyRepScope19(), timFix19StudentGender19(u.linkedStudentId || ""))) : all;
-        if (!visible.length) { csvBtn.disabled = false; showToast("لا توجد بيانات للتصدير — القائمة المرئية فارغة.", "warning"); return; }
         let roster = [];
         try { roster = (typeof timAttRoster === "function" && timAttRoster().students) || []; } catch (e) {}
         if (!roster.length) { try { roster = (state && state.students) || []; } catch (e) {} }
+        // Bundle96 cells 21+26: Rep export = his list visibility
+        // (staff + own-gender students) with #41 consistency and
+        // masked cross-gender links; Admin/SA export the full list.
+        const visible = (ui.role === "Representative")
+          ? timBundle96CsvVisible96(all, roster, (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "")
+          : all;
+        if (!visible.length) { csvBtn.disabled = false; showToast("لا توجد بيانات للتصدير — القائمة المرئية فارغة.", "warning"); return; }
         const text = timFix18UsersCsv18(visible, roster);
         const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" });
         const cloudCount = (typeof window !== "undefined" && typeof window.__timUsersCloudCount === "number") ? window.__timUsersCloudCount : null;
@@ -28690,8 +28787,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     document.querySelectorAll("[data-gu-del]").forEach(b => b.addEventListener("click", async () => {
       const em = b.getAttribute("data-gu-del");
       const target = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === timGoogleNormEmail(em));
-      const perm = timGoogleManagePermission(ui.role, target);
+      // BUNDLE 96 cell 25: delete ceiling (Admin/Rep: Student+Rep
+      // only, never Doctor/Admin/SA/self) + manage scope (Rep own
+      // gender), both re-checked in the handler, not just the button.
+      const perm = timBundle96DeletePerm96(ui.role, target, (typeof timSessionActorEmail === "function") ? timSessionActorEmail() : "");
       if (!perm.ok) { showToast(perm.reason, "error"); return; }
+      const _mperm96 = timGoogleManagePermission(ui.role, target);
+      if (!_mperm96.ok) { showToast(_mperm96.reason, "error"); return; }
       const label = ((target && target.name) ? target.name + " — " : "") + em;
       const _isStuDel = !!(target && target.role === "Student" && target.linkedStudentId);
       // FIX 23 cell 69: the confirm states the atomic policy.
@@ -28701,7 +28803,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ? "سيُحذف الحساب وجلساته في عملية واحدة — رسائل الصندوق تبقى للمندوب التالي/الإشراف دون اسم المرسل."
         : "سيُحذف في عملية واحدة: الحساب، سجل الطالب، نتائجه، محاولات الكويز، رسائله، ومراجع حضوره.";
       if (!window.confirm("حذف هذا الحساب نهائياً؟\n" + label + "\n" + _policy + "\nلا يمكن التراجع.")) return;
+      b.disabled = true; // BUNDLE 96 cell 25: one delete at a time
       const _del = await timGoogleAdminDeleteUser(em);
+      b.disabled = false;
       if (!_del.ok) { showToast("تعذّر حذف الحساب من السحابة — لم يُحذف شيء. " + timGoogleAdminRpcErrorText(_del.error), "error"); return; }
       if (_del.atomic) {
         try { state.doctors = (state.doctors || []).filter(x => timGoogleNormEmail(x.googleEmail || "") !== timGoogleNormEmail(em)); saveState(); } catch (e) {}
@@ -28789,17 +28893,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const unlink = !!((document.getElementById("tim-gu-unlink") || {}).checked);
       // REGID-BINDING 2026-12-07: unlinking is Super Admin / Admin
       // only — a مندوب may edit a student's رقم القيد but never unlinks it.
-      if (unlink && actor !== "Super Admin" && actor !== "Admin") { showToast("إلغاء ربط رقم القيد للسوبر أدمن والأدمن فقط.", "error"); return; }
+      if (unlink && actor !== "Super Admin" && actor !== "Admin" && actor !== "Representative") { showToast("إلغاء ربط رقم القيد للإدارة والمندوب فقط.", "error"); return; } // Bundle96: server keeps cross-gender link masked
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("أدخل إيميل Google صحيحاً.", "error"); return; }
       const prev = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email);
       if (prev) {
         const perm = timGoogleManagePermission(actor, prev);
         if (!perm.ok) { showToast(perm.reason, "error"); return; }
       } else {
-        // New email: only Super Admin / Admin may create an account
-        // from this form; a مندوب manages EXISTING student accounts
-        // only (new students go through «إضافة طالب جديد» below).
-        if (actor === "Representative") { showToast("المندوب يدير حسابات الطلاب الموجودة فقط — لإضافة طالب جديد استخدم نموذج «إضافة طالب جديد» أدناه.", "error"); return; }
+        // New email: SA/Admin/Rep may create an account from this
+        // form (Bundle96 Rep = Admin); a role choice is required.
         if (!newRole) { showToast("اختر الدور أولاً — لا يُرفع أحد إلى مندوب أو غيره بدون اختيار صريح.", "error"); return; }
       }
       const rc = timGoogleRoleChangeAllowed(actor, newRole);
@@ -28980,7 +29082,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // permission matrix — a مندوب could demote a Doctor/Admin to
       // Student by linking their Gmail here. Enforce it like the
       // manage form (a مندوب manages existing STUDENT accounts only).
-      if (prev) { const _perm0 = timGoogleManagePermission(ui.role, prev); if (!_perm0.ok) { showToast(_perm0.reason, "error"); return; } }
+      if (prev) { const _perm0 = timGoogleManagePermission(ui.role, prev); if (!_perm0.ok) { showToast(_perm0.reason, "error"); return; } if ((prev.role || "Student") !== "Student") { showToast("هذا الحساب له دور قائم (" + prev.role + ") — عدّله من نموذج «إدارة حساب» بالأعلى، لا من إضافة طالب.", "error"); return; } } // Bundle96: add-student never demotes staff
       // AUDIT2 2026-12-07 (F-03): never pre-link a رقم القيد protected
       // by a personal code.
       try {
@@ -36926,6 +37028,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timFix12QuizScopeMatch(quiz, pracGroup, theoLetter) {
     if (!quiz) return false;
     if (quiz.scope_kind === "all") return true;
+    // BUNDLE 96 cell 27: #41 consistency — contradictory/group-less
+    // scope is closed for every scoped quiz (batch-wide only above).
+    if (typeof timBundle96QuizConsistent96 === "function" &&
+        !timBundle96QuizConsistent96(pracGroup, theoLetter)) return false;
     let c = (typeof timFix23QuizScopeCanon23 === "function")
       ? timFix23QuizScopeCanon23(quiz.scope_kind, quiz.scope_value) : null;
     if (!c) { // self-contained canonicalisation (harness sandboxes)

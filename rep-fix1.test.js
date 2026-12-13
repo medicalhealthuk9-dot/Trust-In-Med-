@@ -82,18 +82,18 @@ section("3. Unit — timGoogleRoleChangeAllowed (Admin→Doctor now consistent)"
   check("Admin may demote to Student", f("Admin", "Student").ok === true);
   check("Admin may NOT add Admin", f("Admin", "Admin").ok === false);
   check("Admin may NOT add Super Admin", f("Admin", "Super Admin").ok === false);
-  check("Rep may NOT change any role", f("Representative", "Student").ok === false);
+  check("Rep may change role like Admin (Bundle96)", f("Representative", "Student").ok === true && f("Representative", "Doctor").ok === true && f("Representative", "Admin").ok === false);
   check("Super Admin may add Doctor", f("Super Admin", "Doctor").ok === true);
   check("Super Admin may NOT grant Super Admin by email", f("Super Admin", "Super Admin").ok === false);
   check("empty newRole is a no-op ok", f("Admin", "").ok === true);
 }
 
-section("4. Unit — timGoogleManagePermission (Rep manages students only)");
+section("4. Unit — timGoogleManagePermission (Bundle96: Rep = Admin)");
 {
   const f = loadFn("timGoogleManagePermission");
   check("Rep may manage a Student", f("Representative", { role: "Student" }).ok === true);
   check("Rep may NOT manage a Doctor", f("Representative", { role: "Doctor" }).ok === false);
-  check("Rep may NOT manage another Rep", f("Representative", { role: "Representative" }).ok === false);
+  check("Rep may manage another Rep (Bundle96)", f("Representative", { role: "Representative" }).ok === true);
   check("Rep may NOT manage an Admin", f("Representative", { role: "Admin" }).ok === false);
   check("Admin may manage a Representative", f("Admin", { role: "Representative" }).ok === true);
   check("Admin may NOT manage a Doctor row", f("Admin", { role: "Doctor" }).ok === false);
