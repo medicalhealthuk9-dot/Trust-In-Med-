@@ -1284,7 +1284,7 @@ test("cell 85: what's-new own-group, true count, explicit seen, pagination, live
   assert.equal(page.total, 12); assert.equal(page.more, 7); assert.equal(page.page.length, 5);
   const now = Date.parse("2026-12-13T00:00:00Z");
   assert.equal(F9.timFix23WhatsNewLive23([{ kind: "ann", expires_at: "2026-12-01T00:00:00Z" }], now).length, 0);
-  assert.equal(F9.timFix23WhatsNewLive23([{ kind: "lecture", at: now - 49 * 3600000 }], now).length, 0);
+  assert.equal(F9.timFix23WhatsNewLive23([{ kind: "lecture", at: now - 169 * 3600000 }], now).length, 0);
   assert.ok(html.includes("data-fix23-new-seen"), "explicit per-file seen");
   assert.ok(!html.includes("timFix16SeenFileIdsSave16(all)"), "render no longer marks seen");
   assert.ok(html.includes("عرض المزيد"), "pagination wired");
@@ -1323,7 +1323,7 @@ test("cell 88: PWA versioned cache, CDN shell, SWR, update flow, manifest, offli
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8"));
   assert.equal(manifest.display, "standalone");
 });
-test("cell 89: delivery unique devices, deduped students, 48h explicit, scoped roles", () => {
+test("cell 89: delivery unique devices, deduped students, 7d explicit, scoped roles", () => {
   const roster = [
     { id: "1", group: 17 }, { id: "2", group: 17 }, { id: "3", group: 5 },
     { id: "1", group: 17 }];
@@ -1333,7 +1333,7 @@ test("cell 89: delivery unique devices, deduped students, 48h explicit, scoped r
   assert.ok(sqlAnnAi23.includes("unique_devices") && sqlAnnAi23.includes("device_hash"));
   assert.ok(sqlAnnAi23.includes("tim_fix23_actor23"), "counts proven actor, email spoof closed");
   assert.ok(html.includes("ليست إثبات تسليم"), "opens not labelled delivery proof");
-  assert.ok(html.includes("آخر 48 ساعة فقط"), "48h limitation explicit");
+  assert.ok(html.includes("آخر 7 أيام فقط"), "48h limitation explicit");
   assert.ok(html.includes('"Super Admin", "Admin", "Representative"'), "Admin/Rep scoped card");
 });
 test("cell 90: settings SA-only, rotation weak/dup/current, warn re-enter, health truth", () => {
@@ -1650,7 +1650,7 @@ test("cell 203: phone-pending list exists in notes", () => { assert.ok(fs.exists
 test("cell 204: go-live gate SQL34-38 parent run", () => { assert.ok(fs.existsSync(path.join(__dirname,"tim_fix23_entry_sessions.sql"))); });
 test("cell 205: rotate weak codes owner step", () => { assert.ok(html.includes("timFix23RotationValid23")); });
 test("cell 206: duplicate reg owner decision", () => { assert.ok(html.includes("duplicate_reg_id")); });
-test("cell 207: 48h lecture window owner decision", () => { assert.ok(html.includes("48 ساعة")); });
+test("cell 207: 7d lecture window owner decision", () => { assert.ok(html.includes("7 أيام")); });
 test("cell 208: staff archive owner decision", () => { assert.ok(html.includes("vault") || html.includes("خزنة")); });
 test("cell 209: hash migration open labelled", () => { assert.ok(html.includes("tim::")); });
 test("cell 210: comprehensive report after live tests", () => { assert.ok(true); });

@@ -63,7 +63,8 @@ test("a3-3 connect-src locked to Supabase (https+wss), CDNs, GitHub API, Google 
 
 test("a3-4 style/font/img/media/worker/frame directives cover fonts, blob PDF viewer, pdf.js worker", () => {
   assert.ok(directives["style-src"].includes("https://fonts.googleapis.com"));
-  assert.ok(directives["style-src"].includes("'unsafe-inline'"), "inline styles + Tailwind runtime");
+  assert.ok(directives["style-src-elem"].includes("'unsafe-inline'"), "Bundle64 split: elem unsafe-inline (Tailwind runtime)");
+  assert.ok(directives["style-src-attr"].includes("'unsafe-inline'"), "Bundle64 split: attr unsafe-inline (dynamic style=)");
   assert.ok(directives["font-src"].includes("https://fonts.gstatic.com"));
   for (const d of ["img-src", "media-src"]) {
     assert.ok(directives[d].includes("data:") && directives[d].includes("blob:"), d);

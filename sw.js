@@ -3,9 +3,9 @@
 // every ship), so asset updates can never serve stale forever.
 // The CDN shell (Tailwind/Lucide/Supabase/fonts) is cached too:
 // offline the app renders styled and iconed, not bare HTML.
-const TIM_SW_BUILD = '82ab09d1b017';
+const TIM_SW_BUILD = 'd7224a4abc9f';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-push67.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
   'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap'
 ];
@@ -85,5 +85,19 @@ self.addEventListener('fetch', e => {
     if (res) return res;
     // Offline and uncached: honest failure, never a fake asset.
     return new Response('', { status: 504, statusText: 'offline-uncached' });
+  }));
+});
+
+self.addEventListener('push', e => {
+  let d = { title: 'Trust in Med', body: 'لديك تحديث جديد' };
+  try { if (e.data) d = Object.assign(d, e.data.json()); } catch (err) {}
+  e.waitUntil(self.registration.showNotification(d.title, { body: d.body, icon: './icon-192.png', dir: 'rtl', lang: 'ar', data: { url: d.url || './' } }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || './';
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    for (const c of cs) { if ('focus' in c) return c.focus(); }
+    return clients.openWindow(url);
   }));
 });

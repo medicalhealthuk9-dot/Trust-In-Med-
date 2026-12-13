@@ -76,7 +76,7 @@ test("a1-3 scope check: Rep gender, doctor assigned, Admin/SA all, scopeless/non
   assert.equal(F.timA1ScopeCheckA1({}, ["All"]).ok, false);
 });
 
-test("a1-4 undo windows: publish 15min, delete 15min, after window refused, 48h expired", () => {
+test("a1-4 undo windows: publish 15min, delete 15min, after window refused, 7d expired", () => {
   const F = load(["timA1UndoWindowA1"]);
   const now = Date.parse("2026-12-13T10:00:00Z");
   const fresh = { created_at: "2026-12-13T09:50:00Z" };
@@ -85,7 +85,7 @@ test("a1-4 undo windows: publish 15min, delete 15min, after window refused, 48h 
   const del = { created_at: "2026-12-13T08:00:00Z", deleted_at: "2026-12-13T09:55:00Z", undo_until: "2026-12-13T10:10:00Z" };
   assert.equal(F.timA1UndoWindowA1(del, now).deleteUndo, true);
   assert.equal(F.timA1UndoWindowA1(del, now + 11 * 60000).deleteUndo, false, "after window");
-  assert.equal(F.timA1UndoWindowA1({ created_at: "2026-12-11T09:00:00Z" }, now).expired48, true);
+  assert.equal(F.timA1UndoWindowA1({ created_at: "2026-12-05T09:00:00Z" }, now).expired48, true);
   assert.equal(F.timA1UndoWindowA1({}, now).publishUndo, false, "unknown date fail closed");
 });
 

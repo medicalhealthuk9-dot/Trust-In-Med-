@@ -129,8 +129,8 @@ test("purge decision: young+gone purges, old+gone keeps, unknown keeps", () => {
   const h = 3600000;
   const rec = ageH => ({ created_at: new Date(now - ageH * h).toISOString() });
   assert.equal(F.timFix21PurgeDecision21(rec(1), now), "purge", "deliberately deleted young lecture");
-  assert.equal(F.timFix21PurgeDecision21(rec(47.9), now), "purge");
-  assert.equal(F.timFix21PurgeDecision21(rec(48), now), "keep", "expired at 48h: device copy stays");
+  assert.equal(F.timFix21PurgeDecision21(rec(167.9), now), "purge");
+  assert.equal(F.timFix21PurgeDecision21(rec(168), now), "keep", "expired at 7d: device copy stays");
   assert.equal(F.timFix21PurgeDecision21(rec(200), now), "keep");
   assert.equal(F.timFix21PurgeDecision21({ created_at: "" }, now), "keep", "unknown age never purges");
   assert.equal(F.timFix21PurgeDecision21(null, now), "keep");
@@ -170,10 +170,10 @@ test("student quiz match: ANY token, no leak to other groups", () => {
 });
 
 // ---- SQL #30 gates (text-level; live proof is the cloud matrix) ---------
-test("SQL: scoped readers ANY-key, 48h kept, limit 500", () => {
+test("SQL: scoped readers ANY-key, 7d via SQL60, limit 500", () => {
   assert.ok((sql30.match(/= any \(public\.tim_fx1_target_keys/g) || []).length >= 3, "list ANY-key x3");
   assert.ok((sql30.match(/= any \(v_keys\)/g) || []).length >= 3, "get ANY-key x3");
-  assert.ok(sql30.includes("interval '48 hours'"), "48h window unchanged");
+  assert.ok(sql30.includes("interval '48 hours'"), "historical SQL30; SQL60 rewrites to 7 days");
   assert.ok(!/^\s*limit 100\s*$/m.test(sql30), "no silent 100 truncation left");
   assert.ok((sql30.match(/limit 500/g) || []).length >= 3);
 });
