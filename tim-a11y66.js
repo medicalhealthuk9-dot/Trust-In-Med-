@@ -164,7 +164,7 @@
     var bar = document.createElement('div');
     bar.id = 'tim66-bar'; bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'إعدادات الوصول');
-    bar.style.cssText = 'position:fixed;bottom:10px;inset-inline-end:10px;z-index:1300;display:flex;gap:6px';
+    bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 6px'; /* Bundle106: inside \u2630 drawer, not floating */
     function btn(id, label, fn) {
       var x = document.createElement('button');
       x.id = id; x.type = 'button'; x.textContent = label;
@@ -181,7 +181,7 @@
       if (l) l.textContent = prefs.lang === 'en' ? 'العربية' : 'EN';
     });
     btn('tim66-tour', '🧭 جولة', function () { startTour(); });
-    document.body.appendChild(bar);
+    var nav106=document.querySelector('#sidebar nav');(nav106||document.body).appendChild(bar);
   }
   function startTour() {
     var steps = tim66TourSteps(role()), i = 0;

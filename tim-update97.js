@@ -22,7 +22,7 @@ function waitWorker(reg){return new Promise(function(res){
 async function forceUpdate97(){
  if(busy)return;busy=true;
  var btn=document.getElementById('tim97-update-btn');
- if(btn){btn.disabled=true;btn.textContent='🔄 جارٍ تنزيل التحديث…';}
+ if(btn){btn.disabled=true;btn.textContent='⏳';}
  toast97('🔄 جارٍ تنزيل أحدث نسخة من التطبيق…');
  var target=null;
  try{
@@ -61,15 +61,22 @@ function verify97(){
  }catch(e){}
 }
 function mount97(){
- if(document.getElementById('tim97-update-btn'))return;
+ /* Bundle106: small update icon in the header beside the \u2713/\u0645\u062a\u0635\u0644 pill, never floating. */
+ var old=document.getElementById('tim97-update-btn');
+ var actions=document.getElementById('tim80-header-actions');
+ var pill=document.getElementById('tim-net-pill');
+ if(old&&actions&&old.parentNode===actions)return;
+ if(old)old.remove();
+ if(!actions)return;
  var b=document.createElement('button');
  b.id='tim97-update-btn';b.type='button';
- b.textContent='🔄 تحديث التطبيق';
- b.title='تنزيل أحدث الميزات داخل التطبيق دون إعادة تثبيت';
+ b.textContent='\ud83d\udd04';
+ b.title='تحديث التطبيق — تنزيل أحدث الميزات داخل التطبيق دون إعادة تثبيت';
  b.setAttribute('aria-label','تحديث التطبيق وتنزيل أحدث الميزات دون إعادة تثبيت');
- b.style.cssText='position:fixed;bottom:140px;inset-inline-end:12px;z-index:1400;background:#0B3558;color:#fff;border:2px solid #fff;border-radius:999px;padding:10px 16px;font-weight:900;font-size:13px;box-shadow:0 6px 22px rgba(0,0,0,.3);min-height:44px;cursor:pointer';
+ b.style.cssText='width:36px;height:36px;flex:none;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:10px;font-size:16px;cursor:pointer;padding:0';
  b.addEventListener('click',forceUpdate97);
- document.body.appendChild(b);
+ if(pill&&pill.parentNode===actions)actions.insertBefore(b,pill.nextSibling);
+ else actions.appendChild(b);
 }
 // Existing update banners/buttons use the same forced flow.
 document.addEventListener('click',function(e){

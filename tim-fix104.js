@@ -21,12 +21,7 @@
   var s = document.createElement('style');
   s.id = 'tim104-safe';
   s.textContent =
-    '#tim74-dock{inset-inline-end:18px!important;inset-inline-start:auto!important;bottom:76px!important}' +
-    '#tim74-menu{inset-inline-end:18px!important;inset-inline-start:auto!important;bottom:142px!important;max-height:calc(100dvh - 160px)!important}' +
-    '#tim97-update-btn{inset-inline-end:12px!important;inset-inline-start:auto!important;bottom:140px!important}' +
-    '#tim99-clean{inset-inline-end:12px!important;inset-inline-start:auto!important;bottom:calc(env(safe-area-inset-bottom,0px) + 204px)!important}' +
-    '#tim66-bar{inset-inline-end:10px!important;inset-inline-start:auto!important;bottom:10px!important}' +
-    '#sidebar nav{padding-bottom:150px!important}';
+    '#sidebar nav{padding-bottom:24px!important}'; /* Bundle106: no floating stack */
   document.head.appendChild(s);
   fixHeadings();
   try {

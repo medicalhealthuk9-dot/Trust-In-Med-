@@ -7,7 +7,7 @@ test('79 dock dynamic: recollects late buttons, menu rebuilt on open',()=>{
  assert.doesNotMatch(org,/if\(document\.getElementById\('tim74-dock'\)\)return;\s*var items=collect/); // no one-time snapshot
  assert.match(org,/collect\(\)/);
  // menu built from live collect at open time
- assert.match(org,/var live=collect\(\);/);
+ assert.match(org,/var items=collect\(\);/); // 106: rebuilt in drawer each tick
 });
 test('79 admin/colleges/health not on front: role-gated mounts',()=>{
  const tenant=read('tim-tenant72.js'),audit=read('tim-audit77.js'),org=read('tim-organize74.js');
@@ -36,7 +36,7 @@ test('79 cache-bust: versioned scripts + SW network-first JS',()=>{
 });
 test('79 dock above a11y toolbar + header/side features + no flash CSS',()=>{
  const org=read('tim-organize74.js'),idx=read('index.html'),css=read('tim-style.css');
- assert.match(org,/bottom:76px/);assert.match(org,/z-index:1450/);
- assert.match(idx,/tim81-features-strip/);assert.match(idx,/tim79-features-nav/);assert.match(idx,/✨ الميزات الجديدة/);
+ assert.doesNotMatch(org,/position:fixed;bottom:76px/); // 106 no floating dock
+ assert.doesNotMatch(idx,/tim81-features-strip/);assert.match(idx,/tim79-features-nav/);assert.match(idx,/الميزات الجديدة 🚀 🌍/);
  assert.match(css,/#tim72-btn/);assert.match(css,/display:none!important/);assert.match(css,/#tim74-dock/);
 });

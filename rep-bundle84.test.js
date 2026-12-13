@@ -5,7 +5,7 @@ const org=fs.readFileSync(__dirname+'/tim-organize74.js','utf8'),cards=fs.readFi
 test('84 same-view schedule scrolls instead of dead',()=>{assert.match(app,/tim84SameView/);assert.match(app,/scrollIntoView/);});
 test('84 notifications panel not toast-only',()=>{assert.match(walk,/tim84-notif/);assert.match(walk,/مركز الإشعارات/);});
 test('84 accounts hidden non-SA incl jumps',()=>{assert.match(app,/data-nav-jump="accounts"/);});
-test('84 dock smaller + body padding',()=>{assert.match(walk,/padding-bottom:190px/);assert.match(org,/min-height:48px/);});
+test('84/106 no floating dock, no body padding',()=>{assert.doesNotMatch(walk,/padding-bottom:190px/);assert.match(org,/tim106-features/);});
 test('84 debug labels hidden/humanized',()=>{assert.doesNotMatch(app,/عمق التنقل:/);assert.match(app,/tim84ScopeLabel/);});
 test('84 count source-scope label',()=>{assert.match(app,/طلاب نطاقك \(من السحابة\)/);});
 test('84 cards staff label honest',()=>{assert.match(cards,/لوحة الخدمات والمفقودات.*طاقم|isStudent\?'🃏 بطاقاتي/);});

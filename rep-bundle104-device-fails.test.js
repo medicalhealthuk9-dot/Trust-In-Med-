@@ -9,7 +9,7 @@ test('sidebar headings arabic in markup, pre-100 labels kept',()=>{
 test('EN dictionary no longer translates group headings',()=>{
  for(const s of ["'Schedules'","'Resources & Admin'","'Export & System'"])assert.ok(!a11y.includes(s),s);});
 test('fix104 restores headings + loaded',()=>{
- assert.match(fix,/SCHEDULES.*التنظيم والجداول/);assert.ok(idx.includes('tim-fix104.js?v=104'));});
+ assert.match(fix,/SCHEDULES.*التنظيم والجداول/);assert.ok(idx.includes('tim-fix104.js?v=106'));});
 test('affairs role variants normalize SA/Rep',()=>{
  assert.match(aff,/norm104/);assert.match(aff,/المشرف الأعلى/);assert.match(aff,/مندوبة/);
  assert.match(aff,/allowed\(\).*norm104|norm104\(role\(\)\)/);});
@@ -20,10 +20,8 @@ test('affairs error deduped',()=>assert.match(aff,/fail\(ov\)===fail\(r\)/));
 test('SQL85 SA returns super not null, bogus forbidden checks',()=>{
  assert.match(sql,/'kind','super','scope','all'/);assert.match(sql,/tim_validate_code/);
  assert.match(sql,/overview bogus/);assert.ok(!/return v; end if;\s*return null/.test(sql));});
-test('floating stack opposite sidebar (inline-end)',()=>{
- assert.match(org,/tim74-dock[\s\S]{0,200}inset-inline-end:18px/);
- assert.match(upd,/inset-inline-end:12px/);assert.match(walk,/inset-inline-end:12px/);
- assert.match(a11y,/inset-inline-end:10px/);
- for(const id of ['#tim74-dock','#tim97-update-btn','#tim99-clean','#tim66-bar'])
-  assert.ok(fix.includes(id+'{inset-inline-end'),id);});
-test('sidebar nav bottom clearance',()=>assert.match(fix,/#sidebar nav\{padding-bottom:150px/));
+test('106 supersedes floating stack: nothing floats on front',()=>{
+ assert.doesNotMatch(org,/position:fixed;bottom:76px/);
+ assert.doesNotMatch(upd,/position:fixed;bottom:140px/);
+ assert.match(org,/tim106-features/);assert.match(upd,/tim-net-pill/);});
+test('sidebar nav bottom clearance',()=>assert.match(fix,/#sidebar nav\{padding-bottom:24px/));

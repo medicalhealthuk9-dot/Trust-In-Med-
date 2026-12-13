@@ -13,14 +13,10 @@ test('85 accounts hidden by data/text MutationObserver non-SA',()=>{
  assert.match(walk,/MutationObserver/);
  assert.match(walk,/Super Admin/);
 });
-test('85 dock auto-hide scroll smaller translucent',()=>{
- assert.match(walk,/tim85-dock-hidden/);
- assert.match(walk,/addEventListener\('scroll'/);
- assert.match(walk,/opacity:\.72|opacity:0\.72/);
-});
+test('85/106 dock removed, nothing auto-hides on front',()=>{assert.doesNotMatch(walk,/tim85-dock-hidden/);});
 test('85 notifications close dock and list announcements',()=>{
  assert.match(walk,/tim74-menu.*remove|closeDock85/);
  assert.match(walk,/tim_rep_list_announcements/);
  assert.match(walk,/tim85-ann-list/);
 });
-test('85 walk cache bust',()=>{assert.match(idx,/tim-walk84\.js\?v=(85|91|92)/);});
+test('85 walk cache bust',()=>{assert.match(idx,/tim-walk84\.js\?v=106/);});

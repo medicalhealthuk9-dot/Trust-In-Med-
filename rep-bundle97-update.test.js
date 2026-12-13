@@ -6,4 +6,4 @@ test('97 force: SW update + skip waiting + clear caches',()=>{const s=read('tim-
 test('97 force: cache-bust reload + verify marker, no loop',()=>{const s=read('tim-update97.js');assert.match(s,/tim97-target/);assert.match(s,/location\.replace/);assert.match(s,/تم تحديث التطبيق/);});
 test('97 preserves login/data: no storage wipe',()=>{const s=read('tim-update97.js');assert.doesNotMatch(s,/localStorage\.clear|sessionStorage\.clear|indexedDB\.deleteDatabase|unregister\(\)/);});
 test('97 intercepts existing banners',()=>{const s=read('tim-update97.js');for(const id of['tim-update-banner','tim-update-banner-app','tim-app-update-btn'])assert.ok(s.includes(id),id);assert.match(s,/capture|true\)/);});
-test('97 SW precache bypasses HTTP cache',()=>{assert.match(read('sw.js'),/cache: 'reload'/);assert.match(read('index.html'),/tim-update97\.js\?v=104/);});
+test('97 SW precache bypasses HTTP cache',()=>{assert.match(read('sw.js'),/cache: 'reload'/);assert.match(read('index.html'),/tim-update97\.js\?v=106/);});

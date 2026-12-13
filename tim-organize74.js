@@ -28,34 +28,27 @@ function collect(){
   return found;
 }
 function dock(){
+  /* Bundle106 owner: NO floating icons on the front. Features live
+     inside the top \u2630 drawer (sidebar beside the logo). */
   var items=collect();
-  var btn=document.getElementById('tim74-dock');
-  if(!signedIn79()){if(btn)btn.style.setProperty('display','none','important');var m=document.getElementById('tim74-menu');if(m)m.remove();return;}
-  if(!btn){
-    btn=document.createElement('button');btn.id='tim74-dock';btn.type='button';
-    btn.textContent='☰ الميزات';btn.setAttribute('aria-label','قائمة الميزات والأقسام');
-    btn.style.cssText='position:fixed;bottom:76px;inset-inline-end:18px;z-index:1450;min-height:48px;padding:0 14px;border-radius:999px;border:none;background:#5B63F6;color:#fff;font-size:15px;font-weight:900;box-shadow:0 6px 20px rgba(0,0,0,.3);cursor:pointer;font-family:inherit';
-    btn.onclick=function(){
-      var old=document.getElementById('tim74-menu'); if(old){old.remove();return;}
-      var live=collect();
-      var menu=document.createElement('div');menu.id='tim74-menu';menu.setAttribute('role','menu');
-      menu.style.cssText='position:fixed;bottom:142px;inset-inline-end:18px;z-index:1451;background:#fff;color:#111;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:12px;width:min(340px,90vw);max-height:72vh;overflow:auto;font-family:inherit';
-      var html='<div style="font-weight:900;margin-bottom:6px">☰ الميزات والأقسام</div>'
-        +'<div style="font-size:12px;color:#555;margin-bottom:8px">أقسام الطالب: محاضراتي وجدولي · حضوري ونتائجي · اختباراتي · تعاميمي</div>';
-      var last='';
-      live.forEach(function(it){
-        if(it.group!==last){html+='<div style="font-weight:800;margin:10px 0 4px">'+it.group+'</div>';last=it.group;}
-        html+='<button type="button" data-tim74="'+it.id+'" style="display:block;width:100%;text-align:start;padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;margin:4px 0;cursor:pointer;font-family:inherit;font-weight:700">'+it.label+'</button>';
-      });
-      if(!live.length)html+='<div style="color:#64748b;font-size:13px">جارٍ تجهيز الميزات… أعد فتح القائمة بعد لحظة.</div>';
-      menu.innerHTML=html;document.body.appendChild(menu);
-      menu.querySelectorAll('[data-tim74]').forEach(function(b){
-        b.onclick=function(){menu.remove();var t=document.getElementById(b.getAttribute('data-tim74'));if(t)t.click();};
-      });
-    };
-    document.body.appendChild(btn);
-  }
-  btn.style.removeProperty('display');
+  var old=document.getElementById('tim74-dock'); if(old)old.remove();
+  var oldMenu=document.getElementById('tim74-menu'); if(oldMenu)oldMenu.remove();
+  var nav=document.querySelector('#sidebar nav'); if(!nav)return;
+  var box=document.getElementById('tim106-features');
+  if(!signedIn79()){if(box)box.remove();return;}
+  if(!box){box=document.createElement('div');box.id='tim106-features';nav.appendChild(box);}
+  var html='<div style="font-weight:900;margin:14px 0 4px;color:#5B63F6">\u2728 الميزات والأقسام</div>'
+    +'<div style="font-size:11px;color:#64748b;margin-bottom:6px">أقسام الطالب: محاضراتي وجدولي \u00b7 حضوري ونتائجي \u00b7 اختباراتي \u00b7 تعاميمي</div>';
+  var last='';
+  items.forEach(function(it){
+    if(it.group!==last){html+='<div style="font-weight:800;margin:10px 0 4px;font-size:13px">'+it.group+'</div>';last=it.group;}
+    html+='<button type="button" data-tim74="'+it.id+'" style="display:block;width:100%;text-align:start;padding:11px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;margin:4px 0;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px">'+it.label+'</button>';
+  });
+  if(!items.length)html+='<div style="color:#64748b;font-size:12px">جار\u064d تجهيز الميزات\u2026</div>';
+  if(box.__tim106html!==html){box.__tim106html=html;box.innerHTML=html;
+    box.querySelectorAll('[data-tim74]').forEach(function(b){
+      b.onclick=function(){var t=document.getElementById(b.getAttribute('data-tim74'));if(t)t.click();};
+    });}
 }
 function needsGate(){
   var b=bridge(); if(!b)return false;
@@ -94,7 +87,7 @@ function gate(){
   };
   inp.focus();
 }
-function openMenu79(){dock();var d=document.getElementById('tim74-dock');if(d&&signedIn79())d.click();}
+function openMenu79(){dock();if(!signedIn79())return;var sb=document.getElementById('sidebar');if(sb){sb.style.visibility='visible';sb.classList.remove('translate-x-full');}var ov=document.getElementById('sidebar-overlay');if(ov)ov.classList.remove('hidden');var f=document.getElementById('tim106-features');if(f)f.scrollIntoView({block:'start'});}
 function wire79(){['tim81-features-strip','tim79-features-nav'].forEach(function(id){var e=document.getElementById(id);if(e&&!e.__tim79){e.__tim79=true;e.addEventListener('click',openMenu79);}});}
 function tick(){wire79();dock();if(needsGate())gate();}
 try{new MutationObserver(function(){collect();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}

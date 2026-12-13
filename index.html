@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="d2d966533fc6" />
+  <meta name="tim-build" content="c8da565a6365" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <!-- A3 SRI: Lucide pinned below. Step 52: Tailwind 3.4.17 vendored
        same-origin (/tim-tailwind.js). Google Fonts CSS varies by user-agent,
@@ -44,7 +44,7 @@
     <div id="tim80-header-row" class="max-w-[1920px] mx-auto px-3 sm:px-5 min-h-14 py-1.5 flex items-center justify-between gap-3">
       <!-- Brand Identity -->
       <div class="flex items-center gap-2.5 min-w-0 flex-wrap">
-        <button id="mobile-menu-btn" type="button" class="lg:hidden p-2 rounded-lg bg-white/10 hover:bg-white/20 transition" aria-label="القائمة">
+        <button id="mobile-menu-btn" type="button" class="p-2 rounded-lg bg-white/10 hover:bg-white/20 transition shrink-0" aria-label="القائمة والميزات" title="القائمة والميزات">
           <i data-lucide="menu" class="w-4 h-4"></i>
         </button>
         <div class="flex items-center gap-1.5 shrink-0">
@@ -62,10 +62,6 @@
 
       <!-- Right Utility Actions -->
       <div id="tim80-header-actions" class="flex items-center gap-2 max-sm:mt-2">
-        <a href="https://t.me/Trustin_Med" target="_blank" rel="noopener noreferrer" class="hidden md:inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3 py-1.5 rounded-lg border border-white/15 transition">
-          <i data-lucide="send" class="w-3.5 h-3.5 text-[#5EEAD4]"></i>
-          <span>قناة TRUST IN MED</span>
-        </a>
 
         <button id="header-sync-btn" type="button" class="hidden sm:inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 text-xs px-2.5 py-1.5 rounded-lg border border-white/10 transition" title="حالة الحفظ والمزامنة">
           <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
@@ -83,6 +79,7 @@
 
         <!-- PHASE 2 FIX 9 (G1): persistent online/offline pill — the app previously had no online/offline listeners at all. -->
         <span id="tim-net-pill" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg border transition bg-emerald-500/20 text-emerald-100 border-emerald-300/30">🟢 متصل</span>
+        <a id="tim106-channel" href="https://t.me/Trustin_Med" target="_blank" rel="noopener noreferrer" title="قناة TRUST IN MED" aria-label="قناة TRUST IN MED على تيليغرام" class="inline-flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold px-2 py-1.5 rounded-lg border border-white/15 transition shrink-0">📣<span class="hidden sm:inline">قناتي</span></a>
 
         <button id="header-role-btn" type="button" class="inline-flex items-center gap-1.5 bg-[#E6F8F8] text-[#5B63F6] hover:bg-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm transition">
           <i data-lucide="shield-check" class="w-3.5 h-3.5 text-[#0EA5A4]"></i>
@@ -91,7 +88,6 @@
       </div>
     </div>
   </header>
-  <div class="bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex justify-center"><button id="tim81-features-strip" type="button" class="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-extrabold px-4 py-2 rounded-full shadow-sm min-h-[44px]" aria-label="الميزات الجديدة">✨ الميزات الجديدة 🚀 🌍</button></div>
 
   <!-- DEMO PREVIEW NOTICE (Hidden unless explicitly enabled by user) -->
   <div id="demo-banner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
@@ -563,7 +559,7 @@
 <div id="toast-container" class="fixed bottom-4 left-4 z-[90] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
 <script src="/tim-app.js"></script>
-<script src="/tim-a11y66.js?v=104" defer></script>
+<script src="/tim-a11y66.js?v=106" defer></script>
 <script src="/tim-push67.js?v=94" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>
@@ -574,17 +570,18 @@
 <script src="/tim-batch76.js?v=79" defer></script>
 <script src="/tim-audit77.js?v=79" defer></script>
 <script src="/tim-global78.js?v=79" defer></script>
-<script src="/tim-organize74.js?v=104" defer></script>
-<script src="/tim-walk84.js?v=92" defer></script>
+<script src="/tim-organize74.js?v=106" defer></script>
+<script src="/tim-walk84.js?v=106" defer></script>
 <script src="/tim-preview87.js?v=87" defer></script>
 <script src="/tim-affairs89.js?v=104" defer></script>
 <script src="/tim-cells94.js?v=94" defer></script>
 <script src="/tim-cells95.js?v=95" defer></script>
 <script src="/tim-cells96.js?v=96" defer></script>
-<script src="/tim-update97.js?v=104" defer></script>
-<script src="/tim-walk99.js?v=104" defer></script>
-<script src="/tim-fix103.js?v=104" defer></script>
-<script src="/tim-fix104.js?v=104" defer></script>
+<script src="/tim-update97.js?v=106" defer></script>
+<script src="/tim-walk99.js?v=106" defer></script>
+<script src="/tim-fix103.js?v=106" defer></script>
+<script src="/tim-fix104.js?v=106" defer></script>
 <script src="/tim-cells105.js?v=105" defer></script>
+<script src="/tim-fix106.js?v=106" defer></script>
 </body>
 </html>
