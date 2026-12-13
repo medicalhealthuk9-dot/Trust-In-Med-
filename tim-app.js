@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "78b134582a74";
+  const TIM_BUILD_ID = "4b0f8128891e";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -40378,6 +40378,7 @@ async function timCodesPollCheck() {
           }
         }
         timAttState.fetchingSheets = false;
+        try { if (typeof ui !== "undefined" && ui && ["attendance-sheets", "progress", "doctor-portal"].indexOf(ui.activeView) !== -1 && typeof renderApp === "function") renderApp(); } catch (e) {}
         return;
       }
       // SECURITY70 (§70, F-04): the read RPC now requires the
@@ -40420,6 +40421,8 @@ async function timCodesPollCheck() {
       }
     } catch (e) { /* best-effort only */ }
     timAttState.fetchingSheets = false;
+    // FIX 54: clear the loading state even when data is unchanged.
+    try { if (typeof ui !== "undefined" && ui && ["attendance-sheets", "progress", "doctor-portal"].indexOf(ui.activeView) !== -1 && typeof renderApp === "function") renderApp(); } catch (e) {}
   }
 
   async function timAttFetchOverrides(force) {
@@ -41348,6 +41351,7 @@ async function timCodesPollCheck() {
 
   function renderTimAttStaffSection(origin) {
     if (!timAttCanMark()) return "";
+    try { timAttAutoLoadSheets54(); } catch (e) {}
     const esc = escapeHtml;
     if (timAttState.sheetsAvailable === false) {
       return `
@@ -43238,7 +43242,7 @@ async function timCodesPollCheck() {
   // attendance per saved sheet, save to cloud (existing scoped
   // RPCs + read-back verify), student sees it in «ملخص حضوري».
   // No other role renders or edits this panel; server re-enforces.
-  const timAttProp52 = { query: "", key: "", edits: {}, saving: false, returnView53: "" };
+  const timAttProp52 = { query: "", key: "", edits: {}, saving: false, returnView53: "", open54: false, returnKey54: "", overlayScroll54: 0 };
   function timAttPropAllowed52() {
     try { return typeof ui !== "undefined" && ui && ["Super Admin", "Admin", "Representative"].indexOf(ui.role) !== -1; } catch (e) { return false; }
   }
@@ -43273,17 +43277,57 @@ async function timCodesPollCheck() {
   // (Rep own gender only); sheet state in timAttUi / portal is
   // untouched, so back returns to the same sheet as left.
   function timAttOpenStudentDetails53(key) {
+    // FIX 54: overlay IN PLACE — was: jumped to attendance-sheets
+    // where the panel sits at the TOP of a long page, far from the
+    // tapped row, so it looked like nothing happened.
     if (!timAttPropAllowed52()) return;
     if (!timAttPropStudents52().some(s => s.key === key)) { showToast("هذا الطالب خارج نطاقك.", "error"); return; }
     timAttProp52.returnView53 = ui.activeView;
+    timAttProp52.returnKey54 = key;
     timAttProp52.key = key;
     timAttProp52.edits = {};
-    ui.activeView = "attendance-sheets";
+    timAttProp52.overlayScroll54 = 0;
+    timAttProp52.open54 = true;
+    try { timAttAutoLoadSheets54(); } catch (e) {}
     renderApp();
-    setTimeout(() => { const el = document.getElementById("timatt-prop52"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
+    setTimeout(() => { const el = document.getElementById("timatt-prop-close54"); if (el) el.focus(); }, 60);
+  }
+  function timAttCloseStudentDetails54() {
+    if (Object.keys(timAttProp52.edits).length && !window.confirm("عندك تعديلات حضور غير محفوظة — إغلاقها سيتركها دون حفظ. متابعة؟")) return;
+    const rk = timAttProp52.returnKey54;
+    timAttProp52.open54 = false;
+    timAttProp52.key = "";
+    timAttProp52.edits = {};
+    timAttProp52.returnView53 = "";
+    renderApp();
+    // Back to the SAME row the user tapped.
+    setTimeout(() => {
+      const btns = document.querySelectorAll("[data-timatt-student-details53]");
+      for (let i = 0; i < btns.length; i++) {
+        if (btns[i].getAttribute("data-timatt-student-details53") === rk) {
+          btns[i].scrollIntoView({ behavior: "smooth", block: "center" });
+          btns[i].focus();
+          break;
+        }
+      }
+    }, 60);
+  }
+  function timAttStudentPropsOverlay54() {
+    if (!timAttProp52.open54 || !timAttPropAllowed52()) return "";
+    return `
+    <div id="timatt-prop-overlay54" class="fixed inset-0 z-[120] bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="خصائص حضور الطالب">
+      <div id="timatt-prop-sheet54" class="bg-white w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 shadow-2xl">
+        <div class="flex items-center justify-between gap-2 pb-2">
+          <span class="text-xs font-extrabold text-slate-500">تفاصيل الطالب — في مكانك، دون مغادرة الكشف</span>
+          <button id="timatt-prop-close54" type="button" class="min-h-[44px] px-4 rounded-xl bg-rose-600 text-white text-xs font-extrabold">✕ إغلاق والرجوع للكشف</button>
+        </div>
+        ${(() => { timAttProp52._renderingOverlay54 = true; const h = timAttStudentPropsHtml52(); timAttProp52._renderingOverlay54 = false; return h; })()}
+      </div>
+    </div>`;
   }
   function timAttStudentPropsHtml52() {
     if (!timAttPropAllowed52()) return "";
+    if (timAttProp52.open54 && !timAttProp52._renderingOverlay54) return "";
     const esc = escapeHtml;
     const sts = timAttPropStudents52();
     const sel = timAttProp52.key ? sts.find(s => s.key === timAttProp52.key) || null : null;
@@ -43367,6 +43411,7 @@ async function timCodesPollCheck() {
     <div class="pt-3 border-t border-slate-100 space-y-2" id="timatt-prop52">
       <h4 class="text-xs font-extrabold text-slate-700">👤 خصائص حضور الطالب — للسوبر أدمن والأدمن والمندوب فقط</h4>
       <p class="text-[11px] text-slate-500">افتح أي طالب في نطاقك: كم حضر في كل مادة، وعدّل حضوره كشفاً كشفاً، ثم احفظ وارفع إلى السحابة فيصله التحديث في صفحته.</p>
+      ${(typeof timAttState !== "undefined" && !timAttState.sheetsFetchedOk && !timAttState.sheetsError) ? '<p class="text-[11px] font-bold text-slate-500">⏳ جارٍ جلب الكشوفات من السحابة…</p>' : ""}
       ${body}
     </div>`;
   }
@@ -43425,16 +43470,25 @@ async function timCodesPollCheck() {
       if (nq) { nq.focus(); try { nq.setSelectionRange(pos, pos); } catch (e) {} }
     });
     document.querySelectorAll("[data-timatt-prop-pick52]").forEach(b => b.addEventListener("click", () => {
-      timAttProp52.key = b.getAttribute("data-timatt-prop-pick52");
-      timAttProp52.edits = {};
-      renderApp();
+      timAttOpenStudentDetails53(b.getAttribute("data-timatt-prop-pick52"));
     }));
     const back = document.getElementById("timatt-prop-back52");
-    if (back) back.addEventListener("click", () => { const rv = timAttProp52.returnView53; timAttProp52.key = ""; timAttProp52.edits = {}; timAttProp52.returnView53 = ""; if (rv && rv !== ui.activeView) ui.activeView = rv; renderApp(); });
+    if (back) back.addEventListener("click", () => {
+      if (timAttProp52.open54) { timAttCloseStudentDetails54(); return; }
+      timAttProp52.key = ""; timAttProp52.edits = {}; timAttProp52.returnView53 = ""; renderApp();
+    });
+    const close54 = document.getElementById("timatt-prop-close54");
+    if (close54) close54.addEventListener("click", timAttCloseStudentDetails54);
+    const overlay54 = document.getElementById("timatt-prop-overlay54");
+    if (overlay54) overlay54.addEventListener("click", (ev) => { if (ev.target === overlay54) timAttCloseStudentDetails54(); });
+    const sheet54 = document.getElementById("timatt-prop-sheet54");
+    if (sheet54 && timAttProp52.overlayScroll54) sheet54.scrollTop = timAttProp52.overlayScroll54;
     document.querySelectorAll("[data-timatt-prop-set52]").forEach(b => b.addEventListener("click", () => {
       const v = b.getAttribute("data-timatt-prop-set52");
       const i = v.lastIndexOf("|");
       timAttProp52.edits[v.slice(0, i)] = v.slice(i + 1);
+      const _sh54 = document.getElementById("timatt-prop-sheet54");
+      if (_sh54) timAttProp52.overlayScroll54 = _sh54.scrollTop;
       renderApp();
     }));
     const save = document.getElementById("timatt-prop-save52");
@@ -43468,12 +43522,32 @@ async function timCodesPollCheck() {
       dataBtn.disabled = false;
       if (!add.ok) { showToast("حُذف الاسم القديم وتعذّرت إضافة الجديد (" + (add.error || "") + ") — أعد إضافته من «إدارة الكشف» فوراً.", "error"); return; }
       timAttProp52.key = "";
+      timAttProp52.open54 = false;
       showToast("✅ حُدّثت بيانات الطالب في السحابة — تظهر على كل الأجهزة.", "success");
       try { await timAttFetchOverrides(true); } catch (e) {}
       renderApp();
     });
   }
 
+  // FIX 54: entering any attendance page auto-loads cloud sheets.
+  // Was: fetch(false) throttled 30s from an earlier empty/error
+  // fetch, so the portal showed (0)/لا بيانات until manual refresh.
+  // Force when never fetched OK this session (15s auto-retry guard
+  // against error loops); manual refresh still forces instantly.
+  let timAttAutoFetchAt54 = 0;
+  function timAttAutoLoadSheets54() {
+    try {
+      if (typeof timAttFetchSheets !== "function") return;
+      const st = (typeof timAttState !== "undefined") ? timAttState : null;
+      if (st && !st.sheetsFetchedOk && !st.fetchingSheets && Date.now() - timAttAutoFetchAt54 > 15000) {
+        timAttAutoFetchAt54 = Date.now();
+        timAttFetchSheets(true);
+      } else {
+        timAttFetchSheets(false);
+      }
+      if (typeof timAttFetchOverrides === "function") timAttFetchOverrides(false);
+    } catch (e) {}
+  }
   function timAttSheetsPortalHtml() {
     const esc = escapeHtml;
     if (!timAttSheetsPortalCanPrint()) {
@@ -43484,8 +43558,7 @@ async function timCodesPollCheck() {
         <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الاطلاع والطباعة والتصحيح للأدمن والسوبر أدمن والمندوب (تصحيح المندوب يعمل فقط عندما تكون صلاحية التحضير مفعّلة له من «التحكم بالتحضير»). الطلاب والدكاترة لا يرون هذه البوابة.</p>
       </div>`;
     }
-    try { if (typeof timAttFetchSheets === "function") timAttFetchSheets(false); } catch (e) {}
-    try { if (typeof timAttFetchOverrides === "function") timAttFetchOverrides(false); } catch (e) {}
+    timAttAutoLoadSheets54();
     // PHASE 2 FIX 8: the Rep's edit flag must be known before the
     // sheet buttons render (throttled — timAttCtlFetchControl).
     try { if (typeof timAttCtlFetchControl === "function") timAttCtlFetchControl(false); } catch (e) {}
@@ -43566,6 +43639,7 @@ async function timCodesPollCheck() {
           <input id="timatt-sheets-query" type="text" value="${esc(timAttSheetsPortal.query)}" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white" placeholder="مثال: محمد أو 27120034" />
         </div>
       </div>
+      ${(typeof timAttState !== "undefined" && !timAttState.sheetsFetchedOk && !timAttState.sheetsError) ? '<p class="text-xs font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-2.5">⏳ جارٍ جلب الكشوفات من السحابة… الأعداد تظهر فور وصولها، دون ضغط أي زر.</p>' : ""}
       <div class="pt-3 border-t border-slate-100 space-y-2">
         <h4 class="text-xs font-extrabold text-slate-700">👨‍🎓 كم حضر كل طالب؟ (${totals.length} طالباً)${fKind !== "all" || fSubj ? " — حسب التصفية: " + (fKind === "prac" ? "عملي فقط" : fKind === "theo" ? "نظري فقط" : "الكل") + (fSubj ? " • " + esc(fSubj) : "") + " (" + _countSheets23.length + " كشفاً)" : ""}</h4>
         <p class="text-[11px] text-slate-500">اضغط على أي طالب لترى تفصيل حضوره في كل مادة والكشوفات التي سُجّل فيها — كل سطر مرتبط برقم قيده وحساب Google.</p>
@@ -50959,7 +51033,7 @@ async function timCodesPollCheck() {
     pendingTimer: null,
     pendingId: null,
     lastCheckAt: 0,
-    INTERVAL_MS: 3 * 60 * 1000,
+    INTERVAL_MS: 60 * 1000,
     THROTTLE_MS: 60 * 1000,
     RETRY_MS: 20 * 1000
   };
@@ -51207,7 +51281,7 @@ async function timCodesPollCheck() {
     // One prompt re-check shortly after boot (loop-proof: it can only
     // ever reload once per target build), so a stuck device gets its
     // one guarded chance without waiting 3 minutes.
-    try { setTimeout(function() { timCheckForUpdate(true); }, 10000); } catch (e) {}
+    try { setTimeout(function() { timCheckForUpdate(true); }, 2000); } catch (e) {}
     document.addEventListener("visibilitychange", function() {
       if (document.visibilityState === "visible") timCheckForUpdate(false);
     });
@@ -52951,6 +53025,7 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
     else if (ui.activeView === "add-hub") container.innerHTML = timAddHubViewHtml() + '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml("admin") + '</div>'; // ADD_HUB95
 
+    try { if (typeof timAttStudentPropsOverlay54 === "function" && timAttProp52.open54) container.innerHTML += timAttStudentPropsOverlay54(); } catch (e) {}
     bindViewEvents();
     bindProgressLedgerEvents();
     bindSchedulePublishEvents();
@@ -52963,6 +53038,7 @@ async function timCodesPollCheck() {
     bindDoctorPlansCloudEvents();
     bindTimAttEvents();
     bindTimAttSheetsPortalEvents();
+    try { if (timAttProp52.open54) bindTimAttProp52(); } catch (e) {}
     bindTimAttControl66Events();
     bindTimFix12Events();
     bindDoctorAccounts67Events();

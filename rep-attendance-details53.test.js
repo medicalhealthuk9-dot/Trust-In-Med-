@@ -12,7 +12,7 @@ test("53-2 handler opens props preloaded, scope-checked, preserves sheet",()=>{
   assert.match(app,/function timAttOpenStudentDetails53\(key\)/);
   assert.match(app,/timAttPropStudents52\(\)\.some\(s => s\.key === key\)/);
   assert.match(app,/timAttProp52\.returnView53 = ui\.activeView/);
-  assert.match(app,/ui\.activeView = "attendance-sheets"/);
+  assert.match(app,/timAttProp52\.open54 = true/); // Fix54 overlay in place supersedes view jump
   assert.match(app,/querySelectorAll\("\[data-timatt-student-details53\]"\)/);
 });
 test("53-3 back returns to sheet, large touch target, no inline handlers",()=>{
