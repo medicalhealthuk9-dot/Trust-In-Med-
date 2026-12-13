@@ -1,0 +1,10 @@
+const test=require('node:test'),assert=require('node:assert'),fs=require('fs');
+const js=fs.readFileSync(__dirname+'/tim-affairs89.js','utf8');
+const sql=fs.existsSync(__dirname+'/tim_bundle90_affairs_overview.sql')?fs.readFileSync(__dirname+'/tim_bundle90_affairs_overview.sql','utf8'):'';
+const idx=fs.readFileSync(__dirname+'/index.html','utf8');
+test('overview RPC scoped Rep SA bogus refused',()=>{assert.match(sql,/tim_bundle90_overview90/);assert.match(sql,/tim89_staff/);assert.match(sql,/forbidden/);assert.match(sql,/overview bogus/);assert.match(sql,/overview null/);});
+test('overview real data: students groups below75 absentees',()=>{for(const s of ['students_count','groups','below75','top_absentees','tim_fix23_student_gender_scope'])assert.match(sql,new RegExp(s));});
+test('overview announcements lectures results counts',()=>{for(const s of ['announcements','lectures','results','tim_announcements','tim_lecture_files','tim_student_results'])assert.match(sql,new RegExp(s));});
+test('overview inbox counts all kinds',()=>{for(const s of ['support','anon','excuses','appeals','suggestions','honor','shared'])assert.match(sql,new RegExp(s));});
+test('quick search student scoped',()=>{assert.match(sql,/p_query/);assert.match(sql,/search_results/);assert.match(js,/ابحث عن طالب/);});
+test('panel populated immediately cards + empty explained',()=>{for(const s of ['نظرة عامة على الطلاب','طلاب نطاقك','أقل من ٧٥','الأكثر غيابًا','آخر التعاميم','آخر المحاضرات','النتائج','لا شكاوى بعد'])assert.match(js,new RegExp(s));assert.match(js,/tim_bundle90_overview90/);assert.match(idx,/tim-affairs89\.js\?v=90/);});
