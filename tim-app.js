@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "cf146d092a6b";
+  const TIM_BUILD_ID = "9b2c52c22de8";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -43347,11 +43347,15 @@ async function timCodesPollCheck() {
       }
     }, 60);
   }
+  function timAttOverlayPortal59() {
+    const _old59 = document.getElementById("timatt-prop-overlay54"); if (_old59) _old59.remove();
+    if (timAttProp52.open54) document.body.insertAdjacentHTML("beforeend", timAttStudentPropsOverlay54());
+  }
   function timAttStudentPropsOverlay54() {
     if (!timAttProp52.open54 || !timAttPropAllowed52()) return "";
     return `
-    <div id="timatt-prop-overlay54" class="fixed inset-0 z-[120] bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="خصائص حضور الطالب">
-      <div id="timatt-prop-sheet54" class="bg-white w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 shadow-2xl">
+    <div id="timatt-prop-overlay54" class="fixed inset-0 z-[120] bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4" style="position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.6);display:flex;align-items:flex-end;justify-content:center" role="dialog" aria-modal="true" aria-label="خصائص حضور الطالب">
+      <div id="timatt-prop-sheet54" class="bg-white w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 shadow-2xl" style="background:#fff;width:100%;max-width:42rem;max-height:92dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;border-radius:1.5rem 1.5rem 0 0;padding:1rem">
         <div class="flex items-center justify-between gap-2 pb-2">
           <span class="text-xs font-extrabold text-slate-500">تفاصيل الطالب — في مكانك، دون مغادرة الكشف</span>
           <button id="timatt-prop-close54" type="button" class="min-h-[44px] px-4 rounded-xl bg-rose-600 text-white text-xs font-extrabold">✕ إغلاق والرجوع للكشف</button>
@@ -43516,6 +43520,10 @@ async function timCodesPollCheck() {
     if (close54) close54.addEventListener("click", timAttCloseStudentDetails54);
     const overlay54 = document.getElementById("timatt-prop-overlay54");
     if (overlay54) overlay54.addEventListener("click", (ev) => { if (ev.target === overlay54) timAttCloseStudentDetails54(); });
+    if (!timAttProp52._esc59) { timAttProp52._esc59 = true;
+      document.addEventListener("keydown", function timAttOverlayEsc59(ev) {
+        if (ev.key === "Escape" && timAttProp52.open54) timAttCloseStudentDetails54();
+      }); }
     const sheet54 = document.getElementById("timatt-prop-sheet54");
     if (sheet54 && timAttProp52.overlayScroll54) sheet54.scrollTop = timAttProp52.overlayScroll54;
     document.querySelectorAll("[data-timatt-prop-set52]").forEach(b => b.addEventListener("click", () => {
@@ -53139,7 +53147,12 @@ async function timCodesPollCheck() {
     else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
     else if (ui.activeView === "add-hub") container.innerHTML = timAddHubViewHtml() + '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml("admin") + '</div>'; // ADD_HUB95
 
-    try { if (typeof timAttStudentPropsOverlay54 === "function" && timAttProp52.open54) container.innerHTML += timAttStudentPropsOverlay54(); } catch (e) {}
+    // FIX 59: portal overlay to <body>. Inside container it was
+    // trapped: container carries .tim-page-enter-* (animation fill
+    // both, transform retained) = containing block for fixed, so
+    // panel rendered at document end far below viewport (device
+    // FAIL cf146d092a6b). Body has no transform ancestor.
+    try { timAttOverlayPortal59(); } catch (e) {}
     bindViewEvents();
     bindProgressLedgerEvents();
     bindSchedulePublishEvents();
