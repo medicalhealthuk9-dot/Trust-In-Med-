@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "67645e44380a";
+  const TIM_BUILD_ID = "78cc4860b759";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -18268,7 +18268,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // (5-arg overload); pre-Fix-3 server → retry with the old 4 args.
     let res = await timAnnRpc84("tim_post_announcement", {
       p_code: code, p_title: title, p_body: body, p_hours: hours,
-      p_target_scope: scope === "ALL" ? null : scope
+      p_target_scope: scope /*108 explicit ALL, missing scope fail-closed server*/
     }, 12000);
     if (!res.ok && res.kind === "missing") {
       // FIX 24: NEVER retry dropping p_target_scope (would widen to ALL).

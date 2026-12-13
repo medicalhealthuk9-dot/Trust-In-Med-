@@ -397,3 +397,6 @@ html,body{overflow-x:clip;max-width:100%}
 
 /* Bundle107 strip restored static below header */
 #tim81-features-strip{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+/* Bundle108: sidebar scroll both ways on touch */
+#sidebar{height:100dvh;max-height:100dvh}
+#sidebar nav{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-gutter:stable;padding-bottom:24px}
