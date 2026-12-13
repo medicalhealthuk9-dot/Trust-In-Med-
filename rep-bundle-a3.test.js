@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
-const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+const html = (fs.readFileSync(path.join(__dirname, "index.html"), "utf8") + (fs.existsSync(path.join(__dirname,"tim-app.js"))?fs.readFileSync(path.join(__dirname,"tim-app.js"),"utf8"):""));
 const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
 const vercel = JSON.parse(fs.readFileSync(path.join(__dirname, "vercel.json"), "utf8"));
 const headers = {};
@@ -42,14 +42,13 @@ test("a3-1 enforced CSP present (not report-only) with locked-down core directiv
   assert.deepEqual(directives["manifest-src"], ["'self'"]);
 });
 
-test("a3-2 script-src: no wildcard, no unsafe-eval, only known CDN/Google hosts + unsafe-inline (inline app)", () => {
+test("a3-2 script-src: no wildcard, no unsafe-eval, only known CDN/Google hosts, NO unsafe-inline (step 52 external app)", () => {
   const s = directives["script-src"] || [];
   assert.ok(!s.includes("*") && !s.some((x) => x.includes("*")), "no wildcard in script-src: " + s.join(" "));
   assert.ok(!s.includes("'unsafe-eval'"), "no unsafe-eval");
-  // The app is 2 giant inline <script> blocks + fetch-and-eval pdf.js/xlsx,
-  // so unsafe-inline is unavoidable without a rewrite; documented in notes.
-  assert.ok(s.includes("'unsafe-inline'") && s.includes("'self'"));
-  for (const h of ["https://cdn.tailwindcss.com", "https://unpkg.com", "https://cdn.jsdelivr.net",
+  // Step 52: app external same-origin; Tailwind vendored local.
+  assert.ok(!s.includes("'unsafe-inline'") && s.includes("'self'"), 'step52');
+  for (const h of ["https://unpkg.com", "https://cdn.jsdelivr.net",
     "https://cdnjs.cloudflare.com", "https://accounts.google.com"]) assert.ok(s.includes(h), h);
 });
 
@@ -111,9 +110,9 @@ test("a3-7 SRI: Lucide static tag pinned; Tailwind/fonts documented no-SRI (no C
   const integ = lucide[0].match(/integrity="([^"]+)"/);
   assert.ok(integ && SRI_RE.test(integ[1]), "lucide integrity sha384 format");
   assert.match(lucide[0], /crossorigin="anonymous"/);
-  const tail = html.match(/<script[^>]*cdn\.tailwindcss\.com[^>]*>/);
-  assert.ok(tail && !/integrity=/.test(tail[0]), "tailwind has no SRI (CDN sends no ACAO — verified)");
-  assert.match(html, /A3[^<]*Tailwind[^<]*no Access-Control-Allow-Origin/s, "tailwind skip documented in code");
+  // Step 52: Tailwind 3.4.17 vendored same-origin (was CDN, no ACAO).
+  assert.match(html, /<script src="\/tim-tailwind\.js"><\/script>/, "tailwind local");
+  assert.ok(!html.includes("cdn.tailwindcss.com"), "no tailwind CDN");
   const fonts = html.match(/<link[^>]*fonts\.googleapis\.com[^>]*>/);
   assert.ok(fonts && !/integrity=/.test(fonts[0]), "fonts CSS is UA-varying, no SRI");
 });

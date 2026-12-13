@@ -36,7 +36,7 @@ const path = require("path");
 const vm = require("node:vm");
 
 const ROOT = __dirname;
-const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const html = (fs.readFileSync(path.join(ROOT, "index.html"), "utf8") + (fs.existsSync(path.join(ROOT,"tim-app.js"))?fs.readFileSync(path.join(ROOT,"tim-app.js"),"utf8"):""));
 const sql = fs.readFileSync(path.join(ROOT, "tim_exam_dates.sql"), "utf8");
 const fix5Harness = fs.readFileSync(path.join(ROOT, "student-portal-fix5.test.js"), "utf8");
 const fix6Harness = fs.readFileSync(path.join(ROOT, "admin-tools-fix6.test.js"), "utf8");

@@ -1,7 +1,7 @@
 // Bundle C — student experience (2026-12-13). Simulation only.
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
-const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
+const html=(fs.readFileSync(path.join(__dirname,"index.html"),"utf8") + (fs.existsSync(path.join(__dirname,"tim-app.js"))?fs.readFileSync(path.join(__dirname,"tim-app.js"),"utf8"):""));
 const sql=fs.existsSync(path.join(__dirname,"tim_bundle_c_student.sql"))?fs.readFileSync(path.join(__dirname,"tim_bundle_c_student.sql"),"utf8"):"";
 function extractFn(n){let i=html.indexOf("function "+n+"(");if(i>=6&&html.slice(i-6,i)==="async ")i-=6;assert.ok(i>=0,n+" exists");let d=0,st=false;for(let k=i;k<html.length;k++){if(html[k]==="{"){d++;st=true}else if(html[k]==="}"){d--;if(st&&d===0)return html.slice(i,k+1)}}throw new Error("unbalanced "+n)}
 function load(){const c={console};vm.createContext(c);for(const n of["timC1PrefsNorm","timC1Decision","timC2WeekRows","timC2Countdown","timC3LibraryRows","timC4Search","timC4HelpTopics","timC5ErrorNorm"])vm.runInContext(extractFn(n),c);return c}

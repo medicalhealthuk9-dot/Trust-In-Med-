@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+const html = (fs.readFileSync(path.join(__dirname, "index.html"), "utf8") + (fs.existsSync(path.join(__dirname,"tim-app.js"))?fs.readFileSync(path.join(__dirname,"tim-app.js"),"utf8"):""));
 const sql30 = fs.readFileSync(path.join(__dirname, "tim_fix21_lecture_delivery.sql"), "utf8");
 
 function extractFn(name) {

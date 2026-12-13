@@ -18,7 +18,7 @@ const vm = require("node:vm");
 const htmlPath = [path.join(__dirname, "index.html"),
                   path.join(__dirname, "repo", "index.html")]
   .find(p => fs.existsSync(p));
-const html = fs.readFileSync(htmlPath, "utf8");
+const html = fs.readFileSync(htmlPath, "utf8") + (fs.existsSync(path.join(path.dirname(htmlPath),"tim-app.js"))?fs.readFileSync(path.join(path.dirname(htmlPath),"tim-app.js"),"utf8"):"");
 
 function extractFn(name) {
   const i = html.indexOf("function " + name + "(");

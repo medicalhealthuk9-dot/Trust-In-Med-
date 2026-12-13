@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+const html = (fs.readFileSync(path.join(__dirname, "index.html"), "utf8") + (fs.existsSync(path.join(__dirname,"tim-app.js"))?fs.readFileSync(path.join(__dirname,"tim-app.js"),"utf8"):""));
 const sqlPath = path.join(__dirname, "tim_bundle_a2_hash_upgrade.sql");
 const sql = fs.existsSync(sqlPath) ? fs.readFileSync(sqlPath, "utf8") : "";
 function extractFn(name) {

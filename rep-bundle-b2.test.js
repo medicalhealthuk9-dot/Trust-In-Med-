@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+const html = (fs.readFileSync(path.join(__dirname, "index.html"), "utf8") + (fs.existsSync(path.join(__dirname,"tim-app.js"))?fs.readFileSync(path.join(__dirname,"tim-app.js"),"utf8"):""));
 const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
 const sql = fs.existsSync(path.join(__dirname, "tim_bundle_b2_rep_today.sql"))
   ? fs.readFileSync(path.join(__dirname, "tim_bundle_b2_rep_today.sql"), "utf8") : "";

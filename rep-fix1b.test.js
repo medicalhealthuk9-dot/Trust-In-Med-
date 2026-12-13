@@ -40,7 +40,7 @@ const fs = require("fs");
 const path = require("path");
 
 const ROOT = __dirname;
-const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const html = (fs.readFileSync(path.join(ROOT, "index.html"), "utf8") + (fs.existsSync(path.join(ROOT,"tim-app.js"))?fs.readFileSync(path.join(ROOT,"tim-app.js"),"utf8"):""));
 
 let pass = 0, fail = 0;
 const failures = [];

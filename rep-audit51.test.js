@@ -1,7 +1,7 @@
 // Fix 51 — full audit fixes (2026-12-13). Simulation only.
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-const R=__dirname, html=fs.readFileSync(path.join(R,"index.html"),"utf8"),
+const R=__dirname, html=(fs.readFileSync(path.join(R,"index.html"),"utf8") + (fs.existsSync(path.join(R,"tim-app.js"))?fs.readFileSync(path.join(R,"tim-app.js"),"utf8"):"")),
  sw=fs.readFileSync(path.join(R,"sw.js"),"utf8"),
  sql=fs.existsSync(path.join(R,"tim_audit51_fixes.sql"))?fs.readFileSync(path.join(R,"tim_audit51_fixes.sql"),"utf8"):"",
  vercel=fs.readFileSync(path.join(R,"vercel.json"),"utf8"),

@@ -16,7 +16,7 @@ const vm = require("node:vm");
 const htmlPath = [path.join(__dirname, "index.html"),
                   path.join(__dirname, "repo", "index.html")]
   .find(p => fs.existsSync(p));
-const html = fs.readFileSync(htmlPath, "utf8");
+const html = fs.readFileSync(htmlPath, "utf8") + (fs.existsSync(path.join(path.dirname(htmlPath),"tim-app.js"))?fs.readFileSync(path.join(path.dirname(htmlPath),"tim-app.js"),"utf8"):"");
 
 function extractFn(name) {
   const i = html.indexOf("function " + name + "(");
@@ -1314,7 +1314,7 @@ test("cell 87: dark/large all roles, coverage, persistence", () => {
 });
 test("cell 88: PWA versioned cache, CDN shell, SWR, update flow, manifest, offline banner", () => {
   assert.ok(sw23.includes("trustinmed-' + TIM_SW_BUILD"), "cache versioned per build");
-  assert.ok(sw23.includes("cdn.tailwindcss.com") && sw23.includes("lucide@0.460.0"), "CDN shell cached");
+  assert.ok(sw23.includes("tim-tailwind.js") && sw23.includes("lucide@0.460.0"), "shell cached (tailwind local step52)");
   assert.ok(sw23.includes("@supabase/supabase-js"), "Supabase shell cached");
   assert.ok(sw23.includes("Stale-while-revalidate"), "asset staleness fixed");
   assert.ok(sw23.includes("offline-uncached"), "honest offline failure");
