@@ -118,7 +118,7 @@ const TEMPLATES = {
   "Super Admin":    { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
   "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
   "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
-  "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
+  "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
   // Bundle 60: Student canExportReports tightened true -> false in
   // the client template, aligned server-side by
   // tim_fix60_template_enforcement.sql (student_export_must_false).

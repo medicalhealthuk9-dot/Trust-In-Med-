@@ -182,7 +182,7 @@ check("theo letter from theoGroup/gender", PURE.timFix12TheoLetterOf({ theoGroup
   ];
   const ics = PURE.timFix12BuildIcs(items, base);
   check("ics: VCALENDAR + 2 events (dup dropped, bad day dropped)", ics.indexOf("BEGIN:VCALENDAR") === 0 && (ics.match(/BEGIN:VEVENT/g) || []).length === 2, "events=" + (ics.match(/BEGIN:VEVENT/g) || []).length);
-  check("ics: Saturday event dated 20261212, 08:00–09:30", ics.indexOf("DTSTART:20261212T080000") !== -1 && ics.indexOf("DTEND:20261212T093000") !== -1);
+  check("ics: Saturday event dated 20261212, 08:00–09:30", ics.indexOf("DTSTART;TZID=Asia/Aden:20261212T080000") !== -1 && ics.indexOf("DTEND;TZID=Asia/Aden:20261212T093000") !== -1);
   check("ics: commas/semicolons escaped", ics.indexOf("Microbiology\\; خاص") !== -1 && ics.indexOf("مختبر\\, 2") !== -1);
   check("ics: ends with END:VCALENDAR", ics.trimEnd().endsWith("END:VCALENDAR"));
 }

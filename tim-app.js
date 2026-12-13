@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "787ec1526b54";
+  const TIM_BUILD_ID = "d2d966533fc6";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -15760,7 +15760,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       "Super Admin":    { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
       "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
-      "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
+      "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: false,  canAccessSettings: false }
     };
   }
@@ -32461,7 +32461,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       "Super Admin":    { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: true  },
       "Admin":          { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true,  canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Doctor":         { canAdd: true,  canEdit: true,  canDelete: false, canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
-      "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: false, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
+      "Representative": { canAdd: true,  canEdit: true,  canDelete: true,  canApprove: true, canUploadFiles: true,  canViewLibrary: true, canDownloadFiles: true,  canExportReports: true,  canAccessSettings: false },
       "Student":        { canAdd: false, canEdit: false, canDelete: false, canApprove: false, canUploadFiles: false, canViewLibrary: true, canDownloadFiles: true,  canExportReports: false,  canAccessSettings: false }
     };
   }
@@ -36730,7 +36730,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   function timExamDatesCardHtml() {
-    if (typeof ui === "undefined" || !ui || (ui.role !== "Super Admin" && ui.role !== "Admin")) return "";
+    if (typeof ui === "undefined" || !ui || (ui.role !== "Super Admin" && ui.role !== "Admin" && ui.role !== "Representative")) return "";
     try { if (!timExamDatesState.data && !timExamDatesState.loading) timFix9ExamDatesLoad(false); } catch (e) {}
     const st = timExamDatesState;
     const rows = Array.isArray(st.data) ? st.data : [];
@@ -37302,7 +37302,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // stale local schedule can never flood the phone calendar.
   function timFix12BuildIcs(items, fromDate) {
     const base = fromDate instanceof Date ? fromDate : new Date();
-    const stamp = timFix12IcsDateTime(base, { h: base.getHours(), m: base.getMinutes() });
+    const stamp = base.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
     const seen = {};
     const events = [];
     (items || []).forEach(it => {
@@ -37319,15 +37319,15 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         "BEGIN:VEVENT",
         "UID:" + uid,
         "DTSTAMP:" + stamp,
-        "DTSTART:" + timFix12IcsDateTime(d, st),
-        "DTEND:" + timFix12IcsDateTime(d, en),
+        "DTSTART;TZID=Asia/Aden:" + timFix12IcsDateTime(d, st),
+        "DTEND;TZID=Asia/Aden:" + timFix12IcsDateTime(d, en),
         "SUMMARY:" + timFix12IcsEscape(String(it.subject || "محاضرة") + (it.topic ? " — " + it.topic : "")),
         "DESCRIPTION:" + timFix12IcsEscape("Trust in Med — " + String(it.doctor || "") + (it.activityType ? " — " + it.activityType : "")),
         "LOCATION:" + timFix12IcsEscape(String(it.location || "")),
         "END:VEVENT"
       ].join("\r\n"));
     });
-    return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Trust in Med//Schedule//AR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"].concat(events).concat(["END:VCALENDAR"]).join("\r\n") + "\r\n";
+    return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Trust in Med//Schedule//AR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VTIMEZONE", "TZID:Asia/Aden", "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:+0300", "TZOFFSETTO:+0300", "TZNAME:AST", "END:STANDARD", "END:VTIMEZONE"].concat(events).concat(["END:VCALENDAR"]).join("\r\n") + "\r\n";
   }
   // (d) thread grouping (pure): one thread per other party + subject.
   function timFix12GroupThreads(msgs, meKind, meRef) {
@@ -47664,7 +47664,7 @@ async function timCodesPollCheck() {
     const head = `<div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
       <div>
         <h3 class="text-sm font-extrabold text-[#5B63F6]">🪪 تعيينات الدكاترة — مجموعات جنسك فقط</h3>
-        <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">تضبط هنا مجموعات كل دكتور لطلاب جنسك فقط (بنات: نظري A + عملي 1–9، عيال: نظري B + عملي 10–19). مجموعات الجنس الآخر تبقى كما هي، والدكتور يرى بالضبط ما عيّنته له. المادة والنوع والتفعيل للإدارة.</p>
+        <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">تضبط هنا مجموعات كل دكتور لطلاب جنسك فقط (بنات: نظري A + عملي 1–9، عيال: نظري B + عملي 10–19). مجموعات الجنس الآخر تبقى كما هي، والدكتور يرى بالضبط ما عيّنته له. المادة والنوع والتفعيل تعدّلها من نافذة تعديل الدكتور (أنت كالمشرف عدا الإعدادات).</p>
       </div>`;
     if (!st.repList) { timDoctorCardFetchRepList(false); return head + `<p class="text-[11px] text-slate-400">جارٍ تحميل التعيينات من السحابة…</p></div>`; }
     if (st.repError23) {
@@ -47715,7 +47715,7 @@ async function timCodesPollCheck() {
       if (!supabaseClient && typeof initSupabase === "function") { try { await initSupabase(true); } catch (e) {} }
       const code = (typeof timFix23ActorCode23 === "function") ? (timFix23ActorCode23("rep") || "") : "";
       const r = supabaseClient ? await timWithTimeout(supabaseClient.rpc("tim_rep_set_doctor_assignment23", {
-        p_code: code, p_email: row.email, p_prac_group: merged.pracGroup, p_theo_groups: merged.theoGroups
+        p_code: code, p_email: row.doctor_ref || row.email, p_prac_group: merged.pracGroup, p_theo_groups: merged.theoGroups
       }), 12000) : null;
       if (!r || r.__timTimeout || r.error) {
         const m = String((r && r.error && r.error.message) || "");
