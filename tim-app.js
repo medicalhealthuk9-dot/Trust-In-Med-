@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "1fd1dc45077b";
+  const TIM_BUILD_ID = "97110d9fe0fb";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -2656,7 +2656,7 @@
       + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n"
       + "<title>" + escapeHtml(title || "TRUST IN MED") + "</title>\n"
       + "<style>" + css + "</style>\n</head>\n<body>\n"
-      + "<div class=\"tim-print-bar\"><button type=\"button\" id=\"tim-print-btn\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
+      + "<div class=\"tim-print-bar\"><button type=\"button\" class=\"tim-print-btn\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
       + bodyHtml
       + "<script src=\"https://trust-in-med.vercel.app/tim-print.js\"></"+"script></body>\n</html>";
     if (!timIsMobile20()) {
@@ -5588,7 +5588,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n"
       + "<title>تقرير رسمي — TRUST IN MED</title>\n"
       + "<style>" + css + "</style>\n</head>\n<body>\n"
-      + "<div class=\"tim-print-bar\"><button type=\"button\" id=\"tim-print-btn\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
+      + "<div class=\"tim-print-bar\"><button type=\"button\" class=\"tim-print-btn\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
       + timLedgerBuildPrintHtml()
       + "<script src=\"https://trust-in-med.vercel.app/tim-print.js\"></"+"script></body>\n</html>";
   }
@@ -42335,7 +42335,7 @@ async function timCodesPollCheck() {
       + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n"
       + "<title>" + escapeHtml(title) + "</title>\n"
       + "<style>" + css + "</style>\n</head>\n<body>\n"
-      + "<div class=\"tim-print-bar\"><button type=\"button\" id=\"tim-print-btn\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
+      + "<div class=\"tim-print-bar\"><button type=\"button\" class=\"tim-print-btn\">🖨️ طباعة</button><p class=\"tim-print-hint\">اضغط زر الطباعة لطباعة التقرير أو حفظه PDF</p></div>\n"
       + bodyHtml
       + "<script src=\"https://trust-in-med.vercel.app/tim-print.js\"></"+"script></body>\n</html>";
   }

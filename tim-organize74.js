@@ -94,7 +94,7 @@ function gate(){
   inp.focus();
 }
 function openMenu79(){dock();var d=document.getElementById('tim74-dock');if(d&&signedIn79())d.click();}
-function wire79(){['tim79-features-header','tim79-features-nav'].forEach(function(id){var e=document.getElementById(id);if(e&&!e.__tim79){e.__tim79=true;e.addEventListener('click',openMenu79);}});}
+function wire79(){['tim81-features-strip','tim79-features-nav'].forEach(function(id){var e=document.getElementById(id);if(e&&!e.__tim79){e.__tim79=true;e.addEventListener('click',openMenu79);}});}
 function tick(){wire79();dock();if(needsGate())gate();}
 try{new MutationObserver(function(){collect();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(tick,1200);});

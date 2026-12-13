@@ -1,0 +1,4527 @@
+{
+ "generated": "bundle81",
+ "buttons": [
+  {
+   "file": "index.html",
+   "id": "mobile-menu-btn",
+   "label": "",
+   "handler": "id-ref",
+   "cls": "lg:hidden p-2 rounded-lg bg-white/10 hover:bg-white/20 trans"
+  },
+  {
+   "file": "index.html",
+   "id": "header-sync-btn",
+   "label": "☁️ السحابة",
+   "handler": "id-ref",
+   "cls": "hidden sm:inline-flex items-center gap-1.5 bg-white/10 hover"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-role-switch-btn",
+   "label": "🔑 تبديل الصلاحية",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-help-btn",
+   "label": "كيفية استخدام التطبيق",
+   "handler": "id-ref",
+   "cls": "hidden items-center gap-1.5 bg-white/10 hover:bg-white/20 te"
+  },
+  {
+   "file": "index.html",
+   "id": "header-role-btn",
+   "label": "طالب",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-[#E6F8F8] text-[#5B63F6]"
+  },
+  {
+   "file": "index.html",
+   "id": "tim81-features-strip",
+   "label": "✨ الميزات الجديدة 🚀 🌍",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber"
+  },
+  {
+   "file": "index.html",
+   "id": "clear-demo-banner-btn",
+   "label": "مسح المثال والعودة للجدول الرسمي",
+   "handler": "id-ref",
+   "cls": "bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py"
+  },
+  {
+   "file": "index.html",
+   "id": "switch-to-rep-quick",
+   "label": "تغيير الصلاحية",
+   "handler": "id-ref",
+   "cls": "text-[#7C83FD] underline font-bold hover:text-[#5B63F6]"
+  },
+  {
+   "file": "index.html",
+   "id": "close-sidebar-btn",
+   "label": "",
+   "handler": "id-ref",
+   "cls": "p-1.5 rounded-lg hover:bg-slate-100"
+  },
+  {
+   "file": "index.html",
+   "id": "tim79-features-nav",
+   "label": "✨ الميزات الجديدة 🚀 🌍",
+   "handler": "id-ref",
+   "cls": "w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "➕ إضافة (دكتور / مادة)",
+   "handler": "data-view:add-hub",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2.5 rounded"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "الجدول الرئيسي (Master)",
+   "handler": "data-view:master-schedule",
+   "cls": "nav-btn active w-full flex items-center gap-2.5 px-3 py-2 ro"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "الإدخال السريع والتبادل",
+   "handler": "data-view:quick-entry",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "تقدم المجموعات الـ19",
+   "handler": "data-view:progress",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "إدارة المعامل (Labs)",
+   "handler": "data-view:labs",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "إدارة الدكاترة (Doctors)",
+   "handler": "data-view:doctors",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "الطباعة وتصدير PDF/Excel",
+   "handler": "data-view:print-export",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "الإعدادات والمزامنة",
+   "handler": "data-view:settings",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "حول التطبيق والمؤسس",
+   "handler": "data-view:about",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "ملخصات وملفات الدفعة (Vault)",
+   "handler": "data-view:batch-vault",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "الجداول الشاملة والذكية",
+   "handler": "data-view:all-schedules",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "📢 التعاميم 0",
+   "handler": "data-view:announcements",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "كشوف الحضور والغياب",
+   "handler": "data-view:attendance-sheets",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "الطلاب والمجموعات A/B",
+   "handler": "data-view:students",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "مركز التنسيق والاعتماد",
+   "handler": "data-view:coordination",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "مركز التقارير الشاملة",
+   "handler": "data-view:reports",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "الحسابات والصلاحيات",
+   "handler": "data-view:accounts",
+   "cls": "nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-l"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-update-banner-app",
+   "label": "🔄 يوجد نسخة جديدة من التطبيق — اضغط هنا للتحديث الآن",
+   "handler": "id-ref",
+   "cls": "hidden w-full max-w-[1920px] mx-auto mb-3 p-2.5 rounded-xl b"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "👑 سوبر أدمن",
+   "handler": "data-attr",
+   "cls": "gate-mode-btn py-2 px-1.5 rounded-xl text-[11px] font-extrab"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "🛡️ أدمن",
+   "handler": "data-attr",
+   "cls": "gate-mode-btn py-2 px-1.5 rounded-xl text-[11px] font-bold t"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "👨‍⚕️ دكتور",
+   "handler": "data-attr",
+   "cls": "gate-mode-btn py-2 px-1.5 rounded-xl text-[11px] font-bold t"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "🎓 طالب",
+   "handler": "data-attr",
+   "cls": "gate-mode-btn py-2 px-1.5 rounded-xl text-[11px] font-bold t"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "دخول ←",
+   "handler": "class-ref",
+   "cls": "w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 text-whit"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-signin-btn",
+   "label": "G الدخول بإيميل Google — الخيار الثاني (الطريقة المفضّلة)",
+   "handler": "id-ref",
+   "cls": "hidden w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 ho"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-second-entry-btn",
+   "label": "دخول برمزي — يفتح دورك المحفوظ من السحابة ←",
+   "handler": "id-ref",
+   "cls": "w-full bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extra"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-second-entry-switch",
+   "label": "ليس أنت؟ دخول بحساب آخر",
+   "handler": "id-ref",
+   "cls": "w-full text-[11px] font-bold text-slate-400 underline"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-retry-btn",
+   "label": "🔄 إعادة المحاولة — إكمال الدخول بـ Google",
+   "handler": "id-ref",
+   "cls": "hidden w-full text-xs font-bold text-white bg-amber-500 hove"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-app-update-btn",
+   "label": "🔄 تحديث التطبيق — إذا بقيت على نسخة قديمة اضغط هنا",
+   "handler": "id-ref",
+   "cls": "w-full text-[11px] font-bold text-slate-500 underline"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-update-banner",
+   "label": "🔄 يوجد نسخة جديدة من التطبيق — اضغط هنا للتحديث الآن",
+   "handler": "id-ref",
+   "cls": "hidden w-full p-2.5 rounded-xl bg-amber-50 border-2 border-a"
+  },
+  {
+   "file": "index.html",
+   "id": "prod-gate-submit",
+   "label": "دخول بالرمز المعروف — يفتح دور هذا الرمز ←",
+   "handler": "id-ref",
+   "cls": "w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opa"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "دخول برقم الوظيفة ←",
+   "handler": "class-ref",
+   "cls": "w-full bg-white hover:bg-slate-50 text-[#5B63F6] border-2 bo"
+  },
+  {
+   "file": "index.html",
+   "id": "prod-gate-back79",
+   "label": "→ رجوع",
+   "handler": "id-ref",
+   "cls": "px-3 py-1.5 rounded-lg border border-slate-300 text-slate-60"
+  },
+  {
+   "file": "index.html",
+   "id": "prod-gate-lock79",
+   "label": "🔒 قفل التطبيق",
+   "handler": "id-ref",
+   "cls": "px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-wh"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-regid-goto-code",
+   "label": "🔑 لديّ رمز شخصي — الدخول برمزي فقط ←",
+   "handler": "id-ref",
+   "cls": "w-full text-xs font-extrabold text-white bg-[#5B63F6] hover:"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "تأكيد رقم القيد وفتح صفحتي ←",
+   "handler": "class-ref",
+   "cls": "w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opa"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-regid-code-submit",
+   "label": "تأكيد الرمز وإعادة الربط ←",
+   "handler": "id-ref",
+   "cls": "w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opa"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-regid-code-cancel",
+   "label": "رجوع",
+   "handler": "id-ref",
+   "cls": "w-full text-[11px] font-bold text-slate-500 underline"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-regid-back",
+   "label": "→ رجوع لشاشة الدخول",
+   "handler": "id-ref",
+   "cls": "w-full text-[11px] font-bold text-slate-400 underline"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-regid-goto-code2",
+   "label": "🔑 الدخول برمزي الشخصي فقط ←",
+   "handler": "id-ref",
+   "cls": "w-full text-xs font-extrabold text-[#5B63F6] bg-indigo-50 ho"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "تأكيد رقم الوظيفة وفتح مادتي ←",
+   "handler": "class-ref",
+   "cls": "w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opa"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-jobnum-back",
+   "label": "→ رجوع لشاشة الدخول",
+   "handler": "id-ref",
+   "cls": "w-full text-[11px] font-bold text-slate-400 underline"
+  },
+  {
+   "file": "index.html",
+   "id": "",
+   "label": "حفظ الرمز وفتح صفحتي ←",
+   "handler": "class-ref",
+   "cls": "w-full bg-gradient-to-l from-[#5B63F6] to-rose-600 hover:opa"
+  },
+  {
+   "file": "index.html",
+   "id": "tim-google-code-setup-back",
+   "label": "→ رجوع لشاشة الدخول",
+   "handler": "id-ref",
+   "cls": "w-full text-[11px] font-bold text-slate-400 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-banner-open",
+   "label": "دوّر الآن",
+   "handler": "id-ref",
+   "cls": "bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-banner-dismiss",
+   "label": "إخفاء لهذه الجلسة",
+   "handler": "id-ref",
+   "cls": "underline font-bold text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-done-close",
+   "label": "تم",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-white bg-emerald-600 hover:bg-emerald"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-open",
+   "label": "🔄 بدء معالج تدوير الرموز",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-white bg-amber-600 hover:bg-amber-700"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-show",
+   "label": "' + (st.show.current ? \"🙈 إخفاء\" : \"👁 إظهار\") + \"",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline mt-1"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-show",
+   "label": "' + (st.show[r] ? \"🙈 إخفاء\" : \"👁 إظهار\") + \"",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-generate",
+   "label": "🎲 اقترح رمزاً قوياً (يمكنك تعديله)",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-emerald-700 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-back",
+   "label": "رجوع",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-slate-700 bg-slate-100 border border-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-next",
+   "label": "التالي ←",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-white bg-amber-600 hover:bg-amber-700"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-apply",
+   "label": "' + (st.busy ? \"جارٍ التدوير…\" : \"✓ تطبيق التدوير الآن\") + \"",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-white bg-emerald-600 hover:bg-emerald"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-a4-cancel",
+   "label": "إلغاء ومسح ما كتبته",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-rose-600 underline px-2 py-2"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix23-viewer-dl",
+   "label": "⬇️ تنزيل / مشاركة",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix23-viewer-close",
+   "label": "رجوع ✕",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix23-ready-share",
+   "label": "📲 مشاركة / حفظ في الهاتف",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix23-ready-view",
+   "label": "👁️ فتح الملف داخل التطبيق",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix23-ready-secondary",
+   "label": "' + escapeHtml(o.secondaryLabel) + \"",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix23-ready-close",
+   "label": "إغلاق",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🖨️ طباعة",
+   "handler": "class-ref",
+   "cls": "tim-print-btn"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pl-save-btn",
+   "label": "💾 حفظ السجل",
+   "handler": "id-ref",
+   "cls": "px-5 py-2.5 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pl-publish-btn",
+   "label": "📣 نشر للطلاب",
+   "handler": "id-ref",
+   "cls": "px-5 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pl-format-btn",
+   "label": "🧹 فورمات السجل",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pl-csv-btn",
+   "label": "⬇️ تصدير CSV",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-tab-prac",
+   "label": "🔬 تنسيق الجدول العملي",
+   "handler": "id-ref",
+   "cls": "px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabC"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-tab-theo",
+   "label": "📖 تنسيق الجدول النظري",
+   "handler": "id-ref",
+   "cls": "px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabC"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-delete-schedule-btn",
+   "label": "🗑️ حذف الجدول",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-7"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-assistant-btn",
+   "label": "🤖 مساعد الجدول الذكي",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-dist-btn",
+   "label": "🪄 التوزيع التلقائي",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-violet-600 hover:bg-viol"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-publish-btn",
+   "label": "📣 نشر الجدول للطلاب",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-eme"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "theo-del-btn",
+   "label": "🗑️ حذف هذه المحاضرة (مسح الخانة)",
+   "handler": "id-ref",
+   "cls": "w-full px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… ⇄",
+   "handler": "data-attr",
+   "cls": "inline-flex px-2 py-0.5 rounded-full border text-[10px] font"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "lr-xls-btn",
+   "label": "⬇️ تصدير Excel",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "lr-print-btn",
+   "label": "🖨️ طباعة الكل",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "lr-print-prac-btn",
+   "label": "طباعة العملي فقط",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "lr-print-theo-btn",
+   "label": "طباعة النظري فقط",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "lr-print-subject-btn",
+   "label": "طباعة تقرير المادة الحالية",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-white border border-[#5B63F6] text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "lr-publish-report-btn",
+   "label": "📣 نشر التقرير",
+   "handler": "id-ref",
+   "cls": "px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🖨️ طباعة",
+   "handler": "class-ref",
+   "cls": "tim-print-btn"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة الدكتور",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إلغاء",
+   "handler": "data-attr",
+   "cls": "bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة المادة",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إلغاء",
+   "handler": "data-attr",
+   "cls": "bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📅 عرض في الجدول الرئيسي",
+   "handler": "data-attr",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-bold tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… … …",
+   "handler": "data-attr",
+   "cls": "text-right bg-white rounded-2xl border-2 ${a === c.id ? "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${escapeHtml(d.id)}",
+   "label": "تعديل",
+   "handler": "id-ref",
+   "cls": "text-[#5B63F6] font-bold hover:underline ml-2"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${escapeHtml(d.id)}",
+   "label": "حذف",
+   "handler": "id-ref",
+   "cls": "text-rose-600 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${escapeHtml(s.id || s.name)}",
+   "label": "تعديل",
+   "handler": "id-ref",
+   "cls": "text-[#5B63F6] font-bold hover:underline ml-2"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${escapeHtml(s.id || s.name)}",
+   "label": "حذف",
+   "handler": "id-ref",
+   "cls": "text-rose-600 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "all-pub-close",
+   "label": "✕",
+   "handler": "id-ref",
+   "cls": "absolute top-4 left-4 text-slate-400 hover:text-slate-600 te"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "all-pub-unpublish",
+   "label": "🗑️ إلغاء نشر النطاق المختار",
+   "handler": "id-ref",
+   "cls": "flex-1 bg-white border border-rose-300 text-rose-700 font-bo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "all-pub-unpublish-all",
+   "label": "🗑️ إلغاء نشر الكل",
+   "handler": "id-ref",
+   "cls": "flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "all-pub-verify",
+   "label": "🔍 تحقق من السحابة — ماذا يرى الطلاب الآن؟",
+   "handler": "id-ref",
+   "cls": "mt-1 px-3 py-1.5 rounded-xl bg-white border border-[#5B63F6]"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "all-pub-confirm",
+   "label": "📣 نشر الكل الآن",
+   "handler": "id-ref",
+   "cls": "flex-1 bg-[#5B63F6] hover:bg-[#4a51d9] text-white font-bold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "all-pub-cancel",
+   "label": "إلغاء",
+   "handler": "id-ref",
+   "cls": "px-4 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bol"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-assistant-close",
+   "label": "✕",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-assistant-send",
+   "label": "إرسال",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "tim-assist-chip"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✅ تنفيذ الخطة",
+   "handler": "class-ref",
+   "cls": "tim-assist-plan-btn"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "tim-assist-chip tim-assist-suggest"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${isDoc ? ",
+   "label": "🤖 اسأل المساعد الذكي",
+   "handler": "id-ref",
+   "cls": "bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-ex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-retry",
+   "label": "🔄 إعادة المحاولة",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-[#7C83FD] hover:bg-[#5B63F6] text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-err-open86",
+   "label": "📱 فتح بعارض الهاتف",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-err-dl86",
+   "label": "⬇️ تنزيل الملف",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-[#0EA5A4] hover:bg-[#0B8786] text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-full-exit86",
+   "label": "✕",
+   "handler": "id-ref",
+   "cls": "hidden absolute top-2 left-2 z-30 w-9 h-9 rounded-full bg-sl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-zoom-out",
+   "label": "− تصغير",
+   "handler": "id-ref",
+   "cls": "px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-zoom-in",
+   "label": "+ تكبير",
+   "handler": "id-ref",
+   "cls": "px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-download",
+   "label": "تنزيل",
+   "handler": "id-ref",
+   "cls": "${dlBtnCls}"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-share86",
+   "label": "🔗 مشاركة",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-full86",
+   "label": "⛶ ملء الشاشة",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-open-phone",
+   "label": "📱 فتح بعارض الهاتف",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-close",
+   "label": "العودة للمكتبة ✕",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-download-np",
+   "label": "تنزيل الملف الآن",
+   "handler": "id-ref",
+   "cls": "inline-block px-4 py-2 rounded-xl bg-[#7C83FD] text-white te"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تنزيل",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔗 مشاركة",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🛠️ تصحيح",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-indigo-700 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "↩️ تراجع عن النشر",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-amber-700 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "استبدال",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-indigo-700 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف من السحابة",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-rose-600 hover:underline ms-auto"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🛠️ مركز التصحيح",
+   "handler": "data-attr",
+   "cls": "ms-2 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🛠️ مركز التصحيح",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 bo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🧾 سجل التصحيحات (من ومتى)",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-indigo-700 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "↩️ استعادة",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-dist-apply",
+   "label": "✅ تنفيذ التوزيع",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-dist-cancel",
+   "label": "إلغاء",
+   "handler": "id-ref",
+   "cls": "bg-white border border-slate-300 hover:bg-slate-50 text-slat"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-dist-run",
+   "label": "🪄 وزّع هذا اليوم تلقائياً",
+   "handler": "id-ref",
+   "cls": "bg-violet-600 hover:bg-violet-700 text-white text-xs font-ex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-dist-check",
+   "label": "🔍 فحص التعارضات",
+   "handler": "id-ref",
+   "cls": "bg-white border border-slate-300 hover:bg-slate-50 text-slat"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-stage-commit",
+   "label": "💾 حفظ ونشر",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-stage-discard",
+   "label": "🗑️ تجاهل",
+   "handler": "id-ref",
+   "cls": "bg-white border border-rose-300 hover:bg-rose-50 text-rose-6"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-snd-toggle81",
+   "label": "…",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl ${on ? "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "☁️ السحابة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📚 مكتبتي في جهازي' + (localCount ? \" (\" + localCount + \")\" : \"\") + \"",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تنزيل",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔗 مشاركة",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف من جهازي",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-rose-600 hover:underline ms-auto"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-lib-toggle83",
+   "label": "…",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl ${on ? "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "↻ إعادة المحاولة",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إرسال العذر للسحابة",
+   "handler": "data-attr",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عرض أعذاري وقراراتها",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "جلب الأعذار من السحابة",
+   "handler": "data-attr",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✅ قبول",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-extrab"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "❌ رفض",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-rose-600 text-white font-extrabold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "💾 حفظ الملاحظة",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تعليم الكل كمقروء",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-emerald-700 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✓ رأيته",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-emerald-700 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عرض المزيد (… متبقٍ من …)",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-extrabold text-emerald-800 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "↻ إعادة المحاولة",
+   "handler": "data-attr",
+   "cls": "underline font-extrabold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📝 أسئلة لهذه المحاضرة",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix16-transfer-btn",
+   "label": "🔀 نقل الآن",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD]"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix16-templates-save",
+   "label": "☁️ حفظ القوالب",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-white bg-[#5B63F6] hover:bg-[#7C83FD]"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix16-templates-reset",
+   "label": "↩ إعادة القالب الافتراضي",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-slate-700 bg-white border border-slat"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix16-health-refresh",
+   "label": "↻ تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] bg-indigo-50 border bor"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🗑️ حذف التعميم",
+   "handler": "data-attr",
+   "cls": "ms-auto text-[11px] font-bold text-rose-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-ann-compose84",
+   "label": "✉️ إرسال تعميم",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عرض كل التعاميم ←",
+   "handler": "data-attr",
+   "cls": "mt-2 text-[11px] font-bold text-[#5B63F6] hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✕",
+   "handler": "data-attr",
+   "cls": "p-1 rounded-lg text-slate-400 hover:bg-amber-100 shrink-0"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "' + (blocked ? \"✅ إلغاء حظر \" : \"🚫 حظر \") + escapeHtml(open.otherName) + \"",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إلغاء الحظر",
+   "handler": "data-attr",
+   "cls": "text-[10px] font-bold text-emerald-700 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إلغاء الجدولة",
+   "handler": "data-attr",
+   "cls": "text-[10px] font-bold text-rose-700 underline shrink-0"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📚 … (…) اضغط لعرض محاضرات هذه المادة فقط ←",
+   "handler": "data-attr",
+   "cls": "tim-gloss-card rounded-2xl border border-indigo-200 p-4 text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "→ كل المواد",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… (…) اضغط لعرض مواد هذا القسم فقط ←",
+   "handler": "data-attr",
+   "cls": "tim-gloss-card rounded-2xl border border-indigo-200 p-4 text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "→ كل الأقسام",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "⬇️ تحميل v1.8",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✕",
+   "handler": "data-attr",
+   "cls": "p-1 rounded-lg text-slate-400 hover:bg-indigo-100 shrink-0"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-notify-test93-btn",
+   "label": "🔔 اختبار إشعارات النظام",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔄 إعادة تفعيل الكشف",
+   "handler": "data-attr",
+   "cls": "mt-2 px-3 py-1.5 rounded-lg bg-[#5B63F6] text-white text-xs "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "modal-close-x",
+   "label": "✕",
+   "handler": "id-ref",
+   "cls": "p-1 rounded hover:bg-white/20"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "modal-cancel-btn",
+   "label": "إلغاء",
+   "handler": "id-ref",
+   "cls": "px-4 py-1.5 rounded-lg border border-slate-300 text-xs font-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "modal-confirm-btn",
+   "label": "…",
+   "handler": "id-ref",
+   "cls": "px-4 py-1.5 rounded-lg text-xs font-bold text-white ${confir"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "drawer-close-btn",
+   "label": "✕",
+   "handler": "id-ref",
+   "cls": "p-1.5 rounded-lg bg-white/10 hover:bg-white/20"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold py-2 px-3 rounded-xl border transition ${l"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… (…)",
+   "handler": "data-attr",
+   "cls": "flex items-center gap-2 text-xs font-bold py-2 px-3 rounded-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "dr-clear-btn",
+   "label": "مسح الخانة",
+   "handler": "id-ref",
+   "cls": "px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-ros"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "dr-dup-btn",
+   "label": "تكرار للتالي",
+   "handler": "id-ref",
+   "cls": "px-3.5 py-2 rounded-xl bg-white border border-slate-300 hove"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "dr-done-btn",
+   "label": "تم الحفظ",
+   "handler": "id-ref",
+   "cls": "px-5 py-2 rounded-xl bg-[#7C83FD] hover:bg-[#5B63F6] text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "💾 حفظ بيانات مادتي",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "dr-change-code-btn",
+   "label": "🔑 تغيير رمز حسابي",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ الرمز الجديد",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… — المجموعة العملية ……",
+   "handler": "data-attr",
+   "cls": "w-full text-right p-2.5 rounded-xl border border-slate-300 b"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-refresh",
+   "label": "🔄 تحديث من السحابة (يدوي)",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-export-csv",
+   "label": "⬇️ تصدير CSV",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-em"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-repscope-boys",
+   "label": "🤝 مندوب العيال (نظري B + عملي 10–19)",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-repscope-girls",
+   "label": "🤝 مندوبة البنات (نظري A + عملي 1–9)",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-type-prac",
+   "label": "🧪 عملي",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-type-theo",
+   "label": "📖 نظري",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-prac-all",
+   "label": "تحديد الكل (1–19)",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-indigo-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-prac-none",
+   "label": "إلغاء الكل",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-white b"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "💾 حفظ التعديلات",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "➕ إضافة الطالب وربط رقم قيده",
+   "handler": "class-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-extrabol"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-gu-sync-cloud",
+   "label": "☁️ استيراد / مزامنة قائمة الطلاب إلى السحابة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-w"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "☁️ إضافة الطالب إلى السحابة",
+   "handler": "class-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-extrabol"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✏️ إدارة",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🗑️ حذف",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "مندوب ✓",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "👁️ دخول صفحة الطالب",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "→ رجوع لقائمة المستخدمين",
+   "handler": "data-attr",
+   "cls": "text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "→ رجوع لقائمة المستخدمين",
+   "handler": "data-attr",
+   "cls": "text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "→ رجوع بدون حفظ",
+   "handler": "data-attr",
+   "cls": "bg-white hover:bg-slate-50 text-slate-700 border-2 border-sl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "💾 حفظ تعديلات الطالب",
+   "handler": "class-ref",
+   "cls": "bg-amber-600 hover:bg-amber-700 text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tg-repscope-boys",
+   "label": "🤝 مندوب العيال (نظري B + عملي 10–19)",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tg-repscope-girls",
+   "label": "🤝 مندوبة البنات (نظري A + عملي 1–9)",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tg-type-prac",
+   "label": "🧪 عملي",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tg-type-theo",
+   "label": "📖 نظري",
+   "handler": "id-ref",
+   "cls": "flex-1 px-3 py-2.5 rounded-xl border text-sm font-extrabold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tg-prac-all",
+   "label": "تحديد الكل (1–19)",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-indigo-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tg-prac-none",
+   "label": "إلغاء الكل",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-white b"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "☁️ رفع على السحابة",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-results-parse-btn",
+   "label": "🔍 قراءة الملف ومعاينة النتائج",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-extrabol"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-results-save-btn",
+   "label": "💾 حفظ النتائج المطابقة (…)",
+   "handler": "id-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-results-del-btn",
+   "label": "🗑️ حذف النتيجة",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-results-parse-btn",
+   "label": "🔍 قراءة الملف ومعاينة النتائج",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-extrabol"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-results-save-btn",
+   "label": "💾 حفظ النتائج المطابقة (…)",
+   "handler": "id-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-results-del-btn",
+   "label": "🗑️ حذف النتيجة",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-4"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🗑️ حذف نتائج جميع الطلاب (الكل)",
+   "handler": "data-attr",
+   "cls": "bg-rose-800 hover:bg-rose-900 text-white font-extrabold px-4"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🖨️ نتيجتي PDF",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-rose-600 px-3 py-1.5 rou"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📄 Word",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-blue-700 px-3 py-1.5 rou"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📗 Excel",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-emerald-700 px-3 py-1.5 "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "mode-cards-btn",
+   "label": "بطاقات منظّمة",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg text-xs font-bold transition ${ui.maste"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "mode-inline-btn",
+   "label": "تعديل مباشر (Excel)",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg text-xs font-bold transition ${ui.maste"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "mode-matrix-btn",
+   "label": "مصفوفة التبادل",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg text-xs font-bold transition ${ui.maste"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-print-btn",
+   "label": "طباعة",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-offline-pdf-btn",
+   "label": "حفظ جدول العملي PDF بالهاتف (أوفلاين)",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-gradient-to-l from-rose-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-pdf-btn",
+   "label": "PDF",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-[#0EA5A4] hover:bg-[#0B8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-excel-btn",
+   "label": "Excel",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-eme"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-clear-clip",
+   "label": "إلغاء",
+   "handler": "id-ref",
+   "cls": "text-rose-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "ms-cancel-swap",
+   "label": "إلغاء",
+   "handler": "id-ref",
+   "cls": "text-rose-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📋 لصق هنا",
+   "handler": "data-attr",
+   "cls": "text-[10.5px] font-bold text-[#0EA5A4] hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "⇄ نقل هنا",
+   "handler": "data-attr",
+   "cls": "text-[10.5px] font-bold text-amber-700 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تعديل",
+   "handler": "data-attr",
+   "cls": "text-[10px] px-1.5 py-0.5 rounded bg-white/90 hover:bg-[#5B6"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نسخ",
+   "handler": "data-attr",
+   "cls": "text-[10px] px-1.5 py-0.5 rounded bg-white/80 hover:bg-slate"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تكرار",
+   "handler": "data-attr",
+   "cls": "text-[10px] px-1.5 py-0.5 rounded bg-white/80 hover:bg-slate"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تبادل",
+   "handler": "data-attr",
+   "cls": "text-[10px] px-1.5 py-0.5 rounded ${isSwapSrc ? "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✕",
+   "handler": "data-attr",
+   "cls": "text-[10px] px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-6"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "⇄ تبادل",
+   "handler": "data-attr",
+   "cls": "mt-1.5 w-full text-[10px] py-1 rounded-md bg-white/80 border"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح مولّد التبادل التلقائي",
+   "handler": "data-attr",
+   "cls": "bg-[#7C83FD] text-white px-3 py-1.5 rounded-lg font-bold tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح الجدول الرئيسي",
+   "handler": "data-attr",
+   "cls": "bg-[#0EA5A4] hover:bg-[#0B8786] text-white font-bold text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "الطباعة وتصدير PDF",
+   "handler": "data-attr",
+   "cls": "bg-white/15 hover:bg-white/25 text-white font-bold text-xs p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "جدول التقدم الكامل ←",
+   "handler": "data-attr",
+   "cls": "text-xs text-[#7C83FD] font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "qe-tab-single",
+   "label": "إدخال سريع للمجموعات",
+   "handler": "id-ref",
+   "cls": "px-3 py-1.5 rounded-lg text-xs font-bold ${ui.quickTab === "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "qe-tab-rotate",
+   "label": "مولّد التبادل التلقائي",
+   "handler": "id-ref",
+   "cls": "px-3 py-1.5 rounded-lg text-xs font-bold ${ui.quickTab === "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "qe-sel-all",
+   "label": "تحديد الكل",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-[#7C83FD] hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "qe-sel-none",
+   "label": "إلغاء التحديد",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-slate-500 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تطبيق على المجموعات المحددة",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] disabled:opacity-50 text-whi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "توليد التبادل وتطبيقه فوراً",
+   "handler": "class-ref",
+   "cls": "bg-[#0EA5A4] hover:bg-[#0B8786] disabled:opacity-50 text-whi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة معمل",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${lab.id}",
+   "label": "تعديل",
+   "handler": "id-ref",
+   "cls": "text-xs text-[#5B63F6] hover:underline font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${lab.id}",
+   "label": "حذف",
+   "handler": "id-ref",
+   "cls": "text-xs text-rose-600 hover:underline font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "➕ مركز الإضافة",
+   "handler": "data-attr",
+   "cls": "bg-[#5B63F6] hover:bg-[#4a52d8] text-white font-bold text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة دكتور",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة مادة",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] text-white font-bold px-4 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${escapeHtml(s.id || s.name)}",
+   "label": "تعديل",
+   "handler": "id-ref",
+   "cls": "text-xs text-[#5B63F6] font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${escapeHtml(s.id || s.name)}",
+   "label": "حذف",
+   "handler": "id-ref",
+   "cls": "text-xs text-rose-600 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-final-totals-btn",
+   "label": "💾 حفظ الإجماليات النهائية",
+   "handler": "id-ref",
+   "cls": "bg-[#0EA5A4] hover:bg-[#0B8786] text-white font-bold px-4 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-doc-divergence-btn",
+   "label": "فحص التطابق من السحابة",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold text-white bg-[#5B63F6] rounded-xl px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-print-master",
+   "label": "Print Master Schedule",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-2 bg-[#5B63F6] hover:bg-[#7C83F"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-export-all-pdf",
+   "label": "Export All Groups PDF",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-2 bg-[#0EA5A4] hover:bg-[#0B878"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-export-daily-pdf",
+   "label": "Export Daily Schedule PDF",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-print-selected",
+   "label": "Print Selected Groups (…)",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-2 bg-slate-700 hover:bg-slate-8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-export-excel",
+   "label": "Export Excel (.xlsx)",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-2 bg-emerald-600 hover:bg-emera"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pe-sel-all",
+   "label": "تحديد الـ19",
+   "handler": "id-ref",
+   "cls": "text-xs text-[#7C83FD] font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pe-sel-none",
+   "label": "إلغاء الكل",
+   "handler": "id-ref",
+   "cls": "text-xs text-slate-500 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… …",
+   "handler": "data-attr",
+   "cls": "text-right p-4 rounded-xl border-2 transition ${ui.role === "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ والاتصال",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sb-show-sql",
+   "label": "نسخ كود SQL",
+   "handler": "id-ref",
+   "cls": "bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-export-json",
+   "label": "تصدير نسخة احتياطية (JSON)",
+   "handler": "id-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-load-demo",
+   "label": "تحميل مثال توضيحي مؤقت للتجربة فقط",
+   "handler": "id-ref",
+   "cls": "bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-reset-all",
+   "label": "مسح بيانات الجدول والبدء من جديد",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-zoom-out",
+   "label": "− تصغير",
+   "handler": "id-ref",
+   "cls": "px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-zoom-in",
+   "label": "+ تكبير",
+   "handler": "id-ref",
+   "cls": "px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-download",
+   "label": "تنزيل",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-close",
+   "label": "العودة للمكتبة ✕",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfv-download-now",
+   "label": "تنزيل الملف الآن",
+   "handler": "id-ref",
+   "cls": "inline-block px-4 py-2 rounded-xl bg-[#7C83FD] text-white te"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-unlink-google",
+   "label": "تغيير رقم القيد",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-rose-600 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-enter-regid-btn",
+   "label": "🎓 أدخل رقم القيد الخاص بي",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "as-preview-pdf-btn",
+   "label": "معاينة وتصدير PDF",
+   "handler": "id-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "as-print-btn",
+   "label": "طباعة",
+   "handler": "id-ref",
+   "cls": "bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "as-run-smart-btn",
+   "label": "⚡ توليد جدول ذكي مقترح",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold px-2.5 py-1.5 rounded-lg border transi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة للجدول",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "as-approve-draft-btn",
+   "label": "✓ اعتماد ونشر رسمياً",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "as-discard-draft-btn",
+   "label": "إلغاء المقترح",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📄 …",
+   "handler": "data-attr",
+   "cls": "inline-flex items-center gap-1 bg-rose-100 hover:bg-rose-200"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10.5"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تأجيل",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نسخ",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded bg-sky-100 hover:bg-sky-200 text-sky-800 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "اعتماد",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded bg-emerald-600 text-white text-[10.5px] fo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-70"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "lib-toggle-trash",
+   "label": "…",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border ${extUi.libr"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "رفع وحفظ الملف",
+   "handler": "class-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح داخل التطبيق",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تنزيل",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1.5 rounded-lg bg-[#0EA5A4] hover:bg-[#0B8786] tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔄 إعادة الرفع",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-indigo-700 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-rose-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "استعادة",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-emerald-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "stu-auto-dist-btn",
+   "label": "توزيع تلقائي على الـ19 مجموعة",
+   "handler": "id-ref",
+   "cls": "bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "stu-export-csv-btn",
+   "label": "تصدير CSV",
+   "handler": "id-ref",
+   "cls": "bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ الطالب",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "stu-close-sched",
+   "label": "إغلاق ✕",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold text-rose-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "جدول الطالب",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg bg-[#EBF4FB] text-[#5B63F6] font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تعديل",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border ${extUi.coor"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "coord-approve-draft-btn",
+   "label": "✓ اعتماد الجدول ونشره رسمياً",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "اعتماد رسمي ✓",
+   "handler": "data-attr",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "طلب تعديل",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg bg-amber-500 text-white font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📢 نشر الإعلان",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] text-white text-xs font-bold px-4 py-2 rounded-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف الإعلان",
+   "handler": "data-attr",
+   "cls": "mt-2 px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📢 انشر",
+   "handler": "data-attr",
+   "cls": "mt-2 px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-s"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "rep-refresh-btn",
+   "label": "↻ تحديث من السحابة",
+   "handler": "id-ref",
+   "cls": "bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border bord"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "rep-pdf-btn",
+   "label": "تصدير PDF",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "rep-csv-btn",
+   "label": "تصدير CSV",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "rep-xlsx-btn",
+   "label": "تصدير Excel",
+   "handler": "id-ref",
+   "cls": "bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "rep-print-btn",
+   "label": "طباعة",
+   "handler": "id-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border ${extUi.repo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border transition $"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إنشاء حساب",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] hover:bg-[#5B63F6] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "دخول بهذا الحساب",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg bg-[#EBF4FB] text-[#5B63F6] font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ وتطبيق الإعدادات العامة",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-bold px-5 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "gs-preview-app",
+   "label": "معاينة قبل الحفظ",
+   "handler": "id-ref",
+   "cls": "bg-amber-500 hover:bg-amber-600 text-white font-bold px-4 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ الهوية والمظهر",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-bold px-5 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ إعدادات الجداول",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-bold px-5 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "G…",
+   "handler": "data-attr",
+   "cls": "p-2 rounded-xl border font-en font-bold ${dis ? "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة مادة",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] text-white font-bold px-4 py-2 rounded-xl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح إدارة الدكاترة ←",
+   "handler": "data-attr",
+   "cls": "bg-slate-100 text-[#5B63F6] font-bold px-4 py-2 rounded-xl b"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "+ إضافة قاعة / موقع",
+   "handler": "class-ref",
+   "cls": "bg-[#7C83FD] text-white font-bold px-4 py-2 rounded-xl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ إعدادات المكتبة",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] text-white font-bold px-5 py-2 rounded-xl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ إعدادات PDF والطباعة",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] text-white font-bold px-5 py-2 rounded-xl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ إعدادات الإشعارات",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] text-white font-bold px-5 py-2 rounded-xl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح صفحة الحسابات والصلاحيات ←",
+   "handler": "data-attr",
+   "cls": "bg-[#5B63F6] text-white font-bold px-4 py-2 rounded-xl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "gs-create-snap",
+   "label": "+ إنشاء نقطة استعادة الآن",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "gs-dl-full-backup",
+   "label": "تنزيل النسخة الشاملة (v3 JSON)",
+   "handler": "id-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-bold px-4 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "استعادة",
+   "handler": "data-attr",
+   "cls": "text-indigo-700 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ تفضيلاتي",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] text-white font-bold px-5 py-2 rounded-xl w-ful"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "tim-tab-btn text-[11.5px] font-bold px-2.5 py-1.5 rounded-lg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "↻ إعادة المحاولة",
+   "handler": "data-attr",
+   "cls": "underline font-extrabold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfs-close",
+   "label": "إغلاق ✕",
+   "handler": "id-ref",
+   "cls": "px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfs-share-btn",
+   "label": "📲 حفظ في الهاتف / مشاركة (تليجرام • الملفات)",
+   "handler": "id-ref",
+   "cls": "flex items-center justify-center gap-2 bg-rose-600 hover:bg-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfs-direct-dl",
+   "label": "⬇️ تنزيل PDF المباشر",
+   "handler": "id-ref",
+   "cls": "flex items-center justify-center gap-2 bg-emerald-600 hover:"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfs-open-tab",
+   "label": "📂 فتح ملف PDF داخل التطبيق",
+   "handler": "id-ref",
+   "cls": "flex items-center justify-center gap-2 bg-[#7C83FD] hover:bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "pdfs-print-btn",
+   "label": "🖨️ حفظ كـ PDF عبر طباعة الهاتف",
+   "handler": "id-ref",
+   "cls": "sm:col-span-2 flex items-center justify-center gap-2 bg-[#5B"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-examdate-add-btn",
+   "label": "➕ نشر موعد الاختبار",
+   "handler": "id-ref",
+   "cls": "bg-sky-600 hover:bg-sky-700 text-white font-extrabold px-5 p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🗑️ حذف",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-rose-100 text-rose-700 font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix9-mark-read",
+   "label": "تعليم الكل كمقروء",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix23-whats-more",
+   "label": "عرض المزيد (… متبقٍ من …)",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔁 إعادة كتدريب (لا تغيّر النتيجة الرسمية)",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold text-[#5B63F6] bg-indigo-50 border border-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✅ تصحيح وإظهار النتيجة",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold text-white bg-emerald-600 hover:bg-emerald"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-quiz-refresh",
+   "label": "تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-slate-500 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-[10px] font-bold text-rose-700 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تبليغ الإدارة",
+   "handler": "data-attr",
+   "cls": "text-[10px] font-bold text-amber-700 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إرسال",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إرسال",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] disabled:opacity-40 text-whi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إرسال",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] disabled:opacity-40 text-whi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف الرسالة",
+   "handler": "data-attr",
+   "cls": "text-[10px] font-bold text-white bg-rose-600 px-3 py-1 round"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إغلاق البلاغ دون حذف",
+   "handler": "data-attr",
+   "cls": "text-[10px] font-bold text-slate-600 bg-white border border-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-msg-refresh",
+   "label": "تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-analytics-pdf",
+   "label": "تصدير PDF — المعرضون للخطر فقط",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-7"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-analytics-refresh",
+   "label": "تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-res-summary-pdf",
+   "label": "تصدير PDF",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-7"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-res-summary-refresh",
+   "label": "تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إنشاء التقرير",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-[#5B63F6] px-3 py-1.5 ro"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تصدير PDF",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-white bg-rose-600 px-3 py-1.5 rou"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نتائج الطلاب",
+   "handler": "data-attr",
+   "cls": "text-[#5B63F6] font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "تعديل",
+   "handler": "data-attr",
+   "cls": "text-emerald-700 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "text-rose-600 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-cq-add",
+   "label": "+ إضافة سؤال (حتى 10)",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-[#5B63F6] bg-indigo-50 border bor"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "class-ref",
+   "cls": "text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-cq-cancel-edit",
+   "label": "إلغاء التعديل",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-slate-600 bg-slate-100 border bor"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "إدراج في الكويز",
+   "handler": "data-attr",
+   "cls": "text-[#5B63F6] font-extrabold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "text-rose-600 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-bundle62-bank-save",
+   "label": "💾 احفظ أسئلة هذا الكويز في البنك",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-emerald-700 bg-emerald-50 border "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-fix12-ics-btn",
+   "label": "⬇️ تنزيل جدولي (.ics)",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-white bg-teal-600 hover:bg-teal-7"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "↩ العودة لصفحتي الشخصية",
+   "handler": "class-ref",
+   "cls": "tim-my-page-btn text-xs font-extrabold text-white bg-[#5B63F"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-enter-regid-btn",
+   "label": "🎓 أدخل رقم القيد الخاص بي",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "↩ العودة لصفحتي الشخصية",
+   "handler": "class-ref",
+   "cls": "tim-my-page-btn text-xs font-extrabold text-white bg-[#5B63F"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-unlink-google",
+   "label": "تغيير رقم القيد",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-rose-600 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-change-code-btn",
+   "label": "🔑 تغيير رمز حسابي",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-white bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-signout-btn",
+   "label": "🚪 تسجيل الخروج",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-red-700 bg-red-50 border border-r"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-my-results-btn",
+   "label": "📊 نتيجتي",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-white bg-emerald-600 hover:bg-eme"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ الرمز الجديد",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "sp-export-pdf-btn",
+   "label": "حفظ جدولي PDF للهاتف",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🌟 غداً (…)",
+   "handler": "data-attr",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl border transitio"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📅 اليوم (…)",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border transition ${p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🗓️ الأسبوع كامل",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border transition ${p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📄 فتح ملزمة / ملف المحاضرة (…)",
+   "handler": "data-attr",
+   "cls": "inline-flex items-center gap-1.5 bg-[#5B63F6] hover:bg-[#7C8"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔄 تبديل البطاقة",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-extrabold text-[#5B63F6] bg-white border bo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🌟 محاضراتي غداً (…)",
+   "handler": "data-attr",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl border transitio"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "📅 اليوم (…)",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border transition ${p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🗓️ جدولي الأسبوعي",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border transition ${p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✓ تأكيد الحضور",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "طلب تأجيل",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "dp-add-batch-btn",
+   "label": "+ إضافة دفعة جديدة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نشر محاضرة الغد ورفع الملف للطلاب",
+   "handler": "class-ref",
+   "cls": "bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-ex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح PDF",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg bg-[#5B63F6] text-white font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg bg-rose-100 text-rose-700 font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "vr-zout",
+   "label": "−",
+   "handler": "id-ref",
+   "cls": "px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "vr-zin",
+   "label": "+",
+   "handler": "id-ref",
+   "cls": "px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "vr-dim",
+   "label": "🌙 راحة العين",
+   "handler": "id-ref",
+   "cls": "px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "vr-share",
+   "label": "📲 حفظ للهاتف",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs f"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "vr-dl",
+   "label": "⬇️ تنزيل PDF",
+   "handler": "id-ref",
+   "cls": "px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "vr-close",
+   "label": "✕",
+   "handler": "id-ref",
+   "cls": "px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "bv-add-sub-btn",
+   "label": "+ مادة جديدة",
+   "handler": "id-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "bv-sync-cloud-btn",
+   "label": "☁️ مزامنة السحابة",
+   "handler": "id-ref",
+   "cls": "bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold px-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "bv-sql-btn",
+   "label": "SQL السحابة",
+   "handler": "id-ref",
+   "cls": "bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "bv-cache-sub-btn",
+   "label": "⬇️ حفظ المادة أوفلاين",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "جميع المواد …",
+   "handler": "data-attr",
+   "cls": "text-right p-2.5 rounded-xl border-2 transition ${vaultUi.su"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "رفع وحفظ PDF الآن",
+   "handler": "class-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-5"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "bv-f-off",
+   "label": "📶 بدون إنترنت",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border ${vaultUi.on"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "bv-f-fav",
+   "label": "⭐ المفضلة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border ${vaultUi.on"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "bv-f-hy",
+   "label": "🔥 مهم للامتحان",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border ${vaultUi.on"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-2.5 py-1 rounded-lg border ${vaultUi.ca"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-base leading-none"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "px-2 py-0.5 rounded font-bold border ${st === k ? (k === "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "قراءة PDF",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg bg-[#5B63F6] hover:bg-[#7C83FD] text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "⬇️ تنزيل",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔖 ملاحظة",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-indigo-700 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔄 إعادة الرفع",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-amber-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف من هذا الجهاز فقط",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-rose-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🖨️ طباعة",
+   "handler": "class-ref",
+   "cls": "tim-print-btn"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عملي",
+   "handler": "data-attr",
+   "cls": "flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${kind "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نظري",
+   "handler": "data-attr",
+   "cls": "flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${kind "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "A — البنات",
+   "handler": "data-attr",
+   "cls": "flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${timAt"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "B — العيال",
+   "handler": "data-attr",
+   "cls": "flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${timAt"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "المجموعة …",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-3 py-2 rounded-xl border ${String(timAt"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "…",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-3 py-1.5 rounded-xl border ${timAttUi.l"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-new-lecture",
+   "label": "+ محاضرة جديدة",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-3 py-1.5 rounded-xl border border-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عملي",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.rep"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نظري",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-3 py-2 rounded-xl border ${timAttUi.rep"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-rep-show",
+   "label": "عرض تقرير المادة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-rep-print",
+   "label": "🖨️ طباعة تقرير المادة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-white border borde"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-gen-show",
+   "label": "التقرير العام",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-slate-700 hover:bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-gen-print",
+   "label": "🖨️ طباعة التقرير العام",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-white border borde"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-add-btn",
+   "label": "➕ إضافة الطالب إلى الكشف",
+   "handler": "id-ref",
+   "cls": "w-full text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-newgroup-btn",
+   "label": "➕ إضافة مجموعة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-delgroup-btn",
+   "label": "🗑️ حذف مجموعة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-rose-600 hover:bg-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "shrink-0 text-[11px] font-bold text-rose-600 hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "⚡ كشف سريع: الكل حاضر ثم علّم الغائبين",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-all-present",
+   "label": "✓✓ الكل حاضر",
+   "handler": "id-ref",
+   "cls": "ms-auto px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emera"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-clear-marks",
+   "label": "مسح العلامات",
+   "handler": "id-ref",
+   "cls": "px-3 py-1.5 rounded-xl bg-white border border-slate-300 text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-rest-absent",
+   "label": "تعليم الباقين غائبين (…)",
+   "handler": "id-ref",
+   "cls": "px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… …… • اضغط للتفاصيل",
+   "handler": "data-attr",
+   "cls": "block w-full text-right min-h-[44px] py-1"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "👤 التفاصيل",
+   "handler": "data-attr",
+   "cls": "px-3 min-h-[44px] rounded-lg text-[11px] font-extrabold bg-i"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "✓ حضور",
+   "handler": "data-attr",
+   "cls": "px-4 py-2 rounded-lg text-[11px] font-extrabold ${mk === "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "غياب",
+   "handler": "data-attr",
+   "cls": "px-3 py-1.5 rounded-lg text-[11px] font-extrabold ${mk === "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "🔒 …",
+   "handler": "class-ref",
+   "cls": "w-full py-2.5 rounded-xl bg-slate-300 text-slate-500 text-sm"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-save-btn",
+   "label": "💾 حفظ ورفع — يُحفظ الكشف في السحابة ويظهر في ملخص الطلاب",
+   "handler": "id-ref",
+   "cls": "w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 t"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-myatt-retry",
+   "label": "🔄 إعادة المحاولة",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold text-white bg-[#5B63F6] hover:bg-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عملي — مجموعتي",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttUi.stu"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نظري — A / B",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttUi.stu"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "A — البنات",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttUi.stu"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "B — العيال",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttUi.stu"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-stu-proof-btn",
+   "label": "عرض سجلي",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2.5 rounded-xl bg-[#5B63F6] h"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-stu-proof-back",
+   "label": "اختيار اسم آخر",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold text-slate-500 underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… المجموعة … • …",
+   "handler": "data-attr",
+   "cls": "w-full text-right p-2.5 rounded-xl border border-slate-200 b"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-stu-change",
+   "label": "تغيير الاسم",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-stu-print",
+   "label": "🖨️ طباعة تقريري",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold px-3 py-1.5 rounded-lg bg-[#5B63F"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-prop-close54",
+   "label": "✕ إغلاق والرجوع للكشف",
+   "handler": "id-ref",
+   "cls": "min-h-[44px] px-4 rounded-xl bg-rose-600 text-white text-xs "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-prop-back52",
+   "label": "…",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حاضر ✓",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg border $"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "غائب ✗",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg border $"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-prop-save52",
+   "label": "💾 حفظ التعديلات ورفعها إلى السحابة…",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2.5 rounded-xl ${dirty ? "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-prop-data52",
+   "label": "حفظ البيانات في السحابة",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-3 py-2 rounded-xl bg-amber-600 hov"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… المجموعة … • ……",
+   "handler": "data-attr",
+   "cls": "w-full text-right p-2.5 rounded-xl border border-slate-200 b"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-sheets-print",
+   "label": "🖨️ طباعة تقرير الحضور والغياب",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600 hover:"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-sheets-pdf",
+   "label": "📄 حفظ PDF في الهاتف",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-rose-600 hover:bg-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-sheets-excel",
+   "label": "📊 Excel",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-teal-600 hover:bg-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-sheets-refresh",
+   "label": "🔄 تحديث الكشوفات",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timatt-sheets-google",
+   "label": "تسجيل الدخول بـ Google لجلب الكشوفات",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-rose-600 text"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "الكل",
+   "handler": "data-attr",
+   "cls": "flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عملي",
+   "handler": "data-attr",
+   "cls": "flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نظري",
+   "handler": "data-attr",
+   "cls": "flex-1 text-xs font-bold px-3 py-2 rounded-xl border ${fKind"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "← رجوع للكشوفات",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-[#5B63F6] hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timattctl-perm-save",
+   "label": "💾 حفظ الصلاحيات",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف الورقة",
+   "handler": "data-attr",
+   "cls": "shrink-0 text-[11px] font-bold px-3 py-1.5 rounded-lg bg-whi"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عملي — مجموعة",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttCtlUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نظري — A / B",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttCtlUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "A — البنات",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttCtlUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "B — العيال",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timAttCtlUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timattctl-stmt-change",
+   "label": "تغيير الطالب",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timattctl-stmt-print",
+   "label": "🖨️ طباعة الكشف",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-extrabold px-3 py-1.5 rounded-lg bg-[#5B63F"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "… المجموعة … • …",
+   "handler": "data-attr",
+   "cls": "w-full text-right p-2.5 rounded-xl border border-slate-200 b"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${esc(d.id)}",
+   "label": "تعديل",
+   "handler": "id-ref",
+   "cls": "text-[#5B63F6] font-bold hover:underline ml-2"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "${esc(d.id)}",
+   "label": "حذف",
+   "handler": "id-ref",
+   "cls": "text-rose-600 font-bold hover:underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "عملي — مجموعة",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "نظري — A / B",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "A — البنات",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "B — العيال",
+   "handler": "data-attr",
+   "cls": "text-xs font-bold px-4 py-2 rounded-xl border ${timGenRepUi."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timgenrep-print",
+   "label": "🖨️ طباعة التقرير العام",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] hov"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timgenrep-pdf",
+   "label": "📄 PDF",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-rose-600 hove"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timfix19-univ-print",
+   "label": "🖨️ طباعة الكشف",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] hov"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timfix19-univ-pdf",
+   "label": "📄 PDF",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-rose-600 hove"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timfix19-univ-xlsx",
+   "label": "📊 Excel",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-teal-600 hove"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "timfix19-univ-csv",
+   "label": "⬇️ CSV",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold px-4 py-2 rounded-xl bg-white border "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "💾 حفظ تعيين مجموعاتي",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-extrabold text-white bg-[#5B63F6] rounded-x"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-role-switch-go",
+   "label": "🔑 تبديل الصلاحية",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#4A51D6] text-wh"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-role-switch-rep",
+   "label": "🤝 التبديل إلى المندوب (Google)",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 tex"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-role-switch-lock",
+   "label": "🔒 قفل التطبيق",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-whit"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "prod-lock-screen-btn",
+   "label": "🔑 قفل وإظهار شاشة إدخال الرمز",
+   "handler": "id-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrab"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "prod-reedit-btn",
+   "label": "تغيير الرموز (السوبر أدمن)",
+   "handler": "id-ref",
+   "cls": "bg-white/15 hover:bg-white/25 text-white text-xs font-bold p"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "prod-cancel-reedit",
+   "label": "إلغاء",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl border border-slate-300 font-bold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ وإخفاء جميع الرموز تحت السوبر أدمن 🔒",
+   "handler": "class-ref",
+   "cls": "bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-6"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حفظ الربط",
+   "handler": "class-ref",
+   "cls": "bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-bold px-4 py"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "gh-push-now",
+   "label": "⬆️ نشر البيانات الآن إلى GitHub",
+   "handler": "id-ref",
+   "cls": "bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "gh-pull-now",
+   "label": "⬇️ تحديث من GitHub",
+   "handler": "id-ref",
+   "cls": "bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2 r"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "الرئيسية",
+   "handler": "data-attr",
+   "cls": "hover:text-rose-600 transition font-semibold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حول التطبيق",
+   "handler": "data-attr",
+   "cls": "hover:text-rose-600 transition font-semibold"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-nav-back-btn",
+   "label": "رجوع إلى: …",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 bg-[#5B63F6] hover:bg-rose-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "جدول العملي",
+   "handler": "data-attr",
+   "cls": "tim-layered-card p-3 rounded-xl bg-slate-50 border border-sl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "ملفات الدفعة",
+   "handler": "data-attr",
+   "cls": "tim-layered-card p-3 rounded-xl bg-slate-50 border border-sl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "المكتبة PDF",
+   "handler": "data-attr",
+   "cls": "tim-layered-card p-3 rounded-xl bg-slate-50 border border-sl"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "founder-photo-upload-btn",
+   "label": "…",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "founder-photo-remove-btn",
+   "label": "حذف",
+   "handler": "id-ref",
+   "cls": "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-r"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "التالي: من يستهدف التطبيق؟",
+   "handler": "data-attr",
+   "cls": "inline-flex items-center gap-2 bg-[#5B63F6] hover:bg-rose-60"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "التالي: كيفية استخدام التطبيق",
+   "handler": "data-attr",
+   "cls": "inline-flex items-center gap-2 bg-[#5B63F6] hover:bg-rose-60"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "التالي: الأمان والأوفلاين وAPK",
+   "handler": "data-attr",
+   "cls": "inline-flex items-center gap-2 bg-[#5B63F6] hover:bg-rose-60"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "العودة إلى صفحة حول التطبيق والمؤسس",
+   "handler": "data-attr",
+   "cls": "inline-flex items-center gap-2 bg-[#5B63F6] hover:bg-rose-60"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-save-repo-btn",
+   "label": "حفظ الرابط",
+   "handler": "id-ref",
+   "cls": "px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-oneclick-github",
+   "label": "🚀 ربط وفتح GitHub تلقائياً",
+   "handler": "id-ref",
+   "cls": "flex-1 inline-flex items-center justify-center gap-1.5 px-3."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-download-app-html",
+   "label": "تنزيل index.html",
+   "handler": "id-ref",
+   "cls": "px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-oneclick-vercel",
+   "label": "▲ نشر على Vercel بضغطة زر",
+   "handler": "id-ref",
+   "cls": "flex-1 inline-flex items-center justify-center gap-1.5 px-3."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-dl-vercel-json",
+   "label": "vercel.json",
+   "handler": "id-ref",
+   "cls": "px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-oneclick-supabase",
+   "label": "⚡ فتح Supabase + نسخ SQL تلقائياً",
+   "handler": "id-ref",
+   "cls": "flex-1 inline-flex items-center justify-center gap-1.5 px-3."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-save-supabase",
+   "label": "حفظ الربط",
+   "handler": "id-ref",
+   "cls": "px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 te"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-oneclick-netlify",
+   "label": "🌐 نشر على Netlify بضغطة زر",
+   "handler": "id-ref",
+   "cls": "flex-1 inline-flex items-center justify-center gap-1.5 px-3."
+  },
+  {
+   "file": "tim-app.js",
+   "id": "btn-dl-netlify-toml",
+   "label": "netlify.toml",
+   "handler": "id-ref",
+   "cls": "px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "العودة إلى حول التطبيق والمؤسس",
+   "handler": "data-attr",
+   "cls": "inline-flex items-center gap-2 bg-indigo-500 hover:bg-indigo"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b1-refresh",
+   "label": "↻ تحديث من السحابة",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-w"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b2-refresh",
+   "label": "↻ تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-w"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "' + a[1] + \"",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold bg-white border border-slate-300 hover"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b3-refresh",
+   "label": "↻ تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-w"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "هيكل فقط (بلا علامات)",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold bg-white border border-slate-300 px-3 "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "غائبو الأمس مُعلَّمون غياباً",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold bg-white border border-slate-300 px-3 "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b3-all-present",
+   "label": "الكل حاضر ثم الاستثناءات",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold bg-emerald-600 text-white px-3 py-2 ro"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حاضر",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg font-bold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "غائب",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg font-bold "
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b3-save",
+   "label": "💾 حفظ الكشف في السحابة",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold bg-[#5B63F6] text-white px-4 py-2 rou"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b3-discard",
+   "label": "إلغاء المسودة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-white border border-slate-300 px-3 py-2"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b4-export",
+   "label": "⬇️ تصدير نسخة سحابية (JSON)",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold bg-[#5B63F6] text-white px-4 py-2 rou"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "فتح",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg font-bold bg-slate-100"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "حذف",
+   "handler": "data-attr",
+   "cls": "px-2.5 py-1 rounded-lg font-bold bg-rose-50 text-rose-700"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b4-arch-save",
+   "label": "حفظ في الأرشيف السحابي",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold bg-[#5B63F6] text-white px-4 py-2 rou"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b4-arch-refresh",
+   "label": "↻ تحديث الأرشيف",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-white border border-slate-300 px-3 py-2"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-b5-refresh",
+   "label": "↻ تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold bg-[#5B63F6] hover:bg-[#4a52d8] text-w"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "من قرأ؟ (' + r.readers.length + \")",
+   "handler": "data-attr",
+   "cls": "text-[11px] font-bold text-[#5B63F6] underline"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-c1-code",
+   "label": "🔑 تغيير رمزي الشخصي",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "' + (r.kind === \"announcement\" ? \"📢 \" : \"📚 \") + escapeHtml(r.title) + \"",
+   "handler": "data-attr",
+   "cls": "block w-full text-right text-xs bg-white border border-slate"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "' + escapeHtml(t.q) + \"",
+   "handler": "data-attr",
+   "cls": "font-extrabold text-[#5B63F6] text-right"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "tim-c3-pdf-go",
+   "label": "ابحث داخل PDF",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C"
+  },
+  {
+   "file": "tim-app.js",
+   "id": "",
+   "label": "' + (r.fav ? \"⭐\" : \"☆\") + \"",
+   "handler": "data-attr",
+   "cls": "text-base"
+  },
+  {
+   "file": "tim-audit77.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-audit77.js",
+   "id": "",
+   "label": "نشر موعد",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-audit77.js",
+   "id": "",
+   "label": "ترقية الدفعة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-audit77.js",
+   "id": "",
+   "label": "حفظ التصحيح",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-audit77.js",
+   "id": "",
+   "label": "إرسال الرد",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إضافة رابط (إدارة/مندوب/دكتور)",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "قيّم",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إنشاء رمز 15 دقيقة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "تسجيل حضوري بالرمز",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إضافة إجازة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إضافة تعويض",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إرسال للاعتماد",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "بدء تجريبي مؤقت",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "تسليم مقالي",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "شهادتي للطباعة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إرسال تذكرة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إحصاءات استخدام",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "سجل تدقيق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "أرشيف سنوات",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "استيراد طلاب",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "جدولة تقرير عمادة أسبوعي",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "إغلاق فصل",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "تنزيل نسخة لجهاز الأدمن",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-batch76.js",
+   "id": "",
+   "label": "اعتماد",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "tim70-add",
+   "label": "إضافة بطاقة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "tim70-madd",
+   "label": "حفظ علامة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "tim70-badd",
+   "label": "نشر في اللوحة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "",
+   "label": "اقلب البطاقة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "",
+   "label": "أعرفها ✓",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "",
+   "label": "لا أعرفها",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "",
+   "label": "🗑️",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "",
+   "label": "🗑️",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-cards70.js",
+   "id": "",
+   "label": "🗑️ حذف",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-control68.js",
+   "id": "tim68-save",
+   "label": "حفظ في السحابة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-control68.js",
+   "id": "tim68-close",
+   "label": "إغلاق",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-control68.js",
+   "id": "tim68-fb-send",
+   "label": "إرسال ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-control68.js",
+   "id": "tim68-fb-close",
+   "label": "إغلاق",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "طباعة سيرتي CV",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "حفظ الواجب",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "ابدأ تركيز",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "إيقاف",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "حفظ الهدف",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "حفظ",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "ابحث بصوتك",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "احسب BMI",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "إنشاء/عرض",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "إرسال التظلم",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "حفظ المقعد",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-global78.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-infra64.js",
+   "id": "tim64-err-refresh",
+   "label": "↻ تحديث",
+   "handler": "id-ref",
+   "cls": "text-[11px] font-bold bg-[#5B63F6] text-white px-3 py-1.5 ro"
+  },
+  {
+   "file": "tim-infra64.js",
+   "id": "tim64-sched-save",
+   "label": "حفظ الجدولة في السحابة",
+   "handler": "id-ref",
+   "cls": "text-xs font-extrabold bg-[#5B63F6] text-white px-4 py-2 rou"
+  },
+  {
+   "file": "tim-infra64.js",
+   "id": "tim64-snap-now",
+   "label": "📸 لقطة الآن",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-white border border-slate-300 px-3 py-2"
+  },
+  {
+   "file": "tim-infra64.js",
+   "id": "tim64-drill",
+   "label": "🧪 تسجيل تجربة استعادة",
+   "handler": "id-ref",
+   "cls": "text-xs font-bold bg-white border border-slate-300 px-3 py-2"
+  },
+  {
+   "file": "tim-integrate71.js",
+   "id": "tim71-copy",
+   "label": "📋 نسخ رابط النظام",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-integrate71.js",
+   "id": "tim71-cal",
+   "label": "📅 إضافة إلى Google Calendar",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-integrate71.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-organize74.js",
+   "id": "",
+   "label": "'+it.label+'",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-organize74.js",
+   "id": "tim74-eye",
+   "label": "👁️",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-organize74.js",
+   "id": "tim74-go",
+   "label": "دخول ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-roadmap75.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-roadmap75.js",
+   "id": "",
+   "label": "إنشاء بطاقاتي تلقائيًا",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-roadmap75.js",
+   "id": "",
+   "label": "احسب الخطة",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-roadmap75.js",
+   "id": "",
+   "label": "إرسال مجهول",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-roadmap75.js",
+   "id": "",
+   "label": "احجز",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-study69.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-study69.js",
+   "id": "tim69-add",
+   "label": "إضافة مهمة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-study69.js",
+   "id": "tim69-note-save",
+   "label": "حفظ ملاحظة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-study69.js",
+   "id": "tim69-calc",
+   "label": "احسب تقديري",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-study69.js",
+   "id": "",
+   "label": "🗑️",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-study69.js",
+   "id": "",
+   "label": "🗑️",
+   "handler": "data-attr",
+   "cls": ""
+  },
+  {
+   "file": "tim-tenant72.js",
+   "id": "tim72-cadd",
+   "label": "إضافة كلية ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-tenant72.js",
+   "id": "tim72-provision",
+   "label": "إنشاء كلية بنظام كامل 🏛️",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-tenant72.js",
+   "id": "tim72-badd",
+   "label": "إضافة دفعة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-tenant72.js",
+   "id": "tim72-assign",
+   "label": "نسبة الطالب للدفعة ✓",
+   "handler": "id-ref",
+   "cls": ""
+  },
+  {
+   "file": "tim-tenant72.js",
+   "id": "",
+   "label": "إغلاق",
+   "handler": "data-attr",
+   "cls": ""
+  }
+ ]
+}

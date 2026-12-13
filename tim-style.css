@@ -394,8 +394,8 @@ html,body{overflow-x:clip;max-width:100%}
 #tim80-header-row{flex-wrap:wrap;min-width:0;max-width:100%;box-sizing:border-box}
 #tim80-header-row>*{min-width:0;max-width:100%}
 #tim80-header-actions{flex-wrap:wrap;min-width:0;max-width:100%;justify-content:flex-end}
-#tim79-features-header{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+#tim81-features-strip{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
 #tim74-dock{max-width:calc(100vw - 24px)!important;box-sizing:border-box}
 #tim74-menu{max-width:calc(100vw - 24px)!important;box-sizing:border-box;overflow-x:hidden}
 @media (max-width:1023.5px){#sidebar{max-width:min(16rem,calc(100vw - 24px))}#sidebar.translate-x-full{visibility:hidden;pointer-events:none}}
-@media (max-width:639.5px){#tim80-header-actions{flex:1 1 100%;justify-content:flex-start}#tim79-features-header{flex:1 1 auto}}
+@media (max-width:639.5px){#tim80-header-actions{flex:1 1 100%;justify-content:flex-start}#tim81-features-strip{flex:1 1 auto}}

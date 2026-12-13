@@ -1,5 +1,2 @@
-// TRUST IN MED print-document button (step 52: external, no inline handler)
-(function () {
-  var b = document.getElementById("tim-print-btn");
-  if (b) b.addEventListener("click", function () { window.print(); });
-})();
+// Print buttons: delegated by class (81: duplicate id left later buttons dead)
+document.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest(".tim-print-btn,#tim-print-btn"):null;if(b)window.print();});
