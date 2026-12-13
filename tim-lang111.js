@@ -1,4 +1,8 @@
-// TRUST IN MED Bundle 111 — AR/EN language toggle that actually works.
+// TRUST IN MED Bundle 111/112 — AR/EN language toggle that actually works.
+// Bundle 112: bare labels left Arabic by Bundle 103/104 arabizers
+// (الجدول الرئيسي، لوحة المتابعة، المعامل…) now translate too, those
+// arabizers stand down in EN mode, and AR mode shows PURE Arabic
+// (hybrid "(Master)/(Dashboard)/(Vault)…" suffixes stripped).
 // Root cause of "language does not change": Bundle 66 translate()
 // only looked at DIRECT text children of nav/header/headings, but the
 // sidebar labels live inside <span class="truncate">, and its
@@ -51,17 +55,32 @@
     'التنظيم والجداول': 'Organization & Schedules',
     'إضافة (دكتور / مادة)': 'Add (Doctor / Subject)',
     'الجدول الرئيسي (Master)': 'Master Schedule',
+    'الجدول الرئيسي': 'Master Schedule',
+    'الجدول الرئيسي الموحّد': 'Unified Master Schedule',
+    'الجدول الرئيسي الموحّد – Master Schedule': 'Unified Master Schedule',
     'الإدخال السريع والتبادل': 'Quick Entry & Exchange',
     'تقدم المجموعات الـ19': '19 Groups Progress',
+    'تقدم المجموعات الـ 19': '19 Groups Progress',
+    'تقدم المجموعات': 'Groups Progress',
+    'لوحة متابعة تقدم المجموعات الـ19 (Group Progress)': '19 Groups Progress Dashboard',
     'الموارد والإدارة': 'Resources & Admin',
     'لوحة التحكم (Dashboard)': 'Dashboard',
+    'لوحة التحكم': 'Dashboard', 'لوحة المتابعة': 'Dashboard',
     'إدارة المعامل (Labs)': 'Labs', 'إدارة الدكاترة (Doctors)': 'Doctors',
+    'إدارة المعامل': 'Labs Management', 'المعامل': 'Labs',
+    'إدارة المعامل (Laboratories Management)': 'Laboratories Management',
+    'إدارة الدكاترة': 'Doctors Management',
+    'إدارة الدكاترة والمواد (Doctors Management)': 'Doctors & Subjects Management',
     'التصدير والنظام': 'Export & System',
     'الطباعة وتصدير PDF/Excel': 'Print & Export PDF/Excel',
     'الإعدادات والمزامنة': 'Settings & Sync',
     'حول التطبيق والمؤسس': 'About the App & Founder',
     'المنصة الأكاديمية المتكاملة': 'Integrated Academic Platform',
     'ملخصات وملفات الدفعة (Vault)': 'Batch Summaries & Files (Vault)',
+    'ملخصات وملفات الدفعة': 'Batch Summaries & Files',
+    'ملفات الدفعة': 'Batch Files',
+    'منصة ملخصات وملفات الدفعة (TRUST IN MED Vault — سحابي + بدون إنترنت)':
+      'Batch Summaries & Files Platform (TRUST IN MED Vault — cloud + offline)',
     'بوابة الطالب (محاضرات غداً)': 'Student Portal (Tomorrow\u2019s Lectures)',
     'بوابة الدكتور (تحضير غداً)': 'Doctor Portal (Tomorrow\u2019s Prep)',
     'الجداول الشاملة والذكية': 'Comprehensive & Smart Schedules',
@@ -70,8 +89,12 @@
     'كشوف الحضور والغياب': 'Attendance Sheets',
     'كشوفات الحضور': 'Attendance Sheets',
     'الطلاب والمجموعات A/B': 'Students & Groups A/B',
+    'الطلاب والمجموعات': 'Students & Groups',
+    'إدارة الطلاب والمجموعات (النظري A/B والعملي 01–19)':
+      'Students & Groups Management (Theory A/B, Practical 01–19)',
     'مركز التنسيق والاعتماد': 'Coordination & Approval Center',
     'مركز التقارير الشاملة': 'Comprehensive Reports Center',
+    'مركز التقارير الشاملة (Reports Center)': 'Comprehensive Reports Center',
     'الحسابات والصلاحيات': 'Accounts & Roles',
     '👁️ المظهر وسهولة القراءة (هذا الجهاز)': '👁️ Appearance & Readability (this device)',
     'المظهر وسهولة القراءة': 'Appearance & Readability',
@@ -172,6 +195,36 @@
       'Temporary illustrative example mode is on for trying only (not the official schedule).'
   };
 
+  // Bundle 112: Arabic mode = pure Arabic. Hybrid chrome labels keep
+  // their Arabic half only; data text is untouched (exact match).
+  var AR_PURE = {
+    'الجدول الرئيسي (Master)': 'الجدول الرئيسي',
+    'الجدول الرئيسي الموحّد – Master Schedule': 'الجدول الرئيسي الموحّد',
+    'لوحة التحكم (Dashboard)': 'لوحة المتابعة',
+    'إدارة المعامل (Labs)': 'إدارة المعامل',
+    'إدارة المعامل (Laboratories Management)': 'إدارة المعامل',
+    'إدارة الدكاترة (Doctors)': 'إدارة الدكاترة',
+    'إدارة الدكاترة والمواد (Doctors Management)': 'إدارة الدكاترة والمواد',
+    'لوحة متابعة تقدم المجموعات الـ19 (Group Progress)': 'لوحة متابعة تقدم المجموعات الـ19',
+    'ملخصات وملفات الدفعة (Vault)': 'ملخصات وملفات الدفعة',
+    'منصة ملخصات وملفات الدفعة (TRUST IN MED Vault — سحابي + بدون إنترنت)':
+      'منصة ملخصات وملفات الدفعة (سحابي + بدون إنترنت)',
+    'المكتبة الأكاديمية (PDF)': 'المكتبة الأكاديمية',
+    'المستخدمون (Google)': 'المستخدمون',
+    'الطلاب والمجموعات A/B': 'الطلاب والمجموعات',
+    'مركز التقارير الشاملة (Reports Center)': 'مركز التقارير الشاملة',
+    'الطباعة وتصدير PDF/Excel': 'الطباعة والتصدير',
+    'الدفعة (Batch)': 'الدفعة'
+  };
+  function pureArabicText(text) {
+    var s = String(text == null ? '' : text);
+    var m = s.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    if (!m || !m[2]) return s;
+    var core = m[2].replace(/\s+/g, ' ');
+    return Object.prototype.hasOwnProperty.call(AR_PURE, core)
+      ? m[1] + AR_PURE[core] + m[3] : s;
+  }
+
   function translateCore(core) {
     if (Object.prototype.hasOwnProperty.call(DICT, core)) return DICT[core];
     // Trailing badge/count: "التعاميم 3" -> "Announcements 3"
@@ -195,7 +248,8 @@
 
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports)
-      module.exports = { DICT: DICT, translateText: translateText };
+      module.exports = { DICT: DICT, AR_PURE: AR_PURE,
+        translateText: translateText, pureArabicText: pureArabicText };
     return;
   }
 
@@ -234,7 +288,7 @@
         origNode.set(n, n.nodeValue);
       if (!origNode.has(n)) origNode.set(n, n.nodeValue);
       var orig = origNode.get(n);
-      var next = orig;
+      var next = pureArabicText(orig);
       if (lang === 'en') { var en = translateText(orig); if (en != null) next = en; }
       if (n.nodeValue !== next) n.nodeValue = next;
       appliedNode.set(n, next);
@@ -247,7 +301,7 @@
         var o = origAttr.get(el) || {}, a = appliedAttr.get(el) || {};
         if (a[attr] != null && cur !== a[attr]) o[attr] = cur;
         if (o[attr] == null) o[attr] = cur;
-        var next = o[attr];
+        var next = pureArabicText(o[attr]);
         if (lang === 'en') { var en = translateText(o[attr]); if (en != null) next = en; }
         if (cur !== next) el.setAttribute(attr, next);
         o[attr] = o[attr]; a[attr] = next;
@@ -309,7 +363,8 @@
   if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded', init); else init();
 
-  window.tim111Lang = { DICT: DICT, translateText: translateText,
+  window.tim111Lang = { DICT: DICT, AR_PURE: AR_PURE,
+    translateText: translateText, pureArabicText: pureArabicText,
     apply: apply, setLang: setLang, toggle: toggle,
     lang: function () { return lang; } };
 })();

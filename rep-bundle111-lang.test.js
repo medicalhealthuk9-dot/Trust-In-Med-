@@ -34,5 +34,5 @@ test('toggle takeover, dir/lang, persist, exact restore wiring',()=>{
  assert.match(js,/origNode/);assert.match(js,/SHOW_TEXT/);
  assert.match(js,/placeholder.*title.*aria-label/s);});
 test('wiring index+sw',()=>{
- assert.match(idx,/tim-lang111\.js\?v=111/);
- assert.match(sw,/tim-lang111\.js\?v=111/);});
+ assert.match(idx,/tim-lang111\.js\?v=112/);
+ assert.match(sw,/tim-lang111\.js\?v=112/);});

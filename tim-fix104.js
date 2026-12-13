@@ -10,6 +10,8 @@
     'EXPORT & SYSTEM': 'التصدير والنظام', 'Export & System': 'التصدير والنظام'
   };
   function fixHeadings() {
+    try { if (localStorage.getItem('tim111_lang') === 'en' ||
+      document.documentElement.lang === 'en') return; } catch (e) {}
     var nav = document.querySelector('#sidebar nav');
     if (!nav) return;
     nav.querySelectorAll('div').forEach(function (el) {
