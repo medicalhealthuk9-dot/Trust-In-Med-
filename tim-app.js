@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "3af73e7e6cf8";
+  const TIM_BUILD_ID = "42df7771bacd";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -10729,6 +10729,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // Same bookkeeping as timAnnFetch84, but proven by the student's
   // own reg_id + personal code (or Google JWT) instead of a shared
   // access code the student never holds.
+  function tim92AnnProof(pc) {
+    if (pc) return pc;
+    try { const rec = (typeof timFix23DeviceLoad23 === "function") ? timFix23DeviceLoad23() : null;
+      if (rec && rec.token) return String(rec.token); } catch (e) {}
+    return null;
+  }
   async function timAnnFetchMy84() {
     try {
       if (typeof timAnnRpc84 !== "function") return timAnn84State.items;
@@ -10736,9 +10742,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const regId = prof.studentId ? String(prof.studentId) : "";
       if (!regId) return timAnn84State.items;
       const pc = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
-      const res = await timAnnRpc84("tim_list_my_announcements", { p_reg_id: regId, p_code: pc }, 12000);
+      const res = await timAnnRpc84("tim_list_my_announcements", { p_reg_id: regId, p_code: tim92AnnProof(pc) }, 12000);
       if (res.ok && Array.isArray(res.data)) {
-        timAnn84State.available = true;
+        timAnn84State.available = true; timAnn84State.authRequired92 = false;
         const _raw = (typeof timAnnNormalize84 === "function") ? timAnnNormalize84(res.data) : res.data;
         // PHASE 2 FIX 11 (A2) — defence in depth: the scoped server
         // RPC already filters by the student's own groups; drop any
@@ -10756,6 +10762,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             typeof renderApp === "function") renderApp();
       } else if (res && res.kind === "missing") {
         timAnn84State.myMissing = true; timAnn84State.available = false; timAnn84State.loaded = true; // FIX 24 honest
+      } else if (res && res.ok && res.data && res.data.ok === false) {
+        // Bundle92: auth_required was shown as fake empty list.
+        timAnn84State.authRequired92 = res.data.error === "auth_required";
+        timAnn84State.available = false; timAnn84State.loaded = true;
       } else if (res && !res.ok) {
         timAnn84State.available = false; timAnn84State.loaded = true;
       }
@@ -17940,7 +17950,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // with — return WITHOUT touching the 30 s throttle, or the
       // first real fetch after linking would be throttled away.
       const _profB = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
-      if (!_profB || !_profB.studentId) return timAnn84State.items;
+      if (!_profB || !_profB.studentId) { timAnn84State.authRequired92 = true; timAnn84State.loaded = true; return timAnn84State.items; }
       timAnn84State.fetching = true;
       timAnn84State.lastFetchAt = now;
       try { await timAnnFetchMy84(); } catch (e) {}
@@ -18012,7 +18022,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // inside the cards are per-announcement (timAnnCanDelete84).
     const manage = timAnnCanPost84();
     let body;
-    if (!timAnn84State.loaded && timAnn84State.available === false) {
+    if (timAnn84State.authRequired92) {
+      body = '<div class="tim-gloss-card rounded-2xl border border-amber-300 bg-amber-50 p-5 text-sm text-amber-900 leading-relaxed">🔒 التعاميم الموجّهة لمجموعتك تصل بعد ربط حسابك برقم القيد. اربط حسابك برقم القيد مرة واحدة من صفحتك الشخصية، أو ادخل برمزك الشخصي، وستظهر تعاميم مجموعتك هنا فورًا.</div>';
+    } else if (!timAnn84State.loaded && timAnn84State.available === false) {
       // SQL not run yet (feature-detected): the honest empty
       // state, not an eternal loading line.
       body = '<div class="tim-gloss-card rounded-2xl border border-slate-200 p-5 text-sm text-slate-500">📭 لا توجد تعاميم حالياً.</div>';

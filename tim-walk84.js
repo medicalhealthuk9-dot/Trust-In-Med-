@@ -42,6 +42,7 @@ function notifPanel(){
  box.querySelector('#tim91-copy-link').onclick=function(){var s=box.querySelector('#tim91-push-status');if(s)s.style.display='block';copyAppLink91(s);};
 }
 
+function tim92DeviceProof(code){if(code)return code;try{var r=JSON.parse(localStorage.getItem('tim_device_session_v1')||'null');if(r&&r.token)return String(r.token);}catch(e){}return '';}
 function loadAnn85(box){
  var list=box.querySelector('#tim85-ann-list');var b=window.__tim68Bridge||window.__tim66Bridge;
  function show(items){list.innerHTML='';if(!items||!items.length){list.textContent='لا تعاميم جديدة الآن.';return;}
@@ -52,10 +53,12 @@ function loadAnn85(box){
  if(!b||!b.rpc){show([]);return;}
  var r=role(),fn,args;
  if(r==='Representative'){fn='tim_rep_list_announcements';args={};}
- else if(r==='Student'){fn='tim_list_my_announcements';args={p_reg_id:b.reg?b.reg():'',p_code:b.code?b.code():''};}
+ else if(r==='Student'){fn='tim_list_my_announcements';args={p_reg_id:b.reg?b.reg():'',p_code:tim92DeviceProof(b.code?b.code():'')};}
  else{fn='tim_list_announcements';args={p_code:b.actorCode?b.actorCode():''};}
  Promise.resolve(b.rpc(fn,args,12000)).then(function(res){
    var data=res&&(res.data!==undefined?res.data:res);
+   if(data&&data.ok===false&&data.error==='auth_required'){list.textContent='🔒 سجّل دخولك كطالب مربوط برقم القيد أولاً لتصلك تعاميم مجموعتك هنا.';return;}
+   if(r==='Student'&&!(b.reg&&b.reg())){list.textContent='🔒 سجّل دخولك كطالب مربوط برقم القيد أولاً لتصلك تعاميم مجموعتك هنا.';return;}
    show(Array.isArray(data)?data:(data&&Array.isArray(data.items)?data.items:[]));
  }).catch(function(){list.textContent='تعذر تحميل التعاميم الآن — افتح قسم التعاميم.';});
 }

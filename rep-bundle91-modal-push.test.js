@@ -25,6 +25,6 @@ test('91 direct Chrome install guidance + copy link with clipboard fallback',()=
   assert.match(walk,/افتح في Chrome/);
   assert.match(walk,/navigator\.clipboard|execCommand/);
   assert.match(walk,/trust-in-med\.vercel\.app|location\.origin/);
-  assert.match(idx,/tim-walk84\.js\?v=91/);
-  assert.match(idx,/tim-push67\.js\?v=91/);
+  assert.match(idx,/tim-walk84\.js\?v=92/);
+  assert.match(idx,/tim-push67\.js\?v=92/);
 });

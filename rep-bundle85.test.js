@@ -23,4 +23,4 @@ test('85 notifications close dock and list announcements',()=>{
  assert.match(walk,/tim_rep_list_announcements/);
  assert.match(walk,/tim85-ann-list/);
 });
-test('85 walk cache bust',()=>{assert.match(idx,/tim-walk84\.js\?v=(85|91)/);});
+test('85 walk cache bust',()=>{assert.match(idx,/tim-walk84\.js\?v=(85|91|92)/);});
