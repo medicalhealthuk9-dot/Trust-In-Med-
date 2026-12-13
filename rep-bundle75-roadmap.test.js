@@ -1,0 +1,11 @@
+const test=require('node:test');const assert=require('node:assert');const fs=require('fs');
+const read=f=>fs.existsSync(f)?fs.readFileSync(f,'utf8'):'';
+const js=read('tim-roadmap75.js'),html=read('index.html'),sql=read('tim_bundle75_roadmap.sql');
+test('office hours booking',()=>{assert.match(js,/ساعات مكتبية/);assert.match(js,/tim_bundle75_office_book75/);assert.match(sql,/tim_office_slots75/);});
+test('attendance streak badges',()=>{assert.match(js,/سلسلة حضوري/);assert.match(js,/tim_bundle75_streak75/);});
+test('gpa transcript',()=>{assert.match(js,/كشف درجاتي/);assert.match(js,/tim_bundle75_transcript75/);});
+test('flashcards auto quiz bank',()=>{assert.match(js,/بطاقات من بنك الأسئلة/);assert.match(js,/tim_bundle75_flash_from_bank75/);});
+test('exam countdown auto plan',()=>{assert.match(js,/عدّاد الاختبار وخطة تلقائية/);assert.match(js,/tim_bundle75_exam_plan75/);});
+test('anonymous doctor question',()=>{assert.match(js,/سؤال مجهول للدكتور/);assert.match(js,/tim_bundle75_anon_ask75/);assert.match(sql,/tim_anon_q75/);});
+test('loaded + honest sql wait',()=>{assert.match(html,/tim-roadmap75\.js/);assert.match(js,/SQL #67/);});
+test('sql bogus checks + null gates',()=>{assert.match(sql,/bogus/);assert.match(sql,/tim_fix12_student_proof/);});
