@@ -1,0 +1,10 @@
+const test=require('node:test');const assert=require('node:assert');const fs=require('fs');
+const read=f=>fs.existsSync(f)?fs.readFileSync(f,'utf8'):'';
+const js=read('tim-tenant72.js'),sql=read('tim_bundle73_tenant.sql');
+test('provision college SA only full system',()=>{assert.match(sql,/tim_bundle73_provision73/);assert.match(sql,/is distinct from 'super'/);assert.match(js,/إنشاء كلية بنظام كامل/);});
+test('content tables tenant scoped columns',()=>{for(const t of ['tim_lecture_files','tim_announcements','tim_published_schedule','tim_student_results','tim_quizzes','tim_attendance_sheets'])assert.match(sql,new RegExp('alter table public\\.'+t+' add column if not exists batch_id73'));});
+test('null batch = batch11 no break',()=>{assert.match(sql,/null = Batch 11|NULL.*الدفعة 11/);});
+test('provision defaults settings subjects welcome',()=>{assert.match(sql,/tim_tenant_settings73/);assert.match(sql,/welcome|ترحيب/);});
+test('student batch helper proof',()=>{assert.match(sql,/tim_bundle73_student_batch73/);assert.match(sql,/tim_fix12_student_proof/);});
+test('bogus checks',()=>{assert.match(sql,/provision bogus/);assert.match(sql,/provision null/);});
+test('doctor admin needs note',()=>{assert.match(js,/الدكتور|الأدمن/);});

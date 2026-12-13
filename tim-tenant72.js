@@ -39,6 +39,9 @@ async function openTenant(){
    +(isSA?'<h3 style="font-weight:900;margin-top:16px">🎛️ إدارة المشرف العام</h3>'
      +'<input id="tim72-college" placeholder="اسم كلية جديدة (مثال: كلية الصيدلة)" maxlength="120" style="'+INP+'">'
      +'<button id="tim72-cadd" type="button" style="'+BTN+'">إضافة كلية ✓</button>'
+     +'<input id="tim72-pbatch" placeholder="أول دفعة في الكلية الجديدة (مثال: الدفعة 1)" maxlength="80" style="'+INP+'">'
+     +'<button id="tim72-provision" type="button" style="'+BTN+';background:#7c3aed">إنشاء كلية بنظام كامل 🏛️</button>'
+     +'<div style="font-size:12px;color:#475569;margin-top:6px">إنشاء الكلية للمشرف العام فقط، وينشأ لها نظام كامل: دفعة أولى + إعدادات كل الأقسام + عزل محتوى المحاضرات والتعاميم والجدول والنتائج والاختبارات والحضور عن باقي الدفعات.</div>'
      +'<select id="tim72-college-sel" style="'+INP+'"></select>'
      +'<input id="tim72-batch" placeholder="اسم دفعة جديدة (مثال: الدفعة 12)" maxlength="80" style="'+INP+'">'
      +'<button id="tim72-badd" type="button" style="'+BTN+';background:#0ea5a4">إضافة دفعة ✓</button>'
@@ -46,7 +49,7 @@ async function openTenant(){
      +'<select id="tim72-batch-sel" style="'+INP+'"></select>'
      +'<button id="tim72-assign" type="button" style="'+BTN+';background:#f59e0b">نسبة الطالب للدفعة ✓</button>'
      +'<div style="font-size:12px;color:#475569;margin-top:12px;line-height:1.8">🔐 لا تُعرض الرموز لأحد أبدًا — الرموز محفوظة مشفرة (hash) ولا يمكن استرجاعها حتى للمشرف العام. من نسي رمزًا: الحل هو معالج تدوير الرموز لتعيين رموز جديدة قوية.</div>'
-     :'<div style="font-size:12px;color:#475569;margin-top:12px">إضافة الكليات والدفعات للمشرف العام فقط.</div>')
+     :'<div style="font-size:12px;color:#475569;margin-top:12px">إضافة الكليات والدفعات للمشرف العام فقط. الدكتور يرى موادّه ومجموعاته، والأدمن يدير ضمن صلاحياته، وإنشاء كلية جديدة للمشرف العام فقط وينشأ لها نظام كامل نفس النظام الموجود.</div>')
    +'<button data-tim72-close type="button" style="width:100%;min-height:44px;border-radius:12px;background:#fff;font-weight:900;border:2px solid #cbd5e1;margin-top:14px">إغلاق</button></div>';
   document.body.appendChild(box);auditButtons(box);
   box.querySelector('[data-tim72-close]').addEventListener('click',function(){box.remove();});
@@ -72,6 +75,9 @@ async function openTenant(){
     box.querySelector('#tim72-cadd').addEventListener('click',async function(){
       var rr=await rpc('tim_bundle72_college_add72',{p_code:code,p_name:box.querySelector('#tim72-college').value});
       if(rr.ok){toast('أُضيفت الكلية في السحابة ✓');openTenant();}else toast('⚠️ لم يتم: '+(rr.kind==='missing'?'ينتظر SQL #64':'رفض الخادم'));});
+    box.querySelector('#tim72-provision').addEventListener('click',async function(){
+      var rr=await rpc('tim_bundle73_provision73',{p_code:code,p_college:box.querySelector('#tim72-college').value,p_batch:box.querySelector('#tim72-pbatch').value});
+      if(rr.ok){toast('أُنشئت الكلية بنظام كامل في السحابة ✓');openTenant();}else toast('⚠️ لم يتم: '+(rr.kind==='missing'?'ينتظر SQL #65':'رفض الخادم'));});
     box.querySelector('#tim72-badd').addEventListener('click',async function(){
       var rr=await rpc('tim_bundle72_batch_add72',{p_code:code,p_college:box.querySelector('#tim72-college-sel').value,p_name:box.querySelector('#tim72-batch').value});
       if(rr.ok){toast('أُضيفت الدفعة في السحابة ✓');openTenant();}else toast('⚠️ لم يتم.');});
