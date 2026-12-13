@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "9c9379e3e596";
+  const TIM_BUILD_ID = "3b2713ea9fa3";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -43552,6 +43552,15 @@ async function timCodesPollCheck() {
   }
   function timAttAutoLoadSheets54(entry55, retry55) {
     try {
+      // FIX 56: never fetch/stamp as scopeless Rep — restore first.
+      if (typeof ui !== "undefined" && ui && ui.role === "Representative" && typeof timFix19MyRepScope19 === "function" && !timFix19MyRepScope19()) {
+        try { if (typeof timRepScopeRestore56 === "function") timRepScopeRestore56(); } catch (e56) {}
+        if (!timFix19MyRepScope19()) {
+          if (timAttAutoRetry55 < 6) { timAttAutoRetry55++; setTimeout(function(){ try { timAttAutoLoadSheets54(false, true); } catch (e57) {} }, 4000); }
+          return;
+        }
+      }
+      try { if (typeof timRepScopeRestore56 === "function") timRepScopeRestore56(); } catch (e58) {}
       if (typeof timAttFetchSheets !== "function") return;
       const st = (typeof timAttState !== "undefined") ? timAttState : null;
       if (!st) { timAttFetchSheets(false); return; }
@@ -44442,20 +44451,87 @@ async function timCodesPollCheck() {
   // / timSecondEntryVerify) and wiped on sign-out / role downgrade
   // like the session codes. Never written to localStorage — a stored
   // scope would outlive an admin's change of seat.
+  // FIX 56 (2026-12-13, owner: system not decoration): scope was
+  // MEMORY ONLY, so a reload whose restore path did not re-set it
+  // (personal-code/RPC role, cloud lookup miss) showed a known Rep
+  // as scopeless with 0 students/sheets — enter-once broken. Now:
+  // cloud-confirmed scope persists on device keyed to the account
+  // email, is restored before attendance renders, and is re-verified
+  // from the cloud row on load (seat change still wins). Scope alone
+  // grants nothing server-side (JWT/device enforced there).
+  function timRepScopeEmail56() {
+    try {
+      var raw = localStorage.getItem("trust_in_med_google_session_v1");
+      if (raw) { var sess = JSON.parse(raw); if (sess && sess.email) return String(sess.email).trim().toLowerCase(); }
+    } catch (e) {}
+    try { if (typeof extState !== "undefined" && extState && extState.studentProfile && extState.studentProfile.googleEmail) return String(extState.studentProfile.googleEmail).trim().toLowerCase(); } catch (e2) {}
+    return "";
+  }
   function timFix19MyRepScope19() {
     try { if (typeof window !== "undefined" && window.__timRepScope19) return String(window.__timRepScope19); } catch (e) {}
     try { if (typeof ui !== "undefined" && ui && ui.repScope) return String(ui.repScope); } catch (e) {}
+    try {
+      var raw56 = localStorage.getItem("tim_rep_scope56");
+      if (raw56) {
+        var rec56 = JSON.parse(raw56);
+        var sc56 = (rec56 && (rec56.scope === "boys" || rec56.scope === "girls")) ? rec56.scope : "";
+        var em56 = timRepScopeEmail56();
+        if (sc56 && (!em56 || !rec56.email || String(rec56.email).toLowerCase() === em56)) {
+          try { if (typeof window !== "undefined") window.__timRepScope19 = sc56; } catch (e3) {}
+          try { if (typeof ui !== "undefined" && ui) ui.repScope = sc56; } catch (e4) {}
+          return sc56;
+        }
+      }
+    } catch (e5) {}
     return "";
   }
   function timFix19SetRepScope19(entry) {
     var s = timFix19RepScope19(entry);
     try { if (typeof window !== "undefined") window.__timRepScope19 = s; } catch (e) {}
     try { if (typeof ui !== "undefined" && ui) ui.repScope = s; } catch (e) {}
+    try {
+      if (s) localStorage.setItem("tim_rep_scope56", JSON.stringify({ email: String((entry && entry.email) || timRepScopeEmail56() || "").toLowerCase(), scope: s, at: new Date().toISOString() }));
+      else localStorage.removeItem("tim_rep_scope56");
+    } catch (e2) {}
     return s;
   }
   function timFix19ClearRepScope19() {
     try { if (typeof window !== "undefined") window.__timRepScope19 = ""; } catch (e) {}
     try { if (typeof ui !== "undefined" && ui) ui.repScope = ""; } catch (e) {}
+    try { localStorage.removeItem("tim_rep_scope56"); } catch (e2) {}
+  }
+  // Cloud re-verify/restore: Rep active (or cached scope) -> read
+  // the cloud Google row; cloud scope overrides cache, cloud
+  // no-scope/demotion clears honestly. Bounded retry on miss.
+  async function timRepScopeRestore56() {
+    try {
+      if (typeof window !== "undefined" && window.__timRepScopeRestore56) return false;
+      var role56 = (typeof ui !== "undefined" && ui) ? ui.role : "";
+      if (role56 !== "Representative" && !timFix19MyRepScope19()) return false;
+      var em56 = timRepScopeEmail56();
+      if (!em56 || typeof timGoogleLookup !== "function") return false;
+      if (typeof window !== "undefined") window.__timRepScopeRestore56 = true;
+      var v56 = null;
+      try { v56 = await timGoogleLookup(em56, { cloudOnly: true }); } catch (e) {}
+      if (typeof window !== "undefined") window.__timRepScopeRestore56 = false;
+      if (v56 && String(v56.role) === "Representative" && v56.active !== false) {
+        var before56 = timFix19MyRepScope19();
+        timFix19SetRepScope19(v56);
+        if (timFix19MyRepScope19() !== before56 && typeof renderApp === "function") renderApp();
+        try { if (typeof timAttAutoLoadSheets54 === "function") timAttAutoLoadSheets54(true); } catch (e2) {}
+        return !!timFix19MyRepScope19();
+      }
+      if (v56) { // cloud answered: truly no Rep scope anymore
+        if (role56 === "Representative") timFix19SetRepScope19({ email: em56, repScope: "" });
+        return false;
+      }
+      var tries56 = (typeof window !== "undefined" && window.__timRepScopeTries56) || 0;
+      if (tries56 < 5) {
+        try { if (typeof window !== "undefined") window.__timRepScopeTries56 = tries56 + 1; } catch (e3) {}
+        setTimeout(function () { try { timRepScopeRestore56(); } catch (e4) {} }, 4000);
+      }
+      return false;
+    } catch (e5) { try { if (typeof window !== "undefined") window.__timRepScopeRestore56 = false; } catch (e6) {} return false; }
   }
   // Honest no-scope banner for a scopeless Rep ("" for anyone else
   // or when the scope is set). Rendered instead of data, never
@@ -44463,7 +44539,8 @@ async function timCodesPollCheck() {
   function timFix19RepScopeBanner19() {
     try { if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return ""; } catch (e) { return ""; }
     if (timFix19MyRepScope19()) return "";
-    return '<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ حساب المندوب هذا بلا نطاق محدد — لم يُعيَّن بعد مندوب عيال أو مندوبة بنات لهذا الحساب، أو لم يُستعد نطاقه على هذا الجهاز. لا تظهر أي بيانات هنا حتى يُحدَّد النطاق. إن كان نطاقك محدداً من قبل، سجّل دخولك بـ Google لاستعادته؛ وإن لم يكن، اطلب من السوبر أدمن تعيينك من «المستخدمون (Google)».</p>';
+    try { if (typeof timRepScopeRestore56 === "function") timRepScopeRestore56(); } catch (e) {}
+    return '<p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">⏳ جارٍ استعادة نطاقك من السحابة… لحظات ويظهر طلابك وكشوفاتك، دون أي رمز.</p><p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">⚠️ حساب المندوب هذا بلا نطاق محدد — لم يُعيَّن بعد مندوب عيال أو مندوبة بنات لهذا الحساب، أو لم يُستعد نطاقه على هذا الجهاز. لا تظهر أي بيانات هنا حتى يُحدَّد النطاق. إن كان نطاقك محدداً من قبل، سجّل دخولك بـ Google لاستعادته؛ وإن لم يكن، اطلب من السوبر أدمن تعيينك من «المستخدمون (Google)».</p>';
   }
   // One student's gender string, from the attendance roster first
   // (normalized) then the app student list. "" when unresolvable —
