@@ -100,7 +100,7 @@ function gate(){
   inp.addEventListener('keydown',function(e){if(e.key==='Enter')go();});
   inp.focus();
 }
-function openMenu79(){dock();if(!signedIn79())return;var sb=document.getElementById('sidebar');if(sb){sb.style.visibility='visible';sb.classList.remove('translate-x-full');}var ov=document.getElementById('sidebar-overlay');if(ov)ov.classList.remove('hidden');var f=document.getElementById('tim106-features');if(f)f.scrollIntoView({block:'start'});}
+function openMenu79(){dock();if(!signedIn79())return;var sb=document.getElementById('sidebar');if(sb){sb.style.visibility='visible';sb.classList.remove('translate-x-full');}var ov=document.getElementById('sidebar-overlay');if(ov)ov.classList.remove('hidden');/*109: no auto-scroll; sidebar opens at top, user scrolls freely up/down*/var sb2=document.getElementById('sidebar');if(sb2)sb2.scrollTop=0;}
 function wire79(){['tim81-features-strip','tim79-features-nav'].forEach(function(id){var e=document.getElementById(id);if(e&&!e.__tim79){e.__tim79=true;e.addEventListener('click',openMenu79);}});}
 function tick(){wire79();dock();if(needsGate())gate();}
 try{new MutationObserver(function(){collect();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
