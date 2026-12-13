@@ -118,6 +118,7 @@ window.__tim72EyeToggle=eyeToggle72;
 
 function mount(){
   auditButtons(document);eyeToggle72(document);
+  if(role()!=='Super Admin'&&role()!=='Admin'){var old72=document.getElementById('tim72-btn');if(old72)old72.remove();return;}
   if(document.getElementById('tim72-btn'))return;
   var btn=document.createElement('button');btn.id='tim72-btn';btn.type='button';
   btn.textContent='🏛️';btn.title='الكليات والدفعات';btn.setAttribute('aria-label','الكليات والدفعات');

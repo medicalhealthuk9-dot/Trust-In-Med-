@@ -22,5 +22,5 @@ test('78 adversarial fixes 75-77',()=>{
 });
 test('78 honest SQL70 + lazy perf',()=>{
  const js=read('tim-global78.js'),idx=read('index.html');
- assert.match(js,/SQL #70/);assert.match(idx,/tim-global78\.js" defer|defer[^>]*tim-global78/);
+ assert.match(js,/SQL #70/);assert.match(idx,/tim-global78\.js\?v=79" defer|defer[^>]*tim-global78/);
 });

@@ -382,3 +382,8 @@ body.tim66-contrast :focus-visible { outline: 4px solid #b91c1c; outline-offset:
 @media (prefers-contrast: more) {
   .text-slate-400, .text-slate-500 { color: #334155 !important; }
 }
+
+/* Bundle79: no flash of floating/admin buttons before dock collects them */
+#tim69-btn,#tim70-btn,#tim71-btn,#tim72-btn,#tim75-btn,#tim76-btn,#tim77-btn,#tim78-btn,#tim68-sa-btn,#tim68-fb-btn,#tim-push67-btn{display:none!important}
+#tim74-dock{z-index:1450!important;bottom:76px!important}
+#tim74-menu{z-index:1451!important;bottom:142px!important}

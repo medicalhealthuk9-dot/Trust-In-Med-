@@ -44,9 +44,10 @@ async function open77(){
   else if(e.target.hasAttribute('data-promote')){if(!confirm('ترقية كل طلاب الدفعة؟'))return;var r4=await rpc('tim_bundle76_admin76',{p_code:c.p_code,p_action:'promote',p_data:{from_batch:val(box,'[data-from]'),to_batch:val(box,'[data-to]')}});box.querySelector('[data-promote-out]').textContent=r4.ok?'✅ رُقّي '+r4.data.promoted+' طالبًا':fail(r4);}
  });
 }
-function mount(){if(document.getElementById('tim77-btn'))return;var b=document.createElement('button');b.id='tim77-btn';b.type='button';b.textContent='🩺 صحة النظام';b.setAttribute('aria-label','مركز صحة النظام');
+function role79(){var b=window.__tim68Bridge||window.__tim66Bridge;try{return (b&&b.role&&b.role())||'';}catch(e){return '';}}
+function mount(){if(role79()!=='Super Admin'&&role79()!=='Admin'){var o=document.getElementById('tim77-btn');if(o)o.remove();return;}if(document.getElementById('tim77-btn'))return;var b=document.createElement('button');b.id='tim77-btn';b.type='button';b.textContent='🩺 صحة النظام';b.setAttribute('aria-label','مركز صحة النظام');
 b.style.cssText='position:fixed;bottom:206px;left:14px;z-index:1190;min-height:44px;border-radius:999px;background:#7c3aed;color:#fff;font-weight:900;border:0;padding:0 16px;box-shadow:0 8px 24px rgba(0,0,0,.25)';
 b.addEventListener('click',open77);document.body.appendChild(b);}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();setInterval(mount,3000);
 window.__tim77={open:open77};
 })();

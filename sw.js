@@ -5,7 +5,7 @@
 // offline the app renders styled and iconed, not bare HTML.
 const TIM_SW_BUILD = '1daa622945f4';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-push67.js', './tim-control68.js', './tim-study69.js', './tim-cards70.js', './tim-integrate71.js', './tim-roadmap75.js', './tim-batch76.js', './tim-audit77.js', './tim-global78.js', './tim-organize74.js', './tim-tenant72.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-push67.js', './tim-control68.js', './tim-study69.js', './tim-cards70.js', './tim-integrate71.js', './tim-roadmap75.js', './tim-batch76.js', './tim-audit77.js', './tim-global78.js?v=79', './tim-organize74.js?v=79', './tim-tenant72.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
   'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap'
 ];
@@ -68,6 +68,12 @@ self.addEventListener('fetch', e => {
         })
         .catch(() => caches.match('./index.html'))
     );
+    return;
+  }
+  const isScript = req.destination === 'script' || req.destination === 'style' || /\.(js|css)$/.test(url.pathname);
+  if (isScript && url.origin === self.location.origin) {
+    // Bundle79 network-first JS/CSS: phone sees new build immediately, cache only offline.
+    e.respondWith(fetch(req).then(res=>{if(res&&res.ok){const c=res.clone();caches.open(CACHE_NAME).then(x=>x.put(req,c));}return res;}).catch(()=>caches.match(req,{ignoreSearch:true})));
     return;
   }
   const cacheable = url.origin === self.location.origin || CDN_HOSTS.indexOf(url.hostname) !== -1;

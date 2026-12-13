@@ -354,7 +354,7 @@ function finish() {
     nScripts++;
     try {
       if (src && /^https?:\/\//i.test(src[1])) { nScripts--; continue; } // CDN, not local code
-      const code = src ? fs.readFileSync(path.join(ROOT, src[1].replace(/^\//, "")), "utf8") : m[2];
+      const code = src ? fs.readFileSync(path.join(ROOT, src[1].split("?")[0].replace(/^\//, "")), "utf8") : m[2];
       new vm.Script(code, { filename: src ? src[1] : "index.html:inline-script-" + nScripts });
     } catch (e) { nBad++; console.log("  FAIL script #" + nScripts + " — " + String((e && e.message) || e).slice(0, 200)); fail++; }
   }
