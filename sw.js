@@ -3,7 +3,7 @@
 // every ship), so asset updates can never serve stale forever.
 // The CDN shell (Tailwind/Lucide/Supabase/fonts) is cached too:
 // offline the app renders styled and iconed, not bare HTML.
-const TIM_SW_BUILD = 'ff41b1ccf1ad';
+const TIM_SW_BUILD = '24c9cd30fa01';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-push67.js', './tim-control68.js', './tim-study69.js', './tim-cards70.js', './tim-integrate71.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
