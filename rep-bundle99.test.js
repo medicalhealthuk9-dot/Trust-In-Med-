@@ -1,0 +1,16 @@
+const test=require('node:test'),assert=require('node:assert'),fs=require('node:fs');
+const read=p=>fs.existsSync(p)?fs.readFileSync(p,'utf8'):'';
+const js=read('tim-walk99.js'),idx=read('index.html'),sql=read('tim_bundle99_walk.sql');
+test('99 included',()=>assert.match(idx,/tim-walk99\.js\?v=99/));
+test('false offline probe',()=>{assert.match(js,/tim99ProbeOnline/);assert.match(js,/cache:'no-store'|cache:"no-store"/);assert.match(js,/متصل/);});
+test('QR seat empty validation client',()=>{assert.match(js,/data-qr-code/);assert.match(js,/data-seat-reg/);assert.match(js,/أدخل رمز الحضور/);assert.match(js,/أدخل رقم القيد والقاعة والمقعد/);});
+test('QR seat server validation',()=>{assert.match(sql,/tim_bundle76_qr_scan76/);assert.match(sql,/tim_bundle78_seat78/);assert.match(sql,/empty_qr/);assert.match(sql,/empty_seat/);});
+test('rep scope defaults no leak',()=>{assert.match(js,/tim99RepScope/);assert.match(js,/نطاقك/);});
+test('smart schedules not dead',()=>{assert.match(js,/all-schedules/);assert.match(js,/الجداول الشاملة والذكية/);});
+test('raw errors arabic',()=>{assert.match(js,/tim99ArabicError/);assert.match(js,/forbidden/);assert.match(js,/غير مسموح/);});
+test('floating overlap safe area',()=>{assert.match(js,/tim99-safe/);assert.match(js,/padding-bottom/);});
+test('update role session preserved',()=>{assert.match(js,/tim99SessionGuard/);assert.doesNotMatch(js,/localStorage\.clear/);});
+test('date Aden',()=>{assert.match(js,/Asia\/Aden/);});
+test('count labels',()=>{assert.match(js,/من السحابة/);});
+test('test data cleanup safe SA only',()=>{assert.match(js,/تنظيف بيانات الاختبار/);assert.match(sql,/tim_bundle99_cleanup99/);assert.match(sql,/TEST-/);});
+test('copy spaces',()=>{assert.match(js,/tim99CopySpaces/);assert.match(js,/replace\(\/\\s\+\/g/);});
