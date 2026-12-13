@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "a4c4c27188f7";
+  const TIM_BUILD_ID = "c8fbc595fb32";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -664,6 +664,7 @@
   function timFix23QuizScopeCanon23(kind, value) {
     const k = String(kind || "").trim().toLowerCase();
     if (k === "all") return { ok: true, kind: "all", value: "", tokens: [] };
+    if (k === "mixed") return (typeof timBundle62ScopeCanon62 === "function") ? timBundle62ScopeCanon62(k, value) : { ok: false, kind: k, value: "", tokens: [] };
     if (k !== "prac" && k !== "theo") return { ok: false, kind: k, value: "", tokens: [] };
     const raw = String(value == null ? "" : value).trim();
     if (!raw) return { ok: false, kind: k, value: "", tokens: [] };
@@ -690,6 +691,7 @@
     if (repScope !== "boys" && repScope !== "girls") return false;
     const c = timFix23QuizScopeCanon23(kind, value);
     if (!c.ok || c.kind === "all") return false;
+    if (c.kind === "mixed") return (typeof timBundle62ScopeInRep62 === "function") && timBundle62ScopeInRep62(c.value, repScope);
     return c.tokens.every(t => c.kind === "theo"
       ? t === (repScope === "girls" ? "A" : "B")
       : (repScope === "girls" ? (Number(t) >= 1 && Number(t) <= 9)
@@ -734,21 +736,19 @@
     for (let i = 0; i < qs.length; i++) {
       const item = qs[i] || {};
       if (!String(item.q || "").trim()) return { ok: false, error: "question_text_required", index: i };
-      const choices = Array.isArray(item.choices) ? item.choices : [];
-      if (choices.length !== 4) return { ok: false, error: "choices_4_required", index: i };
-      const seen = {};
-      for (const ch of choices) {
-        const t = String(ch || "").trim();
-        if (!t) return { ok: false, error: "choice_text_required", index: i };
-        const key = t.toLowerCase();
-        if (seen[key]) return { ok: false, error: "choices_duplicate", index: i };
-        seen[key] = 1;
-      }
-      if (item.answer == null || item.answer === "" ||
-          [0, 1, 2, 3].indexOf(Number(item.answer)) === -1 ||
-          String(item.answer).trim() !== String(Number(item.answer))) {
-        return { ok: false, error: "answer_not_chosen", index: i };
-      }
+      const qv = (typeof timBundle62QuestionValid62 === "function")
+        ? timBundle62QuestionValid62(item)
+        : (() => { const ch = Array.isArray(item.choices) ? item.choices : [];
+            if (ch.length !== 4) return { ok: false, error: "choices_4_required" };
+            const seen = {};
+            for (const c of ch) { const t = String(c || "").trim();
+              if (!t) return { ok: false, error: "choice_text_required" };
+              if (seen[t.toLowerCase()]) return { ok: false, error: "choices_duplicate" };
+              seen[t.toLowerCase()] = 1; }
+            if (item.answer == null || [0,1,2,3].indexOf(Number(item.answer)) === -1)
+              return { ok: false, error: "answer_not_chosen" };
+            return { ok: true, error: "" }; })();
+      if (!qv.ok) return { ok: false, error: qv.error === "choices_required" ? "choices_4_required" : qv.error, index: i };
     }
     return { ok: true, error: "", scope: c };
   }
@@ -762,6 +762,91 @@
     if (row.practice_best != null) s += " • أفضل تدريب: " + row.practice_best + "/" + tot;
     if (row.attempts) s += " • المحاولات: " + row.attempts;
     return s;
+  }
+  // BUNDLE 62 learning: mixed prac+theo quiz scope (tokens p5,tB),
+  // mixed question types (mcq/tf/multi), exact-set grading, PDF
+  // text snippet. Pure helpers; server mirrors in SQL #55.
+  function timBundle62ScopeCanon62(kind, value) {
+    const k = String(kind || "").trim().toLowerCase();
+    if (k !== "mixed") return { ok: false, kind: k, value: "", tokens: [] };
+    const raw = String(value == null ? "" : value).trim();
+    if (!raw) return { ok: false, kind: k, value: "", tokens: [] };
+    const prac = [], theo = [];
+    for (const part of raw.split(",")) {
+      const t = part.trim().toLowerCase();
+      let m = t.match(/^p(\d{1,2})$/);
+      if (m) { const n = parseInt(m[1], 10);
+        if (n < 1 || n > 19) return { ok: false, kind: k, value: "", tokens: [] };
+        if (prac.indexOf(n) === -1) prac.push(n); continue; }
+      m = t.match(/^t([ab])$/);
+      if (m) { const u = m[1].toUpperCase();
+        if (theo.indexOf(u) === -1) theo.push(u); continue; }
+      return { ok: false, kind: k, value: "", tokens: [] };
+    }
+    prac.sort((a, b) => a - b); theo.sort();
+    const tokens = prac.map(n => "p" + n).concat(theo.map(u => "t" + u));
+    if (!tokens.length) return { ok: false, kind: k, value: "", tokens: [] };
+    return { ok: true, kind: k, value: tokens.join(","), tokens: tokens };
+  }
+  function timBundle62ScopeInRep62(value, repScope) {
+    if (repScope !== "boys" && repScope !== "girls") return false;
+    const c = timBundle62ScopeCanon62("mixed", value);
+    if (!c.ok) return false;
+    return c.tokens.every(t => t[0] === "t"
+      ? t === (repScope === "girls" ? "tA" : "tB")
+      : (repScope === "girls" ? (Number(t.slice(1)) >= 1 && Number(t.slice(1)) <= 9)
+                              : (Number(t.slice(1)) >= 10 && Number(t.slice(1)) <= 19)));
+  }
+  function timBundle62QuestionValid62(item) {
+    const q = item || {};
+    const type = String(q.type || "mcq").toLowerCase();
+    if (["mcq", "tf", "multi"].indexOf(type) === -1) return { ok: false, error: "question_type_invalid" };
+    if (!String(q.q || "").trim()) return { ok: false, error: "question_text_required" };
+    const choices = Array.isArray(q.choices) ? q.choices : [];
+    const need = type === "tf" ? 2 : 4;
+    if (choices.length !== need) return { ok: false, error: "choices_required" };
+    const seen = {};
+    for (const ch of choices) {
+      const t = String(ch || "").trim();
+      if (!t) return { ok: false, error: "choice_text_required" };
+      if (seen[t.toLowerCase()]) return { ok: false, error: "choices_duplicate" };
+      seen[t.toLowerCase()] = 1;
+    }
+    if (type === "multi") {
+      const ans = Array.isArray(q.answers) ? q.answers.map(Number) : [];
+      const uniq = Array.from(new Set(ans));
+      if (uniq.length < 1 || uniq.length > 3 ||
+          uniq.some(a => [0, 1, 2, 3].indexOf(a) === -1))
+        return { ok: false, error: "answers_invalid" };
+      return { ok: true, error: "", type: type, answers: uniq.sort((a, b) => a - b) };
+    }
+    const max = type === "tf" ? 1 : 3;
+    if (q.answer == null || q.answer === "" ||
+        Number(q.answer) < 0 || Number(q.answer) > max ||
+        String(q.answer).trim() !== String(Number(q.answer)))
+      return { ok: false, error: "answer_not_chosen" };
+    return { ok: true, error: "", type: type, answer: Number(q.answer) };
+  }
+  function timBundle62Grade62(question, given) {
+    const q = question || {};
+    const type = String(q.type || "mcq").toLowerCase();
+    if (type === "multi") {
+      const want = (Array.isArray(q.answers) ? q.answers.map(Number) : []).slice().sort((a, b) => a - b);
+      const got = (Array.isArray(given) ? given.map(Number) : []).slice().sort((a, b) => a - b);
+      return want.length > 0 && want.length === got.length &&
+        want.every((v, i) => v === got[i]);
+    }
+    return given != null && Number(given) === Number(q.answer);
+  }
+  function timBundle62PdfSnippet62(text, query, radius) {
+    const t = String(text || "").replace(/\s+/g, " ");
+    const q = String(query || "").trim();
+    if (!t || !q) return "";
+    const i = t.toLowerCase().indexOf(q.toLowerCase());
+    if (i === -1) return "";
+    const r = Math.max(10, Number(radius) || 60);
+    const a = Math.max(0, i - r), b = Math.min(t.length, i + q.length + r);
+    return (a > 0 ? "…" : "") + t.slice(a, b) + (b < t.length ? "…" : "");
   }
   // Canonical exam/subject name (cell 59): digits westernised,
   // tatweel removed, whitespace collapsed. Subject synonyms fold to
@@ -36682,6 +36767,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       c = { ok: ok && toks.length > 0, tokens: toks };
     }
     if (!c.ok) return false;
+    if (quiz.scope_kind === "mixed") {
+      const n = parseInt(String(pracGroup == null ? "" : pracGroup).replace(/\D/g, ""), 10);
+      return c.tokens.indexOf("p" + n) !== -1 ||
+        c.tokens.indexOf("t" + String(theoLetter || "").toUpperCase()) !== -1;
+    }
     if (quiz.scope_kind === "prac") {
       const n = parseInt(String(pracGroup == null ? "" : pracGroup).replace(/\D/g, ""), 10);
       if (!(n >= 1 && n <= 19)) return false;
@@ -36701,9 +36791,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let score = 0;
     const feedback = qs.map((q, i) => {
       const given = Array.isArray(answers) ? answers[i] : undefined;
-      const ok = Number(given) === Number(q.answer);
+      const ok = (typeof timBundle62Grade62 === "function") ? timBundle62Grade62(q, given) : Number(given) === Number(q.answer);
       if (ok) score++;
-      return { correct: ok, explain: q.explain || "", answer: Number(q.answer) };
+      return { correct: ok, explain: q.explain || "", answer: q.type === "multi" ? (q.answers || []) : Number(q.answer) };
     });
     return { score: score, total: qs.length, feedback: feedback };
   }
@@ -36712,6 +36802,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (quiz.scope_kind === "all") return "كل الدفعة";
     if (quiz.scope_kind === "prac") { const v = String(quiz.scope_value || ""); return "عملي — " + (v.indexOf(",") !== -1 ? "المجموعات " + v.split(",").join("، ") : "المجموعة " + v); }
     if (quiz.scope_kind === "theo") return "نظري — Group " + String(quiz.scope_value || "").toUpperCase().split(",").join("، ");
+    if (quiz.scope_kind === "mixed") return "مختلط — " + String(quiz.scope_value || "").split(",").map(t => t[0] === "p" ? "عملي " + t.slice(1) : "نظري " + t.slice(1).toUpperCase()).join("، ");
     return "";
   }
   // (c) per-student trend (FIX 23 cell 60): exams in CHRONOLOGICAL
@@ -36977,7 +37068,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
 
   // ---- (a) quiz state + loaders -----------------------------------------
-  const timFix12QuizState = { list: null, scores: null, kind: "", loading: false, openId: null, result: null, created: null, createdKind: "", answers: {}, staff: {}, staffKind: {}, draft: null, editingId: null }; // FIX 23 cells 55-57: selection + draft preservation
+  const timFix12QuizState = { list: null, scores: null, kind: "", loading: false, openId: null, result: null, created: null, createdKind: "", answers: {}, staff: {}, staffKind: {}, draft: null, editingId: null, bank: null, bankKind: "", bankWho: "" }; // FIX 23 cells 55-57: selection + draft preservation
   async function timFix12QuizLoad(force) {
     if (timFix12QuizState.loading) return;
     const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
@@ -37004,10 +37095,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const quiz = (timFix12QuizState.list || []).find(q => String(q.id) === String(quizId));
     if (!quiz) return { ok: false, error: "quiz_not_found" };
     const answers = (quiz.questions || []).map((q, i) => {
+      if ((q.type || "mcq") === "multi") {
+        const els = document.querySelectorAll('input[name="tim-fix12-q-' + i + '"]:checked');
+        if (els.length) return Array.prototype.map.call(els, el => Number(el.value));
+        const savedM = (timFix12QuizState.answers[String(quizId)] || [])[i];
+        return Array.isArray(savedM) && savedM.length ? savedM : -1;
+      }
       const el = document.querySelector('input[name="tim-fix12-q-' + i + '"]:checked');
       if (el) return Number(el.value);
       const saved = (timFix12QuizState.answers[String(quizId)] || [])[i];
-      return (saved == null ? -1 : Number(saved));
+      return (saved == null || Array.isArray(saved) ? -1 : Number(saved));
     });
     timFix12QuizState.answers[String(quizId)] = answers.slice(); // FIX 23 cell 57
     if (answers.indexOf(-1) !== -1) { showToast("أجب عن كل الأسئلة أولاً.", "warning"); return { ok: false, error: "incomplete" }; }
@@ -37065,9 +37162,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               return `<div class="text-xs"><div class="font-extrabold text-slate-800 mb-1">${i + 1}. ${escapeHtml(qq.q)}</div>
               <div class="space-y-1">${(qq.choices || []).map((c, ci) => {
                 let cls = "bg-slate-50 border-slate-200";
-                if (fb && ci === fb.answer) cls = "bg-emerald-50 border-emerald-300 text-emerald-800 font-extrabold";
+                const _fbAns = fb ? (Array.isArray(fb.answer) ? fb.answer.map(Number) : [Number(fb.answer)]) : [];
+                if (fb && _fbAns.indexOf(ci) !== -1) cls = "bg-emerald-50 border-emerald-300 text-emerald-800 font-extrabold";
                 const _savedAns = (st.answers[String(q.id)] || [])[i];
-                return `<label class="flex items-center gap-2 p-2 rounded-xl border ${cls} cursor-pointer"><input type="radio" name="tim-fix12-q-${i}" value="${ci}" data-fix12-quiz-answer="${escapeHtml(String(q.id))}" data-fix12-quiz-qidx="${i}" ${_savedAns != null && Number(_savedAns) === ci ? "checked" : ""} ${res ? "disabled" : ""} /><span>${escapeHtml(c)}</span></label>`;
+                const _checked = Array.isArray(_savedAns) ? _savedAns.map(Number).indexOf(ci) !== -1
+                  : (_savedAns != null && Number(_savedAns) === ci);
+                return `<label class="flex items-center gap-2 p-2 rounded-xl border ${cls} cursor-pointer"><input type="${(qq.type || "mcq") === "multi" ? "checkbox" : "radio"}" name="tim-fix12-q-${i}" value="${ci}" data-fix12-quiz-answer="${escapeHtml(String(q.id))}" data-fix12-quiz-qidx="${i}" ${_checked ? "checked" : ""} ${res ? "disabled" : ""} /><span>${escapeHtml(c)}</span></label>`;
               }).join("")}</div>
               ${fb ? `<div class="mt-1 text-[11px] font-bold ${fb.correct ? "text-emerald-700" : "text-rose-700"}">${fb.correct ? "✓ إجابة صحيحة" : "✗ إجابة خاطئة — الصحيحة مظللة بالأخضر"}${fb.explain ? " — " + escapeHtml(fb.explain) : ""}</div>` : ""}</div>`;
             }).join("")}
@@ -37626,10 +37726,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const questions = [];
       document.querySelectorAll("[data-fix12-cq-q]").forEach(box => {
         const correct = box.querySelector("[data-fix12-cq-correct]:checked");
+        const type = (box.querySelector("[data-fix12-cq-type]") || {}).value || "mcq";
+        const answers = Array.prototype.map.call(
+          box.querySelectorAll("[data-fix12-cq-correct]:checked"), el => Number(el.value));
         questions.push({
+          type: type,
           q: (box.querySelector("[data-fix12-cq-qtext]") || {}).value || "",
-          choices: Array.prototype.map.call(box.querySelectorAll("[data-fix12-cq-choice]"), el => el.value || ""),
-          answer: correct ? Number(correct.value) : null,
+          choices: type === "tf" ? ["صح", "خطأ"]
+            : Array.prototype.map.call(box.querySelectorAll("[data-fix12-cq-choice]"), el => el.value || ""),
+          answer: type === "multi" ? null : (correct ? Number(correct.value) : null),
+          answers: type === "multi" ? answers : undefined,
           explain: (box.querySelector("[data-fix12-cq-explain]") || {}).value || ""
         });
       });
@@ -37678,12 +37784,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     }
     const multiHtml = (opts.prac.length + opts.theo.length > 1)
       ? `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-          <div class="font-extrabold text-slate-700 mb-1">أو اختر مجموعات متعددة (نوع واحد فقط: عملي أو نظري):</div>
+          <div class="font-extrabold text-slate-700 mb-1">أو اختر مجموعات متعددة (يمكن خلط عملي مع نظري):</div>
           <div class="flex flex-wrap gap-1.5">
             ${opts.prac.map(g => `<label class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 cursor-pointer"><input type="checkbox" data-fix12-cq-multi value="prac|${g}" ${(draft.multi || []).indexOf("prac|" + g) !== -1 ? "checked" : ""} /><span>عملي ${g}</span></label>`).join("")}
             ${opts.theo.map(t => `<label class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 cursor-pointer"><input type="checkbox" data-fix12-cq-multi value="theo|${t}" ${(draft.multi || []).indexOf("theo|" + t) !== -1 ? "checked" : ""} /><span>نظري ${t}</span></label>`).join("")}
           </div>
-          <div class="text-[10px] text-slate-500 mt-1">إن اخترت مجموعات هنا فهي النطاق، وتُتجاهل القائمة أعلاه. خلط عملي مع نظري مرفوض صراحة.</div>
+          <div class="text-[10px] text-slate-500 mt-1">إن اخترت مجموعات هنا فهي النطاق، وتُتجاهل القائمة أعلاه. الخلط بين عملي ونظري مسموح ويصل الكويز لكل المجموعات المختارة.</div>
         </div>` : "";
     const draftQs = (draft.questions && draft.questions.length) ? draft.questions : [null, null];
     const created = timFix12QuizState.created;
@@ -37750,20 +37856,92 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         </div>
         <p id="tim-fix12-cq-err" class="hidden p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center"></p>
       </form>
+      ${timBundle62BankHtml62(who)}
       ${createdHtml}
     </div>`;
   }
   function timFix12CqQuestionHtml(i, draftQ) {
     const q = draftQ || {};
+    const type = q.type || "mcq";
     const choices = Array.isArray(q.choices) ? q.choices : [];
+    const idxs = type === "tf" ? [0, 1] : [0, 1, 2, 3];
+    const isCorrect = ci => type === "multi"
+      ? (Array.isArray(q.answers) && q.answers.map(Number).indexOf(ci) !== -1)
+      : (q.answer != null && Number(q.answer) === ci);
     return `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5" data-fix12-cq-q="${i}">
-      <input data-fix12-cq-qtext type="text" placeholder="السؤال ${i + 1}" value="${escapeHtml(q.q || "")}" class="w-full p-2 rounded-xl border border-slate-300 bg-white font-bold" />
-      <div class="text-[10px] font-bold text-slate-500">اختر الإجابة الصحيحة بنفسك (الدائرة بجانبها) — لا توجد إجابة افتراضية:</div>
+      <div class="flex gap-1.5">
+        <input data-fix12-cq-qtext type="text" placeholder="السؤال ${i + 1}" value="${escapeHtml(q.q || "")}" class="flex-1 min-w-0 p-2 rounded-xl border border-slate-300 bg-white font-bold" />
+        <select data-fix12-cq-type aria-label="نوع السؤال ${i + 1}" class="p-2 rounded-xl border border-slate-300 bg-white font-bold">
+          <option value="mcq" ${type === "mcq" ? "selected" : ""}>اختيار من متعدد</option>
+          <option value="tf" ${type === "tf" ? "selected" : ""}>صح / خطأ</option>
+          <option value="multi" ${type === "multi" ? "selected" : ""}>اختيارات متعددة صحيحة</option>
+        </select>
+      </div>
+      <div class="text-[10px] font-bold text-slate-500">${type === "multi" ? "علّم كل الإجابات الصحيحة (واحدة إلى ثلاث) — التصحيح بالمجموعة الكاملة فقط:" : "اختر الإجابة الصحيحة بنفسك (الدائرة بجانبها) — لا توجد إجابة افتراضية:"}</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-        ${[0, 1, 2, 3].map(ci => `<label class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1.5"><input data-fix12-cq-correct type="radio" name="tim-fix12-cq-correct-${i}" value="${ci}" ${q.answer != null && Number(q.answer) === ci ? "checked" : ""} /><input data-fix12-cq-choice type="text" placeholder="الاختيار ${ci + 1}" value="${escapeHtml(choices[ci] || "")}" class="flex-1 min-w-0 p-1 rounded-lg border border-slate-200 text-xs" /></label>`).join("")}
+        ${idxs.map(ci => `<label class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1.5"><input data-fix12-cq-correct type="${type === "multi" ? "checkbox" : "radio"}" name="tim-fix12-cq-correct-${i}" value="${ci}" ${isCorrect(ci) ? "checked" : ""} />${type === "tf" ? `<span class="font-bold px-1">${ci === 0 ? "صح" : "خطأ"}</span>` : `<input data-fix12-cq-choice type="text" placeholder="الاختيار ${ci + 1}" value="${escapeHtml(choices[ci] || "")}" class="flex-1 min-w-0 p-1 rounded-lg border border-slate-200 text-xs" />`}</label>`).join("")}
       </div>
       <input data-fix12-cq-explain type="text" placeholder="شرح الإجابة الصحيحة (يظهر بعد التصحيح — اختياري)" value="${escapeHtml(q.explain || "")}" class="w-full p-2 rounded-xl border border-slate-300 bg-white" />
     </div>`;
+  }
+  // BUNDLE 62 question bank: cloud reuse of staff questions.
+  function timBundle62BankHtml62(who) {
+    if (timFix12QuizState.bank === null && timFix12QuizState.bankKind !== "loading")
+      try { timBundle62BankLoad62(who); } catch (e) {}
+    const bank = timFix12QuizState.bank;
+    let body = "";
+    if (bank === null) body = '<p class="text-[11px] text-slate-500 font-bold">⏳ جارٍ جلب بنك الأسئلة من السحابة…</p>';
+    else if (timFix12QuizState.bankKind === "missing")
+      body = '<p class="text-[11px] text-amber-700 font-bold">بنك الأسئلة ينتظر تحديث الخادم (SQL #55) — لا شيء وهمي هنا.</p>';
+    else if (timFix12QuizState.bankKind !== "ok")
+      body = '<p class="text-[11px] text-rose-700 font-bold">تعذّر جلب بنك الأسئلة — القائمة غير معروفة الآن.</p>';
+    else if (!bank.length) body = '<p class="text-[11px] text-slate-500">البنك فارغ في نطاقك — احفظ أسئلة هذا الكويز لإعادة استخدامها.</p>';
+    else body = bank.slice(0, 50).map((b, i) =>
+      '<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">'
+      + '<span class="font-bold text-slate-700">' + escapeHtml((b.question && b.question.q) || "")
+      + ' <span class="text-slate-400">— ' + escapeHtml(b.subject || "") + ' • '
+      + escapeHtml(({ mcq: "اختيار", tf: "صح/خطأ", multi: "متعدد" })[(b.question && b.question.type) || "mcq"] || "")
+      + '</span></span><span class="flex gap-2">'
+      + '<button type="button" data-bundle62-bank-insert="' + i + '" class="text-[#5B63F6] font-extrabold hover:underline">إدراج في الكويز</button>'
+      + (b.mine ? '<button type="button" data-bundle62-bank-del="' + escapeHtml(String(b.id)) + '" class="text-rose-600 font-bold hover:underline">حذف</button>' : "")
+      + '</span></div>').join("");
+    return '<div class="border-t border-slate-200 pt-2 space-y-1.5">'
+      + '<div class="flex flex-wrap items-center justify-between gap-2">'
+      + '<div class="font-extrabold text-xs text-slate-700">🏦 بنك الأسئلة — إعادة استخدام</div>'
+      + '<button type="button" id="tim-bundle62-bank-save" class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">💾 احفظ أسئلة هذا الكويز في البنك</button></div>'
+      + body + '</div>';
+  }
+  async function timBundle62BankLoad62(who) {
+    timFix12QuizState.bankKind = "loading"; timFix12QuizState.bankWho = who;
+    const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23(who) : "";
+    const r = await timLfRpc("tim_bundle62_bank_list62", { p_code: code || "" }, 10000);
+    if (r && r.ok && r.data && r.data.ok && Array.isArray(r.data.items)) {
+      timFix12QuizState.bank = r.data.items; timFix12QuizState.bankKind = "ok";
+    } else if (r && r.kind === "missing") { timFix12QuizState.bank = []; timFix12QuizState.bankKind = "missing"; }
+    else { timFix12QuizState.bank = []; timFix12QuizState.bankKind = "error"; }
+    try { timFix12QuizDraftCapture(); } catch (e) {}
+    const f = document.getElementById("tim-fix12-cq-form");
+    if (!(f && f.querySelector("input:focus, textarea:focus, select:focus")))
+      timFix12RefreshDom("tim-fix12-cq-wrap", () => '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml(who) + "</div>");
+  }
+  async function timBundle62BankSave62(who) {
+    timFix12QuizDraftCapture();
+    const draft = timFix12QuizState.draft || {};
+    const qs = (draft.questions || []).filter(q => timBundle62QuestionValid62(q).ok);
+    if (!qs.length) { showToast("لا أسئلة مكتملة لحفظها — أكمل سؤالاً واحداً على الأقل بإجابته.", "warning"); return; }
+    if (!String(draft.subject || "").trim()) { showToast("اختر المادة أولاً قبل الحفظ في البنك.", "warning"); return; }
+    const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23(who) : "";
+    let saved = 0;
+    for (const q of qs) {
+      const r = await timLfRpc("tim_bundle62_bank_save62",
+        { p_code: code || "", p_subject: String(draft.subject).trim(), p_question: q }, 10000);
+      if (r && r.kind === "missing") { showToast("بنك الأسئلة ينتظر تحديث الخادم (SQL #55) — لم يُحفظ شيء.", "error"); return; }
+      if (r && r.ok && r.data && r.data.ok) saved++;
+    }
+    showToast(saved ? "حُفظ " + saved + " سؤال في البنك السحابي — يعاد استخدامها من أي جهاز."
+      : "تعذّر الحفظ في البنك — لم يُحفظ شيء.", saved ? "success" : "error");
+    timFix12QuizState.bank = null; timFix12QuizState.bankKind = "";
+    timBundle62BankLoad62(who);
   }
   async function timFix12QuizLoadCreated(who) {
     try {
@@ -37830,11 +38008,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const kinds = {};
       multi.forEach(v => { kinds[String(v).split("|")[0]] = 1; });
       if (Object.keys(kinds).length > 1) {
-        fail("اختر نوعاً واحداً فقط: مجموعات عملية أو نظرية — لا يمكن خلطهما في كويز واحد. لم يُنشر شيء.");
-        return false;
+        scopeKind = "mixed";
+        scopeValue = multi.map(v => { const p = String(v).split("|");
+          return (p[0] === "prac" ? "p" : "t") + p[1]; }).join(",");
+      } else {
+        scopeKind = Object.keys(kinds)[0];
+        scopeValue = multi.map(v => String(v).split("|")[1]).join(",");
       }
-      scopeKind = Object.keys(kinds)[0];
-      scopeValue = multi.map(v => String(v).split("|")[1]).join(",");
     } else {
       const parts = String(draft.scope || "").split("|");
       scopeKind = parts[0] || "";
@@ -37845,9 +38025,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       lecture_title: String(draft.lecture_title || "").trim(),
       scope_kind: scopeKind, scope_value: scopeValue,
       questions: (draft.questions || []).map(q => ({
+        type: q.type || "mcq",
         q: String(q.q || "").trim(),
         choices: (q.choices || []).map(c => String(c || "").trim()),
-        answer: q.answer, explain: String(q.explain || "").trim()
+        answer: q.type === "multi" ? null : q.answer,
+        answers: q.type === "multi" ? (q.answers || []) : undefined,
+        explain: String(q.explain || "").trim()
       }))
     };
     const valid = (typeof timFix23QuizDraftValid23 === "function")
@@ -37945,7 +38128,14 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const qid = el.getAttribute("data-fix12-quiz-answer");
       const idx = Number(el.getAttribute("data-fix12-quiz-qidx"));
       if (!timFix12QuizState.answers[qid]) timFix12QuizState.answers[qid] = [];
-      timFix12QuizState.answers[qid][idx] = Number(el.value);
+      if (el.type === "checkbox") {
+        const cur = Array.isArray(timFix12QuizState.answers[qid][idx])
+          ? timFix12QuizState.answers[qid][idx].slice() : [];
+        const v = Number(el.value), at = cur.indexOf(v);
+        if (el.checked && at === -1) cur.push(v);
+        if (!el.checked && at !== -1) cur.splice(at, 1);
+        timFix12QuizState.answers[qid][idx] = cur;
+      } else timFix12QuizState.answers[qid][idx] = Number(el.value);
     }));
     document.querySelectorAll("[data-fix12-quiz-retake]").forEach(b => b.addEventListener("click", () => {
       timFix12QuizState.result = null;
@@ -37983,6 +38173,13 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       cqFormEl.addEventListener("input", () => { try { timFix12QuizDraftCapture(); } catch (e) {} });
       cqFormEl.addEventListener("change", () => { try { timFix12QuizDraftCapture(); } catch (e) {} });
     }
+    document.querySelectorAll("[data-fix12-cq-type]").forEach(sel => {
+      if (sel.dataset.timTypeBound62) return; sel.dataset.timTypeBound62 = "1";
+      sel.addEventListener("change", () => {
+        try { timFix12QuizDraftCapture(); } catch (e) {}
+        renderApp();
+      });
+    });
     const cqAdd = document.getElementById("tim-fix12-cq-add");
     if (cqAdd) cqAdd.addEventListener("click", () => {
       const box = document.getElementById("tim-fix12-cq-questions");
@@ -37993,6 +38190,41 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       box.insertAdjacentHTML("beforeend", timFix12CqQuestionHtml(n, null));
       try { timFix12QuizDraftCapture(); } catch (e) {}
     });
+    const bankSave = document.getElementById("tim-bundle62-bank-save");
+    if (bankSave) bankSave.addEventListener("click", async () => {
+      const who = (typeof ui !== "undefined" && ui && ui.role === "Doctor") ? "doctor" : "admin";
+      await timBundle62BankSave62(who);
+    });
+    document.querySelectorAll("[data-bundle62-bank-insert]").forEach(btn =>
+      btn.addEventListener("click", () => {
+        const item = (timFix12QuizState.bank || [])[Number(btn.getAttribute("data-bundle62-bank-insert"))];
+        if (!item || !item.question) return;
+        try { timFix12QuizDraftCapture(); } catch (e) {}
+        const draft = timFix12QuizState.draft || { questions: [] };
+        const qs = (draft.questions || []).filter(q => String(q.q || "").trim());
+        if (qs.length >= 10) { showToast("الكويز يقبل حتى 10 أسئلة فقط.", "warning"); return; }
+        qs.push(JSON.parse(JSON.stringify(item.question)));
+        draft.questions = qs;
+        if (!draft.subject && item.subject) draft.subject = item.subject;
+        timFix12QuizState.draft = draft;
+        renderApp();
+        showToast("أُدرج السؤال من البنك في مسودتك.", "success");
+      }));
+    document.querySelectorAll("[data-bundle62-bank-del]").forEach(btn =>
+      btn.addEventListener("click", async () => {
+        let yes = false;
+        try { yes = window.confirm("حذف هذا السؤال من البنك نهائياً؟"); } catch (e) {}
+        if (!yes) return;
+        const who = (typeof ui !== "undefined" && ui && ui.role === "Doctor") ? "doctor" : "admin";
+        const code = (typeof timFix23ActorCode23 === "function") ? timFix23ActorCode23(who) : "";
+        const r = await timLfRpc("tim_bundle62_bank_delete62",
+          { p_code: code || "", p_id: btn.getAttribute("data-bundle62-bank-del") }, 10000);
+        if (r && r.ok && r.data && r.data.ok) {
+          showToast("حُذف من البنك وتأكدنا من السحابة.", "success");
+          timFix12QuizState.bank = null; timFix12QuizState.bankKind = "";
+          timBundle62BankLoad62(who);
+        } else showToast("تعذّر الحذف من البنك — لم يتغير شيء.", "error");
+      }));
     const cqForm = document.getElementById("tim-fix12-cq-form");
     if (cqForm) cqForm.addEventListener("submit", async e => {
       e.preventDefault();
@@ -53161,7 +53393,7 @@ async function timCodesPollCheck() {
   // in-app error log (no external service). Cloud sync of
   // prefs/favourites + error log: SQL #50; before it runs the
   // cards say so and local prefs still work on this device.
-  const timCState = { q3: "", q4: "", favs: null, sync: "", helpOpen: "", cloudLoadedFor: "", fontTimer: null };
+  const timCState = { q3: "", q4: "", favs: null, sync: "", helpOpen: "", cloudLoadedFor: "", fontTimer: null, pdfQ: "", pdfResults: null, pdfBusy: false, pdfNote: "" };
   function timC1PrefsNorm(p) {
     const src = (p && typeof p === "object") ? p : {};
     const n = (src.notif && typeof src.notif === "object") ? src.notif : {};
@@ -53431,6 +53663,63 @@ async function timCodesPollCheck() {
           + "</div>").join("")
       + "</section>";
   }
+  // BUNDLE 62: search INSIDE lecture PDF text, scoped to the
+  // files already visible to this identity in the smart library
+  // (own-group / Rep-gender filtering happens before any fetch).
+  function timBundle62VisibleFiles62() {
+    let files = [];
+    try {
+      files = (typeof timLfOwnGroupItems === "function")
+        ? timLfOwnGroupItems((extState.libraryFiles || []).filter(f => f && !f.deleted
+            && (timB1Role() !== "Student" || f.published))) : [];
+      const scope = (typeof timB2Scope === "function") ? timB2Scope() : "";
+      if (timB1Role() === "Representative" && scope
+          && typeof timFix23LibraryFileVisibleForRep23 === "function")
+        files = files.filter(f => timFix23LibraryFileVisibleForRep23(f, scope));
+      if (timB1Role() === "Representative" && !scope) files = [];
+    } catch (e) { files = []; }
+    return files.filter(f => /pdf/i.test(String(f.mimeType || f.mime_type || ""))
+      || /\.pdf$/i.test(String(f.fileName || f.title || "")));
+  }
+  async function timBundle62PdfSearch62(query) {
+    const q = String(query || "").trim();
+    if (q.length < 2) { showToast("اكتب كلمة من حرفين على الأقل للبحث داخل المحاضرات.", "warning"); return; }
+    if (timCState.pdfBusy) return;
+    timCState.pdfBusy = true; timCState.pdfResults = null;
+    timCState.pdfNote = "⏳ جارٍ البحث داخل نص محاضرات نطاقك…";
+    const rerender = () => { const sec = document.getElementById("tim-c3-library");
+      if (sec) { sec.outerHTML = timCLibraryHtml(); timCBind(); } };
+    rerender();
+    const files = timBundle62VisibleFiles62().slice(0, 20);
+    const out = [];
+    let scanned = 0, failed = 0;
+    for (const f of files) {
+      try {
+        const got = await timLfFetchBlob(f.id);
+        if (!got || !got.blob) { failed++; continue; }
+        const buf = await got.blob.arrayBuffer();
+        const pdf = await timLfPdfLoad81(buf, false);
+        let hit = "";
+        for (let p = 1; p <= Math.min(pdf.numPages, 60) && !hit; p++) {
+          const page = await pdf.getPage(p);
+          const tc = await page.getTextContent();
+          const text = tc.items.map(it => it.str || "").join(" ");
+          const snip = timBundle62PdfSnippet62(text, q, 70);
+          if (snip) hit = "صفحة " + p + ": " + snip;
+        }
+        scanned++;
+        if (hit) out.push({ id: String(f.id), title: String(f.title || f.fileName || "ملف"),
+          subject: String(f.subject || ""), snippet: hit });
+      } catch (e) { failed++; }
+    }
+    timCState.pdfBusy = false;
+    timCState.pdfResults = out;
+    timCState.pdfNote = "فُحص " + scanned + " ملف PDF من نطاقك"
+      + (files.length >= 20 ? " (أحدث 20 فقط)" : "")
+      + (failed ? " — تعذّر فحص " + failed + " ملف" : "")
+      + (out.length ? " — وُجدت الكلمة في " + out.length + " محاضرة:" : " — لا نتيجة داخل النص (قد تكون المحاضرة صوراً بلا نص).");
+    rerender();
+  }
   function timCLibraryHtml() {
     let files = [];
     try {
@@ -53452,6 +53741,16 @@ async function timCodesPollCheck() {
       + '<h3 class="text-sm font-extrabold text-[#5B63F6]">⭐ مكتبتي الذكية — نطاقي فقط</h3>'
       + '<input id="tim-c3-q" type="search" value="' + escapeHtml(timCState.q3)
       + '" placeholder="🔎 ابحث: مادة / دكتور / عنوان…" aria-label="بحث في المكتبة" class="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />'
+      + '<div class="flex gap-1.5"><input id="tim-c3-pdf-q" type="search" value="' + escapeHtml(timCState.pdfQ)
+      + '" placeholder="📄 ابحث داخل نص المحاضرات (PDF)…" aria-label="بحث داخل نص المحاضرات" class="flex-1 min-w-0 text-xs p-2.5 rounded-xl border border-slate-300 bg-white font-bold" />'
+      + '<button type="button" id="tim-c3-pdf-go" ' + (timCState.pdfBusy ? "disabled" : "")
+      + ' class="text-xs font-extrabold text-white bg-[#5B63F6] hover:bg-[#7C83FD] px-4 rounded-xl disabled:opacity-40">ابحث داخل PDF</button></div>'
+      + (timCState.pdfNote ? '<p class="text-[11px] font-bold text-slate-600">' + escapeHtml(timCState.pdfNote) + "</p>" : "")
+      + ((timCState.pdfResults || []).map(r =>
+          '<div class="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs">'
+          + "<strong>" + escapeHtml(r.title) + "</strong>"
+          + (r.subject ? ' <span class="text-slate-500">' + escapeHtml(r.subject) + "</span>" : "")
+          + '<br /><span class="text-[11px] text-slate-700">' + escapeHtml(r.snippet) + "</span></div>").join(""))
       + (rows.length ? rows.slice(0, 30).map(r =>
           '<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">'
           + "<span><strong>" + escapeHtml(r.title) + "</strong>"
@@ -53515,6 +53814,15 @@ async function timCodesPollCheck() {
           const sec = document.getElementById("tim-c3-library");
           if (sec) { const pos = q3.selectionStart; sec.outerHTML = timCLibraryHtml(); timCBind();
             const nq = document.getElementById("tim-c3-q"); if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); } }
+        });
+      }
+      const pdfGo = document.getElementById("tim-c3-pdf-go");
+      if (pdfGo && !pdfGo.dataset.timCBound) {
+        pdfGo.dataset.timCBound = "1";
+        pdfGo.addEventListener("click", () => {
+          const inp = document.getElementById("tim-c3-pdf-q");
+          timCState.pdfQ = inp ? inp.value : "";
+          timBundle62PdfSearch62(timCState.pdfQ);
         });
       }
       document.querySelectorAll("[data-tim-c3-fav]").forEach(b => {

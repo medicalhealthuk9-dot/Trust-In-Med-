@@ -798,8 +798,8 @@ test("cell 54: scope canonicalisation 05=5 dedupe theo invalid refused everywher
   assert.ok(sqlQuiz23.includes("noncanonical_quiz_scopes_expect_0"), "existing rows canonicalised + verified");
   assert.ok(extractFn("timFix16QuizScopeForLecture16").includes("dropped"),
     "mixed prac+theo prefill names what was dropped");
-  assert.ok(extractFn("timFix12QuizPublish").includes("لا يمكن خلطهما في كويز واحد"),
-    "manual mixed multi-group refused explicitly");
+  assert.ok(extractFn("timFix12QuizPublish").includes('"mixed"'),
+    "Bundle 62: manual mixed prac+theo multi-group now allowed as mixed scope");
 });
 
 test("cell 55: staff results + edit preserving attempts, answers never to students", () => {
