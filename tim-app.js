@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "4b0f8128891e";
+  const TIM_BUILD_ID = "9c9379e3e596";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -40037,7 +40037,8 @@ async function timCodesPollCheck() {
     sheets: [],            // normalized cloud sheets (memory only)
     sheetsSig: "",
     sheetsAvailable: null, // null = unknown yet, false = SQL not run
-    sheetsFetchedOk: false, // PHASE 2 FIX 13 (D): true only after a
+    sheetsFetchedOk: false, sheetsFetchedFor55: "", // FIX 55 identity the ok fetch belonged to
+    // PHASE 2 FIX 13 (D): true only after a
     // code-backed / Rep-JWT sheets fetch returned ok IN THIS PAGE
     // SESSION — distinguishes "fetched empty" from "never fetched".
     // A Doctor save with this false must verify first, never upload
@@ -40340,6 +40341,7 @@ async function timCodesPollCheck() {
   }
 
   async function timAttFetchSheets(force) {
+    const _idKey55 = (typeof timAttIdentityKey55 === "function") ? timAttIdentityKey55() : "";
     const now = Date.now();
     if (timAttState.fetchingSheets) return;
     if (!force && now - timAttState.lastSheetFetchAt < 30000) return;
@@ -40363,7 +40365,7 @@ async function timCodesPollCheck() {
         } else if (rrep.ok && Array.isArray(rrep.data)) {
           timAttState.sheetsError = "";
           timAttState.sheetsAvailable = true;
-          timAttState.sheetsFetchedOk = true; // PHASE 2 FIX 13 (D): verified-fresh
+          timAttState.sheetsFetchedOk = true; timAttState.sheetsFetchedFor55 = _idKey55; timAttAutoRetry55 = 0; // FIX 55 identity-stamped
           const items = timAttNormalizeSheets(rrep.data);
           const sig = JSON.stringify(items);
           if (sig !== timAttState.sheetsSig) {
@@ -40402,7 +40404,7 @@ async function timCodesPollCheck() {
       if (res.ok && Array.isArray(res.data)) {
         timAttState.sheetsError = "";
         timAttState.sheetsAvailable = true;
-        timAttState.sheetsFetchedOk = true; // PHASE 2 FIX 13 (D): verified-fresh
+        timAttState.sheetsFetchedOk = true; timAttState.sheetsFetchedFor55 = _idKey55; timAttAutoRetry55 = 0; // FIX 55 identity-stamped
         const items = timAttNormalizeSheets(res.data);
         const sig = JSON.stringify(items);
         if (sig !== timAttState.sheetsSig) {
@@ -43529,23 +43531,48 @@ async function timCodesPollCheck() {
     });
   }
 
-  // FIX 54: entering any attendance page auto-loads cloud sheets.
-  // Was: fetch(false) throttled 30s from an earlier empty/error
-  // fetch, so the portal showed (0)/لا بيانات until manual refresh.
-  // Force when never fetched OK this session (15s auto-retry guard
-  // against error loops); manual refresh still forces instantly.
+  // FIX 55 root (live 4b0f8128891e still (0) for 15s): the FIRST
+  // fetch of the session runs on the personal/student page BEFORE
+  // Rep auto-activation — the code reader returns an EMPTY register
+  // by design, yet sheetsFetchedOk=true + lastSheetFetchAt=now, so
+  // entering attendance as Rep hit fetch(false) throttled 30s and
+  // showed false (0)/لا بيانات; manual refresh (force) worked.
+  // Fix: an ok fetch only counts for the identity that made it
+  // (role+Rep scope); entry to an attendance view forces a fetch
+  // when identity changed / never ok / stale >20s, with bounded
+  // auto-retry while staying on the view. No manual refresh needed.
   let timAttAutoFetchAt54 = 0;
-  function timAttAutoLoadSheets54() {
+  let timAttAutoRetry55 = 0;
+  function timAttIdentityKey55() {
+    try {
+      const role = (typeof ui !== "undefined" && ui && ui.role) ? ui.role : "";
+      const scope = (role === "Representative" && typeof timFix19MyRepScope19 === "function") ? (timFix19MyRepScope19() || "") : "";
+      return role + "|" + scope;
+    } catch (e) { return ""; }
+  }
+  function timAttAutoLoadSheets54(entry55, retry55) {
     try {
       if (typeof timAttFetchSheets !== "function") return;
       const st = (typeof timAttState !== "undefined") ? timAttState : null;
-      if (st && !st.sheetsFetchedOk && !st.fetchingSheets && Date.now() - timAttAutoFetchAt54 > 15000) {
+      if (!st) { timAttFetchSheets(false); return; }
+      const need55 = !st.sheetsFetchedOk || st.sheetsFetchedFor55 !== timAttIdentityKey55();
+      const stale55 = Date.now() - (st.lastSheetFetchAt || 0) > 20000;
+      if (!st.fetchingSheets && (need55 || (entry55 && stale55)) && (retry55 || Date.now() - timAttAutoFetchAt54 > 2500)) {
         timAttAutoFetchAt54 = Date.now();
         timAttFetchSheets(true);
-      } else {
+      } else if (!need55) {
         timAttFetchSheets(false);
       }
-      if (typeof timAttFetchOverrides === "function") timAttFetchOverrides(false);
+      if (need55 && timAttAutoRetry55 < 6) {
+        timAttAutoRetry55++;
+        setTimeout(function() {
+          try {
+            if (typeof ui !== "undefined" && ui && ["attendance-sheets", "progress", "doctor-portal"].indexOf(ui.activeView) !== -1)
+              timAttAutoLoadSheets54(false, true);
+          } catch (e) {}
+        }, 4000);
+      }
+      if (typeof timAttFetchOverrides === "function") timAttFetchOverrides(need55);
     } catch (e) {}
   }
   function timAttSheetsPortalHtml() {
@@ -43643,7 +43670,7 @@ async function timCodesPollCheck() {
       <div class="pt-3 border-t border-slate-100 space-y-2">
         <h4 class="text-xs font-extrabold text-slate-700">👨‍🎓 كم حضر كل طالب؟ (${totals.length} طالباً)${fKind !== "all" || fSubj ? " — حسب التصفية: " + (fKind === "prac" ? "عملي فقط" : fKind === "theo" ? "نظري فقط" : "الكل") + (fSubj ? " • " + esc(fSubj) : "") + " (" + _countSheets23.length + " كشفاً)" : ""}</h4>
         <p class="text-[11px] text-slate-500">اضغط على أي طالب لترى تفصيل حضوره في كل مادة والكشوفات التي سُجّل فيها — كل سطر مرتبط برقم قيده وحساب Google.</p>
-        <div id="timatt-sheets-totals-box">${timAttSheetsPortalTotalsHtml(totals, timAttSheetsPortal.query)}</div>
+        <div id="timatt-sheets-totals-box">${(typeof timAttState !== "undefined" && (!timAttState.sheetsFetchedOk || timAttState.sheetsFetchedFor55 !== timAttIdentityKey55()) && !timAttState.sheetsError) ? '<p class="text-xs font-bold text-slate-500">⏳ جارٍ جلب الكشوفات من السحابة… لا أعداد بعد، وليست صفراً.</p>' : timAttSheetsPortalTotalsHtml(totals, timAttSheetsPortal.query)}</div>
       </div>
       ${selStudent ? `
       <div class="pt-3 border-t border-slate-100 space-y-2">
@@ -52913,8 +52940,15 @@ async function timCodesPollCheck() {
     timAudit51Identity = key;
   }
 
+  let timAttPrevView55 = "";
   function renderApp() {
     try { timAudit51CheckIdentity(); } catch (e) {} // FIX 51
+    // FIX 55: entering an attendance view forces cloud fetch.
+    try {
+      if (timAttPrevView55 !== ui.activeView && ["attendance-sheets", "progress", "doctor-portal"].indexOf(ui.activeView) !== -1
+          && typeof timAttAutoLoadSheets54 === "function") timAttAutoLoadSheets54(true);
+      timAttPrevView55 = ui.activeView;
+    } catch (e) {}
     // HIDE_VIEWS + ABOUT_SA_ONLY final safety net: whatever code
     // path set ui.activeView, a Student/Doctor session never renders
     // master-schedule or progress, and no non-Super-Admin session
