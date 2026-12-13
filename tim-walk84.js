@@ -3,8 +3,24 @@
 var st=document.createElement('style');st.textContent='body{padding-bottom:150px!important}#tim74-dock{opacity:.72;transform:scale(.92);transition:opacity .25s,transform .25s}#tim74-dock:hover,#tim74-dock:focus{opacity:1;transform:scale(1)}#tim74-dock.tim85-dock-hidden{opacity:0;pointer-events:none;transform:translateY(24px) scale(.9)}';document.head.appendChild(st);
 function role(){var b=window.__tim68Bridge||window.__tim66Bridge;try{return b&&b.role?b.role():'';}catch(e){return '';}}
 function closeDock85(){var m=document.getElementById('tim74-menu');if(m)m.remove();}
-function notifPanel(){
+/* Bundle91: ONE modal at a time. Opening notifications closes the
+   help modal (كيفية استخدام), every other overlay dialog, dock and
+   any floating toast — screenshot showed all three stacked. */
+function closeOtherModals91(){
  closeDock85();
+ var mb=document.getElementById('modal-backdrop');
+ if(mb){mb.classList.add('hidden');mb.classList.remove('flex');}
+ ['tim88-toast','tim68-box','tim68-fb-box','tim70-box','tim71-box','tim72-box','tim75-box','tim76-box','tim77-box','tim78-box','tim87-preview','tim89-box','timatt-prop-overlay54'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});
+}
+function copyAppLink91(statusEl){
+ var url=(location.origin&&/^https?:$/.test(location.protocol))?location.origin+'/':'https://trust-in-med.vercel.app/';
+ function done(ok){if(statusEl)statusEl.textContent=ok?'✅ نُسخ رابط التطبيق: '+url+' — الصقه في Chrome ثم ثبّت التطبيق من قائمة المتصفح (⋮ ← تثبيت التطبيق / إضافة إلى الشاشة الرئيسية) وفعّل الإشعارات.':'انسخ الرابط يدويًا: '+url;}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){done(true);}).catch(function(){fallback();});}
+ else fallback();
+ function fallback(){try{var ta=document.createElement('textarea');ta.value=url;ta.style.cssText='position:fixed;opacity:0';document.body.appendChild(ta);ta.select();var ok=document.execCommand&&document.execCommand('copy');ta.remove();done(!!ok);}catch(e){done(false);}}
+}
+function notifPanel(){
+ closeOtherModals91();
  var old=document.getElementById('tim84-notif');if(old){old.remove();return;}
  var offline=!navigator.onLine;
  var box=document.createElement('div');box.id='tim84-notif';box.setAttribute('role','dialog');box.setAttribute('aria-label','مركز الإشعارات');
@@ -14,12 +30,16 @@ function notifPanel(){
  +'<p style="font-size:13px;color:#475569">'+(offline?'📴 دون اتصال — تُعرض آخر نسخة محفوظة، والتنبيهات الجديدة تصل عند عودة الاتصال.':'✅ متصل. تنبيهات التطبيق: التعاميم الجديدة والمحاضرات والنتائج تظهر داخل أقسامها، وشارة غير المقروء على الأقسام.')+'</p>'
  +'<p style="font-size:13px;color:#475569">الإشعارات الفورية على الهاتف '+(('Notification' in window&&Notification.permission==='granted')?'مسموحة في المتصفح.':'غير مفعّلة بعد — فعّلها من الزر بالأسفل. إن قال غير مدعومة: افتح في Chrome وثبّت التطبيق (PWA) من قائمة المتصفح (تثبيت التطبيق / إضافة إلى الشاشة الرئيسية) ثم أعد المحاولة. مركز الإشعارات داخل التطبيق يعمل دائمًا.')+'</p>'
  +'<div id="tim85-ann-list" style="margin:10px 0;font-size:13px">جارٍ تحميل التعاميم…</div>'
+ +'<div id="tim91-push-status" role="status" aria-live="polite" style="display:none;margin:10px 0;padding:12px;border-radius:12px;background:#eef2ff;color:#1e293b;font-size:13px;font-weight:800;line-height:1.7"></div>'
  +'<button id="tim84-push" type="button" style="width:100%;min-height:48px;border-radius:12px;background:#5B63F6;color:#fff;font-weight:900;border:0">تفعيل الإشعارات الفورية</button>'
+ +'<button id="tim91-copy-link" type="button" style="width:100%;min-height:48px;border-radius:12px;background:#0f766e;color:#fff;font-weight:900;border:0;margin-top:8px">📋 نسخ رابط التطبيق — افتح في Chrome وثبّته</button>'
+ +'<p style="font-size:12px;color:#475569;margin:8px 0 0;line-height:1.7">لإشعارات خارج التطبيق: انسخ الرابط، افتحه في <b>Chrome</b>، من قائمة ⋮ اختر <b>تثبيت التطبيق / إضافة إلى الشاشة الرئيسية</b>، افتحه من الأيقونة ثم اضغط تفعيل الإشعارات واسمح.</p>'
  +'<button id="tim84-close" type="button" style="width:100%;min-height:48px;border-radius:12px;background:#fff;font-weight:900;border:2px solid #cbd5e1;margin-top:8px">إغلاق</button></div>';
  document.body.appendChild(box);
  box.querySelector('#tim84-close').onclick=function(){box.remove();};
  loadAnn85(box);
- box.querySelector('#tim84-push').onclick=function(){if(window.__timPush67&&window.__timPush67.enable)window.__timPush67.enable();};
+ box.querySelector('#tim84-push').onclick=function(){var s=box.querySelector('#tim91-push-status');if(s){s.style.display='block';s.textContent='جارٍ تفعيل الإشعارات…';}if(window.__timPush67&&window.__timPush67.enable)window.__timPush67.enable();};
+ box.querySelector('#tim91-copy-link').onclick=function(){var s=box.querySelector('#tim91-push-status');if(s)s.style.display='block';copyAppLink91(s);};
 }
 
 function loadAnn85(box){
@@ -86,7 +106,10 @@ document.addEventListener('click',function(e){
  var sch=e.target.closest&&e.target.closest('[data-tim-b2-go="master-schedule"]');
  if(sch){e.preventDefault();e.stopImmediatePropagation();tim85ScrollSchedule();return;}
  var b=e.target.closest&&e.target.closest('#tim-push67-btn,[data-tim74="tim-push67-btn"]');
- if(b){e.preventDefault();e.stopImmediatePropagation();notifPanel();}
+ if(b){e.preventDefault();e.stopImmediatePropagation();notifPanel();return;}
+ /* Bundle91: opening help (or any modal trigger) closes notifications+toast: single modal */
+ var h=e.target.closest&&e.target.closest('#tim-help-btn');
+ if(h){var n=document.getElementById('tim84-notif');if(n)n.remove();var t=document.getElementById('tim88-toast');if(t)t.remove();}
 },true);
 try{new MutationObserver(function(){hideAccounts85();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 var lastY=window.scrollY,idle85=null;
@@ -97,5 +120,5 @@ window.addEventListener('scroll',function(){
  lastY=y;clearTimeout(idle85);idle85=setTimeout(function(){d.classList.remove('tim85-dock-hidden');},1800);
 },{passive:true});
 setInterval(tick,2500);setTimeout(tick,800);
-window.__tim84={notifPanel:notifPanel,tim85ScrollSchedule:tim85ScrollSchedule,hideAccounts85:hideAccounts85};
+window.__tim84={notifPanel:notifPanel,tim85ScrollSchedule:tim85ScrollSchedule,hideAccounts85:hideAccounts85,closeOtherModals91:closeOtherModals91,copyAppLink91:copyAppLink91};
 })();
