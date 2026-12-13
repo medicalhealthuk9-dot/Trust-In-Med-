@@ -34,12 +34,12 @@ function dock(){
   if(!btn){
     btn=document.createElement('button');btn.id='tim74-dock';btn.type='button';
     btn.textContent='☰ الميزات';btn.setAttribute('aria-label','قائمة الميزات والأقسام');
-    btn.style.cssText='position:fixed;bottom:76px;inset-inline-start:18px;z-index:1450;min-height:48px;padding:0 14px;border-radius:999px;border:none;background:#5B63F6;color:#fff;font-size:15px;font-weight:900;box-shadow:0 6px 20px rgba(0,0,0,.3);cursor:pointer;font-family:inherit';
+    btn.style.cssText='position:fixed;bottom:76px;inset-inline-end:18px;z-index:1450;min-height:48px;padding:0 14px;border-radius:999px;border:none;background:#5B63F6;color:#fff;font-size:15px;font-weight:900;box-shadow:0 6px 20px rgba(0,0,0,.3);cursor:pointer;font-family:inherit';
     btn.onclick=function(){
       var old=document.getElementById('tim74-menu'); if(old){old.remove();return;}
       var live=collect();
       var menu=document.createElement('div');menu.id='tim74-menu';menu.setAttribute('role','menu');
-      menu.style.cssText='position:fixed;bottom:142px;inset-inline-start:18px;z-index:1451;background:#fff;color:#111;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:12px;width:min(340px,90vw);max-height:72vh;overflow:auto;font-family:inherit';
+      menu.style.cssText='position:fixed;bottom:142px;inset-inline-end:18px;z-index:1451;background:#fff;color:#111;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:12px;width:min(340px,90vw);max-height:72vh;overflow:auto;font-family:inherit';
       var html='<div style="font-weight:900;margin-bottom:6px">☰ الميزات والأقسام</div>'
         +'<div style="font-size:12px;color:#555;margin-bottom:8px">أقسام الطالب: محاضراتي وجدولي · حضوري ونتائجي · اختباراتي · تعاميمي</div>';
       var last='';

@@ -14,6 +14,6 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 try{new MutationObserver(function(){fix();}).observe(document.body,{childList:true,subtree:true});}catch(e){}
 })();
 // complaint auth arabize + dock not cover sidebar/channel
-(function(){var s=document.createElement('style');s.textContent='#tim-dock-btn,[id*="dock"]{inset-inline-start:12px!important;inset-inline-end:auto!important;bottom:76px!important} #tim-update97-btn,[id*="update97"]{inset-inline-start:12px!important;inset-inline-end:auto!important;bottom:140px!important}';document.head.appendChild(s);
+(function(){var s=document.createElement('style');s.textContent='#tim-dock-btn{inset-inline-end:12px!important;inset-inline-start:auto!important;bottom:76px!important} #tim-update97-btn{inset-inline-end:12px!important;inset-inline-start:auto!important;bottom:140px!important}';document.head.appendChild(s);
 var MAP2={auth_required:'سجّل دخولك كطالب مربوط برقم القيد أولاً — أو حدّث التطبيق ثم أعد الإرسال'};
 new MutationObserver(function(){document.querySelectorAll('div,p,span').forEach(function(el){if(el.children.length===0&&/auth_required/.test(el.textContent||''))el.textContent=el.textContent.replace(/auth_required/g,MAP2.auth_required);});}).observe(document.body,{childList:true,subtree:true});})();

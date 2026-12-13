@@ -67,7 +67,7 @@ function mount97(){
  b.textContent='🔄 تحديث التطبيق';
  b.title='تنزيل أحدث الميزات داخل التطبيق دون إعادة تثبيت';
  b.setAttribute('aria-label','تحديث التطبيق وتنزيل أحدث الميزات دون إعادة تثبيت');
- b.style.cssText='position:fixed;bottom:150px;inset-inline-start:12px;z-index:1400;background:#0B3558;color:#fff;border:2px solid #fff;border-radius:999px;padding:10px 16px;font-weight:900;font-size:13px;box-shadow:0 6px 22px rgba(0,0,0,.3);min-height:44px;cursor:pointer';
+ b.style.cssText='position:fixed;bottom:140px;inset-inline-end:12px;z-index:1400;background:#0B3558;color:#fff;border:2px solid #fff;border-radius:999px;padding:10px 16px;font-weight:900;font-size:13px;box-shadow:0 6px 22px rgba(0,0,0,.3);min-height:44px;cursor:pointer';
  b.addEventListener('click',forceUpdate97);
  document.body.appendChild(b);
 }

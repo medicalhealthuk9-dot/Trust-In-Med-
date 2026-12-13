@@ -2,11 +2,12 @@
 (function(){'use strict';
 function bridge(){return window.__tim68Bridge||window.__tim66Bridge||null;}
 function role(){var b=bridge();try{return b&&b.role?b.role():'';}catch(e){return '';}}
-function allowed(){var r=role();return r==='Super Admin'||r==='Representative';}
+function norm104(r){r=String(r||'').trim().toLowerCase();if(/super|المشرف الأعلى|المشرف العام|سوبر/.test(r))return 'Super Admin';if(/representative|^rep$|مندوب|مندوبة/.test(r))return 'Representative';if(/admin|مشرف|أدمن/.test(r))return 'Admin';if(/doctor|دكتور/.test(r))return 'Doctor';if(/student|طالب/.test(r))return 'Student';return r;}
+function allowed(){var r=norm104(role());return r==='Super Admin'||r==='Representative';}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(x){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x];});}
 async function rpc(n,a){var b=bridge();if(!b||!b.rpc)return{ok:false,error:'missing'};var r=await b.rpc(n,a||{},12000).catch(function(){return null;});if(!r)return{ok:false};if(r.ok&&r.data&&typeof r.data==='object')return r.data.ok===true?{ok:true,data:r.data}:{ok:false,error:r.data.error};return r;}
-function creds(){var b=bridge();return{p_reg_id:b&&b.reg?b.reg():'',p_code:b&&b.code?b.code():''};}
-function fail(r){return '⚠️ لم يتم: '+(r.error==='missing'?'ينتظر تحديث الخادم (SQL #75).':r.error==='forbidden'?'شؤون الطلاب للمندوب والمشرف العام فقط.':r.error==='blocked'?'أنت محظور من الإرسال، راجع شؤون الطلاب.':r.error==='rate_limited'?'تجاوزت حد الإرسال اليومي، انتظر غدًا.':'رفض الخادم ('+esc(r.error||'')+').');}
+function creds(){var b=bridge();var personal='';var actor='';try{personal=b&&b.code?b.code():'';}catch(e){}try{actor=b&&b.actorCode?b.actorCode():'';}catch(e){}return{p_reg_id:b&&b.reg?b.reg():'',p_code:actor||personal,p_personal:personal||actor};}
+function fail(r){return '⚠️ لم يتم: '+(r.error==='missing'?'ينتظر تحديث الخادم (SQL #75).':r.error==='forbidden'?'شؤون الطلاب للمندوب والمشرف الأعلى فقط.':r.error==='blocked'?'أنت محظور من الإرسال، راجع شؤون الطلاب.':r.error==='rate_limited'?'تجاوزت حد الإرسال اليومي، انتظر غدًا.':'رفض الخادم ('+esc(r.error||'')+').');}
 var INP='width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:12px;margin-top:6px;min-height:44px';
 var BTN='min-height:44px;border-radius:12px;background:#0f766e;color:#fff;font-weight:900;border:0;padding:0 14px;margin-top:8px';
 function item(kind,x){
@@ -44,7 +45,7 @@ async function open89(){
  var oel=box.querySelector('[data-overview]');
  oel.innerHTML=ov.ok?overviewHtml(ov.data):'<p>'+fail(ov)+'</p>';
  var el=box.querySelector('[data-inbox]');
- if(!r.ok){el.textContent=fail(r);}
+ if(!r.ok){el.textContent=(!ov.ok&&fail(ov)===fail(r))?'':fail(r);}
  else{var d=r.data;
  el.innerHTML=sec('🛟 الشكاوى والدعم',d.support,'support','لا شكاوى بعد — عندما يرسل طالب شكوى تظهر هنا باسمه ورقم قيده ومجموعته.')+sec('🙋 أسئلة مجهولة للدكتور',d.anon,'anon','لا أسئلة مجهولة بعد.')+sec('📝 أعذار الغياب',d.excuses,'excuse','لا أعذار غياب بعد.')+sec('⚖️ تظلمات النتائج',d.appeals,'appeal','لا تظلمات نتائج بعد.')+sec('💡 اقتراحات الطلاب',d.suggestions,'suggestion','لا اقتراحات بعد.')+sec('🏅 متفوقون',d.honor,'honor','لا ترشيحات متفوقين بعد.')+sec('🤝 بنك مشترك بانتظار الاعتماد',d.shared,'shared','لا أسئلة مشتركة بانتظار الاعتماد.');}
  box.querySelector('[data-search-btn]').onclick=async function(){var q=box.querySelector('[data-search]').value;var out=box.querySelector('[data-search-out]');out.textContent='جارٍ البحث…';var sr=await rpc('tim_bundle90_overview90',{p_code:c.p_code,p_query:q});if(!sr.ok){out.textContent=fail(sr);return;}var arr=sr.data.search_results||[];out.innerHTML=arr.length?arr.map(function(x){return '<div style="border:1px solid #99f6e4;border-radius:12px;padding:8px;margin-top:6px"><b>'+esc(x.name)+'</b> · '+esc(x.reg_id)+' · نظري '+esc(x.theo||'')+' · عملي '+esc(x.prac||'')+'</div>';}).join(''):'<p>لا طالب بهذا الاسم أو الرقم في نطاقك.</p>';};
@@ -69,11 +70,11 @@ function ensure(){
  var sb=document.getElementById('tim89-complaint-btn');
  if(!sb){sb=document.createElement('button');sb.id='tim89-complaint-btn';sb.type='button';sb.textContent='🎓 إرسال شكوى / اقتراح لشؤون الطلاب';
   sb.style.cssText='display:none;margin:8px auto;min-height:48px;padding:10px 18px;border-radius:999px;border:2px solid #0f766e;background:#ecfdf5;color:#065f46;font-weight:900;font-family:inherit;cursor:pointer';
-  sb.onclick=function(){var f=document.getElementById('tim93-complaint-form');if(f){f.remove();return;}f=document.createElement('div');f.id='tim93-complaint-form';f.style.cssText='max-width:520px;margin:8px auto;background:#fff;border:2px solid #0f766e;border-radius:16px;padding:14px';f.innerHTML='<b>🎓 شكوى / اقتراح لشؤون الطلاب</b><textarea data-msg rows="4" placeholder="اكتب شكواك أو اقتراحك" style="'+INP+'"></textarea><div data-out role="status"></div><button data-send type="button" style="'+BTN+'">إرسال لشؤون الطلاب</button>';sb.parentElement.insertBefore(f,sb.nextSibling);f.querySelector('[data-send]').onclick=async function(){var msg=f.querySelector('[data-msg]').value.trim();var out=f.querySelector('[data-out]');if(msg.length<5){out.textContent='⚠️ اكتب رسالة كافية أولًا.';return;}out.textContent='جارٍ الإرسال…';var c=creds();var r=await rpc('tim_bundle89_complaint89',{p_reg_id:c.p_reg_id,p_code:c.p_code,p_kind:'شكوى',p_message:msg});out.textContent=r.ok?'✅ وصلت شكواك لشؤون الطلاب':fail(r);if(r.ok)f.querySelector('[data-msg]').value='';};};
+  sb.onclick=function(){var f=document.getElementById('tim93-complaint-form');if(f){f.remove();return;}f=document.createElement('div');f.id='tim93-complaint-form';f.style.cssText='max-width:520px;margin:8px auto;background:#fff;border:2px solid #0f766e;border-radius:16px;padding:14px';f.innerHTML='<b>🎓 شكوى / اقتراح لشؤون الطلاب</b><textarea data-msg rows="4" placeholder="اكتب شكواك أو اقتراحك" style="'+INP+'"></textarea><div data-out role="status"></div><button data-send type="button" style="'+BTN+'">إرسال لشؤون الطلاب</button>';sb.parentElement.insertBefore(f,sb.nextSibling);f.querySelector('[data-send]').onclick=async function(){var msg=f.querySelector('[data-msg]').value.trim();var out=f.querySelector('[data-out]');if(msg.length<5){out.textContent='⚠️ اكتب رسالة كافية أولًا.';return;}out.textContent='جارٍ الإرسال…';var c=creds();var r=await rpc('tim_bundle89_complaint89',{p_reg_id:c.p_reg_id,p_code:c.p_personal,p_kind:'شكوى',p_message:msg});out.textContent=r.ok?'✅ وصلت شكواك لشؤون الطلاب':fail(r);if(r.ok)f.querySelector('[data-msg]').value='';};};
   var strip2=document.getElementById('tim81-features-strip');
   if(strip2&&strip2.parentElement)strip2.parentElement.appendChild(sb);else document.body.appendChild(sb);}
- var isStudent=role()==='Student';sb.style.display=isStudent?'block':'none';sb.hidden=!isStudent;
+ var isStudent=norm104(role())==='Student';sb.style.display=isStudent?'block':'none';sb.hidden=!isStudent;
 }
 setInterval(ensure,1500);setTimeout(ensure,600);
-window.__tim89={open:open89,allowed:allowed};
+window.__tim89={open:open89,allowed:allowed,norm104:norm104};
 })();

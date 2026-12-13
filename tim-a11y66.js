@@ -46,7 +46,7 @@
   }
 
   var DICT = {
-    'القائمة الرئيسية': 'Main Menu', 'التنظيم والجداول': 'Schedules',
+    'القائمة الرئيسية': 'Main Menu',
     'الجدول الرئيسي (Master)': 'Master Schedule',
     'إضافة (دكتور / مادة)': 'Add (Doctor / Subject)',
     'تقدم المجموعات الـ19': '19 Groups Progress',
@@ -54,14 +54,13 @@
     'إدارة المعامل (Labs)': 'Labs', 'إدارة الدكاترة (Doctors)': 'Doctors',
     'الطباعة وتصدير PDF/Excel': 'Print & Export PDF/Excel',
     'الإعدادات والمزامنة': 'Settings & Sync',
-    'حول التطبيق والمؤسس': 'About', 'الموارد والإدارة': 'Resources & Admin',
+    'حول التطبيق والمؤسس': 'About',
     'التعاميم': 'Announcements', 'المستخدمون (Google)': 'Users (Google)',
     'كشوف الحضور والغياب': 'Attendance Sheets',
     'كشوفات الحضور': 'Attendance Sheets',
     'الطلاب والمجموعات A/B': 'Students & Groups A/B',
     'مركز التقارير الشاملة': 'Reports Center',
     'الحسابات والصلاحيات': 'Accounts & Roles',
-    'التصدير والنظام': 'Export & System',
     'تبديل الصلاحية': 'Switch Role', 'تغيير الصلاحية': 'Change Role',
     'كيفية استخدام التطبيق': 'How to Use', 'الوضع الداكن': 'Dark Mode',
     'خط أكبر': 'Larger Text', 'صفحتك الشخصية': 'My Page',
@@ -165,7 +164,7 @@
     var bar = document.createElement('div');
     bar.id = 'tim66-bar'; bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'إعدادات الوصول');
-    bar.style.cssText = 'position:fixed;bottom:10px;inset-inline-start:10px;z-index:1300;display:flex;gap:6px';
+    bar.style.cssText = 'position:fixed;bottom:10px;inset-inline-end:10px;z-index:1300;display:flex;gap:6px';
     function btn(id, label, fn) {
       var x = document.createElement('button');
       x.id = id; x.type = 'button'; x.textContent = label;
