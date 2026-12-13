@@ -3,7 +3,7 @@
 // every ship), so asset updates can never serve stale forever.
 // The CDN shell (Tailwind/Lucide/Supabase/fonts) is cached too:
 // offline the app renders styled and iconed, not bare HTML.
-const TIM_SW_BUILD = '444e4b9cea71';
+const TIM_SW_BUILD = 'a5a8436b3daa';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
@@ -27,7 +27,10 @@ self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil((async () => {
     const c = await caches.open(CACHE_NAME);
-    await c.addAll(ASSETS).catch(() => {});
+    // FIX 51: tolerant install — one missing asset never blocks
+    // the worker; only ok responses enter the shell cache.
+    await Promise.allSettled(ASSETS.map(u =>
+      fetch(u).then(res => { if (res && res.ok) return c.put(u, res); }).catch(() => {})));
     // CDN shell: best-effort precache (opaque responses cached too);
     // a CDN outage at install must never block the worker.
     await Promise.allSettled(CDN_SHELL.map(u =>
@@ -57,8 +60,11 @@ self.addEventListener('fetch', e => {
     e.respondWith(
       fetch(req)
         .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(c => c.put('./index.html', copy));
+          // FIX 51: cache the shell only on an ok root/index response.
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(c => c.put('./index.html', copy));
+          }
           return res;
         })
         .catch(() => caches.match('./index.html'))

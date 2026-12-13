@@ -138,7 +138,7 @@ test("a3-9 fetch-and-eval loaders hash-verify pdf.js/worker/xlsx text before eva
   assert.match(html, /timA3VerifyTextHash\([^)]*kind === "worker" \? TIM_SRI_A3\.worker : TIM_SRI_A3\.pdf/);
 });
 
-test("a3-10 timA3VerifyTextHash: true for matching, false for tampered, null without SubtleCrypto", async () => {
+test("a3-10 timA3VerifyTextHash: true for matching, false for tampered, false without SubtleCrypto (Fix 51 fail-closed)", async () => {
   const text = "hello trust in med";
   const good = "sha384-" + crypto.createHash("sha384").update(text, "utf8").digest("base64");
   const ctx = { console, TextEncoder, crypto: crypto.webcrypto, btoa: (s) => Buffer.from(s, "binary").toString("base64") };
@@ -149,7 +149,7 @@ test("a3-10 timA3VerifyTextHash: true for matching, false for tampered, null wit
   const ctx2 = { console, TextEncoder, crypto: {}, btoa: ctx.btoa };
   vm.createContext(ctx2);
   vm.runInContext(extractFn("timA3VerifyTextHash"), ctx2);
-  assert.equal(await ctx2.timA3VerifyTextHash(text, good), null, "no subtle -> null (labelled fail-open, APK/file)");
+  assert.equal(await ctx2.timA3VerifyTextHash(text, good), false, "no subtle -> false (Fix 51 fail-closed)");
 });
 
 test("a3-11 SW precaches SRI shell in CORS mode (opaque cache would fail SRI) and build ids match", () => {

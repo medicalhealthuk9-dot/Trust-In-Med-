@@ -6,7 +6,8 @@
   "scripts": {
     "prepare:vendor": "mkdir -p www/vendor && cp node_modules/jspdf/dist/jspdf.umd.min.js www/vendor/ && cp node_modules/html2canvas/dist/html2canvas.min.js www/vendor/",
     "apk:sync": "npm run prepare:vendor && npx cap sync android",
-    "apk:open": "npx cap open android"
+    "apk:open": "npx cap open android",
+    "test": "node --test rep-*.test.js"
   },
   "dependencies": {
     "@capacitor/core": "^6.1.0",
