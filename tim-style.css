@@ -384,7 +384,7 @@ body.tim66-contrast :focus-visible { outline: 4px solid #b91c1c; outline-offset:
 }
 
 /* Bundle106: no floating icons on front; features inside ☰ drawer */
-#tim74-dock,#tim74-menu,#tim81-features-strip,#tim69-btn,#tim70-btn,#tim71-btn,#tim72-btn,#tim75-btn,#tim76-btn,#tim77-btn,#tim78-btn,#tim68-sa-btn,#tim68-fb-btn,#tim-push67-btn{display:none!important}
+#tim74-dock,#tim74-menu,#tim69-btn,#tim70-btn,#tim71-btn,#tim72-btn,#tim75-btn,#tim76-btn,#tim77-btn,#tim78-btn,#tim68-sa-btn,#tim68-fb-btn,#tim-push67-btn{display:none!important}
 
 /* Bundle80: device-proven horizontal overflow / cut header button */
 html,body{overflow-x:clip;max-width:100%}
@@ -394,3 +394,6 @@ html,body{overflow-x:clip;max-width:100%}
 #tim80-header-actions{flex-wrap:wrap;min-width:0;max-width:100%;justify-content:flex-end}
 @media (max-width:1023.5px){#sidebar{max-width:min(16rem,calc(100vw - 24px))}#sidebar.translate-x-full{visibility:hidden;pointer-events:none}}
 @media (max-width:639.5px){#tim80-header-actions{flex:1 1 100%;justify-content:flex-start}#tim81-features-strip{flex:1 1 auto}}
+
+/* Bundle107 strip restored static below header */
+#tim81-features-strip{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}

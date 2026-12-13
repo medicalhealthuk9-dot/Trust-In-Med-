@@ -13,7 +13,7 @@ test('80 header wraps and features button fully inside viewport',()=>{
  assert.match(idx,/id="tim80-header-actions"/);
  assert.match(css,/#tim80-header-row\{[^}]*flex-wrap:wrap[^}]*min-width:0[^}]*max-width:100%/);
  assert.match(css,/#tim80-header-actions\{[^}]*flex-wrap:wrap[^}]*min-width:0[^}]*max-width:100%/);
- assert.doesNotMatch(idx,/tim81-features-strip/); // 106 strip removed from front
+ assert.match(idx,/tim81-features-strip/); //107 strip restored
 });
 test('80 dock/menu constrained to viewport width',()=>{
  const css=read('tim-style.css');

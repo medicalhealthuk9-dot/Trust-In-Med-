@@ -3,9 +3,9 @@
 // every ship), so asset updates can never serve stale forever.
 // The CDN shell (Tailwind/Lucide/Supabase/fonts) is cached too:
 // offline the app renders styled and iconed, not bare HTML.
-const TIM_SW_BUILD = 'c8da565a6365';
+const TIM_SW_BUILD = '67645e44380a';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js?v=106', './tim-push67.js?v=94', './tim-control68.js', './tim-study69.js', './tim-cards70.js', './tim-integrate71.js', './tim-roadmap75.js?v=79', './tim-batch76.js?v=79', './tim-audit77.js?v=79', './tim-global78.js?v=79', './tim-organize74.js?v=106', './tim-walk84.js?v=106', './tim-preview87.js?v=87', './tim-affairs89.js?v=104', './tim-cells94.js?v=94', './tim-cells95.js?v=95', './tim-cells96.js?v=96', './tim-update97.js?v=106', './tim-walk99.js?v=106', './tim-fix103.js?v=106', './tim-fix104.js?v=106', './tim-cells105.js?v=105', './tim-fix106.js?v=106', './tim-tenant72.js?v=79', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js?v=107', './tim-push67.js?v=94', './tim-control68.js', './tim-study69.js', './tim-cards70.js', './tim-integrate71.js', './tim-roadmap75.js?v=79', './tim-batch76.js?v=79', './tim-audit77.js?v=79', './tim-global78.js?v=79', './tim-organize74.js?v=107', './tim-walk84.js?v=107', './tim-preview87.js?v=87', './tim-affairs89.js?v=104', './tim-cells94.js?v=94', './tim-cells95.js?v=95', './tim-cells96.js?v=96', './tim-update97.js?v=107', './tim-walk99.js?v=107', './tim-fix103.js?v=107', './tim-fix104.js?v=107', './tim-cells105.js?v=105', './tim-fix106.js?v=107', './tim-tenant72.js?v=79', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
   'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap'
 ];

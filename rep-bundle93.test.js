@@ -6,5 +6,5 @@ test('93 loaders honest timeout',()=>{assert.ok(walk.includes('tim93LoaderTimeou
 test('93/106 no dock clearance padding needed',()=>{assert.ok(!walk.includes('padding-bottom:190px'));});
 const app=fs.readFileSync(__dirname+'/tim-app.js','utf8');const sw=fs.readFileSync(__dirname+'/sw.js','utf8');
 test('93 rep ann delete own only reachable',()=>{const seg=app.slice(app.indexOf('function timAnnCanDelete84'),app.indexOf('function timAnnCanDelete84')+700);assert.ok(seg.includes('role === "Admin" || role === "Super Admin") return true'));assert.ok(seg.includes('created_by_email'));});
-test('93 sw precache current assets',()=>{['tim-preview87.js?v=87','tim-affairs89.js?v=104','tim-walk84.js?v=106','tim-push67.js?v=94'].forEach(x=>assert.ok(sw.includes(x),x));});
+test('93 sw precache current assets',()=>{['tim-preview87.js?v=87','tim-affairs89.js?v=104','tim-walk84.js?v=107','tim-push67.js?v=94'].forEach(x=>assert.ok(sw.includes(x),x));});
 test('93 sql77 scoped',()=>{const s=fs.readFileSync(__dirname+'/tim_bundle93_cells.sql','utf8');assert.ok(s.includes('tim_fix23_student_gender_scope'));assert.ok(!/delete from public\.tim_student_results;/.test(s));});

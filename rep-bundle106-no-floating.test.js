@@ -9,8 +9,8 @@ test('106 no floating features dock; features inside ☰ drawer',()=>{
  assert.match(org,/old\.remove\(\)/);
  for(const id of ['tim69-btn','tim70-btn','tim71-btn','tim-push67-btn','tim72-btn','tim68-sa-btn','tim68-fb-btn','tim75-btn','tim76-btn','tim78-btn','tim77-btn'])assert.ok(org.includes(id),id);
  assert.match(org,/دراستي/);assert.match(org,/خدماتي/);assert.match(org,/إدارتي/);
- assert.doesNotMatch(idx,/tim81-features-strip/);
- assert.match(css,/#tim74-dock,#tim74-menu,#tim81-features-strip,[^{]*\{display:none!important\}/);
+ assert.match(idx,/tim81-features-strip/); //107 strip restored static
+ assert.match(css,/#tim74-dock,#tim74-menu,[^{]*\{display:none!important\}/);assert.doesNotMatch(css,/#tim81-features-strip[^}]*display:none/);
 });
 test('106 ☰ menu button beside logo always visible',()=>{
  assert.match(idx,/id="mobile-menu-btn"[^>]*aria-label="القائمة والميزات"/);
@@ -39,5 +39,5 @@ test('106 toolbar + cleanup inside drawer, no body bottom padding',()=>{
 });
 test('106 guard sweeps cached floating copies + shipped',()=>{
  assert.match(f106,/tim74-dock/);assert.match(f106,/tim66-bar/);assert.match(f106,/tim99-clean/);
- assert.match(idx,/tim-fix106\.js\?v=106/);assert.match(sw,/tim-fix106\.js\?v=106/);
+ assert.match(idx,/tim-fix106\.js\?v=107/);assert.match(sw,/tim-fix106\.js\?v=107/);
 });

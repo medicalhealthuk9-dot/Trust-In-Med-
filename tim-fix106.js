@@ -10,8 +10,7 @@
     if (dock) dock.remove();
     var menu = document.getElementById('tim74-menu');
     if (menu) menu.remove();
-    var strip = document.getElementById('tim81-features-strip');
-    if (strip) { var wrap = strip.parentElement; if (wrap) wrap.remove(); else strip.remove(); }
+    /* Bundle107: strip restored by owner, keep it */
     var n = nav();
     ['tim66-bar', 'tim99-clean'].forEach(function (id) {
       var el = document.getElementById(id);

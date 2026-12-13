@@ -9,7 +9,7 @@ test('sidebar headings arabic in markup, pre-100 labels kept',()=>{
 test('EN dictionary no longer translates group headings',()=>{
  for(const s of ["'Schedules'","'Resources & Admin'","'Export & System'"])assert.ok(!a11y.includes(s),s);});
 test('fix104 restores headings + loaded',()=>{
- assert.match(fix,/SCHEDULES.*التنظيم والجداول/);assert.ok(idx.includes('tim-fix104.js?v=106'));});
+ assert.match(fix,/SCHEDULES.*التنظيم والجداول/);assert.ok(idx.includes('tim-fix104.js?v=107'));});
 test('affairs role variants normalize SA/Rep',()=>{
  assert.match(aff,/norm104/);assert.match(aff,/المشرف الأعلى/);assert.match(aff,/مندوبة/);
  assert.match(aff,/allowed\(\).*norm104|norm104\(role\(\)\)/);});

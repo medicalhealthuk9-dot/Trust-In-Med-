@@ -1,8 +1,6 @@
 /* Bundle 74: clean organization. One dock instead of floating clutter;
-   student sections grouped; Google-linked student returning after app
-   kill (sessionStorage gone, no personal code in memory) must enter
-   personal code. Reload keeps sessionStorage -> no re-ask. Staff and
-   fresh sign-in (personal code in memory) unaffected. */
+   student sections grouped; Bundle107: ALL roles returning after app exit (sessionStorage gone)
+   enter code again «مرحبا بعودتك». Reload/back/fresh sign-in unaffected. */
 (function(){
 'use strict';
 function bridge(){return window.__tim68Bridge||window.__tim66Bridge||null;}
@@ -50,41 +48,56 @@ function dock(){
       b.onclick=function(){var t=document.getElementById(b.getAttribute('data-tim74'));if(t)t.click();};
     });}
 }
+function normRole107(r){r=String(r||'').trim();if(/مندوب/.test(r)||/rep/i.test(r))return 'Representative';if(/المشرف الأعلى|المشرف العام/.test(r)||/super/i.test(r))return 'Super Admin';if(/مشرف|admin/i.test(r))return 'Admin';if(/دكتور|doctor/i.test(r))return 'Doctor';if(/طالب|student/i.test(r))return 'Student';return r;}
+function alive107(){try{return sessionStorage.getItem('tim107_alive')==='1'||sessionStorage.getItem('tim74_alive')==='1';}catch(e){return false;}}
+function setAlive107(){try{sessionStorage.setItem('tim107_alive','1');sessionStorage.setItem('tim74_alive','1');}catch(e){}}
 function needsGate(){
-  var b=bridge(); if(!b)return false;
-  var role='';try{role=b.role();}catch(e){}
-  if(role!=='Student')return false; /*tim102 proven Rep/Admin/Doctor never code-gated*/ try{var _s102=JSON.parse(localStorage.getItem('trust_in_med_google_session_v1')||localStorage.getItem('tim-google-session')||'null');if(_s102&&/Representative|Admin|Doctor|مندوب/.test(String(_s102.role||'')))return false;}catch(e){}
-  var reg='';try{reg=b.reg();}catch(e){}
-  if(!reg)return false;
-  var alive=false;try{alive=sessionStorage.getItem('tim74_alive')==='1';}catch(e){}
-  if(alive)return false;
-  var code='';try{code=b.code();}catch(e){}
-  if(code){try{sessionStorage.setItem('tim74_alive','1');}catch(e){}return false;}
+  /* Bundle107 owner: return after exiting app (kill/close: sessionStorage
+     gone) asks code again with مرحبا بعودتك, ALL roles. Reload/back keep
+     sessionStorage -> no ask. Fresh sign-in (code in memory) -> no ask. */
+  var b=bridge(); if(!b||!signedIn79())return false;
+  var role=normRole107(role79());
+  if(['Student','Representative','Admin','Super Admin','Doctor'].indexOf(role)<0)return false;
+  if(alive107())return false;
+  var code='';try{code=b.code()||'';}catch(e){}
+  var actor='';try{actor=(b.actorCode&&b.actorCode())||'';}catch(e){}
+  if(code||actor){setAlive107();return false;}
+  var reg='';try{reg=b.reg()||'';}catch(e){}
+  if(role==='Student'&&!reg){
+    var g=null;try{g=JSON.parse(localStorage.getItem('trust_in_med_google_session_v1')||localStorage.getItem('tim-google-session')||'null');}catch(e){}
+    if(!g)return false; /* read-only guest: no account, nothing to prove */
+  }
   return true;
 }
 function gate(){
   if(document.getElementById('tim74-gate'))return;
-  var b=bridge();var reg='';try{reg=b.reg();}catch(e){}
-  var box=document.createElement('div');box.id='tim74-gate';box.setAttribute('role','dialog');box.setAttribute('aria-label','إدخال الرمز الشخصي');
+  var b=bridge();var reg='';try{reg=b.reg()||'';}catch(e){}
+  var role=normRole107(role79());
+  var roleAr={'Student':'طالب','Representative':'مندوب','Admin':'مشرف','Super Admin':'المشرف الأعلى','Doctor':'دكتور'}[role]||role;
+  var box=document.createElement('div');box.id='tim74-gate';box.setAttribute('role','dialog');box.setAttribute('aria-label','مرحبا بعودتك — إدخال الرمز');
   box.style.cssText='position:fixed;inset:0;z-index:1400;background:rgba(15,23,42,.92);display:flex;align-items:center;justify-content:center;padding:18px';
   box.innerHTML='<div style="background:#fff;border-radius:20px;padding:22px;width:min(380px,94vw);text-align:center;font-family:inherit">'
-    +'<div style="font-size:34px">🔐</div><h2 style="font-weight:900">أهلًا بعودتك</h2>'
-    +'<p style="color:#475569;font-size:14px">أدخل رمزك الشخصي المرتبط بحساب Google للمتابعة. لن يُطلب منك أثناء استخدامك التطبيق.</p>'
-    +'<div style="display:flex;gap:6px"><input id="tim74-code" type="password" autocomplete="current-password" placeholder="رمزك الشخصي" style="flex:1;padding:13px;border:1px solid #cbd5e1;border-radius:12px;font-family:inherit">'
-    +'<button id="tim74-eye" type="button" aria-label="إظهار الرمز" style="width:48px;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc;cursor:pointer">👁️</button></div>'
+    +'<div style="font-size:34px">🔐</div><h2 style="font-weight:900">مرحبا بعودتك 👋</h2>'
+    +'<p style="color:#475569;font-size:14px">أدخل رمزك الشخصي أو رمز صلاحيتك ('+roleAr+') للمتابعة. لن يُطلب منك أثناء استخدامك التطبيق، فقط عند عودتك بعد الخروج منه.</p>'
+    +'<div style="display:flex;gap:6px"><input id="tim74-code" type="password" autocomplete="current-password" placeholder="رمزك" style="flex:1;padding:13px;border:1px solid #cbd5e1;border-radius:12px;font-family:inherit">'
+    +'<button id="tim74-eye" type="button" aria-label="إظهار الرمز" aria-pressed="false" style="width:48px;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc;cursor:pointer">👁️</button></div>'
     +'<div id="tim74-err" style="color:#dc2626;font-size:13px;min-height:20px;margin:6px 0"></div>'
     +'<button id="tim74-go" type="button" style="width:100%;padding:14px;border:none;border-radius:12px;background:#5B63F6;color:#fff;font-weight:900;cursor:pointer;font-family:inherit">دخول ✓</button></div>';
   document.body.appendChild(box);
   var inp=box.querySelector('#tim74-code'),eye=box.querySelector('#tim74-eye');
-  eye.onclick=function(){inp.type=inp.type==='password'?'text':'password';eye.textContent=inp.type==='password'?'👁️':'🙈';};
-  box.querySelector('#tim74-go').onclick=async function(){
-    var err=box.querySelector('#tim74-err');err.textContent='جارٍ التحقق…';
-    var r=null;try{r=await b.rpc('tim_bundle74_return_proof74',{p_reg_id:reg,p_code:inp.value});
-      if(r&&r.kind==='missing')r=await b.rpc('tim_bundle69_task_list69',{p_reg_id:reg,p_code:inp.value});}catch(e){}
+  eye.onclick=function(){inp.type=inp.type==='password'?'text':'password';eye.textContent=inp.type==='password'?'👁️':'🙈';eye.setAttribute('aria-pressed',inp.type==='text'?'true':'false');eye.setAttribute('aria-label',inp.type==='password'?'إظهار الرمز':'إخفاء الرمز');};
+  async function go(){
+    var err=box.querySelector('#tim74-err');
+    if(!inp.value){err.textContent='أدخل الرمز أولًا.';return;}
+    err.textContent='جارٍ التحقق…';
+    var r=null;try{r=await b.rpc('tim_bundle107_return_proof107',{p_role:role,p_reg_id:reg,p_code:inp.value});
+      if(r&&r.kind==='missing'&&role==='Student'&&reg)r=await b.rpc('tim_bundle74_return_proof74',{p_reg_id:reg,p_code:inp.value});}catch(e){}
     var ok=!!(r&&r.data&&r.data.ok===true);
-    if(ok){window.__timStudentPersonalCode=inp.value;try{sessionStorage.setItem('tim74_alive','1');}catch(e){}box.remove();}
-    else err.textContent='رمز غير صحيح، حاول مرة أخرى.';
-  };
+    if(ok){if(role==='Student')window.__timStudentPersonalCode=inp.value;setAlive107();box.remove();}
+    else err.textContent=(r&&r.kind==='missing')?'جارٍ تجهيز التحقق في السحابة، حاول بعد قليل.':'رمز غير صحيح، حاول مرة أخرى.';
+  }
+  box.querySelector('#tim74-go').onclick=go;
+  inp.addEventListener('keydown',function(e){if(e.key==='Enter')go();});
   inp.focus();
 }
 function openMenu79(){dock();if(!signedIn79())return;var sb=document.getElementById('sidebar');if(sb){sb.style.visibility='visible';sb.classList.remove('translate-x-full');}var ov=document.getElementById('sidebar-overlay');if(ov)ov.classList.remove('hidden');var f=document.getElementById('tim106-features');if(f)f.scrollIntoView({block:'start'});}

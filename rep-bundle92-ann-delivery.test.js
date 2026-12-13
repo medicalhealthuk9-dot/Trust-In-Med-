@@ -26,6 +26,6 @@ test('push trigger matches real announcement success toast',()=>{
   assert.match(push,/تم إرسال التعميم/);
 });
 test('bundle92 assets versioned',()=>{
-  assert.match(idx,/tim-walk84\.js\?v=106/);
+  assert.match(idx,/tim-walk84\.js\?v=107/);
   assert.match(idx,/tim-push67\.js\?v=94/);
 });

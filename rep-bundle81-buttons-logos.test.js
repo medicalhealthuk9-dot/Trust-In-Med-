@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert'),fs=require('fs');
 const idx=fs.readFileSync(__dirname+'/index.html','utf8'),org=fs.readFileSync(__dirname+'/tim-organize74.js','utf8'),pr=fs.readFileSync(__dirname+'/tim-print.js','utf8'),app=fs.readFileSync(__dirname+'/tim-app.js','utf8');
-test('81-1 features in drawer (106: no strip on front)',()=>{assert.ok(!idx.includes('tim79-features-header'));assert.ok(!idx.includes('tim81-features-strip'));assert.ok(idx.includes('tim79-features-nav'));});
+test('81-1 features strip + drawer (107 strip restored)',()=>{assert.ok(!idx.includes('tim79-features-header'));assert.ok(idx.includes('tim81-features-strip'));assert.ok(idx.includes('tim79-features-nav'));});
 test('81-2 both logos prominent on mobile (channel + committee)',()=>{assert.ok(!idx.includes('hidden sm:block border border-white/40'));assert.ok(idx.includes('شعار قناة TRUST IN MED'));assert.ok(idx.includes('شعار اللجنة العلمية'));assert.ok((idx.match(/w-11 h-11/g)||[]).length>=2);});
 test('81-3 print buttons delegated by class, no duplicate-id dead print',()=>{assert.ok(pr.includes('tim-print-btn'));assert.ok(pr.includes('closest'));assert.ok(app.includes('class=\\"tim-print-btn\\"')||app.includes('tim-print-btn'));});
 test('81-4 button inventory audit script + inventory',()=>{assert.ok(fs.existsSync(__dirname+'/button-audit81.mjs'));const inv=JSON.parse(fs.readFileSync(__dirname+'/BUTTON-INVENTORY-81.json','utf8'));assert.ok(inv.buttons.length>=600);assert.ok(inv.buttons.every(b=>b.handler&&b.handler!=='none'));});

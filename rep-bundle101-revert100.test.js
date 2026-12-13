@@ -10,6 +10,6 @@ test('101 pre-100 design labels restored',()=>{
     assert.ok(idx.includes(s),s);
 });
 test('101 bundle99 fixes kept',()=>{
-  assert.match(idx,/tim-walk99\.js\?v=106/);
+  assert.match(idx,/tim-walk99\.js\?v=107/);
   assert.match(read('tim-walk99.js'),/empty_qr|empty_seat|tim99/);
 });
