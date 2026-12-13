@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "c8fbc595fb32";
+  const TIM_BUILD_ID = "3fc2447eae09";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -15933,6 +15933,149 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { return ""; }
   }
 
+
+  // ---- Bundle 63 smart attendance -----------------------------------
+  function timBundle63Warn75(attended, held) {
+    const a = Math.max(0, Math.floor(Number(attended) || 0));
+    const h = Math.max(0, Math.floor(Number(held) || 0));
+    if (!h || a > h) return { level: "nodata", allowed: 0, pct: null };
+    const allowed = a <= 0 ? 0 : Math.max(0, Math.floor(a / 0.75) - h);
+    const pct = Math.round((a / h) * 100);
+    if (a / h < 0.75) return { level: "below", allowed: allowed, pct: pct };
+    if (allowed === 0) return { level: "edge", allowed: 0, pct: pct };
+    if (allowed === 1) return { level: "near", allowed: 1, pct: pct };
+    return { level: "safe", allowed: allowed, pct: pct };
+  }
+  function timBundle63ExcuseValid(v, today) {
+    const cats = ["مرض", "ظرف عائلي", "مواصلات", "اختبار آخر", "أخرى"];
+    if (!v || cats.indexOf(v.category) === -1) return { ok: false, error: "اختر سبباً صحيحاً" };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v.date || ""))) return { ok: false, error: "اختر تاريخ الغياب" };
+    const t = String(today || "");
+    if (v.date > t) return { ok: false, error: "لا يمكن تقديم عذر عن يوم قادم" };
+    const days = (Date.parse(t) - Date.parse(v.date)) / 86400000;
+    if (!(days >= 0 && days <= 60)) return { ok: false, error: "العذر خلال 60 يوماً من الغياب فقط" };
+    const r = String(v.reason || "").trim();
+    if (r.length < 3 || r.length > 500) return { ok: false, error: "اكتب سبباً واضحاً (3–500 حرف)" };
+    return { ok: true };
+  }
+  function timBundle63QuickMarks(keys, absentKeys) {
+    const abs = {}; (absentKeys || []).forEach(k => { abs[k] = true; });
+    const m = {}; (keys || []).forEach(k => { m[k] = abs[k] ? "A" : "P"; });
+    return m;
+  }
+  function timBundle63UniSummary(rows) {
+    const r = Array.isArray(rows) ? rows : [];
+    return { students: r.length,
+      below75: r.filter(x => x && x.totalHeld > 0 && x.pct !== null && x.pct < 75).length,
+      noData: r.filter(x => !x || !x.totalHeld || x.pct === null).length };
+  }
+  const timBundle63State = { my: null, staff: null, loading: false, err: "" };
+  function timBundle63Code() {
+    try { return (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null; } catch (e) { return null; }
+  }
+  async function timBundle63Rpc(name, args) {
+    if (typeof supabaseClient === "undefined" || !supabaseClient) { try { await initSupabase(true); } catch (e) {} }
+    if (typeof supabaseClient === "undefined" || !supabaseClient) return { ok: false, error: "لا اتصال بالسحابة" };
+    const r = await timWithTimeout(supabaseClient.rpc(name, args), 8000);
+    if (!r || r.__timTimeout) return { ok: false, error: "انتهت مهلة الاتصال" };
+    if (r.error) return { ok: false, error: /PGRST202|does not exist|Could not find/i.test((r.error.message || "") + (r.error.code || "")) ? "ينتظر تحديث الخادم (SQL #56)" : (r.error.message || "خطأ خادم") };
+    return r.data || { ok: false, error: "رد فارغ" };
+  }
+  function timBundle63StatusLabel(s) {
+    return s === "approved" ? "✅ مقبول" : s === "rejected" ? "❌ مرفوض" : "⏳ بانتظار القرار";
+  }
+  function timBundle63WarnHtml() {
+    try {
+      const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+      const data = (typeof timMyAttState !== "undefined" && timMyAttState.data && String(timMyAttState.regId || "") === String(prof.studentId || "")) ? timMyAttState.data : null;
+      if (!data) return "";
+      const rows = timFix16AbsenceRows16(data.entries || [], data.held || {})
+        .map(r => Object.assign({}, r, timBundle63Warn75(r.attended, r.held)))
+        .filter(r => r.level === "below" || r.level === "edge" || r.level === "near");
+      if (!rows.length) return "";
+      return `<div class="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 space-y-1.5">
+        <h3 class="text-sm font-extrabold text-amber-900">⚠️ تنبيه قبل كسر 75%</h3>
+        ${rows.map(r => `<p class="text-[11px] font-bold ${r.level === "below" ? "text-rose-700" : "text-amber-800"}">${escapeHtml(r.subject)}: ${r.pct}% — ${r.level === "below" ? "أنت دون 75% فعلاً، لا تغب واحضر كل محاضرة قادمة" : r.level === "edge" ? "غياب واحد قادم يكسر 75% — لا تغب" : "يتبقى لك غياب واحد فقط قبل كسر 75%"}</p>`).join("")}
+      </div>`;
+    } catch (e) { return ""; }
+  }
+  function timBundle63ExcuseStudentHtml() {
+    try {
+      if (typeof ui === "undefined" || !ui || ui.role !== "Student") return "";
+      const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+      if (!prof.studentId) return "";
+      const today = (typeof timAttToday === "function") ? timAttToday() : new Date().toISOString().slice(0, 10);
+      const items = timBundle63State.my;
+      return `<div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-2.5">
+        <h3 class="text-sm font-extrabold text-[#5B63F6]">📝 عذر غياب</h3>
+        <p class="text-[11px] text-slate-500">قدّم عذرك عن غيابك أنت فقط — يصل للمشرف الأعلى والأدمن ومندوب جنسك، ويظهر لك القرار هنا. قبول العذر لا يغيّر علامة الحضور تلقائياً؛ التصحيح من خصائص حضورك عندهم.</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <input id="b63-ex-subject" type="text" placeholder="المادة (اختياري)" class="text-xs p-2 rounded-xl border border-slate-300 bg-white" />
+          <input id="b63-ex-date" type="date" max="${today}" value="${today}" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-en" />
+          <select id="b63-ex-cat" class="text-xs p-2 rounded-xl border border-slate-300 bg-white font-bold">
+            ${["مرض", "ظرف عائلي", "مواصلات", "اختبار آخر", "أخرى"].map(c => `<option>${c}</option>`).join("")}
+          </select>
+        </div>
+        <textarea id="b63-ex-reason" rows="2" maxlength="500" placeholder="سبب الغياب بوضوح…" class="w-full text-xs p-2 rounded-xl border border-slate-300 bg-white"></textarea>
+        <button data-bundle63-excuse-submit type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] text-white">إرسال العذر للسحابة</button>
+        <div id="b63-ex-my">${items === null ? `<button data-bundle63-excuse-load type="button" class="text-[11px] font-bold text-[#5B63F6] underline">عرض أعذاري وقراراتها</button>`
+          : items.length ? items.map(x => `<div class="flex flex-wrap justify-between gap-2 p-2 rounded-xl border border-slate-200 bg-white text-[11px]"><span class="font-bold">${escapeHtml(x.subject || "عام")} — ${escapeHtml(String(x.session_date || ""))} — ${escapeHtml(x.category || "")}: ${escapeHtml(x.reason || "")}${x.decision_note ? " • ملاحظة القرار: " + escapeHtml(x.decision_note) : ""}</span><span class="font-extrabold">${timBundle63StatusLabel(x.status)}</span></div>`).join("")
+          : `<p class="text-[11px] text-slate-400">لا أعذار مقدمة بعد.</p>`}</div>
+      </div>`;
+    } catch (e) { return ""; }
+  }
+  function timBundle63ExcuseStaffHtml() {
+    try {
+      if (typeof ui === "undefined" || !ui || ["Admin", "Super Admin", "Representative"].indexOf(ui.role) === -1) return "";
+      const items = timBundle63State.staff;
+      return `<div class="pt-3 border-t border-slate-100 space-y-2">
+        <h4 class="text-xs font-extrabold text-slate-700">📝 أعذار الغياب ${ui.role === "Representative" ? "(جنسك فقط)" : ""}</h4>
+        ${items === null ? `<button data-bundle63-excuse-staff-load type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl bg-[#5B63F6] text-white">جلب الأعذار من السحابة</button>`
+        : items.length ? items.map(x => `<div class="p-2.5 rounded-xl border ${x.status === "pending" ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"} text-[11px] space-y-1">
+            <div class="font-extrabold text-slate-800 tim-name-full">${escapeHtml(x.name || "")} <span class="font-en text-slate-400">${escapeHtml(x.reg_id || "")}</span> — ${escapeHtml(x.subject || "عام")} — ${escapeHtml(String(x.session_date || ""))}</div>
+            <div>${escapeHtml(x.category || "")}: ${escapeHtml(x.reason || "")}</div>
+            ${x.status === "pending" ? `<div class="flex gap-1.5"><button data-bundle63-excuse-decide="${escapeHtml(x.id)}|approved" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-extrabold">✅ قبول</button><button data-bundle63-excuse-decide="${escapeHtml(x.id)}|rejected" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-extrabold">❌ رفض</button></div>`
+            : `<div class="font-extrabold">${timBundle63StatusLabel(x.status)}</div>`}
+          </div>`).join("")
+        : `<p class="text-[11px] text-slate-400">لا أعذار في نطاقك.</p>`}
+      </div>`;
+    } catch (e) { return ""; }
+  }
+  async function timBundle63ExcuseAction(kind, el) {
+    const prof = (typeof extState !== "undefined" && extState.studentProfile) || {};
+    if (kind === "submit") {
+      const v = { subject: (document.getElementById("b63-ex-subject") || {}).value || "",
+        date: (document.getElementById("b63-ex-date") || {}).value || "",
+        category: (document.getElementById("b63-ex-cat") || {}).value || "",
+        reason: (document.getElementById("b63-ex-reason") || {}).value || "" };
+      const chk = timBundle63ExcuseValid(v, (typeof timAttToday === "function") ? timAttToday() : "");
+      if (!chk.ok) { showToast(chk.error, "error"); return; }
+      const r = await timBundle63Rpc("tim_bundle63_excuse_submit63",
+        { p_reg_id: String(prof.studentId || ""), p_code: timBundle63Code(), p_subject: v.subject.trim(), p_date: v.date, p_category: v.category, p_reason: v.reason.trim() });
+      if (r && r.ok) { showToast(r.duplicate ? "عذرك موجود بانتظار القرار أصلاً." : "✅ وصل عذرك للسحابة وتم التحقق — بانتظار القرار.", "success"); timBundle63State.my = null; await timBundle63ExcuseAction("my"); }
+      else showToast("تعذر إرسال العذر: " + ((r && r.error) || ""), "error");
+      return;
+    }
+    if (kind === "my") {
+      const r = await timBundle63Rpc("tim_bundle63_excuse_my63", { p_reg_id: String(prof.studentId || ""), p_code: timBundle63Code() });
+      if (r && r.ok) timBundle63State.my = r.items || []; else showToast("تعذر جلب أعذارك: " + ((r && r.error) || ""), "error");
+      if (typeof renderApp === "function") renderApp(); return;
+    }
+    if (kind === "staff") {
+      const code = (typeof timAttStaffCode === "function") ? timAttStaffCode() : null;
+      const r = await timBundle63Rpc("tim_bundle63_excuse_staff63", { p_code: code });
+      if (r && r.ok) timBundle63State.staff = r.items || []; else showToast("تعذر جلب الأعذار: " + ((r && r.error) || ""), "error");
+      if (typeof renderApp === "function") renderApp(); return;
+    }
+    if (kind === "decide" && el) {
+      const parts = String(el.getAttribute("data-bundle63-excuse-decide") || "").split("|");
+      const code = (typeof timAttStaffCode === "function") ? timAttStaffCode() : null;
+      const r = await timBundle63Rpc("tim_bundle63_excuse_decide63", { p_code: code, p_id: parts[0], p_decision: parts[1], p_note: "" });
+      if (r && r.ok && r.verified) { showToast("✅ سُجل القرار في السحابة وتم التحقق — يراه الطالب في صفحته.", "success"); timBundle63State.staff = null; await timBundle63ExcuseAction("staff"); }
+      else showToast("تعذر تسجيل القرار: " + ((r && r.error) || ""), "error");
+    }
+  }
+
   // ---- §B: STUDENT — private lecture notes (pure + render + save) --
   // Notes are the student's own, keyed by (reg_id, file_id). Cloud
   // save goes through tim_save_student_note (tim_fix16_student_notes.sql
@@ -16889,6 +17032,26 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
               const regId = (typeof timMyAttState !== "undefined" && timMyAttState.regId) || ((typeof extState !== "undefined" && extState.studentProfile && extState.studentProfile.studentId) || "");
               if (regId && typeof timMyAttLoad === "function") timMyAttLoad(String(regId), true).then(function () { try { if (typeof renderApp === "function") renderApp(); } catch (err2) {} });
               else if (typeof renderApp === "function") renderApp();
+            } catch (err) {}
+            return;
+          }
+          const b63sub = t.closest("[data-bundle63-excuse-submit]");
+          if (b63sub) { timBundle63ExcuseAction("submit"); return; }
+          if (t.closest("[data-bundle63-excuse-load]")) { timBundle63ExcuseAction("my"); return; }
+          if (t.closest("[data-bundle63-excuse-staff-load]")) { timBundle63ExcuseAction("staff"); return; }
+          const b63dec = t.closest("[data-bundle63-excuse-decide]");
+          if (b63dec) { timBundle63ExcuseAction("decide", b63dec); return; }
+          if (t.closest("[data-bundle63-quick]")) {
+            try {
+              const sh = timAttUi.sheet;
+              if (sh && !timAttSheetLocked(sh)) {
+                const keys = timAttSheetStudents(sh.kind, sh.grp).map(x => x.key);
+                sh.marks = timBundle63QuickMarks(keys, []);
+                sh.date = timAttToday(); sh.dirty = true;
+                if (typeof timFix22DraftSave22 === "function") timFix22DraftSave22();
+                timAttRerenderSheetBox();
+                showToast("⚡ كشف سريع: الكل حاضر بتاريخ اليوم — علّم الغائبين فقط ثم «حفظ ورفع».", "success");
+              }
             } catch (err) {}
             return;
           }
@@ -38403,7 +38566,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${renderAnnouncementsView84()}
       </div>`;
     }
-    return (typeof timFix16NewArrivalsHtml16 === "function" ? timFix16NewArrivalsHtml16() : "") + renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + (typeof timFix16StudentPlanHtml16 === "function" ? timFix16StudentPlanHtml16() : "") + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection() + (typeof renderTimLfStudentSubjectLibrary15 === "function" ? renderTimLfStudentSubjectLibrary15() : "") + renderTimAttStudentSection() + (typeof timFix16AbsenceHtml16 === "function" ? timFix16AbsenceHtml16() : "") + (typeof timFix16NotesHtml16 === "function" ? timFix16NotesHtml16() : "");
+    return (typeof timFix16NewArrivalsHtml16 === "function" ? timFix16NewArrivalsHtml16() : "") + renderStudentPortalView() + renderStudentMyGroupsCard() + renderStudentTomorrowCard() + (typeof timFix16StudentPlanHtml16 === "function" ? timFix16StudentPlanHtml16() : "") + timAssistantPortalButtonHtml("student") + renderStudentProgressLedger() + renderStudentPublishedSchedule() + renderTimLfStudentCloudSection() + (typeof renderTimLfStudentSubjectLibrary15 === "function" ? renderTimLfStudentSubjectLibrary15() : "") + renderTimAttStudentSection() + (typeof timFix16AbsenceHtml16 === "function" ? timFix16AbsenceHtml16() : "") + (typeof timBundle63WarnHtml === "function" ? timBundle63WarnHtml() : "") + (typeof timBundle63ExcuseStudentHtml === "function" ? timBundle63ExcuseStudentHtml() : "") + (typeof timFix16NotesHtml16 === "function" ? timFix16NotesHtml16() : "");
   }
 
   function renderStudentPortalView() {
@@ -42315,6 +42478,7 @@ async function timCodesPollCheck() {
         <div id="timatt-report-box">${timAttUi.repHtml || `<p class="text-[11px] text-slate-400">اختر مادة واضغط «عرض تقرير المادة»${(typeof timGenRepCanView === "function" && timGenRepCanView()) ? "، أو «التقرير العام» لكل المواد" : ""}.</p>`}</div>
         ${typeof timGenRep68SectionHtml === "function" ? timGenRep68SectionHtml() : ""}
         ${typeof timFix19UnivReportHtml19 === "function" ? timFix19UnivReportHtml19() : ""}
+        ${typeof timBundle63ExcuseStaffHtml === "function" ? timBundle63ExcuseStaffHtml() : ""}
       </div>
 
       ${timAttCanManageRoster() ? `
@@ -42481,6 +42645,7 @@ async function timCodesPollCheck() {
         <span class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800">غائب: ${counts.absent}</span>
         <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">بلا علامة: ${counts.unmarked}</span>
         ${sh.dirty ? `<span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">● تعديلات غير محفوظة — لن تصل للطلاب حتى تضغط «حفظ ورفع»</span>` : (sh.fromCloud ? `<span class="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">✓ محفوظ ومنشور</span>` : `<span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">كشف جديد — لم يُحفظ بعد</span>`)}
+        <button data-bundle63-quick type="button" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>⚡ كشف سريع: الكل حاضر ثم علّم الغائبين</button>
         <button id="timatt-all-present" type="button" class="ms-auto px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>✓✓ الكل حاضر</button>
         <button id="timatt-clear-marks" type="button" class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-600${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>مسح العلامات</button>
         ${counts.unmarked > 0 ? `<button id="timatt-rest-absent" type="button" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white${locked ? " opacity-50 cursor-not-allowed" : ""}"${dis}>تعليم الباقين غائبين (${counts.unmarked})</button>` : ""}
@@ -46595,7 +46760,7 @@ async function timCodesPollCheck() {
         <table class="w-full text-[11px]">
           <thead><tr class="bg-slate-50 text-slate-600"><th class="p-2 text-right font-bold">الطالب</th><th class="p-2 font-bold">رقم القيد</th>${m.subjects.map(s => `<th class="p-2 font-bold">${esc(s)}</th>`).join("")}<th class="p-2 font-bold">الإجمالي</th><th class="p-2 font-bold">النسبة</th></tr></thead>
           <tbody>
-            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center text-slate-500 font-en">${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td class="p-2 text-center ${c.held ? "text-slate-700 font-bold" : "text-slate-300"}">${c.pct !== null && c.pct !== undefined ? c.attended + "/" + c.held + "<br><span class=\"text-[10px] text-slate-400\">" + c.pct + "%</span>" : "لا بيانات"}</td>`).join("")}<td class="p-2 text-center font-extrabold text-slate-700">${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td class="p-2 text-center text-slate-600 font-bold">${r.pct === null ? "لا بيانات" : r.pct + "%"}</td></tr>`).join("")}
+            ${rows.map(r => `<tr class="border-t border-slate-100"><td class="p-2 font-bold text-slate-700">${esc(r.student.name)}</td><td class="p-2 text-center text-slate-500 font-en">${esc(r.student.id || "—")}</td>${r.cells.map(c => `<td class="p-2 text-center ${c.held ? "text-slate-700 font-bold" : "text-slate-300"}">${c.pct !== null && c.pct !== undefined ? c.attended + "/" + c.held + "<br><span class=\"text-[10px] text-slate-400\">" + c.pct + "%</span>" : "لا بيانات"}</td>`).join("")}<td class="p-2 text-center font-extrabold text-slate-700">${r.totalHeld ? r.totalAttended + "/" + r.totalHeld : "—"}</td><td class="p-2 text-center font-bold ${r.pct !== null && r.pct < 75 ? "text-rose-700 bg-rose-50" : "text-slate-600"}">${r.pct === null ? "لا بيانات" : r.pct + "%" + (r.pct < 75 ? " ⚠️" : "")}</td></tr>`).join("")}
           </tbody>
         </table>
       </div>`;
@@ -46714,7 +46879,8 @@ async function timCodesPollCheck() {
     const rep = timFix19UnivReportData19();
     const period = timFix19UnivUi19.period;
     const opts = [["all", "الكل"], ["week", "هذا الأسبوع"], ["month", "هذا الشهر"], ["quarter", "آخر 3 أشهر"], ["half", "نصف الترم"], ["year", "السنوي"]].map(o => `<option value="${o[0]}" ${period === o[0] ? "selected" : ""}>${o[1]}</option>`).join("");
-    const head = `<p class="text-[11px] text-slate-500">الفترة: <strong>${esc(timAttCtlPeriodLabel(period))}</strong>${rep.range.from ? ` (<span class="font-en">${esc(rep.range.from)}</span> ← <span class="font-en">${esc(rep.range.to)}</span>)` : ""} • كشوفات في الفترة: <strong>${rep.sheetCount}</strong>${rep.dateless ? ` • كشوفات بلا تاريخ (لا تنتمي لأي فترة، فلم تُحسب): <strong>${rep.dateless}</strong>` : ""} • الطلاب: <strong>${rep.rows.length}</strong> • كل نسبة % من محاضرات هذه الفترة فقط — ليست نسبة إجمالية.</p>`;
+    const _uniSum63 = (typeof timBundle63UniSummary === "function") ? timBundle63UniSummary(rep.rows) : null;
+    const head = `<p class="text-[11px] text-slate-500">${_uniSum63 ? `ملخص رسمي: <strong>${_uniSum63.students}</strong> طالباً • دون 75%: <strong class="text-rose-700">${_uniSum63.below75}</strong> • بلا بيانات: <strong>${_uniSum63.noData}</strong> • ` : ""}الفترة: <strong>${esc(timAttCtlPeriodLabel(period))}</strong>${rep.range.from ? ` (<span class="font-en">${esc(rep.range.from)}</span> ← <span class="font-en">${esc(rep.range.to)}</span>)` : ""} • كشوفات في الفترة: <strong>${rep.sheetCount}</strong>${rep.dateless ? ` • كشوفات بلا تاريخ (لا تنتمي لأي فترة، فلم تُحسب): <strong>${rep.dateless}</strong>` : ""} • الطلاب: <strong>${rep.rows.length}</strong> • كل نسبة % من محاضرات هذه الفترة فقط — ليست نسبة إجمالية.</p>`;
     const table = rep.rows.length ? `
       <div class="overflow-x-auto rounded-xl border border-slate-200">
         <table class="w-full text-[11px]">
