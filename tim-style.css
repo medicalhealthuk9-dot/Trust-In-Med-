@@ -387,3 +387,15 @@ body.tim66-contrast :focus-visible { outline: 4px solid #b91c1c; outline-offset:
 #tim69-btn,#tim70-btn,#tim71-btn,#tim72-btn,#tim75-btn,#tim76-btn,#tim77-btn,#tim78-btn,#tim68-sa-btn,#tim68-fb-btn,#tim-push67-btn{display:none!important}
 #tim74-dock{z-index:1450!important;bottom:76px!important}
 #tim74-menu{z-index:1451!important;bottom:142px!important}
+
+/* Bundle80: device-proven horizontal overflow / cut header button */
+html,body{overflow-x:clip;max-width:100%}
+#app-shell{overflow-x:clip;max-width:100vw;min-width:0}
+#tim80-header-row{flex-wrap:wrap;min-width:0;max-width:100%;box-sizing:border-box}
+#tim80-header-row>*{min-width:0;max-width:100%}
+#tim80-header-actions{flex-wrap:wrap;min-width:0;max-width:100%;justify-content:flex-end}
+#tim79-features-header{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+#tim74-dock{max-width:calc(100vw - 24px)!important;box-sizing:border-box}
+#tim74-menu{max-width:calc(100vw - 24px)!important;box-sizing:border-box;overflow-x:hidden}
+@media (max-width:1023.5px){#sidebar{max-width:min(16rem,calc(100vw - 24px))}#sidebar.translate-x-full{visibility:hidden;pointer-events:none}}
+@media (max-width:639.5px){#tim80-header-actions{flex:1 1 100%;justify-content:flex-start}#tim79-features-header{flex:1 1 auto}}
