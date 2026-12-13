@@ -50679,7 +50679,7 @@ async function timCodesPollCheck() {
     // FIX 2026-12-07 (Settings SA-only): same for any in-page jump
     // targeting Settings — non-SA roles never see a way into it.
     if (ui.role !== "Super Admin") {
-      document.querySelectorAll('[data-nav-jump="settings"], [data-quick-view="settings"]').forEach(el => el.classList.add("hidden"));
+      document.querySelectorAll('[data-nav-jump="settings"], [data-quick-view="settings"], [data-nav-jump="accounts"], [data-quick-view="accounts"], [data-view="accounts"]').forEach(el => el.classList.add("hidden"));
     }
     // ADD_HUB95: same for any in-page jump targeting the Add hub —
     // مندوب / student / doctor never see a way into it.
@@ -51473,7 +51473,10 @@ async function timCodesPollCheck() {
       nextView = timRoleHomeView();
     }
     const nextSub = (typeof subPage === "undefined") ? null : subPage;
-    if (ui.activeView === nextView && ui.aboutSubPage === nextSub) return;
+    if (ui.activeView === nextView && ui.aboutSubPage === nextSub) { // tim84SameView: quick الجدول on home was dead
+      renderApp();
+      setTimeout(() => { const t=document.querySelector('[data-tim84-schedule],#tim-b2-today,main'); if(t)t.scrollIntoView({behavior:"smooth",block:"start"}); },60);
+      return; }
 
     ui.navStack.push({ view: ui.activeView, subPage: ui.aboutSubPage || null });
     if (ui.navStack.length > 25) ui.navStack.shift();
@@ -51543,11 +51546,7 @@ async function timCodesPollCheck() {
             ${trailParts.join("")}
           </div>
         </div>
-        <div class="flex items-center gap-1.5">
-          <span class="text-[10.5px] font-bold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-            عمق التنقل: ${ui.navStack.length + 1}
-          </span>
-        </div>
+
       </div>
     `;
 
@@ -52884,6 +52883,7 @@ async function timCodesPollCheck() {
       .filter(r => r.held > 0 && r.pct < 75)
       .sort((a, b) => a.pct - b.pct || a.name.localeCompare(b.name));
   }
+  function tim84ScopeLabel(x){const m=String(x).match(/^sched-prac-(\d+)$/);if(m)return "عملي "+m[1];if(x==="sched-theo-A")return "نظري A (بنات)";if(x==="sched-theo-B")return "نظري B (عيال)";return "نطاق جدول";}
   function timB2Scope() {
     try { return (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : ""; }
     catch (e) { return ""; }
@@ -52945,7 +52945,7 @@ async function timCodesPollCheck() {
       : '<p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">✅ لا أحد من نطاقك تحت 75% في الكشوف المحفوظة.</p>';
     const pending = missing.length
       ? '<p class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">⏳ نطاقات جدول لم تُنشر بعد لنطاقك: '
-        + escapeHtml(missing.join("، ")) + " — انشرها حتى يرى الطلاب جدولهم.</p>"
+        + escapeHtml(missing.map(tim84ScopeLabel).join("، ")) + " — انشرها حتى يرى الطلاب جدولهم.</p>"
       : '<p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">✅ كل نطاقات جدولك منشورة.</p>';
     const recent = (Array.isArray(d.lectures_recent) ? d.lectures_recent : []).slice(0, 5).map(l =>
       '<div class="text-xs bg-white border border-slate-200 rounded-xl px-3 py-2"><span class="font-bold">'
@@ -52953,7 +52953,7 @@ async function timCodesPollCheck() {
       + escapeHtml(l.target_group || "") + "</span></div>").join("");
     return head + actions
       + '<div class="grid grid-cols-3 gap-2 text-center">'
-      + '<div class="bg-white border border-slate-200 rounded-xl px-2 py-2"><div class="text-[10px] font-bold text-slate-500">طلاب نطاقك</div><div class="text-base font-extrabold">' + (Number(d.students) || 0) + "</div></div>"
+      + '<div class="bg-white border border-slate-200 rounded-xl px-2 py-2"><div class="text-[10px] font-bold text-slate-500">طلاب نطاقك (من السحابة)</div><div class="text-base font-extrabold">' + (Number(d.students) || 0) + "</div></div>"
       + '<div class="bg-white border border-slate-200 rounded-xl px-2 py-2"><div class="text-[10px] font-bold text-slate-500">محاضرات اليوم</div><div class="text-base font-extrabold">' + today.length + "</div></div>"
       + '<div class="bg-white border border-slate-200 rounded-xl px-2 py-2"><div class="text-[10px] font-bold text-slate-500">كشوف اليوم</div><div class="text-base font-extrabold">' + (Number(d.sheets_today) || 0) + "</div></div></div>"
       + '<div class="space-y-1.5"><div class="text-xs font-extrabold text-slate-700">محاضرات اليوم في جدولك المنشور</div>' + lecRows + "</div>"

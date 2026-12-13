@@ -1,0 +1,15 @@
+const test=require('node:test'),assert=require('node:assert'),fs=require('fs');
+const app=fs.readFileSync(__dirname+'/tim-app.js','utf8'),idx=fs.readFileSync(__dirname+'/index.html','utf8');
+const walk=fs.existsSync(__dirname+'/tim-walk84.js')?fs.readFileSync(__dirname+'/tim-walk84.js','utf8'):'';
+const org=fs.readFileSync(__dirname+'/tim-organize74.js','utf8'),cards=fs.readFileSync(__dirname+'/tim-cards70.js','utf8');
+test('84 same-view schedule scrolls instead of dead',()=>{assert.match(app,/tim84SameView/);assert.match(app,/scrollIntoView/);});
+test('84 notifications panel not toast-only',()=>{assert.match(walk,/tim84-notif/);assert.match(walk,/مركز الإشعارات/);});
+test('84 accounts hidden non-SA incl jumps',()=>{assert.match(app,/data-nav-jump="accounts"/);});
+test('84 dock smaller + body padding',()=>{assert.match(walk,/padding-bottom:150px/);assert.match(org,/min-height:48px/);});
+test('84 debug labels hidden/humanized',()=>{assert.doesNotMatch(app,/عمق التنقل:/);assert.match(app,/tim84ScopeLabel/);});
+test('84 count source-scope label',()=>{assert.match(app,/طلاب نطاقك \(من السحابة\)/);});
+test('84 cards staff label honest',()=>{assert.match(cards,/لوحة الخدمات والمفقودات.*طاقم|isStudent\?'🃏 بطاقاتي/);});
+test('84 add-student Rep defaults B/10',()=>{assert.match(walk,/Theory B.*Practical Group 10|نظري B.*عملي 10/);});
+test('84 vault upload explanatory text',()=>{assert.match(walk,/رفع ملف إلى ملفات الدفعة/);});
+test('84 loaders offline timeout honest',()=>{assert.match(walk,/دون اتصال.*آخر نسخة محفوظة|تعذر التحميل/);assert.match(walk,/8000/);});
+test('84 walk script included',()=>{assert.match(idx,/tim-walk84\.js/);});

@@ -5,7 +5,7 @@
 // offline the app renders styled and iconed, not bare HTML.
 const TIM_SW_BUILD = '6d50a400da4c';
 const CACHE_NAME = 'trustinmed-' + TIM_SW_BUILD;
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-push67.js', './tim-control68.js', './tim-study69.js', './tim-cards70.js', './tim-integrate71.js', './tim-roadmap75.js', './tim-batch76.js', './tim-audit77.js', './tim-global78.js?v=79', './tim-organize74.js?v=79', './tim-tenant72.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './tim-app.js', './tim-boot.js', './tim-print.js', './tim-a11y66.js', './tim-push67.js', './tim-control68.js', './tim-study69.js', './tim-cards70.js', './tim-integrate71.js', './tim-roadmap75.js', './tim-batch76.js', './tim-audit77.js', './tim-global78.js?v=79', './tim-organize74.js?v=79', './tim-walk84.js?v=84', './tim-tenant72.js', './tim-tailwind.js', './tim-style.css', './pdf.min.js', './pdf.worker.min.js'];
 const CDN_SHELL = [
   'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap'
 ];

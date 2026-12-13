@@ -30,7 +30,7 @@ function shell(title,body){
 }
 async function openCards(){
   var isStudent=role()==='Student';
-  var box=shell('🃏 بطاقاتي وعلاماتي ولوحة الخدمات',
+  var box=shell(isStudent?'🃏 بطاقاتي وعلاماتي ولوحة الخدمات':'🧭 لوحة الخدمات والمفقودات — إشراف طاقم',
     (isStudent?'<h3 style="font-weight:900">🃏 بطاقاتي — مراجعة متباعدة</h3><div id="tim70-cards">جارٍ التحميل…</div>'
     +'<input id="tim70-subj" placeholder="المادة" style="'+INP+'"><input id="tim70-front" placeholder="وجه البطاقة (السؤال)" maxlength="300" style="'+INP+'">'
     +'<textarea id="tim70-back" rows="2" maxlength="600" placeholder="ظهر البطاقة (الإجابة)" style="'+INP+'"></textarea>'

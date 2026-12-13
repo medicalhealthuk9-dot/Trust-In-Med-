@@ -34,7 +34,7 @@ function dock(){
   if(!btn){
     btn=document.createElement('button');btn.id='tim74-dock';btn.type='button';
     btn.textContent='☰ الميزات';btn.setAttribute('aria-label','قائمة الميزات والأقسام');
-    btn.style.cssText='position:fixed;bottom:76px;inset-inline-start:18px;z-index:1450;min-height:56px;padding:0 18px;border-radius:999px;border:none;background:#5B63F6;color:#fff;font-size:17px;font-weight:900;box-shadow:0 6px 20px rgba(0,0,0,.3);cursor:pointer;font-family:inherit';
+    btn.style.cssText='position:fixed;bottom:76px;inset-inline-start:18px;z-index:1450;min-height:48px;padding:0 14px;border-radius:999px;border:none;background:#5B63F6;color:#fff;font-size:15px;font-weight:900;box-shadow:0 6px 20px rgba(0,0,0,.3);cursor:pointer;font-family:inherit';
     btn.onclick=function(){
       var old=document.getElementById('tim74-menu'); if(old){old.remove();return;}
       var live=collect();
