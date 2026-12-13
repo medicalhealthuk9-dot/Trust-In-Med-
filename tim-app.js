@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "13b45d56627d";
+  const TIM_BUILD_ID = "7d04d53edce3";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
