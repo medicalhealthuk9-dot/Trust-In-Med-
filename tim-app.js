@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "9b2c52c22de8";
+  const TIM_BUILD_ID = "b150b4cc3b3c";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -1125,6 +1125,51 @@
     if (key === "canAccessSettings") return "system";
     if (["canAdd", "canEdit", "canDelete", "canUploadFiles"].indexOf(key) !== -1) return "server";
     return "ui";
+  }
+  // BUNDLE 60 (owner 2026-12-13 16:49): system not decoration.
+  // Closed rows: roster rows whose gender/theo/prac contradict or
+  // lack a prac group — fail-closed to Reps until SA fixes groups.
+  function timBundle60ClosedRows60(roster) {
+    const out = [];
+    (Array.isArray(roster) ? roster : []).forEach(st => {
+      if (!st) return;
+      const name = String(st.name || "").trim();
+      const reg = String(st.studentCode || st.reg_id || st.regId || st.id || "").trim();
+      const theo = String(st.theoGroup || st.theo_group || st.theo || "").trim().toUpperCase();
+      const pracRaw = st.pracGroup != null ? st.pracGroup : (st.prac_group != null ? st.prac_group : st.group);
+      const prac = parseInt(String(pracRaw == null ? "" : pracRaw).replace(/[^0-9]/g, ""), 10);
+      const gender = String(st.gender || "").trim();
+      const reasons = [];
+      if (!name) reasons.push("بلا اسم");
+      if (isNaN(prac) || prac < 1 || prac > 19) reasons.push("بلا مجموعة عملية صحيحة");
+      if (theo && theo !== "A" && theo !== "B") reasons.push("مجموعة نظرية غير صحيحة");
+      if (theo === "A" && !isNaN(prac) && prac > 9) reasons.push("نظري A مع عملي عيال");
+      if (theo === "B" && !isNaN(prac) && prac < 10) reasons.push("نظري B مع عملي بنات");
+      if ((gender === "ذكر" && theo === "A") || (gender === "أنثى" && theo === "B") || (gender === "انثى" && theo === "B")) reasons.push("الجنس يناقض النظري");
+      if (reasons.length) out.push({ name: name || "بدون اسم", regId: reg, theo: theo, prac: isNaN(prac) ? "" : prac, gender: gender, reasons: reasons });
+    });
+    return out;
+  }
+  function timBundle60ClosedPanel60(roster) {
+    const rows = timBundle60ClosedRows60(roster);
+    if (!rows.length) return '<div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[11px] font-bold text-emerald-800">✅ لا صفوف مغلقة — كل الطلاب بمجموعات متسقة.</div>';
+    return '<div class="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 space-y-2">'
+      + '<p class="text-xs font-extrabold text-amber-900">🔒 صفوف مغلقة (' + rows.length + ') — لا يراها المندوب حتى تُصلح مجموعاتها</p>'
+      + '<p class="text-[11px] text-amber-800">الإصلاح من «كشوف الحضور والغياب» ← «👤 التفاصيل» بجانب الاسم ← عدّل المجموعة واحفظ للسحابة، فيفتح الصف فورًا.</p>'
+      + rows.map(r => '<div class="text-[11px] bg-white border border-amber-200 rounded-lg p-2"><span class="font-extrabold tim-name-full">' + escapeHtml(r.name) + '</span>'
+        + (r.regId ? ' <span dir="ltr" class="font-en">' + escapeHtml(r.regId) + '</span>' : '')
+        + ' — ' + escapeHtml(r.reasons.join("، ")) + '</div>').join("")
+      + '</div>';
+  }
+  // Lecture target match: encoded multi-group target must match ANY
+  // listed group (M1 gap), ملزمة All matches everyone, empty matches none.
+  function timBundle60TargetMatches60(target, myKeys) {
+    const t = String(target || "").trim();
+    if (!t) return false;
+    if (t === "All" || t === "الكل") return true;
+    const keys = (Array.isArray(myKeys) ? myKeys : []).map(k => String(k).trim().toLowerCase()).filter(Boolean);
+    const parts = t.split("|").map(x => x.trim().toLowerCase()).filter(Boolean);
+    return parts.some(p => keys.indexOf(p) !== -1 || keys.some(k => p.endsWith(" " + k) || p === k));
   }
   // Cell 73: duplicate reg_id list with exact names (never merged).
   function timFix23DupRegList23(roster) {
@@ -27124,7 +27169,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // exact numbers + names + groups; no silent merge, entry/results/
     // quiz/messages/announcements/attendance fail closed server-side
     // (SQL #36) until the owner resolves which student owns the number.
-    let dupPanel23 = "";
+    let dupPanel23 = ""; let _roster60 = []; try { _roster60 = (typeof timAttRoster === "function" && timAttRoster().students) || (state && state.students) || []; } catch (e) {}
     if ((isSA || isAdmin) && typeof timFix23DupRegList23 === "function") {
       try {
         let _roster23 = [];
@@ -27155,6 +27200,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </div>
           <p id="tim-gu-list-status" class="hidden text-xs font-bold p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800"></p>
           ${dupPanel23}
+          ${(isSA || isAdmin) && typeof timBundle60ClosedPanel60 === "function" ? timBundle60ClosedPanel60(_roster60) : ""}
           <form id="tim-gu-promote-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
             <div class="sm:col-span-2">
               <h3 class="font-extrabold text-[#5B63F6]">✏️ إدارة حساب — تغيير الدور أو رقم القيد</h3>
@@ -38616,7 +38662,7 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
               const sp = sf.length ? Math.round((sd / sf.length) * 100) : 0;
               return `
                 <button data-bv-sub="${escapeHtml(s.name)}" type="button" class="text-right p-2.5 rounded-xl border-2 transition ${vaultUi.subject === s.name ? 'border-rose-600 bg-rose-50/70' : 'border-slate-200 bg-white'}" style="border-right:4px solid ${escapeHtml(s.color)}">
-                  <div class="flex justify-between gap-1"><span class="font-extrabold text-xs text-[#5B63F6] truncate">${escapeHtml(s.name)}</span><span class="text-[10px] font-en font-bold bg-slate-100 px-1.5 rounded">${sf.length}</span></div>
+                  <div class="flex justify-between gap-1"><span class="font-extrabold text-xs text-[#5B63F6] tim-name-full">${escapeHtml(s.name)}</span><span class="text-[10px] font-en font-bold bg-slate-100 px-1.5 rounded">${sf.length}</span></div>
                   <div class="w-full bg-slate-200 h-1.5 rounded-full mt-1.5 overflow-hidden"><div class="h-1.5 rounded-full" style="width:${sp}%;background:${escapeHtml(s.color)}"></div></div>
                 </button>
               `;
@@ -41560,7 +41606,7 @@ async function timCodesPollCheck() {
         ${sts.map(st => `
           <div class="flex items-center justify-between gap-2 p-2">
             <div class="min-w-0">
-              <div class="text-[11px] font-bold text-slate-700 truncate">${esc(st.name)}</div>
+              <div class="text-[12px] font-bold text-slate-800 tim-name-full">${esc(st.name)}</div>
               <div class="text-[10px] text-slate-400 font-en">${st.id ? "ID: " + esc(st.id) : "بدون رقم قيد"} • ${esc(st.gender)}</div>
             </div>
             <button data-timatt-del-student="${esc(st.key)}" type="button" class="shrink-0 text-[11px] font-bold text-rose-600 hover:underline">حذف</button>
@@ -41665,7 +41711,7 @@ async function timCodesPollCheck() {
                 return `
                 <div class="flex items-center justify-between gap-2 p-2 ${mk === 'P' ? 'bg-emerald-50' : mk === 'A' ? 'bg-rose-50' : 'bg-white'}">
                   <div class="min-w-0 flex-1">
-                    ${(typeof timAttPropAllowed52 === "function" && timAttPropAllowed52()) ? `<button data-timatt-student-details53="${esc(st.key)}" type="button" class="block w-full text-right min-h-[44px] py-1"><span class="block text-xs font-bold text-[#5B63F6] underline decoration-dotted truncate">${esc(st.name)}</span><span class="block text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)} • اضغط للتفاصيل</span></button>` : `<div class="text-xs font-bold text-slate-700 truncate">${esc(st.name)}</div><div class="text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)}</div>`}
+                    ${(typeof timAttPropAllowed52 === "function" && timAttPropAllowed52()) ? `<button data-timatt-student-details53="${esc(st.key)}" type="button" class="block w-full text-right min-h-[44px] py-1"><span class="block text-[13px] font-extrabold text-[#5B63F6] underline decoration-dotted tim-name-full">${esc(st.name)}</span><span class="block text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)} • اضغط للتفاصيل</span></button>` : `<div class="text-[13px] font-bold text-slate-800 tim-name-full">${esc(st.name)}</div><div class="text-[10px] text-slate-400">${st.id ? '<span class="font-en">ID: ' + esc(st.id) + '</span> • ' : ''}${esc(st.gender)}</div>`}
                   </div>
                   <div class="flex gap-1.5 shrink-0 items-center">
                     ${(typeof timAttPropAllowed52 === "function" && timAttPropAllowed52()) ? `<button data-timatt-student-details53="${esc(st.key)}" type="button" class="px-3 min-h-[44px] rounded-lg text-[11px] font-extrabold bg-indigo-50 border border-indigo-300 text-[#5B63F6]">👤 التفاصيل</button>` : ""}
@@ -43226,7 +43272,7 @@ async function timCodesPollCheck() {
       ${list.map(r => `
         <button data-timatt-student-details53="${esc(r.key)}" type="button" class="w-full text-right flex flex-wrap items-center gap-2 p-2.5 min-h-[44px] hover:bg-indigo-50/50">
           <span class="min-w-0 flex-1">
-            <span class="block text-xs font-bold text-slate-700 truncate">${esc(r.name)}</span>
+            <span class="block text-[13px] font-extrabold text-slate-800 tim-name-full">${esc(r.name)}</span>
             <span class="block text-[10px] text-slate-400"><span class="font-en" dir="ltr">${esc(r.reg_id || "—")}</span> • المجموعة ${esc(String(r.group == null ? "—" : r.group))} • ${esc(r.gender || "")}</span>
             ${(typeof ui !== "undefined" && ui && ui.role === "Representative") ? "" : `<span class="block text-[10px] ${r.linkedEmail ? "text-emerald-700" : "text-slate-400"}">${r.linkedEmail ? "🔗 مرتبط بإيميل Google: " + esc(r.linkedEmail) : "— حساب Google غير مرتبط بعد"}</span>`}
           </span>
