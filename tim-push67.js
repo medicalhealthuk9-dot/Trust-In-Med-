@@ -34,5 +34,18 @@ function mount(){
   document.body.appendChild(btn);
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
-window.__timPush67={enable:enable};
+async function notify(title,body){
+  var b=window.__tim68Bridge||window.__tim66Bridge;
+  var code='';try{code=(b&&b.actorCode&&b.actorCode())||(b&&b.code&&b.code())||'';}catch(e){}
+  if(!code)return{ok:false,error:'no_code'};
+  try{var r=await fetch('/api/push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code,title:title,body:body,url:'./'})});
+  return await r.json();}catch(e){return{ok:false,error:'network'};}
+}
+var lastNotify='';
+try{new MutationObserver(function(){
+  var t=(document.body&&document.body.innerText)||'';
+  var m=t.match(/(نُشر التعميم|تم نشر التعميم|حُفظت \d+ نتيجة|نُشرت المحاضرة|تم رفع المحاضرة)[^\n]{0,80}/);
+  if(m&&m[0]!==lastNotify){lastNotify=m[0];notify('Trust in Med',m[0]);}
+}).observe(document.documentElement,{childList:true,subtree:true,characterData:true});}catch(e){}
+window.__timPush67={enable:enable,notify:notify};
 })();
