@@ -20,7 +20,7 @@ module.exports = async (req, res) => {
   const data = await rpc.json().catch(() => null);
   if (!data || !data.ok) return res.status(403).json({ ok: false, error: (data && data.error) || 'forbidden' });
   webpush.setVapidDetails(subject, pub, priv);
-  const payload = JSON.stringify({ title: String(body.title || 'Trust in Med').slice(0, 120), body: String(body.body || 'لديك تحديث جديد').slice(0, 300), url: String(body.url || './').slice(0, 300) });
+  const payload = JSON.stringify({ title: String(body.title || 'Trust in Med').slice(0, 120), body: String(body.body || 'لديك تحديث جديد').slice(0, 300), url: (/^\/(?!\/)|^\.\//.test(String(body.url||'./'))?String(body.url).slice(0,300):'./') });
   let sent = 0, failed = 0;
   await Promise.all((data.items || []).slice(0, 500).map(async (s) => {
     try { await webpush.sendNotification(s.subscription, payload); sent++; } catch (e) { failed++; }

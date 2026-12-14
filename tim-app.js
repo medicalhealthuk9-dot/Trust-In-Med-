@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "1cd02669cd0c";
+  const TIM_BUILD_ID = "6a09313e6c0e";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -4074,7 +4074,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="ms-tab-theo" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabCls(tab === "theo")}">📖 تنسيق الجدول النظري</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          ${canEditSchedule() && ui.role !== "Representative" ? `
+          ${canEditSchedule() ? `
           <button id="ms-delete-schedule-btn" type="button" class="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
             <span>🗑️ حذف الجدول</span>
           </button>` : ''}
@@ -4169,7 +4169,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <i data-lucide="table-2" class="w-5 h-5 text-[#0EA5A4]"></i>
           <span>تنسيق الجدول النظري – Theoretical Schedule</span>
         </h2>
-        <p class="text-[11.5px] text-slate-500">محاضرات النظري لنطاقك فقط (المندوب يرى نظري جنسه وحده) — اضغط على أي خانة لإضافة محاضرة أو تعديلها. تُحفظ في نفس بيانات التطبيق وتُبثّ للطلاب عند الضغط على «نشر الجدول للطلاب».</p>
+        <p class="text-[11.5px] text-slate-500">محاضرات النظري — صلاحية الجدول كاملة للأدمن والمندوب (نشر وتنسيق وحذف كل النطاقات) — اضغط على أي خانة لإضافة محاضرة أو تعديلها. تُحفظ في نفس بيانات التطبيق وتُبثّ للطلاب عند الضغط على «نشر الجدول للطلاب».</p>
       </div>
       ${groupsHtml}
     `;
@@ -6345,10 +6345,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // from the publish window (his button there). The whole-schedule
     // delete stays Admin / Super Admin only, even if this modal is
     // reached any other way.
-    if (typeof ui !== "undefined" && ui && ui.role === "Representative") {
-      showToast("حذف الجدول بالكامل للأدمن والسوبر أدمن فقط — لإلغاء نشر مجموعة واحدة، افتح نافذة «نشر الجدول للطلاب» وألغِ نشر نطاقها.", "error");
-      return;
-    }
+    /* Bundle113 owner: schedule delete = Admin+Rep full. */
     openModal("🗑️ حذف الجدول", `
       <div class="space-y-3">
         <p class="text-xs font-bold text-rose-700 leading-relaxed">سيتم حذف جميع محاضرات الجدول (العملي والنظري) فقط — سجل التقرير والأعداد المحفوظة لن تتأثر إطلاقاً</p>
@@ -35185,7 +35182,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       state.meta.defaultDurationMins = sc.defaultDurationMins;
       saveState();
       logAudit("SETTINGS_SCHEDULE", "تعديل مدة المحاضرة إلى " + sc.defaultDurationMins + " دقيقة");
-      saveExtState(); renderApp(); showToast("تم حفظ إعدادات الجداول وتطبيقها على المحرك على هذا الجهاز فقط.", "success");
+      saveExtState(); renderApp(); showToast("حُفظت إعدادات الجداول على هذا الجهاز فقط — بعضها تفضيلات محفوظة لا تُغيّر المحرك بعد.", "warning");
     });
 
     document.querySelectorAll("[data-toggle-prac-grp]").forEach(b => b.addEventListener("click", () => {
@@ -40180,7 +40177,7 @@ drop policy if exists "Public write vault" on public.tim_vault_files;
       if (ui.role !== "Super Admin") { showToast("للسوبر أدمن فقط", "error"); return; }
       openModal("كود SQL لتخزين ملفات الدفعة في Supabase", `<textarea id="bv-sql-ta" readonly rows="9" dir="ltr" class="w-full text-[10.5px] font-mono p-2.5 rounded-xl bg-slate-900 text-emerald-300">${escapeHtml(VAULT_CLOUD_SQL)}</textarea>`, () => {
         const ta = document.getElementById("bv-sql-ta");
-        if (ta) { ta.select(); try { navigator.clipboard.writeText(VAULT_CLOUD_SQL); } catch (e) { document.execCommand("copy"); } showToast("تم نسخ كود SQL.", "success"); }
+        if (ta) { ta.select(); Promise.resolve(navigator.clipboard&&navigator.clipboard.writeText(VAULT_CLOUD_SQL)).then(()=>showToast("تم نسخ كود SQL.", "success")).catch(()=>{try{document.execCommand("copy");showToast("تم نسخ كود SQL.", "success");}catch(e){showToast("تعذّر النسخ — انسخ يدويًا.", "error");}}); }
       }, "نسخ الكود");
     });
 
@@ -43951,7 +43948,7 @@ async function timCodesPollCheck() {
       // (which carries the catalogs) only — it must never silently
       // re-publish schedule scopes.
       try { p = timPublishAllToCloud(code, "report-only"); } catch (e) { p = Promise.reject(e); }
-      Promise.resolve(p).catch(() => { /* silent by design */ });
+      Promise.resolve(p).catch(() => { try{showToast('حُفظ على هذا الجهاز فقط — تعذّر النشر للسحابة، اضغط «نشر» وأنت متصل.','warning');}catch(e){} });
       return true;
     } catch (e) { return false; }
   }

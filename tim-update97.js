@@ -57,7 +57,7 @@ function verify97(){
   var now=currentBuild();
   if(target&&now===target&&now!==from)toast97('✅ تم تحديث التطبيق إلى أحدث نسخة — الميزات الجديدة جاهزة.');
   else if(target&&now&&now!==target)toast97('⚠️ التحديث لم يصل بعد — اضغط «تحديث التطبيق» مرة أخرى وأنت متصل بالإنترنت.');
-  else toast97('✅ تم تحديث التطبيق — هذه أحدث نسخة.');
+  else if(target&&now===target)toast97('✅ تم تحديث التطبيق — هذه أحدث نسخة.'); else toast97('⚠️ تعذّر التحقق من النسخة — تأكد من الاتصال واضغط «تحديث التطبيق» مرة أخرى.');
  }catch(e){}
 }
 function mount97(){

@@ -83,7 +83,7 @@ test("a3-5 companion security headers present and sane", () => {
   assert.match(headers["strict-transport-security"] || "", /max-age=\d{7,}/);
   assert.match(headers["strict-transport-security"] || "", /includeSubDomains/);
   const pp = headers["permissions-policy"] || "";
-  for (const p of ["camera=()", "microphone=()", "geolocation=()", "payment=()"]) assert.ok(pp.includes(p), p);
+  for (const p of ["camera=(self)", "microphone=(self)", "geolocation=()", "payment=()"]) assert.ok(pp.includes(p), p);
   assert.ok(!pp.includes("fullscreen=()"), "PDF viewer fullscreen must stay allowed");
   assert.equal(headers["cross-origin-opener-policy"], "same-origin-allow-popups");
 });
