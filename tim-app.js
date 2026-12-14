@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "6a09313e6c0e";
+  const TIM_BUILD_ID = "70a05c185e42";
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -4041,7 +4041,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (typeof ui === "undefined" || !ui || ui.role !== "Representative") return "";
     return `
       <div class="rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-4 mb-3 space-y-2">
-        <div class="text-sm font-extrabold text-emerald-800">🤝 بوابة المندوب — ماذا تفعل هنا؟</div>
+        <div class="text-sm font-extrabold text-emerald-800">🤝 بوابة المندوب/المندوبة — ماذا تفعل هنا؟</div>
         <p class="text-xs text-emerald-900 leading-relaxed">أنت داخل بحساب المندوب (Google). كل ما تنشره أو ترفعه يظهر للطلاب عند فتحهم بوابتهم، وكل حذف أو إلغاء نشر يُتحقَّق منه من السحابة قبل أن نخبرك أنه تم.</p>
         <ul class="text-xs text-emerald-900 leading-relaxed list-disc ps-5 space-y-1">
           <li><strong>📣 نشر الجدول والتقرير:</strong> زر «نشر الجدول للطلاب» أعلاه — ينشر الجدول والتقرير معاً لكل الطلاب والدكاترة، ويمكنك إلغاء نشر أي مجموعة من النافذة نفسها.</li>
@@ -16675,7 +16675,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _scope19 = _hasScopeFn19 ? timFix19MyRepScope19() : null;
       if (_scope19 === "") return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
-      <h3 class="text-sm font-extrabold text-emerald-700">🤝 لوحة المندوب</h3>
+      <h3 class="text-sm font-extrabold text-emerald-700">🤝 لوحة المندوب/المندوبة</h3>
       ${timFix19RepScopeBanner19()}
     </div>`;
       let items = [];
@@ -16689,7 +16689,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _scopeLabel19 = (_scope19 && typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(_scope19) : "";
       return `
     <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 space-y-3">
-      <h3 class="text-sm font-extrabold text-emerald-700">🤝 لوحة المندوب</h3>
+      <h3 class="text-sm font-extrabold text-emerald-700">🤝 لوحة المندوب/المندوبة</h3>
       ${_scopeLabel19 ? `<p class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">نطاقك: ${escapeHtml(_scopeLabel19)} — الأرقام أدناه لجنّسك فقط.</p>` : ""}
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <div class="rounded-xl border border-slate-200 bg-white p-2.5 text-center"><div class="text-[11px] text-slate-500">محاضرات نشرتها</div><div class="text-xl font-extrabold text-[#5B63F6] font-en">${st.myUploads}</div></div>
@@ -28235,6 +28235,16 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div class="sm:col-span-2 flex flex-wrap justify-end items-center gap-2"><span id="tim-gu-add-admin-msg" class="text-[11px] font-bold text-slate-400"></span>
             <button type="submit" class="bg-[#5B63F6] hover:bg-[#7C83FD] text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">🛡️ إضافة مشرف</button></div>
           </form>
+          <form id="tim-gu-add-manduba-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
+            <div class="sm:col-span-2"><h3 class="font-extrabold text-rose-600">🤝 إضافة مندوبة البنات بالإيميل — صلاحية المندوبة</h3>
+            <p class="text-[11px] text-slate-500 mt-0.5">للمشرف العام والأدمن والمندوب: المندوبة لها <strong>نفس صلاحيات المندوب كاملة</strong> (نشر الجدول وتنسيقه وحذفه، التعاميم، المحاضرات، الحضور، النتائج، شؤون الطلاب) لكن لشؤون <strong>البنات فقط: نظري A + عملي 1–9</strong>. مقعد واحد فقط للمندوبة، وتدخل بإيميل Google المعيّن هنا. لا إعدادات ولا كليات ولا سوبر أدمن.</p></div>
+            <div><label class="font-extrabold text-rose-600 block mb-1">إيميل Google للمندوبة *</label>
+            <input id="tim-gu-add-manduba-email" type="email" dir="ltr" required placeholder="name@gmail.com" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en text-sm" /></div>
+            <div><label class="font-extrabold text-rose-600 block mb-1">اسم المندوبة *</label>
+            <input id="tim-gu-add-manduba-name" type="text" required placeholder="اسم المندوبة" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white text-sm" /></div>
+            <div class="sm:col-span-2 flex flex-wrap justify-end items-center gap-2"><span id="tim-gu-add-manduba-msg" class="text-[11px] font-bold text-slate-400"></span>
+            <button type="submit" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold px-6 py-2.5 rounded-xl shadow-md">🤝 إضافة المندوبة</button></div>
+          </form>
           <form id="tim-gu-add-student-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
             <div class="sm:col-span-2">
               <h3 class="font-extrabold text-[#5B63F6]">➕ إضافة طالب جديد</h3>
@@ -28298,7 +28308,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div class="tim-gloss-card rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div class="min-w-0">
                 <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
-                <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.role === "Representative" ? " • " + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(u.repScope || "") : (u.repScope || "بلا نطاق")) : ""}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
+                <div class="text-slate-700 font-bold mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(u.role === "Representative" && u.repScope === "girls" ? "مندوبة" : (roleLabel[u.role] || u.role))}${u.role === "Representative" ? " • " + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(u.repScope || "") : (u.repScope || "بلا نطاق")) : ""}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""} ${isNew(u) ? '<span class="text-emerald-700 font-extrabold">• 🆕 جديد</span>' : ""}</div>
                 <div class="text-slate-600 mt-0.5">رقم القيد: <span class="font-en font-bold" dir="ltr">${escapeHtml(String(_linkVisible96 ? (u.linkedStudentId || "—") : "—"))}</span> • المجموعة: ${escapeHtml(_linkVisible96 ? groupTxt : "—")}</div>
                 <div class="text-slate-500 mt-0.5">أول دخول: ${escapeHtml(timGoogleFmtDate(u.firstSeen))} • آخر دخول: ${escapeHtml(timGoogleFmtDate(u.lastSeen))}</div>
                 ${u.codeChangedAt && isSA ? `<div class="text-amber-700 font-bold mt-0.5">🔑 غيّر رمزه — ${escapeHtml(timGoogleFmtDate(u.codeChangedAt))}</div>` : ""}
@@ -29113,6 +29123,30 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       showToast("✅ أُضيف المشرف " + name98 + " بصلاحية أدمن.", "success");
       renderApp();
     });
+    const addMandubaForm114 = document.getElementById("tim-gu-add-manduba-form");
+    if (addMandubaForm114) addMandubaForm114.addEventListener("submit", async e => {
+      e.preventDefault();
+      const msg114 = document.getElementById("tim-gu-add-manduba-msg");
+      const setMsg114 = t => { if (msg114) msg114.textContent = t; };
+      if (["Super Admin", "Admin", "Representative"].indexOf(ui.role) === -1) { showToast("إضافة المندوبة للمشرف العام والأدمن والمندوب فقط.", "error"); return; }
+      const email114 = timGoogleNormEmail(document.getElementById("tim-gu-add-manduba-email").value);
+      const name114 = (document.getElementById("tim-gu-add-manduba-name").value || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email114)) { showToast("أدخل إيميل Google صحيحاً للمندوبة.", "error"); return; }
+      if (!name114) { showToast("أدخل اسم المندوبة.", "error"); return; }
+      const prev114 = timGoogleLoadUsers().find(x => timGoogleNormEmail(x.email) === email114);
+      if (prev114 && ["Admin", "Doctor", "Super Admin"].indexOf(prev114.role || "") !== -1) { showToast("هذا الحساب له دور قائم (" + prev114.role + ") — لا يُحوَّل إلى مندوبة من هنا.", "error"); return; }
+      if (prev114 && prev114.role === "Representative" && prev114.repScope === "boys") { showToast("هذا الحساب مندوب العيال — لا يُنقل لمقعد المندوبة من هنا.", "error"); return; }
+      const seat114 = timGoogleLoadUsers().find(x => x.role === "Representative" && x.repScope === "girls" && x.active !== false && timGoogleNormEmail(x.email) !== email114);
+      if (seat114) { showToast("مقعد المندوبة مشغول بـ " + (seat114.name || seat114.email) + " — مقعد واحد فقط؛ أوقفها أو غيّر دورها أولاً.", "error"); setMsg114("المقعد مشغول — مندوبة واحدة فقط."); return; }
+      if (!window.confirm("إضافة " + name114 + " (" + email114 + ") مندوبة للبنات (نظري A + عملي 1–9) بنفس صلاحيات المندوب؟")) return;
+      setMsg114("جارٍ الحفظ في السحابة…");
+      const saved114 = await timGoogleAdminSaveUser({ email: email114, name: name114, role: "Representative", subject: "", linkedStudentId: (prev114 && prev114.linkedStudentId) || "", group: (prev114 && prev114.group) || "", active: true, jobNumber: "", doctorType: "", pracGroup: "", theoGroups: "", repScope: "girls" });
+      if (!saved114.ok) { setMsg114("لم يُحفظ — " + timGoogleAdminRpcErrorText(saved114.error)); showToast("تعذّرت إضافة المندوبة — " + timGoogleAdminRpcErrorText(saved114.error), "error"); return; }
+      try { if (typeof logAudit === "function") logAudit("ADD_MANDUBA114", email114 + " بواسطة " + ui.role); } catch (e2) {}
+      setMsg114("✅ أُضيفت المندوبة " + name114 + " — " + email114 + " (تم التحقق من السحابة)");
+      showToast("✅ أُضيفت المندوبة " + name114 + " بصلاحيات المندوب كاملة للبنات (نظري A + عملي 1–9).", "success");
+      renderApp();
+    });
     const addForm = document.getElementById("tim-gu-add-student-form");
     if (addForm) addForm.addEventListener("submit", async e => {
       e.preventDefault();
@@ -29303,7 +29337,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
               <div>
                 <div class="font-extrabold text-[#5B63F6] font-en" dir="ltr">${escapeHtml(u.email)}</div>
-                <div class="text-slate-600 mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(roleLabel[u.role] || u.role)}${u.role === "Representative" ? " • " + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(u.repScope || "") : (u.repScope || "بلا نطاق")) : ""}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""}</div>
+                <div class="text-slate-600 mt-0.5">${escapeHtml(u.name || "—")} • ${escapeHtml(u.role === "Representative" && u.repScope === "girls" ? "مندوبة" : (roleLabel[u.role] || u.role))}${u.role === "Representative" ? " • " + escapeHtml((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(u.repScope || "") : (u.repScope || "بلا نطاق")) : ""}${u.subject ? " • مادة: " + escapeHtml(u.subject) : ""}${u.role === "Doctor" && u.jobNumber ? " • رقم الوظيفة: <span class=\"font-en font-bold\" dir=\"ltr\">" + escapeHtml(String(u.jobNumber)) + "</span>" : ""}${u.role === "Doctor" && u.doctorType ? " • " + (u.doctorType === "theo" ? "دكتور نظري" : "دكتور عملي") : ""}${u.role === "Doctor" && u.pracGroup ? " • " + escapeHtml(timDoctorPracGroupsLabel(u.pracGroup)) : ""}${u.role === "Doctor" && u.theoGroups ? " • " + escapeHtml(timDoctorTheoGroupsLabel(u.theoGroups)) : ""} ${u.active === false ? "• ⛔ موقوف" : ""}</div>
               </div>
               <div class="flex items-center gap-1.5">
                 <button data-google-toggle="${escapeHtml(u.email)}" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold">${u.active === false ? "تفعيل" : "إيقاف"}</button>
@@ -54565,7 +54599,7 @@ async function timCodesPollCheck() {
     try { if (typeof timA4BannerRender === "function") timA4BannerRender(); } catch (e) {} // BUNDLE A4 rotation reminder
 
     applyGlobalSettingsToDom();
-    const roleLabels = { "Super Admin": "المشرف الأعلى", Admin: "مسؤول النظام", Doctor: "دكتور", Representative: "المندوب", Student: "طالب (قراءة)" };
+    const roleLabels = { "Super Admin": "المشرف الأعلى", Admin: "مسؤول النظام", Doctor: "دكتور", Representative: (typeof timFix19MyRepScope19 === "function" && timFix19MyRepScope19() === "girls") ? "المندوبة" : "المندوب", Student: "طالب (قراءة)" };
     const roleTxt = document.getElementById("header-role-text");
     if (roleTxt) roleTxt.textContent = roleLabels[ui.role] || ui.role;
     // FIX 2026-12-07 (role bug): scope the sidebar on EVERY render.
