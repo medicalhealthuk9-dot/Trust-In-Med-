@@ -6,12 +6,28 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "33dacf7b7dd7";
+  const TIM_BUILD_ID = "9f24db848fd1";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
   // successful update (footer old, banner never cleared).
   function timCurrentBuild116(){try{var m=document.querySelector('meta[name="tim-build"]');var v=m&&m.getAttribute('content');if(v&&/^[0-9a-f]{12}$/.test(v))return v;}catch(e){}return TIM_BUILD_ID;}
+  // Bundle127 delivery: ONE reg-id + proof resolver for every student
+  // channel (schedule/lecture/announcement/attendance/results). A linked
+  // Google student may have no studentProfile yet; a restored enter-once
+  // student holds a device token, not the personal code. Server SQL96
+  // accepts that token ONLY when linked to exactly this reg_id.
+  function tim127MyRegId(){
+    try{var prof=(typeof extState!=="undefined"&&extState&&extState.studentProfile)?extState.studentProfile:{};if(prof.studentId)return String(prof.studentId);}catch(e){}
+    try{var lg=(typeof timLinkedStudentGroups==="function")?timLinkedStudentGroups():null;if(lg&&lg.regId)return String(lg.regId);}catch(e){}
+    try{var gs=JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY)||"null");if(gs&&gs.linked_student_id)return String(gs.linked_student_id);}catch(e){}
+    return "";
+  }
+  function tim127MyProof(){
+    try{if(window.__timStudentPersonalCode)return String(window.__timStudentPersonalCode);}catch(e){}
+    try{var rec=(typeof timFix23DeviceLoad23==="function")?timFix23DeviceLoad23():null;if(rec&&rec.token)return String(rec.token);}catch(e){}
+    return null;
+  }
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -4865,7 +4881,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // the code-proven reader tim_get_my_schedule (same shape as
       // timMyAttLoad): his personal code, kept in memory for this
       // session, proves the reg_id is his. No shared code involved.
-      const _pc = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : "";
+      const _pc = (typeof tim127MyProof==="function"?tim127MyProof():null) || ""; //127 device-token proof too
       if (_pc) {
         const rm = await timWithTimeout(supabaseClient.rpc("tim_get_my_schedule", { p_reg_id: regId, p_code: _pc }), 8000);
         if (rm && !rm.__timTimeout && !rm.error && rm.data) {
@@ -10061,9 +10077,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // lists through the student-scoped RPC instead — the Google JWT
       // or his personal code proves the reg_id, and the server filters
       // to his own groups. Anything else keeps the locked answer.
-      const _profB = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
-      const _regB = _profB && _profB.studentId ? String(_profB.studentId) : "";
-      const _pcB = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
+      const _regB = (typeof tim127MyRegId==="function"?tim127MyRegId():"") || ((typeof extState!=="undefined"&&extState&&extState.studentProfile&&extState.studentProfile.studentId)?String(extState.studentProfile.studentId):""); //127
+      const _pcB = (typeof tim127MyProof==="function"?tim127MyProof():null); //127 device-token proof too
       if (_regB) {
         const _resB = await timLfRpc("tim_list_my_lecture_files", { p_reg_id: _regB, p_code: _pcB }, 8000);
         if (_resB.ok && Array.isArray(_resB.data)) return { ok: true, items: timLfNormalize(_resB.data) };
@@ -10967,8 +10982,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   async function timAnnFetchMy84() {
     try {
       if (typeof timAnnRpc84 !== "function") return timAnn84State.items;
-      const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
-      const regId = prof.studentId ? String(prof.studentId) : "";
+      const regId = (typeof tim127MyRegId==="function"?tim127MyRegId():"") || ((typeof extState!=="undefined"&&extState&&extState.studentProfile&&extState.studentProfile.studentId)?String(extState.studentProfile.studentId):""); //127
       if (!regId) return timAnn84State.items;
       const pc = (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null;
       const res = await timAnnRpc84("tim_list_my_announcements", { p_reg_id: regId, p_code: tim92AnnProof(pc) }, 12000);
@@ -30654,6 +30668,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // The lookup key is ALWAYS the student's own linked رقم القيد
   // (extState.studentProfile.studentId). No typed number, no list.
   async function timResultsLoadMine(regId) {
+    if (!regId) regId = (typeof tim127MyRegId==="function"?tim127MyRegId():""); //127
     const norm = (typeof timGoogleNormRegId === "function") ? timGoogleNormRegId(regId) : String(regId || "").trim();
     if (!norm) return { rows: [], cloudError: true };
     const variants = [norm];
@@ -30669,7 +30684,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // opens nothing any more. Direct SELECT stays only while the
       // SQL is not run yet.
       try {
-        const rr = await timWithTimeout(supabaseClient.rpc("tim_get_my_results", { p_reg_id: norm, p_code: (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null }), 6000);
+        const rr = await timWithTimeout(supabaseClient.rpc("tim_get_my_results", { p_reg_id: norm, p_code: (typeof tim127MyProof==="function"?tim127MyProof():null) }), 6000);
         if (rr && !rr.__timTimeout && !rr.error && Array.isArray(rr.data)) cloudRows = rr.data || [];
         else if (rr && rr.error && /PGRST202|Could not find the function/i.test((rr.error.message || "") + " " + (rr.error.code || ""))) {
           // PHASE 2 FIX 5 (student #24): the RPC is missing — the
@@ -43372,6 +43387,7 @@ async function timCodesPollCheck() {
   const timMyAttState = { data: null, kind: "", error: "", loading: false, regId: "", period19: "month" };
 
   async function timMyAttLoad(regId, force) {
+    if (!regId) regId = (typeof tim127MyRegId==="function"?tim127MyRegId():""); //127
     if (!regId) return { ok: false, kind: "empty" };
     if (timMyAttState.loading) return { ok: false, kind: "busy" };
     if (!force && timMyAttState.data && timMyAttState.regId === String(regId)) return { ok: true, data: timMyAttState.data };
@@ -43388,7 +43404,7 @@ async function timCodesPollCheck() {
       // to the caller — proof is the Google JWT (linked email) or the
       // personal code kept in memory for this session. A reg_id alone
       // opens nobody's attendance any more.
-      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId), p_code: (typeof window !== "undefined" && window.__timStudentPersonalCode) ? String(window.__timStudentPersonalCode) : null }), 8000);
+      const r = await timWithTimeout(supabaseClient.rpc("tim_get_my_attendance", { p_reg_id: String(regId), p_code: (typeof tim127MyProof==="function"?tim127MyProof():null) }), 8000);
       timMyAttState.loading = false;
       if (!r || r.__timTimeout) { timMyAttState.kind = "offline"; timMyAttState.error = "انتهت مهلة الاتصال بالسحابة."; try { const _snap = (typeof timOfflineLoadAtt === "function") ? timOfflineLoadAtt(String(regId)) : null; if (_snap && _snap.data) { timMyAttState.data = _snap.data; timMyAttState.offlineSnapshot = true; } } catch (e2) {} return { ok: false, kind: "offline", error: timMyAttState.error }; }
       if (r.error) {
