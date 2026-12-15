@@ -23,9 +23,13 @@ test('auth-required is honest, never fake empty announcements',()=>{
   assert.match(walk,/سجّل دخولك كطالب مربوط برقم القيد/);
 });
 test('push trigger matches real announcement success toast',()=>{
-  assert.match(push,/تم إرسال التعميم/);
+  // Bundle128: direct scoped hook after cloud-verified announcement,
+  // replacing the toast-text observer that broadcast to ALL.
+  const app=fs.readFileSync('tim-app.js','utf8');
+  assert.ok(app.includes('tim128Notify("📢 تعميم جديد",title,[scope])'));
+  assert.ok(!push.includes('MutationObserver'));
 });
 test('bundle92 assets versioned',()=>{
   assert.match(idx,/tim-walk84\.js\?v=107/);
-  assert.match(idx,/tim-push67\.js\?v=94/);
+  assert.match(idx,/tim-push67\.js\?v=128/);
 });

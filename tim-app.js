@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "9f24db848fd1";
+  const TIM_BUILD_ID = "f684a075ffb6";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
@@ -4194,6 +4194,11 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     await timPublishAllToCloud(typeof timGetAnySessionCode==="function"?timGetAnySessionCode():null,scope);
     try{ if(window.__timPush67&&window.__timPush67.notify) await window.__timPush67.notify("📅 جدول جديد",msg||"نُشر جدول مجموعتك — افتح التطبيق لرؤيته.",scope==="all"?"ALL":scope.toUpperCase()); }catch(e){}
   }
+  // Bundle128 scoped push: fire-and-forget AFTER cloud-verified
+  // success only; unknown scope = no push (fail closed, no leak).
+  function tim128Notify(title,body,scopes){
+    try{ if(window.__timPush67&&window.__timPush67.notifyScopes) window.__timPush67.notifyScopes(title,body,scopes).catch(function(){}); }catch(e){}
+  }
   function timS117Bind(){
     document.querySelectorAll("[data-s117-day]").forEach(b=>b.addEventListener("click",()=>{ui.s117Day=b.getAttribute("data-s117-day"); const v=timS115State(); v.day=ui.s117Day; renderApp();}));
     const dy=document.getElementById("s115-day"); if(dy)dy.addEventListener("change",()=>{ui.s117Day=dy.value;timS115State().day=dy.value;renderApp();});
@@ -7858,6 +7863,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       (async () => {
         try {
           await timPublishAllToCloud(code, scope);
+          typeof tim128Notify==="function"&&tim128Notify("📅 جدول جديد","نُشر جدول مجموعتك — افتح التطبيق لرؤيته.",[scope==="all"?"ALL":scope]);
           closeViaHist();
           const _bm = (typeof window !== "undefined" && window.__timFix3BundleMissing) ? " (ملاحظة: النشر الذري غير مفعّل بعد — شغّل ملف tim_publish_schedule_bundle.sql في Supabase؛ تم النشر بالنظام القديم نطاقاً نطاقاً.)" : " — نُشرت كل النطاقات دفعة واحدة وتم التحقق من السحابة.";
           // PHASE 2 FIX 11 (S2): the toast names the scope that was
@@ -10552,7 +10558,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (!quiet) {
         const _vid = res.id || (res.data && res.data.id) || "";
         const _vok = _vid ? await timLfVerifyInCloud([_vid]) : false;
-        if (_vok) showToast("✅ تم رفع الملف إلى السحابة — تأكدنا من ظهوره في السحابة.", "success");
+        if (_vok) { showToast("✅ تم رفع الملف إلى السحابة — تأكدنا من ظهوره في السحابة.", "success");
+          typeof tim128Notify==="function"&&tim128Notify("📚 محاضرة جديدة",((meta&&meta.subject)?meta.subject+" — ":"")+((meta&&meta.title)||"محاضرة جديدة")+" وصلت لمجموعتك.",(meta&&meta.targetGroups&&meta.targetGroups.length?meta.targetGroups:[meta&&meta.targetGroup])); }
         else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
       }
       timLfRefresh(true);
@@ -10684,7 +10691,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // only the first — a partial delivery must never toast ✅.
       const _vok = (_repOk.ids && _repOk.ids.length) ? await timLfVerifyInCloud(_repOk.ids) : false;
       _repOk.verified = _vok;
-      if (_vok) showToast("✅ تم رفع الملف إلى السحابة — تأكدنا من ظهوره في السحابة.", "success");
+      if (_vok) { showToast("✅ تم رفع الملف إلى السحابة — تأكدنا من ظهوره في السحابة.", "success");
+        typeof tim128Notify==="function"&&tim128Notify("📚 محاضرة جديدة",((m&&m.subject)?m.subject+" — ":"")+((m&&m.title)||"محاضرة جديدة")+" وصلت لمجموعتك.",groups); }
       else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
     }
     timLfRefresh(true);
@@ -12613,6 +12621,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           saveExtState();
         } catch (e) {}
         showToast("✅ تم استبدال الملف — الجديد ظهر للطلاب (تم التحقق) والقديم حُذف من السحابة (تم التحقق).", "success");
+        typeof tim128Notify==="function"&&tim128Notify("📚 محاضرة محدّثة",(meta.subject?meta.subject+" — ":"")+title+" — نسخة جديدة وصلت لمجموعتك.",labels);
       } else if (del.ok) {
         showToast("الملف الجديد منشور (تم التحقق)، لكن تعذّر التأكد من حذف القديم — افتح المكتبة وتأكد أن القديم اختفى، أو احذفه يدوياً.", "warning");
       } else {
@@ -14810,6 +14819,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           return { saved: true, published: false, count: n, error: "تعذّر تحديد نطاقات المسودة — افتح نافذة النشر وحدد النطاق يدوياً ثم انشر." };
         }
         await timPublishAllToCloud(code, _stagedScopes.length ? _stagedScopes : "report-only");
+        if (_stagedScopes.length) typeof tim128Notify==="function"&&tim128Notify("📅 جدول جديد","نُشر جدول مجموعتك — افتح التطبيق لرؤيته.",_stagedScopes);
         return { saved: true, published: true, count: n };
       } catch (e) {
         return { saved: true, published: false, count: n, error: (e && e.message) ? e.message : String(e) };
@@ -18289,7 +18299,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         <h2 class="text-lg font-extrabold text-[#5B63F6]">📢 التعاميم</h2>
         ${manage ? '<button id="tim-ann-compose84" type="button" class="px-4 py-2 rounded-xl bg-[#5B63F6] hover:bg-[#7C83FD] text-white text-xs font-bold">✉️ إرسال تعميم</button>' : ""}
       </div>
-      <p class="text-[11px] text-slate-500 leading-relaxed">تصل التعاميم إلى الطلاب والدكاترة حسب النطاق الذي يحدده المُرسل (كل المجموعات أو مجموعة واحدة)، وتظهر عند فتحهم صفحة التعاميم — لا يوجد إشعار فوري. تبقى ظاهرة حتى تنتهي المدة التي يحددها المُرسل ثم تُحذف تلقائياً. الحذف والانتهاء يصلان كل قارئ عند أول تحديث ناجح من السحابة (خلال 30 ثانية من فتح التطبيق).</p>
+      <p class="text-[11px] text-slate-500 leading-relaxed">تصل التعاميم إلى الطلاب والدكاترة حسب النطاق الذي يحدده المُرسل (كل المجموعات أو مجموعة واحدة)، ويصل إشعار فوري لمن فعّل الإشعارات من المستهدفين، وتظهر أيضًا في صفحة التعاميم. تبقى ظاهرة حتى تنتهي المدة التي يحددها المُرسل ثم تُحذف تلقائياً. الحذف والانتهاء يصلان كل قارئ عند أول تحديث ناجح من السحابة (خلال 30 ثانية من فتح التطبيق).</p>
       <div id="tim-bundle61-sched-wrap">${typeof timBundle61SchedHtml61 === "function" ? timBundle61SchedHtml61() : ""}</div>
       ${(() => { const _st81 = (typeof timFix23AnnStaleLabel23 === "function") ? timFix23AnnStaleLabel23(timAnn84State.loadedAtMs, (typeof navigator === "undefined" || navigator.onLine !== false)) : ""; return _st81 ? '<p class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">' + escapeHtml(_st81) + "</p>" : ""; })()}
       ${body}
@@ -18419,7 +18429,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         const _newId = String((repRes.data && repRes.data.id) || "");
         await timAnnFetch84(true);
         const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : false; // FIX 24 no id = unverified
-        if (_seen) showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". يراه الطلاب عند فتحهم التعاميم (لا يوجد إشعار فوري).", "success");
+        if (_seen) { showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". ويصل إشعار فوري لمن فعّل الإشعارات من الطلاب المستهدفين.", "success"); typeof tim128Notify==="function"&&tim128Notify("📢 تعميم جديد",title,[scope]); }
         else showToast("تم الإرسال لكن تعذّر التأكد من ظهوره في السحابة — افتح التعاميم من جهاز آخر للتأكد.", "warning");
         if (typeof timSndNoteOwnAction81 === "function") { try { timSndNoteOwnAction81(); } catch (e) {} }
         await timAnnFetch84(true);
@@ -18452,7 +18462,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const _newId = String((res.data && res.data.id) || "");
       await timAnnFetch84(true);
       const _seen = _newId ? timAnn84State.items.some(a => a.id === _newId) : false; // FIX 24 no id = unverified
-      if (_seen) showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". يراه الطلاب عند فتحهم التعاميم (لا يوجد إشعار فوري).", "success");
+      if (_seen) { showToast("✅ تم إرسال التعميم — تأكدنا من ظهوره في السحابة. يصل إلى: " + timFix3ScopeLabel(scope) + ". ويصل إشعار فوري لمن فعّل الإشعارات من الطلاب المستهدفين.", "success"); typeof tim128Notify==="function"&&tim128Notify("📢 تعميم جديد",title,[scope]); }
       else showToast("تم الإرسال لكن تعذّر التأكد من ظهوره في السحابة — افتح التعاميم من جهاز آخر للتأكد.", "warning");
       // The sender has obviously seen their own announcement:
       // stamp the §81 own-action suppression, refresh, and mark
@@ -23202,6 +23212,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const list = Array.isArray(scopes) ? scopes.filter(s => typeof s === "string" && !!s) : [];
     if (!list.length) throw new Error("لا يمكن تحديد نطاق النشر — المحاضرات المعتمدة بلا مجموعة مستهدفة معروفة؛ حدّد المجموعة أولاً ثم أعد الاعتماد.");
     await timPublishAllToCloud(code, list);
+    typeof tim128Notify==="function"&&tim128Notify("📅 جدول جديد","نُشر جدول مجموعتك — افتح التطبيق لرؤيته.",list);
     return { ok: true, scopes: list };
   }
 
@@ -30654,6 +30665,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         (cross ? " رفض الخادم " + cross + " صفاً من الجنس الآخر." : ""), true);
       try { logAudit("RESULTS_UPLOAD", "رفع نتائج «" + examName + "» — " + saved + " نتيجة لـ " + savedStu + " طالب" + (skipped ? " — تخطّى الخادم " + skipped : "") + (cross ? " — رفض جنس آخر " + cross : "") + (d.uploaded_by_name ? " — بواسطة: " + d.uploaded_by_name : "")); } catch (e) {}
       showToast("✓ حُفظت " + saved + " نتيجة في السحابة وتأكدنا منها." + (skipped || cross ? " (تخطّي/رفض: " + (skipped + cross) + ")" : ""), "success");
+      // Bundle128: push ONLY the students whose rows were saved.
+      try { var _regs128 = Array.from(new Set(dd.rows.map(r => String(r.reg_id || "")).filter(Boolean)));
+        if (_regs128.length && window.__timPush67) window.__timPush67.notify("🎓 نتيجتك ظهرت","ظهرت نتيجتك في «" + examName + "» — افتح التطبيق لرؤيتها وحدك.","REGS:" + _regs128.join(",")).catch(function(){}); } catch (e) {}
       timExamResultsPending = null;
       const prevEl = document.getElementById("tim-results-preview");
       if (prevEl) prevEl.innerHTML = "";
@@ -34902,7 +34916,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         // there before claiming success — a toast alone is not proof.
         const _ids = (_up.ids && _up.ids.length ? _up.ids : (_up.id ? [_up.id] : ((_up.data && _up.data.id) ? [_up.data.id] : [])));
         const _verified = _ids.length ? await timLfVerifyInCloud(_ids) : false;
-        if (_verified) showToast("✅ تم رفع المحاضرة إلى السحابة وتأكدنا من ظهورها لطلاب المجموعات المختارة.", "success");
+        if (_verified) { showToast("✅ تم رفع المحاضرة إلى السحابة وتأكدنا من ظهورها لطلاب المجموعات المختارة.", "success");
+          typeof tim128Notify==="function"&&tim128Notify("📚 محاضرة جديدة",(meta.subject ? meta.subject + " — " : "") + (meta.title || "محاضرة جديدة") + " وصلت لمجموعتك.",(meta.targetGroups && meta.targetGroups.length ? meta.targetGroups : [meta.targetGroup])); }
         else showToast("تم الرفع لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
       }
       else if (_isRepUpload) showToast("تعذّر الرفع إلى السحابة (" + timLfReasonText(_up) + ") — الملف محفوظ على هذا الجهاز فقط، وأعد المحاولة من زر «إعادة الرفع».", "warning");
@@ -39828,7 +39843,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             const _verified = _id ? await timLfVerifyInCloud([_id]) : false;
             if (pdfFileId && typeof timLfSetCloudStatus === "function") timLfSetCloudStatus(pdfFileId, "uploaded");
             renderApp();
-            if (_verified) showToast("✅ تم نشر محاضرة الغد ورفع ملفها إلى السحابة — تأكدنا من ظهوره لطلاب المجموعات المختارة.", "success");
+            if (_verified) { showToast("✅ تم نشر محاضرة الغد ورفع ملفها إلى السحابة — تأكدنا من ظهوره لطلاب المجموعات المختارة.", "success");
+              typeof tim128Notify==="function"&&tim128Notify("📚 محاضرة جديدة",subject+" — "+topic+" وصلت لمجموعتك.",String(_mgEncoded||"").split("|")); }
             else showToast("تم نشر الخطة ورفع الملف، لكن تعذّر التأكد من السحابة — افتح المكتبة من جهاز آخر للتأكد قبل إخبار الطلاب.", "warning");
           }
         } else {
@@ -54751,14 +54767,20 @@ async function timCodesPollCheck() {
     const _scrollView58 = ui.activeView;
     try { timAudit51CheckIdentity(); } catch (e) {} // FIX 51
     // BUNDLE 66 bridge: a11y prefs cloud sync (student own proof).
+    // Bundle128: bridge reg/proof = unified 127 resolver (linked
+    // Google w/o profile + restored device token included), plus the
+    // Supabase JWT so /api/push can prove a Google Rep/Admin sender.
+    var _tim128AuthToken = async function () { try { var _s = await supabaseClient.auth.getSession(); return (_s && _s.data && _s.data.session && _s.data.session.access_token) || ""; } catch (e) { return ""; } };
     try { window.__tim66Bridge = { rpc: timLfRpc,
       role: function () { return timB1Role(); },
-      reg: function () { var pr = timCProf(); return pr.studentId ? String(pr.studentId) : ""; },
-      code: function () { return window.__timStudentPersonalCode ? String(window.__timStudentPersonalCode) : ""; } }; } catch (e) {}
+      reg: function () { return tim127MyRegId(); },
+      code: function () { return tim127MyProof() || ""; },
+      authToken: _tim128AuthToken }; } catch (e) {}
     try { window.__tim68Bridge = { rpc: timLfRpc,
       role: function () { return timB1Role(); },
-      reg: function () { var pr = timCProf(); return pr.studentId ? String(pr.studentId) : ""; },
-      code: function () { return window.__timStudentPersonalCode ? String(window.__timStudentPersonalCode) : ""; },
+      reg: function () { return tim127MyRegId(); },
+      code: function () { return tim127MyProof() || ""; },
+      authToken: _tim128AuthToken,
       actorCode: function () { return (typeof timA1ActorCodeA1 === "function") ? timA1ActorCodeA1() : ""; } }; } catch (e) {}
     // FIX 55: entering an attendance view forces cloud fetch.
     try {
