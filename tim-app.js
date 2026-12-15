@@ -6,7 +6,12 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "70a05c185e42";
+  const TIM_BUILD_ID = "feaec987ac63";
+  // Bundle116: meta is the shipped page identity. If a ship bumps
+  // meta/sw but misses this literal, comparing remote meta to the
+  // stale literal made the update banner loop forever after a
+  // successful update (footer old, banner never cleared).
+  function timCurrentBuild116(){try{var m=document.querySelector('meta[name="tim-build"]');var v=m&&m.getAttribute('content');if(v&&/^[0-9a-f]{12}$/.test(v))return v;}catch(e){}return TIM_BUILD_ID;}
 
   // Android WebView / APK crash-prevention shield
   window.onerror = function() { return true; };
@@ -21877,8 +21882,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const res = await fetch("/?tim-au-check=" + Date.now(), { cache: "no-store" });
       const txt = await res.text();
       const remote = timExtractBuildId(txt);
-      if (remote && remote !== TIM_BUILD_ID) { location.reload(); return { ok: true, reloaded: true }; }
-      if (remote && remote === TIM_BUILD_ID) { try { if (typeof showToast === "function") showToast("✅ التطبيق محدّث — هذه أحدث نسخة.", "success"); } catch (e2) {} return { ok: true, reloaded: false }; }
+      if (remote && remote !== timCurrentBuild116()) { location.reload(); return { ok: true, reloaded: true }; }
+      if (remote && remote === timCurrentBuild116()) { try { if (typeof timHideUpdateBanner === "function") timHideUpdateBanner(); } catch (e2) {} try { if (typeof showToast === "function") showToast("✅ التطبيق محدّث — هذه أحدث نسخة.", "success"); } catch (e2) {} return { ok: true, reloaded: false }; }
     } catch (e) {}
     try { if (typeof showToast === "function") showToast("⚠️ تعذّر التحقق من التحديث — أغلق التطبيق تماماً وأعد فتحه.", "warning"); } catch (e2) {}
     return { ok: false };
@@ -21897,7 +21902,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // have re-created the slots.
   function timFillBuildIds() {
     try {
-      const id = (typeof TIM_BUILD_ID !== "undefined" && TIM_BUILD_ID) ? TIM_BUILD_ID : "";
+      const id = timCurrentBuild116();
       if (!id) return;
       const els = document.querySelectorAll("[data-tim-build-id]");
       for (let i = 0; i < els.length; i++) { try { els[i].textContent = id; } catch (e2) {} }
@@ -52644,9 +52649,9 @@ async function timCodesPollCheck() {
 
   function timExtractBuildId(html) {
     if (!html) return null;
-    let m = html.match(/TIM_BUILD_ID\s*=\s*"([0-9a-f]{12})"/);
+    let m = html.match(/name="tim-build" content="([0-9a-f]{12})"/);
     if (m) return m[1];
-    m = html.match(/name="tim-build" content="([0-9a-f]{12})"/);
+    m = html.match(/TIM_BUILD_ID\s*=\s*"([0-9a-f]{12})"/);
     return m ? m[1] : null;
   }
 
@@ -52872,8 +52877,8 @@ async function timCodesPollCheck() {
       if (!res || !res.ok) return;
       const html = await res.text();
       const remoteId = timExtractBuildId(html);
-      if (remoteId && remoteId !== TIM_BUILD_ID) { try { if (typeof timShowUpdateBanner === "function") timShowUpdateBanner(remoteId); } catch (e) {} timMaybeAutoReload(remoteId); }
-      else if (remoteId && remoteId === TIM_BUILD_ID) { try { if (typeof timHideUpdateBanner === "function") timHideUpdateBanner(); } catch (e) {} }
+      if (remoteId && remoteId !== timCurrentBuild116()) { try { if (typeof timShowUpdateBanner === "function") timShowUpdateBanner(remoteId); } catch (e) {} timMaybeAutoReload(remoteId); }
+      else if (remoteId && remoteId === timCurrentBuild116()) { try { if (typeof timHideUpdateBanner === "function") timHideUpdateBanner(); } catch (e) {} }
       if (typeof timCodesPollCheck === "function") { try { timCodesPollCheck(); } catch (e) {} }
     } catch (e) { /* offline / transient: stay silent */ }
   }

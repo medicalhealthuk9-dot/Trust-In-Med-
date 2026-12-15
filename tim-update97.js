@@ -10,6 +10,7 @@ function toast97(msg){try{if(typeof window.showToast==='function'){window.showTo
  var d=document.createElement('div');d.textContent=msg;d.setAttribute('role','status');
  d.style.cssText='position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99999;background:#0B3558;color:#fff;padding:12px 18px;border-radius:14px;font-weight:800;font-size:14px;max-width:92vw;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.35)';
  document.body.appendChild(d);setTimeout(function(){d.remove();},6000);}
+function clearBanners116(){['tim-update-banner','tim-update-banner-app'].forEach(function(id){var b=document.getElementById(id);if(b)b.classList.add('hidden');});try{localStorage.removeItem('tim-au-target');localStorage.removeItem('tim-au-from');}catch(e){}}
 function currentBuild(){var m=document.querySelector('meta[name="tim-build"]');return m?m.getAttribute('content'):'';}
 function extractBuild(html){var m=String(html||'').match(/name="tim-build" content="([0-9a-f]{12})"/)||String(html||'').match(/TIM_BUILD_ID\s*=\s*"([0-9a-f]{12})"/);return m?m[1]:null;}
 function waitWorker(reg){return new Promise(function(res){
@@ -55,7 +56,7 @@ function verify97(){
   if(target===null&&from===null)return;
   sessionStorage.removeItem('tim97-target');sessionStorage.removeItem('tim97-from');
   var now=currentBuild();
-  if(target&&now===target&&now!==from)toast97('✅ تم تحديث التطبيق إلى أحدث نسخة — الميزات الجديدة جاهزة.');
+  if(target&&now===target){clearBanners116();}if(target&&now===target&&now!==from)toast97('✅ تم تحديث التطبيق إلى أحدث نسخة — الميزات الجديدة جاهزة.');
   else if(target&&now&&now!==target)toast97('⚠️ التحديث لم يصل بعد — اضغط «تحديث التطبيق» مرة أخرى وأنت متصل بالإنترنت.');
   else if(target&&now===target)toast97('✅ تم تحديث التطبيق — هذه أحدث نسخة.'); else toast97('⚠️ تعذّر التحقق من النسخة — تأكد من الاتصال واضغط «تحديث التطبيق» مرة أخرى.');
  }catch(e){}
@@ -84,6 +85,7 @@ document.addEventListener('click',function(e){
  if(t){e.preventDefault();e.stopPropagation();forceUpdate97();}
 },true);
 window.timForceUpdate97=forceUpdate97;
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){mount97();verify97();});
-else{mount97();verify97();}
+async function check116(){try{var r=await fetch('/?tim116-check='+Date.now(),{cache:'no-store'});if(!r||!r.ok)return;var remote=extractBuild(await r.text());if(remote&&remote===currentBuild())clearBanners116();}catch(e){}}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){mount97();verify97();check116();});
+else{mount97();verify97();check116();}
 })();
