@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "feaec987ac63";
+  const TIM_BUILD_ID = "39d20574e676";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
@@ -4107,11 +4107,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     let arr;
     if(v.scope.indexOf("theo-")===0){ arr=state.theoSchedule[v.scope.slice(5)][v.day]; }
     else { const g=(state.groups||[]).find(x=>String(x.id)===v.scope.slice(5)); if(!g){showToast("المجموعة غير موجودة.","error");return null;} g.day=v.day; if(!Array.isArray(g.lectures))g.lectures=[]; arr=g.lectures; }
+    if(ui.s117Edit){ const o=timS117Lectures(ui.s117Edit.scope,ui.s117Edit.day); if(o[ui.s117Edit.idx]&&(ui.s117Edit.scope!==v.scope||ui.s117Edit.day!==v.day)) o[ui.s117Edit.idx]=createEmptyLecture(); }
     const start12=timTimeTo12(v.start);
     let slot=arr.find(l=>l&&l.subject===v.subject&&l.startTime===start12)||arr.find(l=>!l||!l.subject);
     if(!slot){ slot=createEmptyLecture(); arr.push(slot); }
     Object.assign(slot,{subject:v.subject,doctor:v.doctor,startTime:start12,endTime:timTimeTo12(v.end),lab:v.place,status:slot.status||"Not Taken"});
-    saveState(); return v;
+    saveState(); ui.s117Edit=null; ui.s117Day=v.day; return v;
   }
   function timS115Bind(){
     const st=()=>document.getElementById("s115-status");
@@ -4121,7 +4122,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const btn=document.getElementById(scope==="all"?"s115-publish-all":"s115-publish");
       if(btn){btn.disabled=true;btn.textContent="⏳ جارٍ النشر والتحقق من السحابة…";}
       try{
-        await timPublishAllToCloud(typeof timGetAnySessionCode==="function"?timGetAnySessionCode():null,scope);
+        await timS117Publish(scope,"نُشر جدول "+(scope==="all"?"كل المجموعات":timS117ScopeLabel(scope))+" — افتح التطبيق لرؤيته.");
         if(st())st().textContent="✅ تم النشر والتحقق من السحابة — الطلاب يرون الجدول عند فتح التطبيق.";
         showToast("✅ تم نشر الجدول والتحقق من السحابة.","success"); renderApp();
       }catch(e){ const m=(e&&e.message)||String(e); if(st())st().textContent="❌ لم يتم النشر: "+m; showToast("❌ لم يتم النشر: "+m,"error"); }
@@ -4131,6 +4132,70 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if(p)p.addEventListener("click",async()=>{const v=timS115SaveLecture(); if(v)await pub(v.scope);});
     const pa=document.getElementById("s115-publish-all");
     if(pa)pa.addEventListener("click",async()=>{await pub("all");});
+  }
+
+  // Bundle117 SCHEDULE DESIGN (full need, phone-first): today/tomorrow,
+  // week view, tap edit/delete, advanced tools hidden, publish+push.
+  function timS117DayName(offset){ const d=new Date(Date.now()+3*3600*1000+(offset||0)*86400000); return ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][d.getUTCDay()]; }
+  function timS117Lectures(scope,day){ ensureTheoSchedule();
+    if(scope.indexOf("theo-")===0) return (state.theoSchedule[scope.slice(5)]||{})[day]||[];
+    const g=(state.groups||[]).find(x=>String(x.id)===scope.slice(5));
+    return (g&&g.day===day&&Array.isArray(g.lectures))?g.lectures:[]; }
+  function timS117ScopeLabel(scope){ return scope==="theo-A"?"نظري A — البنات":scope==="theo-B"?"نظري B — العيال":"عملي — المجموعة "+scope.slice(5); }
+  function timS117DayLabel(day){ const d=DAYS.find(x=>x.value===day); return d?d.label.split(" – ")[0]:(day==="Friday"?"الجمعة":day); }
+  function timS117ListHtml(scope,day,editable){
+    const lecs=timS117Lectures(scope,day).map((l,i)=>({l,i})).filter(x=>x.l&&x.l.subject);
+    if(!lecs.length) return `<p class="text-sm text-slate-500 font-bold py-2">لا محاضرات ${timS117DayLabel(day)} لمجموعة ${timS117ScopeLabel(scope)} بعد.${editable?" أضفها من النموذج أسفل ثم انشر.":""}</p>`;
+    return lecs.map(({l,i})=>`<div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+      <button type="button" data-s117-edit="${scope}|${day}|${i}" class="flex-1 text-right min-h-[48px]" ${editable?"":"disabled"}>
+        <span class="block font-extrabold text-[#5B63F6]">${escapeHtml(l.subject)}${l.title?" — "+escapeHtml(l.title):""}</span>
+        <span class="block text-xs text-slate-600 font-bold">${escapeHtml(l.doctor||"بدون دكتور")} • <span dir="ltr">${escapeHtml(l.startTime||"")} – ${escapeHtml(l.endTime||"")}</span>${l.lab?" • "+escapeHtml(l.lab):""}</span>
+      </button>
+      ${editable?`<button type="button" data-s117-del="${scope}|${day}|${i}" aria-label="حذف ${escapeHtml(l.subject)}" class="min-w-[48px] min-h-[48px] rounded-xl bg-rose-50 text-rose-700 font-extrabold">🗑️</button>`:""}
+    </div>`).join("");
+  }
+  function timS117PanelHtml(){
+    const staff=ui.role==="Representative"||ui.role==="Admin"||ui.role==="Super Admin";
+    const v=timS115State(); if(!ui.s117Day) ui.s117Day=DAYS.some(d=>d.value===timS117DayName(0))?timS117DayName(0):"Saturday";
+    const today=timS117DayName(0), tomorrow=timS117DayName(1);
+    const chips=DAYS.map(d=>`<button type="button" data-s117-day="${d.value}" class="min-h-[48px] px-3 rounded-xl font-extrabold text-sm ${ui.s117Day===d.value?"bg-[#5B63F6] text-white":"bg-slate-100 text-slate-700"}">${d.label.split(" – ")[0]}</button>`).join("");
+    const head=`<section id="tim-s117" class="bg-white rounded-2xl border-2 border-emerald-300 shadow-xs p-4 mb-3 space-y-3">
+      <h2 class="text-lg font-extrabold text-[#5B63F6]">📅 الجدول</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><h3 class="font-extrabold text-emerald-800 mb-2">اليوم — ${timS117DayLabel(today)}</h3>${timS117ListHtml(v.scope,today,staff)}</div>
+        <div class="rounded-xl border border-sky-200 bg-sky-50 p-3"><h3 class="font-extrabold text-sky-800 mb-2">غدًا — ${timS117DayLabel(tomorrow)}</h3>${timS117ListHtml(v.scope,tomorrow,staff)}</div>
+      </div>
+      <h3 class="font-extrabold text-slate-800">أسبوع ${timS117ScopeLabel(v.scope)}</h3>
+      <div class="flex flex-wrap gap-2">${chips}</div>
+      <div class="space-y-2">${timS117ListHtml(v.scope,ui.s117Day,staff)}</div>
+      ${staff?`<p class="text-[11px] text-slate-500 font-bold">اضغط أي محاضرة لتعديلها، و🗑️ لحذفها ونشر الحذف. المندوب/المندوبة والأدمن متساويان في الجدول؛ السوبر أدمن زيادة: حذف الكل وإلغاء نشر الكل في الأدوات المتقدمة.</p>`:`<p class="text-[11px] text-slate-500 font-bold">جدول مجموعتك فقط — للعرض.</p>`}
+    </section>`;
+    return head+(staff?timS115PanelHtml():"");
+  }
+  async function timS117Publish(scope,msg){
+    await timPublishAllToCloud(typeof timGetAnySessionCode==="function"?timGetAnySessionCode():null,scope);
+    try{ if(window.__timPush67&&window.__timPush67.notify) await window.__timPush67.notify("📅 جدول جديد",msg||"نُشر جدول مجموعتك — افتح التطبيق لرؤيته.",scope==="all"?"ALL":scope.toUpperCase()); }catch(e){}
+  }
+  function timS117Bind(){
+    document.querySelectorAll("[data-s117-day]").forEach(b=>b.addEventListener("click",()=>{ui.s117Day=b.getAttribute("data-s117-day"); const v=timS115State(); v.day=ui.s117Day; renderApp();}));
+    const sc=document.getElementById("s115-scope");
+    if(sc) sc.addEventListener("change",()=>{timS115State().scope=sc.value; renderApp();});
+    document.querySelectorAll("[data-s117-edit]").forEach(b=>b.addEventListener("click",()=>{
+      const [scope,day,idx]=b.getAttribute("data-s117-edit").split("|"); const lec=timS117Lectures(scope,day)[+idx]; if(!lec)return;
+      const v=timS115State(); Object.assign(v,{scope,day,subject:lec.subject||"",doctor:lec.doctor||"",start:timTimeTo24(lec.startTime||"08:00 AM")||"08:00",end:timTimeTo24(lec.endTime||"09:30 AM")||"09:30",place:lec.lab||""});
+      ui.s117Edit={scope,day,idx:+idx}; ui.s117Day=day; renderApp();
+      const el=document.getElementById("tim-s115"); if(el)el.scrollIntoView({behavior:"smooth"});
+      showToast("✏️ تعديل «"+lec.subject+"» — غيّر ثم اضغط حفظ ونشر.","info");
+    }));
+    document.querySelectorAll("[data-s117-del]").forEach(b=>b.addEventListener("click",()=>{
+      const [scope,day,idx]=b.getAttribute("data-s117-del").split("|"); const arr=timS117Lectures(scope,day); const lec=arr[+idx]; if(!lec)return;
+      openModal("حذف محاضرة","<p class='text-sm font-bold'>حذف «"+escapeHtml(lec.subject)+"» "+timS117DayLabel(day)+" ونشر الحذف للطلاب؟</p>",async()=>{
+        arr[+idx]=createEmptyLecture(); saveState(); renderApp();
+        try{ await timS117Publish(scope,"حُذفت محاضرة "+lec.subject+" من جدول "+timS117DayLabel(day)+"."); showToast("✅ حُذفت ونُشر الحذف للسحابة.","success"); }
+        catch(e){ showToast("حُذفت على هذا الجهاز فقط — فشل النشر: "+((e&&e.message)||e),"error"); }
+        renderApp();
+      },"حذف ونشر","bg-rose-600 hover:bg-rose-700");
+    }));
   }
   // ---------------- Master Schedule tabs bar (+ publish button) -----------
   function renderMsTabsBar() {
@@ -4143,7 +4208,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const tabCls = active => active
       ? "bg-[#5B63F6] text-white shadow-xs"
       : "text-slate-600 hover:text-[#5B63F6]";
-    return timS115PanelHtml() + `
+    return timS117PanelHtml() + `
+      <details id="tim-s117-advanced" class="bg-white rounded-2xl border border-slate-200 p-3 mb-3"><summary class="font-extrabold text-slate-700 cursor-pointer min-h-[48px] flex items-center">🛠️ أدوات متقدمة (تنسيق العملي/النظري، المساعد، التوزيع، نشر/حذف الكل)</summary>
       ${timRepGuideBannerHtml()}
       <!-- SCHED_TABS: coordination tabs (Practical / Theoretical) + publish -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -4171,7 +4237,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           </button>` : ''}
         </div>
       </div>
-    ` + (typeof timMsDayCountsStripHtml === "function" ? timMsDayCountsStripHtml() : "") + (typeof timStageBannerHtml === "function" ? timStageBannerHtml() : "") + (typeof timDistPanelHtml === "function" ? timDistPanelHtml() : "");
+    </details>` + (typeof timMsDayCountsStripHtml === "function" ? timMsDayCountsStripHtml() : "") + (typeof timStageBannerHtml === "function" ? timStageBannerHtml() : "") + (typeof timDistPanelHtml === "function" ? timDistPanelHtml() : "");
   }
 
   // ---------------- Theoretical coordination grid -------------------------
@@ -5064,7 +5130,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (tabPrac) tabPrac.addEventListener("click", () => { ui.msTab = "prac"; renderApp(); });
     const tabTheo = document.getElementById("ms-tab-theo");
     if (tabTheo) tabTheo.addEventListener("click", () => { ui.msTab = "theo"; renderApp(); });
-    timS115Bind();
+    timS115Bind(); timS117Bind();
     const pubBtn = document.getElementById("ms-publish-btn");
     if (pubBtn) pubBtn.addEventListener("click", openPublishScheduleModal);
     document.querySelectorAll("[data-theo-cell]").forEach(td => {

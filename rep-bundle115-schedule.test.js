@@ -1,6 +1,6 @@
 const fs=require('fs'),assert=require('assert');const app=fs.readFileSync('tim-app.js','utf8');
 assert.match(app,/الجدول ببساطة/);assert.match(app,/حفظ ونشر للطلاب الآن/);
-assert.match(app,/timS115SaveLecture/);assert.match(app,/await timPublishAllToCloud\(typeof timGetAnySessionCode/);
+assert.match(app,/timS115SaveLecture/);assert.match(app,/await timS117Publish\(scope/);
 assert.match(app,/false && _isRepPub && typeof timFix19RepScopeAllowsSched19/);
 assert.match(app,/<option value="all">📣 الكل/);
 assert.match(app,/ui\.role !== "Super Admin" \? '' : `<button type="button" id="all-pub-unpublish-all"/);
