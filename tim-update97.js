@@ -6,7 +6,7 @@
 (function(){
 'use strict';
 var busy=false;
-function toast97(msg){try{if(typeof window.showToast==='function'){window.showToast(msg,'info');return;}}catch(e){}
+function toast97(msg){try{if(typeof window.showToast==='function')window.showToast(msg,'info');}catch(e){} /*118 always visible own feedback*/
  var d=document.createElement('div');d.textContent=msg;d.setAttribute('role','status');
  d.style.cssText='position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99999;background:#0B3558;color:#fff;padding:12px 18px;border-radius:14px;font-weight:800;font-size:14px;max-width:92vw;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.35)';
  document.body.appendChild(d);setTimeout(function(){d.remove();},6000);}
@@ -23,7 +23,7 @@ function waitWorker(reg){return new Promise(function(res){
 async function forceUpdate97(){
  if(busy)return;busy=true;
  var btn=document.getElementById('tim97-update-btn');
- if(btn){btn.disabled=true;btn.textContent='⏳';}
+ if(btn){btn.disabled=true;btn.textContent='⏳ جارٍ التحديث…';btn.style.width='auto';btn.style.padding='0 10px';btn.setAttribute('aria-live','polite');}
  toast97('🔄 جارٍ تنزيل أحدث نسخة من التطبيق…');
  var target=null;
  try{

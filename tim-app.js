@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "39d20574e676";
+  const TIM_BUILD_ID = "298f15ae1c45";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
@@ -4101,8 +4101,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
   function timS115SaveLecture(){
     const v=timS115Read();
-    if(!v.subject){ showToast("اكتب المادة أولًا.","warning"); return null; }
-    if(v.end<=v.start){ showToast("وقت النهاية يجب أن يكون بعد وقت البداية.","warning"); return null; }
+    const _st118=document.getElementById("s115-status");
+    if(!v.subject){ if(_st118)_st118.textContent="⚠️ اكتب المادة أولًا — لم يُحفظ شيء."; const _e=document.getElementById("s115-subject"); if(_e){_e.setAttribute("aria-invalid","true");_e.style.borderColor="#e11d48";_e.focus();} showToast("اكتب المادة أولًا — لم يُحفظ شيء.","warning"); return null; }
+    if(v.end<=v.start){ if(_st118)_st118.textContent="⚠️ وقت النهاية يجب أن يكون بعد وقت البداية — لم يُحفظ شيء."; showToast("وقت النهاية يجب أن يكون بعد وقت البداية.","warning"); return null; }
     ensureTheoSchedule();
     let arr;
     if(v.scope.indexOf("theo-")===0){ arr=state.theoSchedule[v.scope.slice(5)][v.day]; }
@@ -4145,6 +4146,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function timS117DayLabel(day){ const d=DAYS.find(x=>x.value===day); return d?d.label.split(" – ")[0]:(day==="Friday"?"الجمعة":day); }
   function timS117ListHtml(scope,day,editable){
     const lecs=timS117Lectures(scope,day).map((l,i)=>({l,i})).filter(x=>x.l&&x.l.subject);
+    if(!lecs.length&&scope.indexOf("prac-")===0){const _g=(state.groups||[]).find(x=>String(x.id)===scope.slice(5)); if(_g&&_g.day!==day&&( _g.lectures||[]).some(l=>l&&l.subject)) return `<p class="text-sm text-amber-700 font-bold py-2">محاضرات هذه المجموعة مسجلة يوم ${timS117DayLabel(_g.day)} لا ${timS117DayLabel(day)} — اختر يومها من الأعلى لرؤيتها.</p>`;}
     if(!lecs.length) return `<p class="text-sm text-slate-500 font-bold py-2">لا محاضرات ${timS117DayLabel(day)} لمجموعة ${timS117ScopeLabel(scope)} بعد.${editable?" أضفها من النموذج أسفل ثم انشر.":""}</p>`;
     return lecs.map(({l,i})=>`<div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
       <button type="button" data-s117-edit="${scope}|${day}|${i}" class="flex-1 text-right min-h-[48px]" ${editable?"":"disabled"}>
@@ -4156,7 +4158,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
   function timS117PanelHtml(){
     const staff=ui.role==="Representative"||ui.role==="Admin"||ui.role==="Super Admin";
-    const v=timS115State(); if(!ui.s117Day) ui.s117Day=DAYS.some(d=>d.value===timS117DayName(0))?timS117DayName(0):"Saturday";
+    const v=timS115State(); if(!ui.s117Day) ui.s117Day=DAYS.some(d=>d.value===timS117DayName(0))?timS117DayName(0):"Saturday"; if(!ui.s117Edit) v.day=ui.s117Day; //118 day mismatch: form day = week day
     const today=timS117DayName(0), tomorrow=timS117DayName(1);
     const chips=DAYS.map(d=>`<button type="button" data-s117-day="${d.value}" class="min-h-[48px] px-3 rounded-xl font-extrabold text-sm ${ui.s117Day===d.value?"bg-[#5B63F6] text-white":"bg-slate-100 text-slate-700"}">${d.label.split(" – ")[0]}</button>`).join("");
     const head=`<section id="tim-s117" class="bg-white rounded-2xl border-2 border-emerald-300 shadow-xs p-4 mb-3 space-y-3">
@@ -4178,6 +4180,8 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   }
   function timS117Bind(){
     document.querySelectorAll("[data-s117-day]").forEach(b=>b.addEventListener("click",()=>{ui.s117Day=b.getAttribute("data-s117-day"); const v=timS115State(); v.day=ui.s117Day; renderApp();}));
+    const dy=document.getElementById("s115-day"); if(dy)dy.addEventListener("change",()=>{ui.s117Day=dy.value;timS115State().day=dy.value;renderApp();});
+    const adv=document.getElementById("tim-s117-advanced"); if(adv)adv.addEventListener("toggle",()=>{ui.s117Adv=adv.open;});
     const sc=document.getElementById("s115-scope");
     if(sc) sc.addEventListener("change",()=>{timS115State().scope=sc.value; renderApp();});
     document.querySelectorAll("[data-s117-edit]").forEach(b=>b.addEventListener("click",()=>{
@@ -4209,7 +4213,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       ? "bg-[#5B63F6] text-white shadow-xs"
       : "text-slate-600 hover:text-[#5B63F6]";
     return timS117PanelHtml() + `
-      <details id="tim-s117-advanced" class="bg-white rounded-2xl border border-slate-200 p-3 mb-3"><summary class="font-extrabold text-slate-700 cursor-pointer min-h-[48px] flex items-center">🛠️ أدوات متقدمة (تنسيق العملي/النظري، المساعد، التوزيع، نشر/حذف الكل)</summary>
+      <details id="tim-s117-advanced" ${ui.s117Adv?"open":""} class="bg-white rounded-2xl border border-slate-200 p-3 mb-3"><summary class="font-extrabold text-slate-700 cursor-pointer min-h-[48px] flex items-center">🛠️ أدوات متقدمة (تنسيق العملي/النظري، المساعد، التوزيع، نشر/حذف الكل)</summary>
       ${timRepGuideBannerHtml()}
       <!-- SCHED_TABS: coordination tabs (Practical / Theoretical) + publish -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -31055,6 +31059,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   function triggerNativePrint(mode, subtitle) {
     const subset = getPrintFilteredGroups(mode);
     if (!subset.length) { showToast("لا توجد مجموعات مطابقة للطباعة.", "warning"); return; }
+    if (!subset.some(g=>(g.lectures||[]).some(l=>l&&l.subject))) { showToast("الجدول المحدد فارغ — لا محاضرات لطباعتها، لم تُفتح طباعة فارغة.","warning"); return; }
     // FIX 20 (P1): standalone print document — in-tab window.print()
     // is a no-op in the installed app/WebView.
     timOpenPrintDoc20("جدول العملي — TRUST IN MED", buildPrintHtml(subset, subtitle), "trust-in-med-schedule-print.html", "landscape");
@@ -31072,6 +31077,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const _masterGroups25 = timFix25MasterGroups25(state.groups); // FIX 25
     const _g102 = (typeof timFix23ExportGuard23 === "function") ? timFix23ExportGuard23(_masterGroups25, "الجدول الرئيسي") : { ok: _masterGroups25.length > 0 };
     if (!_g102.ok) { showToast(_g102.error, "warning"); return; }
+    if (!_masterGroups25.some(g=>(g.lectures||[]).some(l=>l&&l.subject))) { showToast("الجدول فارغ — لا محاضرات لتصديرها، لم يُنشأ Excel فارغ.","warning"); return; }
     // FIX 20 (E2): multi-mirror cached SheetJS loader (same as the
     // results upload) instead of one CDN; CSV fallback, never a
     // dead end.
@@ -31128,7 +31134,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const editable = canEditSchedule();
     // FIX 25: Rep sees/edits own-gender groups only (was all 19);
     // scopeless Rep none. Counts are this device's master copy.
-    conflicts = timFix24ScopeConflicts24(conflicts);
+    conflicts = timFix24ScopeConflicts24(conflicts); ui._confCount118=conflicts.list.length;
     const _masterGroups25 = state.groups; // Bundle115 all groups
     const _vg25 = timFix24VisibleGroups24();
     const gStats = computeGlobalStats(_masterGroups25);
@@ -31263,6 +31269,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       </div>
     `;
 
+    const _cardsEmpty118 = (ui.masterMode==="cards"&&gStats.total===0) ? `<div class="bg-white border-2 border-dashed border-slate-300 rounded-2xl p-4 mb-3 text-center"><div class="text-2xl">🗂️</div><div class="font-extrabold text-slate-700">لا بطاقات بعد</div><p class="text-xs text-slate-500 font-bold">أضف أول محاضرة من «الجدول ببساطة» بالأعلى وستظهر بطاقتها هنا.</p></div>` : "";
     const _emptyMaster25 = (gStats.total === 0)
       ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 mb-3 text-xs font-bold text-amber-800">ℹ️ جدول الماستر على هذا الجهاز فارغ الآن (لا محاضرات مدخلة هنا) — هذا لا يعني أن الجدول المنشور للطلاب فارغ؛ الجدول المنشور محفوظ في السحابة ويصل كل طالب حسب مجموعته. إدخال المحاضرات هنا يكون مسودة على هذا الجهاز حتى النشر.</div>`
       : "";
@@ -31430,7 +31437,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       `;
     }).join("");
 
-    return headerBar + _scopeMaster25 + _emptyMaster25 + `
+    return headerBar + _scopeMaster25 + _emptyMaster25 + _cardsEmpty118 + `
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="excel-scroll overflow-auto max-h-[66vh]">
           <table class="master-table w-full text-right">
@@ -32206,7 +32213,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
 
     const msDayFilter = document.getElementById("ms-day-filter");
-    if (msDayFilter) msDayFilter.addEventListener("change", e => { ui.filterDay = e.target.value; renderApp(); });
+    if (msDayFilter) msDayFilter.addEventListener("change", e => { ui.filterDay = e.target.value; if(e.target.value!=="ALL"){ui.s117Day=e.target.value;timS115State().day=e.target.value;} renderApp(); });
 
     const msBulkDay = document.getElementById("ms-bulk-day");
     if (msBulkDay) msBulkDay.addEventListener("change", e => {
@@ -32218,7 +32225,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     });
 
     const msConfBtn = document.getElementById("ms-conflict-filter");
-    if (msConfBtn) msConfBtn.addEventListener("click", () => { ui.onlyConflicts = !ui.onlyConflicts; renderApp(); });
+    if (msConfBtn) msConfBtn.addEventListener("click", () => { if(!ui._confCount118){ ui.onlyConflicts=false; showToast("✅ بدون تعارضات — الجدول سليم، لا شيء لعرضه.","success"); return; } ui.onlyConflicts = !ui.onlyConflicts; renderApp(); showToast(ui.onlyConflicts?"عرض المجموعات ذات التعارضات فقط.":"عرض كل المجموعات.","info"); });
 
     const msClearClip = document.getElementById("ms-clear-clip");
     if (msClearClip) msClearClip.addEventListener("click", () => { ui.clipboard = null; renderApp(); });
@@ -36131,6 +36138,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       showToast("لا توجد مجموعات مطابقة للتصدير.", "warning");
       return;
     }
+    if (!subset.some(g=>(g.lectures||[]).some(l=>l&&l.subject))) { showToast("الجدول المحدد فارغ — لا محاضرات لحفظها، لم يُنشأ PDF فارغ.","warning"); return; }
     showToast("جاري تجهيز ملف جدول العملي PDF (بدون إنترنت)...", "info");
     try {
       const canvases = renderPracticalScheduleToCanvases(subset, subtitle || "جدول العملي للطلاب — الدفعة 11");
