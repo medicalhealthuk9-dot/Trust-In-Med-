@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="f684a075ffb6" />
+  <meta name="tim-build" content="621e9ae093e9" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <!-- A3 SRI: Lucide pinned below. Step 52: Tailwind 3.4.17 vendored
        same-origin (/tim-tailwind.js). Google Fonts CSS varies by user-agent,
@@ -46,7 +46,7 @@ html[data-tim-role="Admin"]:not(.tim125-settled) #header-role-text::after{conten
 html[data-tim-role="Representative"]:not(.tim125-settled) #header-role-text::after{content:"مندوب";font-size:12px}
 html[data-tim-role="Doctor"]:not(.tim125-settled) #header-role-text::after{content:"دكتور";font-size:12px}
 html[data-tim-role="Student"]:not(.tim125-settled) #header-role-text::after{content:"طالب";font-size:12px}
-html[data-tim-session="1"] #prod-access-gate,html[data-tim-session="1"] #tim-access-gate{display:none!important}
+html[data-tim-session="1"]:not(.tim129-switch) #prod-access-gate,html[data-tim-session="1"]:not(.tim129-switch) #tim-access-gate{display:none!important}
 html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space: no pop */
 #tim89-affairs-btn{contain:layout style}
 </style>
@@ -597,6 +597,7 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
 <script src="/tim-fix126.js?v=126" defer></script>
 <script src="/tim-fix127.js?v=127" defer></script>
 <script src="/tim-fix128.js?v=128" defer></script>
+<script src="/tim-fix129.js?v=129" defer></script>
 <script src="/tim-push67.js?v=128" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>

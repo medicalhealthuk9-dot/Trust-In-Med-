@@ -36,8 +36,10 @@ function restore(){
  /* gate stuck: live staff session (reload, alive) + login card on top
     of SA badge -> card goes, session stays. Return-code gate after
     full exit (not alive) is untouched. */
- if(alive()&&gateVisible()){
-  var g=document.getElementById('prod-access-gate');g.classList.add('hidden');
+ if(alive()&&gateVisible()&&!document.documentElement.classList.contains('tim129-switch')){
+  var g=document.getElementById('prod-access-gate');g.classList.add('hidden');g.classList.remove('flex');
+  var sh=document.getElementById('app-shell');if(sh)sh.classList.remove('tim-gate-open');
+  document.body.classList.remove('tim-login-page');
   var g2=document.getElementById('tim-access-gate');if(g2)g2.classList.add('hidden');
  }
 }
@@ -59,7 +61,7 @@ document.addEventListener('click',function(ev){
    nothing in 350ms, open switch gate ourselves / honest toast. */
 document.addEventListener('click',function(ev){
  var b=ev.target.closest&&ev.target.closest('#tim-role-switch-btn');if(!b)return;
- var wasGate=gateVisible();
+ var wasGate=gateVisible();document.documentElement.classList.add('tim129-switch');
  setTimeout(function(){
   if(gateVisible()&&!wasGate)return; /* app opened it */
   var modal=document.querySelector('[role="dialog"]:not(.hidden)');
