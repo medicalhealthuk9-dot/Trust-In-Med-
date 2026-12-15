@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="fa40a5084d30" />
+  <meta name="tim-build" content="900bca94754d" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <!-- A3 SRI: Lucide pinned below. Step 52: Tailwind 3.4.17 vendored
        same-origin (/tim-tailwind.js). Google Fonts CSS varies by user-agent,
@@ -27,6 +27,18 @@
   <script src="/tim-tailwind.js"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="/tim-style.css" />
+  <style id="tim124-antiflicker">
+/* Bundle124: stable layout, no morph/flicker */
+html{scrollbar-gutter:stable}
+body{overflow-anchor:none}
+header{min-height:56px}
+#tim107-strip{min-height:52px}
+.tim124-affairs,#tim89-affairs-btn{min-width:150px!important;min-height:48px!important;flex:0 0 auto!important;visibility:visible!important;opacity:1!important;transform:none!important;transition:none!important;animation:none!important}
+aside,nav{contain:layout style}
+button,a{transition-property:background-color,color,border-color!important;transition-duration:.12s!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -568,6 +580,7 @@
 <script src="/tim-fix121.js?v=121" defer></script>
 <script src="/tim-fix122.js?v=122" defer></script>
 <script src="/tim-fix123.js?v=123" defer></script>
+<script src="/tim-fix124.js?v=124" defer></script>
 <script src="/tim-push67.js?v=94" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>

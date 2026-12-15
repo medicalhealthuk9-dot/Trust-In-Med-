@@ -85,5 +85,5 @@ function fix(){
 }
 function run(){try{fix();}catch(e){}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();
-new MutationObserver(function(){clearTimeout(window.__123t);window.__123t=setTimeout(run,400);}).observe(document.documentElement,{childList:true,subtree:true});
+new MutationObserver(function(){clearTimeout(window.__123t);window.__123t=setTimeout(run,1500);}).observe(document.documentElement,{childList:true,subtree:true});
 })();

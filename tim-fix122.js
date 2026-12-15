@@ -29,5 +29,5 @@ function fix(){
 }
 function run(){try{fix();}catch(e){}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();
-new MutationObserver(function(){clearTimeout(window.__122t);window.__122t=setTimeout(run,400);}).observe(document.documentElement,{childList:true,subtree:true});
+new MutationObserver(function(){clearTimeout(window.__122t);window.__122t=setTimeout(run,1500);}).observe(document.documentElement,{childList:true,subtree:true});
 })();

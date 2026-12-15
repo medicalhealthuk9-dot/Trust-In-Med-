@@ -18,6 +18,6 @@ function guard(){var r=norm(role()),staff=window.tim121CanSeeAdmin(r);
 }
 function run(){try{guard();}catch(e){}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();
-new MutationObserver(function(){clearTimeout(window.__tim121t);window.__tim121t=setTimeout(run,300);}).observe(document.documentElement,{childList:true,subtree:true});
-setInterval(run,4000);
+new MutationObserver(function(){clearTimeout(window.__tim121t);window.__tim121t=setTimeout(run,1500);}).observe(document.documentElement,{childList:true,subtree:true});
+/*124: no interval repaint*/
 })();
