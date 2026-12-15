@@ -6,6 +6,7 @@ window.tim123IsEmptyText=function(t){return /^(لا توجد|لا يوجد|فا�
 window.tim123CountLabel=function(n,src){return n+' ('+(src||'من السحابة')+')';};
 window.tim123En={'شؤون الطلاب':'Student Affairs','الجدول الرئيسي':'Master Schedule','كشوف الحضور':'Attendance Sheets','المستخدمون':'Users','التعاميم':'Circulars','المكتبة الأكاديمية':'Academic Library','لوحة المتابعة':'Dashboard','إدارة الدكاترة':'Doctors','إدارة المعامل':'Labs','مركز التقارير الشاملة':'Reports Center','تبديل الصلاحية':'Switch Role','تسجيل الخروج':'Sign Out','حفظ':'Save','نشر':'Publish','حذف':'Delete','تعديل':'Edit','بحث':'Search'};
 function isSA(){return /المشرف الأعلى|Super Admin/.test(document.body?document.body.textContent.slice(0,3000):'');}
+function isStaff125(){try{return !!(window.tim125IsStaff&&window.tim125IsStaff(window.__tim125Role))||document.documentElement.dataset.timStaff==='1';}catch(e){return false;}}
 function fix(){
  // announcements titles
  document.querySelectorAll('h1,h2,h3,h4,strong,b').forEach(function(e){
@@ -14,6 +15,7 @@ function fix(){
  });
  // empty sections hide (heading + only empty msg, no controls)
  document.querySelectorAll('section,[class*="card"]').forEach(function(c){
+  if(isStaff125()){if(c.__123e){c.style.removeProperty('display');c.__123e=0;}return;} /*125 staff see all*/
   if(c.__123e||c.querySelector('button,input,select,textarea,a'))return;
   var t=(c.textContent||'').trim();
   if(t.length<90&&window.tim123IsEmptyText(t.replace(/^[^:：]{0,40}[:：]/,''))){c.style.display='none';c.__123e=1;}
@@ -27,7 +29,7 @@ function fix(){
  document.querySelectorAll('[class*="badge"],[id*="badge"]').forEach(function(b){
   var k=(b.id||b.className||'').replace(/\d+/g,'');
   if(groups[k]!=null&&parseInt(b.textContent,10)!==groups[k])b.textContent=groups[k];
-  b.style.display=(groups[k]===0)?'none':'';
+  b.style.display=(groups[k]===0&&!isStaff125())?'none':''; /*125 staff badges stay*/
  });
  // SA stats allow
  if(isSA())document.querySelectorAll('[data-sa-stats],.sa-stats').forEach(function(e){e.style.display='';e.removeAttribute('hidden');});

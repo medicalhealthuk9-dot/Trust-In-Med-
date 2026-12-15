@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="900bca94754d" />
+  <meta name="tim-build" content="80761ea32b7c" />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <!-- A3 SRI: Lucide pinned below. Step 52: Tailwind 3.4.17 vendored
        same-origin (/tim-tailwind.js). Google Fonts CSS varies by user-agent,
@@ -37,6 +37,18 @@ header{min-height:56px}
 aside,nav{contain:layout style}
 button,a{transition-property:background-color,color,border-color!important;transition-duration:.12s!important}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<style id="tim125-restore">
+/*125 pre-paint role: no طالب->SA flip; gate never sticks over live session*/
+html[data-tim-role]:not(.tim125-settled) #header-role-text{font-size:0}
+html[data-tim-role="Super Admin"]:not(.tim125-settled) #header-role-text::after{content:"المشرف الأعلى";font-size:12px}
+html[data-tim-role="Admin"]:not(.tim125-settled) #header-role-text::after{content:"مسؤول النظام";font-size:12px}
+html[data-tim-role="Representative"]:not(.tim125-settled) #header-role-text::after{content:"مندوب";font-size:12px}
+html[data-tim-role="Doctor"]:not(.tim125-settled) #header-role-text::after{content:"دكتور";font-size:12px}
+html[data-tim-role="Student"]:not(.tim125-settled) #header-role-text::after{content:"طالب";font-size:12px}
+html[data-tim-session="1"] #prod-access-gate,html[data-tim-session="1"] #tim-access-gate{display:none!important}
+html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space: no pop */
+#tim89-affairs-btn{contain:layout style}
 </style>
 
   <link rel="manifest" href="./manifest.json" />
@@ -581,6 +593,7 @@ button,a{transition-property:background-color,color,border-color!important;trans
 <script src="/tim-fix122.js?v=122" defer></script>
 <script src="/tim-fix123.js?v=123" defer></script>
 <script src="/tim-fix124.js?v=124" defer></script>
+<script src="/tim-fix125.js?v=125" defer></script>
 <script src="/tim-push67.js?v=94" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>

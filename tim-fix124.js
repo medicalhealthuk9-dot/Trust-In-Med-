@@ -3,6 +3,7 @@
 window.__123ok=1; /* native confirm in 123 made the key look dead */
 var lastRun=0,pending=0,interacting=0;
 document.addEventListener('pointerdown',function(){interacting=Date.now();},{capture:true,passive:true});
+function isStaff125(){try{return !!(window.tim125IsStaff&&window.tim125IsStaff(window.__tim125Role))||document.documentElement.dataset.timStaff==='1';}catch(e){return false;}}
 function toast(m){try{if(window.showToast)showToast(m,'info');else if(window.timToast)timToast(m);}catch(e){}}
 function setText(e,t){if(e&&e.textContent!==t)e.textContent=t;}
 function hide(e){if(e&&e.style.display!=='none')e.style.display='none';}
@@ -21,7 +22,7 @@ function stableAffairs(){
  b.style.visibility='visible';b.style.opacity='1';b.style.transform='none';
  b.style.minWidth='150px';b.style.minHeight='48px';b.style.flex='0 0 auto';
 }
-function emptyPills(){
+function emptyPills(){if(isStaff125())return;
  document.querySelectorAll('span,div').forEach(function(e){
   if(e.children.length||e.id)return;
   var t=(e.textContent||'').trim();
@@ -32,13 +33,15 @@ function shield(){
  var btn=document.getElementById('header-role-btn'),txt=document.getElementById('header-role-text');
  if(!btn)return;
  var role=txt?(txt.textContent||'').trim():'';
- var body=(document.body.textContent||'').slice(0,4000);
- if(/المشرف الأعلى|Super Admin/.test(body)&&(!role||role==='طالب')){role='المشرف الأعلى';if(txt)setText(txt,role);}
+ /*125: resolved pre-paint role wins; NO body-scan flip طالب->SA (flicker)*/
+ var resolved='';try{resolved=window.__tim125Role||'';}catch(e){}
+ var labels={'Super Admin':'المشرف الأعلى','Admin':'مسؤول النظام','Representative':'مندوب','Doctor':'دكتور','Student':'طالب'};
+ if(resolved&&labels[resolved]){role=labels[resolved];if(txt&&txt.textContent!==role)setText(txt,role);}
  if(!role)role='طالب';
  var label='صلاحيتك: '+role+(role==='المشرف الأعلى'?' — اضغط للإعدادات':' — الإعدادات للمشرف الأعلى فقط');
  if(btn.getAttribute('aria-label')!==label){btn.setAttribute('aria-label',label);btn.title=label;}
 }
-function badgesReal(){
+function badgesReal(){if(isStaff125()){document.querySelectorAll('aside [class*="badge"],nav [class*="badge"]').forEach(show);return;}
  document.querySelectorAll('aside button,aside a,nav button,nav a').forEach(function(b){
   var badge=b.querySelector('[class*="badge"],[class*="rounded-full"]');
   if(!badge)return;
@@ -60,7 +63,7 @@ function badgesReal(){
   });
  });
 }
-function emptyDrawer(){
+function emptyDrawer(){if(isStaff125()){document.querySelectorAll('aside,nav').forEach(function(r){r.querySelectorAll('*').forEach(function(e){if(e.style&&e.style.display==='none')e.style.removeProperty('display');});});return;} /*125 drawer fully visible to staff*/
  document.querySelectorAll('aside,nav').forEach(function(root){
   root.querySelectorAll('h2,h3,h4,[class*="section-title"],[class*="heading"]').forEach(function(h){
    var box=h.parentElement;if(!box||box===root)return;
@@ -79,11 +82,11 @@ function emptyDrawer(){
   });
  });
 }
-function library(){
+function library(){if(isStaff125()){document.querySelectorAll('[data-tim124test]').forEach(function(c){c.style.removeProperty('display');delete c.dataset.tim124test;});} /*125 staff see library incl TEST*/
  var visible=0;
  document.querySelectorAll('[class*="card"],li,tr,article').forEach(function(c){
   var t=c.textContent||'';
-  if(window.tim124IsTest(t)&&/\.pdf|TEST-LECTURE/i.test(t)){hide(c);c.dataset.tim124test='1';}
+  if(!isStaff125()&&window.tim124IsTest(t)&&/\.pdf|TEST-LECTURE/i.test(t)){hide(c);c.dataset.tim124test='1';}
   else if(/\.pdf/i.test(t)&&c.querySelector('button,a'))visible++;
  });
  /* blank viewer: never a white void */
