@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "80761ea32b7c";
+  const TIM_BUILD_ID = "33dacf7b7dd7";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
@@ -4834,7 +4834,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (!(await timEnsureCodesClient())) return undefined;
     const code = (typeof timGetAnySessionCode === "function") ? timGetAnySessionCode() : null;
     const prof = (typeof extState !== "undefined" && extState && extState.studentProfile) ? extState.studentProfile : {};
-    const regId = prof.studentId ? String(prof.studentId) : "";
+    let regId = prof.studentId ? String(prof.studentId) : "";
+    if (!regId) { try { const lg = (typeof timLinkedStudentGroups === "function") ? timLinkedStudentGroups() : null; if (lg && lg.regId) regId = String(lg.regId); } catch (e) {} }
+    if (!regId) { try { const gs = JSON.parse(localStorage.getItem(TIM_GOOGLE_SESSION_KEY) || "null"); if (gs && gs.linked_student_id) regId = String(gs.linked_student_id); } catch (e) {} }
     if (!regId) return undefined;
     // FIX 2 (A5): a Google-signed-in student has no access code —
     // read through the JWT-bound RPC, which resolves his own reg_id
@@ -5127,6 +5129,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     } catch (e) { try { window.__timFix3SchedStale = true; window.__timFix5SchedState = "stale"; } catch (e2) {} /* offline: the local scoped cache (if any) stays on screen, labelled stale */ }
     s.fetching = false;
   }
+  try { window.timRefreshPublishedSchedule = timRefreshPublishedSchedule; } catch (e) {} //126 student refresh
 
   // ---------------- Event binding (called from renderApp) -----------------
   function bindSchedulePublishEvents() {
@@ -7503,7 +7506,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // PHASE 2 FIX 1: a Representative holds no code — his publish
       // proves him by Google JWT instead (the Rep RPCs below). Any
       // other role still needs a retained session code.
-      const _isRepPub = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+      // Bundle126 ROOT: SA/Admin by Google/restored session hold NO
+      // session code — code-only publish was dead for them. Staff
+      // without a code publish via JWT staff RPCs (server proves row).
+      const _isRepPub = (typeof ui !== "undefined" && ui && (ui.role === "Representative" || (!_code && (ui.role === "Admin" || ui.role === "Super Admin"))));
       if (!_code && !_isRepPub) throw new Error("انتهت الجلسة — سجّل دخولك من جديد.");
       // PHASE 2 FIX 11 (S2): the scope is REQUIRED — an omitted
       // scope used to mean "ALL 21 scopes", so a report save, a
@@ -7586,8 +7592,12 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
             } catch (e20) { if (e20 && e20.ok === false) throw e20; throw e20; }
             return _bcache;
           } catch (_be) {
-            if (_be && _be.kind === "missing") { try { window.__timFix3BundleMissing = true; } catch (e2) {} }
-            else throw _be;
+            // Bundle126 ROOT: bundle RPC compared 'Admin' vs
+            // tim_code_role94 lowercase 'admin' — every code publish
+            // failed and never fell back; schedule never spread.
+            // Bundle atomic (error=nothing written): per-scope fallback.
+            if (_be && _be.ok === false) throw _be;
+            try { window.__timFix3BundleMissing = true; window.__tim126BundleFallback = String((_be && _be.message) || _be); } catch (e2) {}
           }
         }
       }
@@ -7825,7 +7835,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // PHASE 2 FIX 1: a Representative holds no code — his publish
       // proves him by Google JWT (timPublishAllToCloud Rep branch).
       const code = timGetAnySessionCode();
-      const _isRepPub = (typeof ui !== "undefined" && ui && ui.role === "Representative");
+      const _isRepPub = (typeof ui !== "undefined" && ui && (ui.role === "Representative" || ui.role === "Admin" || ui.role === "Super Admin"));
       if (!code && !_isRepPub) { showErr("انتهت الجلسة — سجّل دخولك من جديد."); return; }
       const scopeSel = document.getElementById("all-pub-scope");
       const scope = scopeSel ? scopeSel.value : "all";
@@ -41282,8 +41292,9 @@ function timGetAnySessionCode() {
     try {
       if (!supabaseClient) return null;
       const code = timGetAnySessionCode();
-      if (!code) return null;
+      if (!code) { const rj = await timLfRpc("tim_rep_get_published_scopes", {}); return (rj && rj.ok && rj.data) ? rj.data : null; }
       const res = await timLfRpc("tim_get_published_scopes", { p_code: code });
+      if ((!res || !res.ok || !res.data) && typeof ui !== "undefined" && ui && (ui.role === "Representative" || ui.role === "Admin" || ui.role === "Super Admin")) { const rj2 = await timLfRpc("tim_rep_get_published_scopes", {}); if (rj2 && rj2.ok && rj2.data) return rj2.data; }
       if (!res || !res.ok || !res.data) return null;
       return res.data;
     } catch (e) { return null; }
