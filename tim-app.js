@@ -1164,6 +1164,8 @@
     return list.filter(g => v.pracIds.indexOf(Number(g && g.id)) !== -1);
   }
   function timFix25CanEditGroup25(groupId) {
+    // Bundle115: schedule authority Rep=Admin all groups; SA extra.
+    if (typeof ui!=="undefined"&&ui&&(ui.role==="Representative"||ui.role==="Admin"||ui.role==="Super Admin")) return true;
     return timFix24GroupVisible24("prac", groupId);
   }
   // FIX 24 B3: AI apply-time per-item re-validation (live grid via
@@ -4054,6 +4056,77 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       </div>`;
   }
 
+
+  // Bundle115 SIMPLE SCHEDULE (phone-first): 1 add lecture, 2 publish.
+  function timS115State(){ if(!ui.s115) ui.s115={scope:"theo-B",day:"Saturday",subject:"",doctor:"",start:"08:00",end:"09:30",place:""}; return ui.s115; }
+  function timS115PanelHtml(){
+    if(!(ui.role==="Representative"||ui.role==="Admin"||ui.role==="Super Admin")) return "";
+    const v=timS115State();
+    const inp="w-full text-base p-3 rounded-xl border border-slate-300 bg-white font-bold min-h-[48px]";
+    const lab="block text-xs font-extrabold text-slate-700 mb-1";
+    const opts=[["theo-A","📖 نظري A — البنات"],["theo-B","📖 نظري B — العيال"]].concat((state.groups||[]).map(g=>["prac-"+g.id,"🔬 عملي — المجموعة "+g.id]));
+    return `<section id="tim-s115" class="bg-white rounded-2xl border-2 border-emerald-300 shadow-xs p-4 mb-3 space-y-3">
+      <h2 class="text-lg font-extrabold text-[#5B63F6]">📅 الجدول ببساطة</h2>
+      <p class="text-sm text-slate-600 leading-relaxed"><b>١)</b> املأ المحاضرة &nbsp;←&nbsp; <b>٢)</b> اضغط زر النشر الكبير. يصل الجدول لطلاب المجموعة المختارة فقط، ونتحقق من السحابة قبل أن نقول تم.</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div><label class="${lab}">المجموعة</label><select id="s115-scope" class="${inp}">${opts.map(o=>`<option value="${o[0]}" ${v.scope===o[0]?"selected":""}>${o[1]}</option>`).join("")}</select></div>
+        <div><label class="${lab}">اليوم</label><select id="s115-day" class="${inp}">${DAYS.map(d=>`<option value="${d.value}" ${v.day===d.value?"selected":""}>${d.label.split(" – ")[0]}</option>`).join("")}</select></div>
+        <div><label class="${lab}">المادة *</label><input id="s115-subject" list="s115-subjects" class="${inp}" value="${escapeHtml(v.subject)}" placeholder="اختر أو اكتب المادة"><datalist id="s115-subjects">${(state.subjects||[]).map(x=>`<option value="${escapeHtml(x.name)}">`).join("")}</datalist></div>
+        <div><label class="${lab}">الدكتور</label><input id="s115-doctor" list="s115-doctors" class="${inp}" value="${escapeHtml(v.doctor)}" placeholder="اسم الدكتور"><datalist id="s115-doctors">${(state.doctors||[]).map(x=>`<option value="${escapeHtml(x.name)}">`).join("")}</datalist></div>
+        <div class="grid grid-cols-2 gap-2" dir="ltr">
+          <div><label class="${lab}" dir="rtl">من</label><input id="s115-start" type="time" class="${inp}" value="${v.start}"></div>
+          <div><label class="${lab}" dir="rtl">إلى</label><input id="s115-end" type="time" class="${inp}" value="${v.end}"></div>
+        </div>
+        <div><label class="${lab}">القاعة / المكان</label><input id="s115-place" class="${inp}" value="${escapeHtml(v.place)}" placeholder="اختياري"></div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button id="s115-save" type="button" class="min-h-[52px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-base">💾 حفظ المحاضرة فقط</button>
+        <button id="s115-publish" type="button" class="min-h-[56px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-lg shadow">📣 حفظ ونشر للطلاب الآن</button>
+      </div>
+      <button id="s115-publish-all" type="button" class="w-full min-h-[48px] rounded-xl border-2 border-[#5B63F6] text-[#5B63F6] font-extrabold">📣 نشر الجدول كاملًا (كل المجموعات)</button>
+      <p id="s115-status" class="text-sm font-bold text-slate-600" role="status"></p>
+      <p class="text-[11px] text-slate-500">صلاحية الجدول: المندوب/المندوبة والأدمن متساويان (إضافة وتنسيق ونشر وحذف محاضرة). السوبر أدمن زيادة: حذف الجدول كاملًا وإلغاء نشر الكل.</p>
+    </section>`;
+  }
+  function timS115Read(){
+    const v=timS115State(); const g=id=>{const e=document.getElementById(id);return e?e.value:"";};
+    v.scope=g("s115-scope")||v.scope; v.day=g("s115-day")||v.day; v.subject=g("s115-subject").trim();
+    v.doctor=g("s115-doctor").trim(); v.start=g("s115-start")||"08:00"; v.end=g("s115-end")||"09:30"; v.place=g("s115-place").trim();
+    return v;
+  }
+  function timS115SaveLecture(){
+    const v=timS115Read();
+    if(!v.subject){ showToast("اكتب المادة أولًا.","warning"); return null; }
+    if(v.end<=v.start){ showToast("وقت النهاية يجب أن يكون بعد وقت البداية.","warning"); return null; }
+    ensureTheoSchedule();
+    let arr;
+    if(v.scope.indexOf("theo-")===0){ arr=state.theoSchedule[v.scope.slice(5)][v.day]; }
+    else { const g=(state.groups||[]).find(x=>String(x.id)===v.scope.slice(5)); if(!g){showToast("المجموعة غير موجودة.","error");return null;} g.day=v.day; if(!Array.isArray(g.lectures))g.lectures=[]; arr=g.lectures; }
+    const start12=timTimeTo12(v.start);
+    let slot=arr.find(l=>l&&l.subject===v.subject&&l.startTime===start12)||arr.find(l=>!l||!l.subject);
+    if(!slot){ slot=createEmptyLecture(); arr.push(slot); }
+    Object.assign(slot,{subject:v.subject,doctor:v.doctor,startTime:start12,endTime:timTimeTo12(v.end),lab:v.place,status:slot.status||"Not Taken"});
+    saveState(); return v;
+  }
+  function timS115Bind(){
+    const st=()=>document.getElementById("s115-status");
+    const save=document.getElementById("s115-save");
+    if(save)save.addEventListener("click",()=>{const v=timS115SaveLecture(); if(v){if(st())st().textContent="💾 حُفظت المحاضرة في المسودة — اضغط زر النشر الأخضر لتصل للطلاب."; showToast("حُفظت المحاضرة — لم تُنشر بعد.","success");}});
+    const pub=async(scope)=>{
+      const btn=document.getElementById(scope==="all"?"s115-publish-all":"s115-publish");
+      if(btn){btn.disabled=true;btn.textContent="⏳ جارٍ النشر والتحقق من السحابة…";}
+      try{
+        await timPublishAllToCloud(typeof timGetAnySessionCode==="function"?timGetAnySessionCode():null,scope);
+        if(st())st().textContent="✅ تم النشر والتحقق من السحابة — الطلاب يرون الجدول عند فتح التطبيق.";
+        showToast("✅ تم نشر الجدول والتحقق من السحابة.","success"); renderApp();
+      }catch(e){ const m=(e&&e.message)||String(e); if(st())st().textContent="❌ لم يتم النشر: "+m; showToast("❌ لم يتم النشر: "+m,"error"); }
+      finally{ if(btn){btn.disabled=false;} }
+    };
+    const p=document.getElementById("s115-publish");
+    if(p)p.addEventListener("click",async()=>{const v=timS115SaveLecture(); if(v)await pub(v.scope);});
+    const pa=document.getElementById("s115-publish-all");
+    if(pa)pa.addEventListener("click",async()=>{await pub("all");});
+  }
   // ---------------- Master Schedule tabs bar (+ publish button) -----------
   function renderMsTabsBar() {
     const tab = ui.msTab === "theo" ? "theo" : "prac";
@@ -4065,7 +4138,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     const tabCls = active => active
       ? "bg-[#5B63F6] text-white shadow-xs"
       : "text-slate-600 hover:text-[#5B63F6]";
-    return `
+    return timS115PanelHtml() + `
       ${timRepGuideBannerHtml()}
       <!-- SCHED_TABS: coordination tabs (Practical / Theoretical) + publish -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -4074,7 +4147,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <button id="ms-tab-theo" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${tabCls(tab === "theo")}">📖 تنسيق الجدول النظري</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          ${canEditSchedule() ? `
+          ${ui.role==="Super Admin" ? `
           <button id="ms-delete-schedule-btn" type="button" class="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg shadow-sm transition">
             <span>🗑️ حذف الجدول</span>
           </button>` : ''}
@@ -4101,7 +4174,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     ensureTheoSchedule();
     const editable = canEditSchedule();
     const T = state.theoSchedule;
-    const groupsHtml = timTheoGroupList().filter(g => timFix24GroupVisible24("theo", g.key)).map(g => {
+    const groupsHtml = timTheoGroupList().map(g => { // Bundle115 schedule full authority
       const rows = DAYS.map(d => {
         const cells = T[g.key][d.value].map((lec, idx) => {
           const statusObj = STATUSES.find(s => s.value === lec.status) || STATUSES[0];
@@ -4177,7 +4250,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
 
   // ---------------- Theoretical lecture editor (compact modal) ------------
   function openTheoLectureEditor(groupKey, dayValue, slotIdx) {
-    if (!timFix24GroupVisible24("theo", groupKey)) { showToast("هذا النظري خارج نطاقك — لا يُعدَّل من حساب المندوب هذا.", "warning"); return; } // FIX 25
+    // Bundle115: Rep/Admin/SA edit any theo group (schedule authority equal)
     if (!canEditSchedule()) {
       showToast("وضع القراءة فقط: لا يمكن تعديل الجدول النظري.", "warning");
       return;
@@ -4986,6 +5059,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     if (tabPrac) tabPrac.addEventListener("click", () => { ui.msTab = "prac"; renderApp(); });
     const tabTheo = document.getElementById("ms-tab-theo");
     if (tabTheo) tabTheo.addEventListener("click", () => { ui.msTab = "theo"; renderApp(); });
+    timS115Bind();
     const pubBtn = document.getElementById("ms-publish-btn");
     if (pubBtn) pubBtn.addEventListener("click", openPublishScheduleModal);
     document.querySelectorAll("[data-theo-cell]").forEach(td => {
@@ -7370,7 +7444,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       // (#28); this client check names the offending scope honestly.
       // (typeof guards: a harness sandbox loads this function alone;
       // in the real app the helpers are always present.)
-      if (_isRepPub && typeof timFix19RepScopeAllowsSched19 === "function" && typeof timFix19MyRepScope19 === "function") {
+      if (false && _isRepPub && typeof timFix19RepScopeAllowsSched19 === "function" && typeof timFix19MyRepScope19 === "function") {
         const _badScope19 = scopesToPublish.find(s => !timFix19RepScopeAllowsSched19(timFix19MyRepScope19(), "sched-" + s.kind + "-" + s.group));
         if (_badScope19) throw new Error("هذا النطاق خارج نطاقك (" + ((typeof timFix19RepScopeLabel19 === "function") ? timFix19RepScopeLabel19(timFix19MyRepScope19()) : "بلا نطاق") + ") — لا يمكن نشر جدول " + (_badScope19.kind === "theo" ? "نظري " + _badScope19.group : "المجموعة العملية " + _badScope19.group) + "؛ المندوب ينشر لجنسه فقط.");
       }
@@ -7518,7 +7592,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         ${ui.role === "Representative" ? `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">🤝 أنت داخل بحساب المندوب (Google) — النشر يُسجَّل باسمك، ويظهر لكل الطلاب والدكاترة عند فتحهم بوابتهم. بعد النشر نتحقق من السحابة قبل أن نخبرك أنه تم. لإلغاء نشر مجموعة أخطأت فيها، اختر نطاقها بالأسفل واضغط «إلغاء نشر النطاق المختار».</p>` : ''}
         <label class="block text-xs font-bold text-slate-600 mb-1 mt-3">نطاق النشر</label>
         <select id="all-pub-scope" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold">
-  ${ui.role === "Representative" ? "" : '<option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>'}
+  <option value="all">📣 الكل — العملي (1–19) + النظري (A/B)</option>
   <option value="theo-A">📖 النظري — Group A (البنات) فقط</option>
   <option value="theo-B">📖 النظري — Group B (العيال) فقط</option>
   <option value="prac-1">🔬 العملي — المجموعة 1 فقط</option>
@@ -7547,7 +7621,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           <p id="all-pub-scopes-status" class="text-[11px] text-slate-500 mb-2">جارٍ جلب حالة النشر…</p>
           <div class="flex gap-2">
             <button type="button" id="all-pub-unpublish" class="flex-1 bg-white border border-rose-300 text-rose-700 font-bold py-2 rounded-xl text-xs">🗑️ إلغاء نشر النطاق المختار</button>
-            ${ui.role === "Representative" ? '' : `<button type="button" id="all-pub-unpublish-all" class="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs">🗑️ إلغاء نشر الكل</button>`}
+            ${ui.role !== "Super Admin" ? '' : `<button type="button" id="all-pub-unpublish-all" class="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs">🗑️ إلغاء نشر الكل</button>`}
           </div>
           <p class="text-[11px] text-slate-400 mt-1">إلغاء النشر يحذف الجدول المنشور لهذا النطاق من السحابة — فيختفي من بوابات الطلاب عند فتحها، ونعيد قراءة السحابة للتأكد أنه اختفى فعلاً قبل أن نخبرك. الجدول المحلي لا يتأثر.</p>
         </div>
@@ -7578,7 +7652,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // FIX 20 (S2): a Rep sees only his own gender's scopes — the
     // «الكل» default and other-gender scopes were always refused by
     // the Fix 19 check after he pressed publish.
-    if (ui.role === "Representative") {
+    if (false && ui.role === "Representative") {
       try {
         const _scope20 = (typeof timFix19MyRepScope19 === "function") ? timFix19MyRepScope19() : "";
         const _sel20 = modal.querySelector("#all-pub-scope");
@@ -30984,7 +31058,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
     // FIX 25: Rep sees/edits own-gender groups only (was all 19);
     // scopeless Rep none. Counts are this device's master copy.
     conflicts = timFix24ScopeConflicts24(conflicts);
-    const _masterGroups25 = timFix25MasterGroups25(state.groups);
+    const _masterGroups25 = state.groups; // Bundle115 all groups
     const _vg25 = timFix24VisibleGroups24();
     const gStats = computeGlobalStats(_masterGroups25);
 

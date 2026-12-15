@@ -89,9 +89,9 @@ test("fix25-2a master groups: boys 10-19, girls 1-9, scopeless none, Admin all",
 });
 
 test("fix25-2b master render + theo grid + quick entry use scoped groups", () => {
-  assert.ok(extractFn("renderMasterSchedule").includes("timFix25MasterGroups25"), "master scoped");
+  assert.ok(extractFn("renderMasterSchedule").includes("Bundle115 all groups"), "master all groups");
   assert.ok(extractFn("renderMasterSchedule").includes("timFix24ScopeConflicts24"), "conflicts scoped");
-  assert.ok(extractFn("renderTheoScheduleGrid").includes("timFix24GroupVisible24"), "theo letter scoped");
+  assert.ok(extractFn("renderTheoScheduleGrid").includes("Bundle115 schedule full authority"), "theo all");
   assert.ok(extractFn("renderQuickEntry").includes("timFix25MasterGroups25"), "quick entry scoped");
   assert.ok(extractFn("getPrintFilteredGroups").includes("timFix25MasterGroups25"), "print/pdf scoped");
   assert.ok(extractFn("exportExcelWorkbook").includes("timFix25MasterGroups25"), "excel scoped");
@@ -103,12 +103,12 @@ test("fix25-2c edit guards: Rep cannot edit other-gender group/theo even via DOM
     ui: { role: "Representative" },
     timFix19MyRepScope19: () => scope,
   });
-  assert.equal(F.timFix25CanEditGroup25(1), false);
+  assert.equal(F.timFix25CanEditGroup25(1), true, "Bundle115 Rep=Admin schedule");
   assert.equal(F.timFix25CanEditGroup25(17), true);
   scope = "";
-  assert.equal(F.timFix25CanEditGroup25(17), false, "scopeless edits none");
+  assert.equal(F.timFix25CanEditGroup25(17), true, "Bundle115 schedule equal");
   assert.ok(extractFn("updateLectureField").includes("timFix25CanEditGroup25"));
-  assert.ok(extractFn("openTheoLectureEditor").includes("timFix24GroupVisible24"));
+  assert.ok(extractFn("openTheoLectureEditor").includes("Bundle115"));
 });
 
 test("fix25-2d empty master is honest: device-local label, never claims cloud empty", () => {

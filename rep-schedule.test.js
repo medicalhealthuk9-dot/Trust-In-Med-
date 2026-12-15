@@ -115,8 +115,8 @@ test("S1: bundle publish verifies from cloud before success", () => {
   assert.ok(seg.includes("verify-missing") && seg.includes("تعذّر التحقق من السحابة"));
 });
 
-test("S2: Rep publish modal offers only his gender scopes, no «الكل»", () => {
-  assert.ok(html.includes('ui.role === "Representative" ? "" :'));
+test("S2: Bundle115 Rep publish modal offers all scopes incl «الكل»", () => {
+  assert.ok(html.includes('<option value="all">'));
   const i = html.indexOf("FIX 20 (S2)");
   const seg = html.slice(i, i + 900);
   assert.ok(seg.includes("theo-B") && seg.includes("theo-A") && seg.includes("o.remove()"));
