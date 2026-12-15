@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "298f15ae1c45";
+  const TIM_BUILD_ID = "e32ea20a6f8a";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
@@ -4820,10 +4820,10 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   // into the scoped cache the student view reads.
   function timFetchMyScheduleNormalize(d) {
     const scopes = {};
-    if (d.theo && typeof d.theo === "object") Object.keys(d.theo).forEach(k => {
-      if (k === "A" || k === "B") scopes["sched-theo-" + k] = { scope: "sched-theo-" + k, kind: "theo", group: k, prac: [], theo: { [k]: d.theo[k] }, publishedAt: d.publishedAt || null };
-    });
-    if (Array.isArray(d.prac) && d.prac.length === 1) {
+    // Bundle119 isolation: exactly ONE theo letter may arrive; both = leak/bug -> fail closed.
+    const _theoKeys119 = (d.theo && typeof d.theo === "object") ? Object.keys(d.theo).filter(k => k === "A" || k === "B") : [];
+    if (_theoKeys119.length === 1) { const k = _theoKeys119[0]; scopes["sched-theo-" + k] = { scope: "sched-theo-" + k, kind: "theo", group: k, prac: [], theo: { [k]: d.theo[k] }, publishedAt: d.publishedAt || null }; }
+    if (Array.isArray(d.prac) && d.prac.length === 1 && +d.prac[0].id >= 1 && +d.prac[0].id <= 19) {
       const g = d.prac[0];
       scopes["sched-prac-" + String(g.id)] = { scope: "sched-prac-" + String(g.id), kind: "prac", group: g.id, prac: d.prac, theo: {}, publishedAt: d.publishedAt || null };
     }
