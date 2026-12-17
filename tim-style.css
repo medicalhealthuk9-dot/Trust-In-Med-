@@ -400,3 +400,9 @@ html,body{overflow-x:clip;max-width:100%}
 /* Bundle108: sidebar scroll both ways on touch */
 #sidebar{height:100dvh;max-height:100dvh}
 #sidebar nav{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-gutter:stable;padding-bottom:24px}
+
+/* Bundle130 portal anti-flicker: stable layout, no shift */
+html{scrollbar-gutter:stable}
+#view-container{min-height:60vh}
+#tim81-features-strip,#tim89-affairs-btn,#tim87-preview-btn{flex:0 0 auto}
+@media (prefers-reduced-motion:reduce){.tim-page-enter-forward,.tim-page-enter-back{animation:none!important}}

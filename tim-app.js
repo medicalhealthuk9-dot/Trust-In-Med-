@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "621e9ae093e9";
+  const TIM_BUILD_ID = "859b0dcfcd20";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
@@ -54831,7 +54831,8 @@ async function timCodesPollCheck() {
 
     const conflicts = computeConflicts();
     const container = document.getElementById("view-container");
-    if (ui.activeView === "master-schedule") container.innerHTML = timB2TodayHtml() + renderMasterSchedule(conflicts) + timC4HelpHtml();
+    let _tim130Html = null; /* Bundle130 anti-flicker */
+    if (ui.activeView === "master-schedule") _tim130Html = timB2TodayHtml() + renderMasterSchedule(conflicts) + timC4HelpHtml();
     else if (ui.activeView === "dashboard") {
       // FIX 23 cells 16-18: dashboard counts carry their source;
       // announcements come from the SAME cloud items as the badge
@@ -54856,13 +54857,13 @@ async function timCodesPollCheck() {
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">القاعات والمواقع</div><div class="text-xl font-extrabold text-teal-700 font-en">${state.labs.length + extState.hallsAndSites.length}</div></div>
           <div class="tim-gloss-card rounded-xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">التعاميم النشطة (سحابة)${_ann23.unread ? " — غير مقروءة: " + _ann23.unread : ""}</div><div class="text-xl font-extrabold text-amber-600 font-en">${_annLoaded23 ? _ann23.active : "…"}</div></div>
         </div>`;
-      container.innerHTML = renderDashboard(conflicts) + extBar + '<div id="tim-fix12-analytics-wrap">' + timFix12AnalyticsHtml() + '</div>' + '<div id="tim-fix12-msg-wrap-rep">' + timFix12MsgCardHtml("rep") + '</div>' + ((typeof timFix18DeliveryHtml18 === "function") ? timFix18DeliveryHtml18() : "");
+      _tim130Html = renderDashboard(conflicts) + extBar + '<div id="tim-fix12-analytics-wrap">' + timFix12AnalyticsHtml() + '</div>' + '<div id="tim-fix12-msg-wrap-rep">' + timFix12MsgCardHtml("rep") + '</div>' + ((typeof timFix18DeliveryHtml18 === "function") ? timFix18DeliveryHtml18() : "");
     }
-    else if (ui.activeView === "quick-entry") container.innerHTML = renderQuickEntry();
-    else if (ui.activeView === "labs") container.innerHTML = renderLabsView();
-    else if (ui.activeView === "doctors") container.innerHTML = renderDoctorsView();
-    else if (ui.activeView === "progress") container.innerHTML = renderProgressView() + renderProgressLedgerAdminTable() + renderLedgerReportsSection() + renderTimAttStaffSection("admin") + renderTimAttControl66Section();
-    else if (ui.activeView === "print-export") container.innerHTML = renderPrintExportView();
+    else if (ui.activeView === "quick-entry") _tim130Html = renderQuickEntry();
+    else if (ui.activeView === "labs") _tim130Html = renderLabsView();
+    else if (ui.activeView === "doctors") _tim130Html = renderDoctorsView();
+    else if (ui.activeView === "progress") _tim130Html = renderProgressView() + renderProgressLedgerAdminTable() + renderLedgerReportsSection() + renderTimAttStaffSection("admin") + renderTimAttControl66Section();
+    else if (ui.activeView === "print-export") _tim130Html = renderPrintExportView();
     else if (ui.activeView === "settings") {
       // FIX 2026-12-07 (Settings SA-only — owner): Settings is NEVER
       // visible to anyone except the Super Admin — not even the limited
@@ -54872,32 +54873,42 @@ async function timCodesPollCheck() {
       // removes the per-device sound toggle from Settings for non-SA
       // roles (it lived on this page); that is the owner's explicit call.
       if (ui.role !== "Super Admin") {
-        container.innerHTML = `
+        _tim130Html = `
         <div class="tim-gloss-card rounded-2xl border-2 border-rose-300 p-6 max-w-lg mx-auto text-center space-y-3">
           <div class="text-3xl">🔒</div>
           <h2 class="text-base font-extrabold text-rose-700">الإعدادات للسوبر أدمن فقط</h2>
           <p class="text-xs text-slate-600 leading-relaxed">هذا القسم مغلق — الإعدادات والمزامنة وإدارة الرموز للسوبر أدمن وحده. إذا كنت تحتاج تغييراً في الإعدادات، اطلبه من المشرف العام.</p>
         </div>`;
       } else {
-        container.innerHTML = timB1HealthHtml() + timB4BackupHtml() + tim64InfraHtml64() + renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
+        _tim130Html = timB1HealthHtml() + timB4BackupHtml() + tim64InfraHtml64() + renderProdSecurityCard() + renderProgressLedgerCard() + renderGithubSyncCard() + timGoogleAccountsCardHtml() + renderSettingsView() + renderGlobalSettingsControlCenter() + timSndSettingsCardHtml81() + timLibSettingsCardHtml83() + ((typeof timFix16SaCardsHtml16 === "function") ? timFix16SaCardsHtml16() : ""); // PDFFIX81 (§81): sound card in the full settings branch too
       }
     }
-    else if (ui.activeView === "all-schedules") container.innerHTML = renderAllSchedulesView();
-    else if (ui.activeView === "library") container.innerHTML = timCLibraryHtml() + renderLibraryView() + timC4HelpHtml();
-    else if (ui.activeView === "students") container.innerHTML = renderStudentsView();
-    else if (ui.activeView === "coordination") container.innerHTML = renderCoordinationView();
-    else if (ui.activeView === "reports") container.innerHTML = timB4ArchiveHtml() + renderReportsView() + timFix12ResultsSummaryHtml() + timBundle65DeanHtml();
-    else if (ui.activeView === "accounts") container.innerHTML = renderAccountsView();
-    else if (ui.activeView === "student-portal") container.innerHTML = timCStudentHtml() + timFix5StudentPortalHtml();
-    else if (ui.activeView === "doctor-portal") container.innerHTML = timB3DoctorHtml() + renderDoctorPortalView() + timC4HelpHtml() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timFix12DoctorCardsHtml() + timAssistantPortalButtonHtml("doctor") + ((typeof timFix16DoctorCardsHtml16 === "function") ? timFix16DoctorCardsHtml16() : "");
-    else if (ui.activeView === "batch-vault") container.innerHTML = renderBatchVaultView();
-    else if (ui.activeView === "announcements") container.innerHTML = timB5WatchHtml() + renderAnnouncementsView84() + timC4HelpHtml();
-    else if (ui.activeView === "google-users") container.innerHTML = timGoogleUsersPanelHtml();
-    else if (ui.activeView === "sa-student-page") container.innerHTML = timSaStudentPageHtml(); // SA-STUDENT-PAGE 2026-12-08
-    else if (ui.activeView === "attendance-sheets") container.innerHTML = timAttSheetsPortalHtml();
-    else if (ui.activeView === "about") container.innerHTML = renderAboutAppView();
-    else if (ui.activeView === "add-hub") container.innerHTML = timAddHubViewHtml() + '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml("admin") + '</div>'; // ADD_HUB95
+    else if (ui.activeView === "all-schedules") _tim130Html = renderAllSchedulesView();
+    else if (ui.activeView === "library") _tim130Html = timCLibraryHtml() + renderLibraryView() + timC4HelpHtml();
+    else if (ui.activeView === "students") _tim130Html = renderStudentsView();
+    else if (ui.activeView === "coordination") _tim130Html = renderCoordinationView();
+    else if (ui.activeView === "reports") _tim130Html = timB4ArchiveHtml() + renderReportsView() + timFix12ResultsSummaryHtml() + timBundle65DeanHtml();
+    else if (ui.activeView === "accounts") _tim130Html = renderAccountsView();
+    else if (ui.activeView === "student-portal") _tim130Html = timCStudentHtml() + timFix5StudentPortalHtml();
+    else if (ui.activeView === "doctor-portal") _tim130Html = timB3DoctorHtml() + renderDoctorPortalView() + timC4HelpHtml() + ((typeof timSec70CardGateActive === "function" && timSec70CardGateActive()) ? "" : renderDoctorPublishedReport() + renderTimAttStaffSection("doctor")) + timFix12DoctorCardsHtml() + timAssistantPortalButtonHtml("doctor") + ((typeof timFix16DoctorCardsHtml16 === "function") ? timFix16DoctorCardsHtml16() : "");
+    else if (ui.activeView === "batch-vault") _tim130Html = renderBatchVaultView();
+    else if (ui.activeView === "announcements") _tim130Html = timB5WatchHtml() + renderAnnouncementsView84() + timC4HelpHtml();
+    else if (ui.activeView === "google-users") _tim130Html = timGoogleUsersPanelHtml();
+    else if (ui.activeView === "sa-student-page") _tim130Html = timSaStudentPageHtml(); // SA-STUDENT-PAGE 2026-12-08
+    else if (ui.activeView === "attendance-sheets") _tim130Html = timAttSheetsPortalHtml();
+    else if (ui.activeView === "about") _tim130Html = renderAboutAppView();
+    else if (ui.activeView === "add-hub") _tim130Html = timAddHubViewHtml() + '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml("admin") + '</div>'; // ADD_HUB95
 
+    /* Bundle130: identical same-view re-render = no DOM write, no
+       rebind, no page-enter animation (opacity 0 replay was the
+       student/doctor portal flicker on every background sync). */
+    const _tim130Key = ui.activeView + "|" + ui.role;
+    if (_tim130Html !== null && window.__tim130LastKey === _tim130Key && window.__tim130LastHtml === _tim130Html && container.children.length) {
+      return;
+    }
+    const _tim130ViewChanged = window.__tim130LastView !== ui.activeView;
+    if (_tim130Html !== null) { container.innerHTML = _tim130Html; window.__tim130LastKey = _tim130Key; window.__tim130LastHtml = _tim130Html; }
+    window.__tim130LastView = ui.activeView;
     // FIX 59: portal overlay to <body>. Inside container it was
     // trapped: container carries .tim-page-enter-* (animation fill
     // both, transform retained) = containing block for fixed, so
@@ -54937,9 +54948,13 @@ async function timCodesPollCheck() {
     bindBatchVaultEvents();
     if (ui.activeView === "about") bindAboutEvents();
     renderLayeredNavBar();
-    container.classList.remove("tim-page-enter-forward", "tim-page-enter-back");
-    void container.offsetWidth;
-    container.classList.add(ui.navDirection === "back" ? "tim-page-enter-back" : "tim-page-enter-forward");
+    if (_tim130ViewChanged) { /* Bundle130: animate navigation only, never same-view refresh */
+      container.classList.remove("tim-page-enter-forward", "tim-page-enter-back");
+      void container.offsetWidth;
+      container.classList.add(ui.navDirection === "back" ? "tim-page-enter-back" : "tim-page-enter-forward");
+    } else {
+      container.classList.remove("tim-page-enter-forward", "tim-page-enter-back");
+    }
     bindSecurityLockEvents();
     bindProdSecurityEvents();
     bindGithubSyncEvents();

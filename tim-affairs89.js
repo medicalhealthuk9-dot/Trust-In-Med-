@@ -65,7 +65,7 @@ function ensure(){
   var strip=document.getElementById('tim81-features-strip');
   if(strip&&strip.parentElement)strip.parentElement.insertBefore(btn,strip);
   else document.body.appendChild(btn);}
- btn.style.display=allowed()?'block':'none';btn.hidden=!allowed();
+ var _d=allowed()?'block':'none';if(btn.style.display!==_d)btn.style.display=_d;if(btn.hidden===allowed())btn.hidden=!allowed(); /*130 idempotent*/
  /* student complaint entry in dock area */
  var sb=document.getElementById('tim89-complaint-btn');
  if(!sb){sb=document.createElement('button');sb.id='tim89-complaint-btn';sb.type='button';sb.textContent='🎓 إرسال شكوى / اقتراح لشؤون الطلاب';
@@ -73,8 +73,8 @@ function ensure(){
   sb.onclick=function(){var f=document.getElementById('tim93-complaint-form');if(f){f.remove();return;}f=document.createElement('div');f.id='tim93-complaint-form';f.style.cssText='max-width:520px;margin:8px auto;background:#fff;border:2px solid #0f766e;border-radius:16px;padding:14px';f.innerHTML='<b>🎓 شكوى / اقتراح لشؤون الطلاب</b><textarea data-msg rows="4" placeholder="اكتب شكواك أو اقتراحك" style="'+INP+'"></textarea><div data-out role="status"></div><button data-send type="button" style="'+BTN+'">إرسال لشؤون الطلاب</button>';sb.parentElement.insertBefore(f,sb.nextSibling);f.querySelector('[data-send]').onclick=async function(){var msg=f.querySelector('[data-msg]').value.trim();var out=f.querySelector('[data-out]');if(msg.length<5){out.textContent='⚠️ اكتب رسالة كافية أولًا.';return;}out.textContent='جارٍ الإرسال…';var c=creds();var r=await rpc('tim_bundle89_complaint89',{p_reg_id:c.p_reg_id,p_code:c.p_personal,p_kind:'شكوى',p_message:msg});out.textContent=r.ok?'✅ وصلت شكواك لشؤون الطلاب':fail(r);if(r.ok)f.querySelector('[data-msg]').value='';};};
   var strip2=document.getElementById('tim81-features-strip');
   if(strip2&&strip2.parentElement)strip2.parentElement.appendChild(sb);else document.body.appendChild(sb);}
- var isStudent=norm104(role())==='Student';sb.style.display=isStudent?'block':'none';sb.hidden=!isStudent;
+ var isStudent=norm104(role())==='Student';var _d2=isStudent?'block':'none';if(sb.style.display!==_d2)sb.style.display=_d2;if(sb.hidden===isStudent)sb.hidden=!isStudent; /*130*/
 }
-setInterval(ensure,1500);setTimeout(ensure,600);
+setTimeout(ensure,600);try{var _t130=0;new MutationObserver(function(){if(_t130)return;_t130=setTimeout(function(){_t130=0;ensure();},900);}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} /*130 no interval repaint*/
 window.__tim89={open:open89,allowed:allowed,norm104:norm104};
 })();

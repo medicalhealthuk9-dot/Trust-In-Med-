@@ -48,6 +48,6 @@ function role79(){var b=window.__tim68Bridge||window.__tim66Bridge;try{return (b
 function mount(){if(role79()!=='Super Admin'&&role79()!=='Admin'&&role79()!=='Representative'){var o=document.getElementById('tim77-btn');if(o)o.remove();return;}if(document.getElementById('tim77-btn'))return;var b=document.createElement('button');b.id='tim77-btn';b.type='button';b.textContent='🩺 صحة النظام';b.setAttribute('aria-label','مركز صحة النظام');
 b.style.cssText='position:fixed;bottom:206px;left:14px;z-index:1190;min-height:44px;border-radius:999px;background:#7c3aed;color:#fff;font-weight:900;border:0;padding:0 16px;box-shadow:0 8px 24px rgba(0,0,0,.25)';
 b.addEventListener('click',open77);document.body.appendChild(b);}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();setInterval(mount,3000);
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();try{var _t130=0;new MutationObserver(function(){if(_t130)return;_t130=setTimeout(function(){_t130=0;mount();},900);}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} /*130*/
 window.__tim77={open:open77};
 })();

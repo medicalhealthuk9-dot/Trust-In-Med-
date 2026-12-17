@@ -16,7 +16,7 @@
       var el = document.getElementById(id);
       if (!el || !n) return;
       if (el.parentNode !== n) n.appendChild(el);
-      el.style.position = 'static';
+      if(el.style.position!=='static')el.style.position='static'; /*130 idempotent*/
       el.style.removeProperty('bottom');
       el.style.removeProperty('inset-inline-end');
       el.style.removeProperty('inset-inline-start');
@@ -35,8 +35,8 @@
   }
   sweep();
   try {
-    new MutationObserver(sweep).observe(document.body, { childList: true, subtree: true });
+    var _t130=0;new MutationObserver(function(){if(_t130)return;_t130=setTimeout(function(){_t130=0;sweep();},600);}).observe(document.body,{childList:true,subtree:true}); /*130 debounce own writes*/
   } catch (e) {}
-  setInterval(sweep, 4000);
+  /*130 interval removed; observer debounced below*/
   window.__tim106 = { sweep: sweep };
 })();

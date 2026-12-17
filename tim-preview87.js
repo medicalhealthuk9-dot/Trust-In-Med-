@@ -21,8 +21,7 @@ function ensureBtn(){
   if(strip&&strip.parentElement)strip.parentElement.insertBefore(btn,strip.nextSibling);
   else document.body.appendChild(btn);
  }
- btn.style.display=allowed()?'block':'none';
- btn.hidden=!allowed();
+ var _d=allowed()?'block':'none';if(btn.style.display!==_d)btn.style.display=_d;if(btn.hidden===allowed())btn.hidden=!allowed(); /*130 idempotent*/
 }
 function openPreview(){
  if(!allowed()){var d=document.createElement('div');d.id='tim88-toast';d.textContent='🔒 معاينة الطالب التجريبي للمشرف العام والمندوب فقط.';d.style.cssText='position:fixed;bottom:150px;inset-inline:14px;z-index:1600;background:#0f172a;color:#fff;border-radius:16px;padding:14px;font-weight:900;text-align:center';document.body.appendChild(d);setTimeout(function(){d.remove();},6000);return;}
@@ -57,7 +56,7 @@ function openPreview(){
    else{var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([doc],{type:'text/html'}));a.download='TEST-student-result.html';a.click();}
  };
 }
-setInterval(ensureBtn,1500);setTimeout(ensureBtn,600);
+setTimeout(ensureBtn,600); /*130 interval removed; observer below remains*/
 try{new MutationObserver(ensureBtn).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 window.__tim87={openPreview:openPreview,allowed:allowed,data:DATA};
 })();

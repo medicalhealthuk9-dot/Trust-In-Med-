@@ -117,6 +117,6 @@ document.addEventListener('click',function(e){
 try{new MutationObserver(function(){hideAccounts85();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 /* Bundle106: no floating dock to auto-hide on scroll */
 function tim93LoaderTimeout(){document.querySelectorAll('div,p').forEach(function(el){if(el.children.length===0&&/^جارٍ (جلب|تحميل)/.test((el.textContent||'').trim())&&!el.dataset.tim93){el.dataset.tim93='1';var t=el;setTimeout(function(){if(t.isConnected&&/^جارٍ (جلب|تحميل)/.test((t.textContent||'').trim()))t.textContent=navigator.onLine?'⚠️ تعذر التحميل — تحقق من الاتصال ثم أعد فتح القسم.':'📴 دون اتصال — تُعرض آخر نسخة محفوظة إن وجدت.';},8000);}});}
-setInterval(function(){tick();tim93LoaderTimeout();},2500);setTimeout(tick,800);
+setTimeout(function(){tick();tim93LoaderTimeout();},800);try{var _t130=0;new MutationObserver(function(){if(_t130)return;_t130=setTimeout(function(){_t130=0;tick();tim93LoaderTimeout();},1200);}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} /*130 no interval*/
 window.__tim84={notifPanel:notifPanel,tim85ScrollSchedule:tim85ScrollSchedule,hideAccounts85:hideAccounts85,closeOtherModals91:closeOtherModals91,copyAppLink91:copyAppLink91};
 })();

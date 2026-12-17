@@ -106,5 +106,5 @@ function tick(){wire79();dock();if(needsGate())gate();}
 try{new MutationObserver(function(){collect();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(tick,1200);});
 else setTimeout(tick,1200);
-setInterval(tick,4000);
+try{var _t130=0;new MutationObserver(function(){if(_t130)return;_t130=setTimeout(function(){_t130=0;tick();},900);}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} /*130 no interval*/
 })();
