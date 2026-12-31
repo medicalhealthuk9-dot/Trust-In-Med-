@@ -12,7 +12,7 @@ function toast97(msg){try{if(typeof window.showToast==='function')window.showToa
  document.body.appendChild(d);setTimeout(function(){d.remove();},6000);}
 function clearBanners116(){['tim-update-banner','tim-update-banner-app'].forEach(function(id){var b=document.getElementById(id);if(b)b.classList.add('hidden');});try{localStorage.removeItem('tim-au-target');localStorage.removeItem('tim-au-from');}catch(e){}}
 function currentBuild(){var m=document.querySelector('meta[name="tim-build"]');return m?m.getAttribute('content'):'';}
-function extractBuild(html){var m=String(html||'').match(/name="tim-build" content="([0-9a-f]{12})"/)||String(html||'').match(/TIM_BUILD_ID\s*=\s*"([0-9a-f]{12})"/);return m?m[1]:null;}
+function extractBuild(html){var m=String(html||'').match(/name="tim-build" content="([A-Za-z0-9_-]{6,32})"/)||String(html||'').match(/TIM_BUILD_ID\s*=\s*"([A-Za-z0-9_-]{6,32})"/);return m?m[1]:null;}
 function waitWorker(reg){return new Promise(function(res){
  var done=false;function fin(){if(!done){done=true;res();}}
  try{

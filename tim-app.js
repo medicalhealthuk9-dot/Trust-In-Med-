@@ -6,12 +6,12 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "b144gate001";
+  const TIM_BUILD_ID = "145145145145";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a
   // successful update (footer old, banner never cleared).
-  function timCurrentBuild116(){try{var m=document.querySelector('meta[name="tim-build"]');var v=m&&m.getAttribute('content');if(v&&/^[0-9a-f]{12}$/.test(v))return v;}catch(e){}return TIM_BUILD_ID;}
+  function timCurrentBuild116(){try{var m=document.querySelector('meta[name="tim-build"]');var v=m&&m.getAttribute('content');if(v&&/^[A-Za-z0-9_-]{6,32}$/.test(v))return v;}catch(e){}return TIM_BUILD_ID;}
   // Bundle127 delivery: ONE reg-id + proof resolver for every student
   // channel (schedule/lecture/announcement/attendance/results). A linked
   // Google student may have no studentProfile yet; a restored enter-once
@@ -52766,9 +52766,9 @@ async function timCodesPollCheck() {
 
   function timExtractBuildId(html) {
     if (!html) return null;
-    let m = html.match(/name="tim-build" content="([0-9a-f]{12})"/);
+    let m = html.match(/name="tim-build" content="([A-Za-z0-9_-]{6,32})"/);
     if (m) return m[1];
-    m = html.match(/TIM_BUILD_ID\s*=\s*"([0-9a-f]{12})"/);
+    m = html.match(/TIM_BUILD_ID\s*=\s*"([A-Za-z0-9_-]{6,32})"/);
     return m ? m[1] : null;
   }
 
