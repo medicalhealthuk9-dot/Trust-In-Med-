@@ -10,7 +10,7 @@ function sidebar(){
  var b=document.createElement('button');b.id='tim109-top';b.type='button';
  b.textContent='⬆️ أعلى القائمة الرئيسية';
  b.style.cssText='display:block;width:calc(100% - 24px);margin:12px;min-height:44px;padding:10px;border-radius:12px;border:1px solid #c7d2fe;background:#eef2ff;font-weight:900;cursor:pointer;font-family:inherit';
- b.onclick=function(){sb.scrollTo({top:0,behavior:'smooth'});if(nav)nav.scrollTop=0;};
+ b.onclick=function(){sb.scrollTo({top:0,behavior:'auto'});if(nav)nav.scrollTop=0;};
  sb.appendChild(b);
 }
 function style(){

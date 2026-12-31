@@ -164,7 +164,7 @@ document.addEventListener('click',function(ev){
   }catch(e){}
   toast('🔑 تبديل الصلاحية: أدخل رمز الصلاحية الجديدة من شاشة الدخول — جلستك الحالية محفوظة.');
   var login=document.querySelector('[data-gate-mode],#tim-known-code-btn,button');
-  if(login)login.scrollIntoView({behavior:'smooth',block:'center'});
+  if(login)login.scrollIntoView({behavior:'auto',block:'center'});
  },350);
 },true);
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();

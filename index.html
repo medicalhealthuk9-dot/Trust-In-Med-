@@ -29,7 +29,7 @@ location.reload();});}})();
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b142follow01" />
+  <meta name="tim-build" content="b143calm001" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -38,7 +38,7 @@ location.reload();});}})();
        so it cannot carry a stable SRI hash. -->
   <script src="/tim-tailwind.js"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/tim-style.css?v=141" />
+  <link rel="stylesheet" href="/tim-style.css?v=143" />
   <style id="tim124-antiflicker">
 /* Bundle124: stable layout, no morph/flicker */
 html{scrollbar-gutter:stable}
@@ -73,12 +73,12 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
 <script id="tim135-force-update">
 /* Bundle135: an already-open phone session must receive the new build
    by itself (in-app update, no reinstall, session preserved). */
-(function(){var cur="b142follow01";function check(){if(document.hidden)return;
+(function(){var cur="b143calm001";function check(){if(document.hidden)return;
 fetch("/?timv="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/name="tim-build" content="([^"]+)"/);if(m&&m[1]!==cur){
 try{if(sessionStorage.getItem("tim135-reloaded")===m[1])return;sessionStorage.setItem("tim135-reloaded",m[1]);}catch(e){}
-location.reload();}}).catch(function(){});}
-check();setTimeout(check,1500);setInterval(check,30000);
+var ae=document.activeElement;if(ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName))return;if(window.__tim143touch&&Date.now()-window.__tim143touch<15000)return;location.reload();}}).catch(function(){});}
+document.addEventListener('touchstart',function(){window.__tim143touch=Date.now();},{passive:true});check();setTimeout(check,1500);setInterval(check,30000);
 document.addEventListener("visibilitychange",function(){if(!document.hidden)check();});})();
 </script>
 </head>

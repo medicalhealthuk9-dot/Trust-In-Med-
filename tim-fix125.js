@@ -68,7 +68,7 @@ document.addEventListener('click',function(ev){
   if(modal&&getComputedStyle(modal).display!=='none')return;
   try{if(typeof window.timGateOpenSwitch79==='function'){window.timGateOpenSwitch79();if(gateVisible())return;}}catch(e){}
   var g=document.getElementById('prod-access-gate');
-  if(g){g.classList.remove('hidden');g.scrollIntoView({behavior:'smooth',block:'start'});
+  if(g){g.classList.remove('hidden');g.scrollIntoView({behavior:'auto',block:'start'});
    toast('🔑 تبديل الصلاحية: أدخل رمز الصلاحية الجديدة — جلستك الحالية محفوظة حتى تنجح.');return;}
   toast('🔑 تبديل الصلاحية غير متاح الآن — جلستك الحالية محفوظة.');
  },350);

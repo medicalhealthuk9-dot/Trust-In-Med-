@@ -28,7 +28,7 @@ function showPrompt(){
  if(back)back.textContent='✖ إلغاء — رجوع لصلاحيتي الحالية';
  var det=document.getElementById('prod-gate-code-details');if(det)det.open=true;
  var inp=document.getElementById('prod-gate-inp');
- try{g.scrollIntoView({behavior:'smooth',block:'start'});}catch(e){}
+ try{g.scrollIntoView({behavior:'auto',block:'start'});}catch(e){}
  if(inp)setTimeout(function(){try{inp.focus();}catch(e){}},80);
  return true;
 }
@@ -40,7 +40,7 @@ function cancel(){
  if(ctl){ctl.classList.add('hidden');ctl.classList.remove('flex');}
  var sh=document.getElementById('app-shell');if(sh)sh.classList.remove('tim-gate-open');
  document.body.classList.remove('tim-login-page');
- try{window.scrollTo({top:0,behavior:'smooth'});}catch(e){}
+ try{window.scrollTo({top:0,behavior:'auto'});}catch(e){}
  toast('أُلغي تبديل الصلاحية — جلستك الحالية محفوظة كما هي.');
 }
 window.tim129CancelSwitch=cancel;window.tim129ShowSwitch=showPrompt;

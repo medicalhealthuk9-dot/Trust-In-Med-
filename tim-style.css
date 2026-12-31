@@ -492,3 +492,19 @@ img,video,canvas,svg,iframe{max-width:100%}
 html,body{width:100%;max-width:100vw;overflow-x:clip!important;touch-action:pan-y!important;-webkit-text-size-adjust:100%}
 *{max-width:100vw;box-sizing:border-box}
 input,select,textarea{font-size:16px!important;touch-action:pan-y!important}
+
+/* ===== Bundle143 calm UI (Mohamed: unusual movement in interface) =====
+   No decorative motion at all: page-enter slide, drawer slide, pulse/
+   ping, hover lift, toast slide and smooth auto-scroll all stopped.
+   Interface is still; only the user's own touch scrolls it. */
+*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+html{scroll-behavior:auto!important;overflow-anchor:none}
+.tim-page-enter-forward,.tim-page-enter-back{animation:none!important;transform:none!important;opacity:1!important}
+#sidebar,.drawer-panel{transition:none!important}
+.tim-layered-card,.tim-layered-card:hover,.tim-layered-card:active{transform:none!important;transition:none!important}
+.animate-pulse,.animate-ping,.animate-bounce,.animate-spin{animation:none!important}
+#toast-container,#toast-container>*{animation:none!important;transition:none!important;transform:none!important}
+button:active,a:active{transform:none!important}
+#view-container{min-height:60vh}
+#tim132-quick{min-height:56px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

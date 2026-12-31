@@ -50,7 +50,7 @@ function build(){
    if(bat.value!=="الدفعة 11"){msg.textContent="⏳ "+bat.value+" قيد التجهيز — المفعّلة الآن الدفعة 11 فقط.";gateGoogle(false);store({university:uni.value,college:col.value,batch:bat.value,active:false});return}
    msg.textContent="✅ "+uni.value+" • "+col.value+" • "+bat.value+" — أكمل بتسجيل Google بالأسفل.";
    store({university:uni.value,college:col.value,batch:bat.value,active:true});
-   gateGoogle(true);if(g)g.scrollIntoView({behavior:"smooth",block:"center"});
+   gateGoogle(true);if(g)g.scrollIntoView({behavior:'auto',block:"center"});
  };
  var s=saved();
  if(s&&s.active){uni.value=s.university;uni.onchange();col.value=s.college;col.onchange();bat.value=s.batch;bat.onchange();}

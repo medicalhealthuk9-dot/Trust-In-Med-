@@ -76,9 +76,9 @@ function tim85ScrollSchedule(){
  });
  var target=cands.sort(function(a,b){return a.textContent.length-b.textContent.length;})[0]
    ||document.querySelector('[data-tim84-schedule],#tim-b2-today,main');
- if(target){target.scrollIntoView({behavior:'smooth',block:'start'});
+ if(target){target.scrollIntoView({behavior:'auto',block:'start'});
    target.style.outline='3px solid #f59e0b';setTimeout(function(){target.style.outline='';},1600);}
- else window.scrollBy({top:window.innerHeight*.8,behavior:'smooth'});
+ else window.scrollBy({top:window.innerHeight*.8,behavior:'auto'});
 }
 function tick(){
  hideAccounts85();

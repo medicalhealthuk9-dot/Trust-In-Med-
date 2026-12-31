@@ -7,7 +7,7 @@ window.tim122Title=function(t){t=String(t||'').trim();return t||'تعليم بد
 function fix(){
  document.querySelectorAll('button,a').forEach(function(b){
   var t=(b.textContent||'').trim();
-  if(/^(✨\s*)?الميزات الجديدة/.test(t)&&!b.__122){b.__122=1;b.addEventListener('click',function(){setTimeout(function(){var d=document.querySelector('#tim106-features,aside,nav');if(d){d.scrollIntoView({behavior:'smooth'});}else toast('سجّل الدخول أولًا لعرض الميزات');},50);});}
+  if(/^(✨\s*)?الميزات الجديدة/.test(t)&&!b.__122){b.__122=1;b.addEventListener('click',function(){setTimeout(function(){var d=document.querySelector('#tim106-features,aside,nav');if(d){d.scrollIntoView({behavior:'auto'});}else toast('سجّل الدخول أولًا لعرض الميزات');},50);});}
   if(/القائمة والميزات/.test(t)&&!b.__122){b.__122=1;b.addEventListener('click',function(){setTimeout(function(){if(!document.querySelector('aside:not([style*="none"])'))toast('القائمة تظهر بعد تسجيل الدخول');},80);});}
   if(/تثبيت التطبيق|Install/.test(t)&&!b.__122){b.__122=1;b.addEventListener('click',function(){setTimeout(function(){toast('إذا لم تظهر نافذة التثبيت: قائمة Chrome ← تثبيت التطبيق');},300);});}
  });

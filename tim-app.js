@@ -2138,7 +2138,7 @@
             try { if (typeof renderApp === "function") renderApp(); } catch (err) {}
             timA4State.open = true; timA4State.step = 0; timA4State.done = null;
             timA4Rerender();
-            try { const w = document.getElementById("tim-a4-wizard-wrap"); if (w && w.scrollIntoView) w.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (err) {}
+            try { const w = document.getElementById("tim-a4-wizard-wrap"); if (w && w.scrollIntoView) w.scrollIntoView({ behavior: 'auto', block: "center" }); } catch (err) {}
             return;
           }
           if (t.closest("#tim-a4-open")) {
@@ -4209,7 +4209,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const [scope,day,idx]=b.getAttribute("data-s117-edit").split("|"); const lec=timS117Lectures(scope,day)[+idx]; if(!lec)return;
       const v=timS115State(); Object.assign(v,{scope,day,subject:lec.subject||"",doctor:lec.doctor||"",start:timTimeTo24(lec.startTime||"08:00 AM")||"08:00",end:timTimeTo24(lec.endTime||"09:30 AM")||"09:30",place:lec.lab||""});
       ui.s117Edit={scope,day,idx:+idx}; ui.s117Day=day; renderApp();
-      const el=document.getElementById("tim-s115"); if(el)el.scrollIntoView({behavior:"smooth"});
+      const el=document.getElementById("tim-s115"); if(el)el.scrollIntoView({behavior:'auto'});
       showToast("✏️ تعديل «"+lec.subject+"» — غيّر ثم اضغط حفظ ونشر.","info");
     }));
     document.querySelectorAll("[data-s117-del]").forEach(b=>b.addEventListener("click",()=>{
@@ -17241,7 +17241,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
         } catch (e) {}
         setVal("tim-fix12-cq-scope", scopeVal);
       }
-      try { const f = document.getElementById("tim-fix12-cq-form"); if (f) f.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+      try { const f = document.getElementById("tim-fix12-cq-form"); if (f) f.scrollIntoView({ behavior: 'auto', block: "start" }); } catch (e) {}
       return { ok: true, scopeUnknown: scopeUnknown, dropped: sc.dropped || "" };
     } catch (e) { return { ok: false, reason: "error" }; }
   }
@@ -21136,7 +21136,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const box = document.getElementById("tim-second-entry-box");
       if (box) {
         try { box.classList.remove("hidden"); } catch (e2) {}
-        try { box.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e2) {}
+        try { box.scrollIntoView({ behavior: 'auto', block: "center" }); } catch (e2) {}
         try { box.classList.add("ring-2", "ring-indigo-400"); setTimeout(function () { try { box.classList.remove("ring-2", "ring-indigo-400"); } catch (e3) {} }, 2500); } catch (e2) {}
       }
       const codeEl = document.getElementById("tim-second-entry-code");
@@ -28999,7 +28999,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       const em = b.getAttribute("data-gu-fill");
       const emEl = document.getElementById("tim-gu-email");
       if (emEl) { emEl.value = em; fillName(); emEl.focus(); }
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }));
     // ACCOUNT MANAGEMENT 2026-12-07: delete a Google account (confirm
     // step, permission-checked). Deletes the cloud row too, so the
@@ -29073,7 +29073,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       if (emEl) { emEl.value = em; if (typeof fillName === "function") fillName(); }
       const roleEl = document.getElementById("tim-gu-role");
       if (roleEl) { roleEl.value = "Representative"; if (typeof timGuSyncRepScope === "function") timGuSyncRepScope(); }
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo({ top: 0, behavior: 'auto' });
       showToast("اختر نطاق المندوب (العيال أو البنات) ثم احفظ — لا يُرفع أحد إلى مندوب بلا نطاق.", "info");
     }));
     // SA-STUDENT-PAGE 2026-12-08 (owner): Super Admin ONLY may open a
@@ -38769,7 +38769,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
       multi: [], questions: q.questions
     };
     timFix12RefreshDom("tim-fix12-cq-wrap", () => '<div id="tim-fix12-cq-wrap">' + timFix12CreateQuizHtml(who) + "</div>");
-    try { const f = document.getElementById("tim-fix12-cq-form"); if (f) f.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+    try { const f = document.getElementById("tim-fix12-cq-form"); if (f) f.scrollIntoView({ behavior: 'auto', block: "start" }); } catch (e) {}
     showToast("تعديل «" + (q.title || "") + "» — محاولات الطلاب السابقة ستبقى محفوظة كما هي.", "info");
   }
   async function timFix12QuizPublish(who) {
@@ -51870,7 +51870,7 @@ async function timCodesPollCheck() {
     const nextSub = (typeof subPage === "undefined") ? null : subPage;
     if (ui.activeView === nextView && ui.aboutSubPage === nextSub) { // tim84SameView: quick الجدول on home was dead
       renderApp();
-      setTimeout(() => { const t=document.querySelector('[data-tim84-schedule],#tim-b2-today,main'); if(t)t.scrollIntoView({behavior:"smooth",block:"start"}); },60);
+      setTimeout(() => { const t=document.querySelector('[data-tim84-schedule],#tim-b2-today,main'); if(t)t.scrollIntoView({behavior:'auto',block:"start"}); },60);
       return; }
 
     ui.navStack.push({ view: ui.activeView, subPage: ui.aboutSubPage || null });
@@ -51879,7 +51879,7 @@ async function timCodesPollCheck() {
     ui.activeView = nextView;
     ui.aboutSubPage = nextSub;
     renderApp();
-    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+    try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch (e) {}
   }
 
   function navigateBack() {
@@ -51899,7 +51899,7 @@ async function timCodesPollCheck() {
     if (timViewBlockedForRole(ui.activeView)) ui.activeView = timRoleHomeView();
     ui.aboutSubPage = prev.subPage || null;
     renderApp();
-    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
+    try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch (e) {}
   }
 
   function renderLayeredNavBar() {
@@ -54583,7 +54583,7 @@ async function timCodesPollCheck() {
         codeBtn.dataset.timCBound = "1";
         codeBtn.addEventListener("click", () => {
           const b = document.getElementById("sp-change-code-btn");
-          if (b) { b.click(); b.scrollIntoView({ behavior: "smooth", block: "center" }); }
+          if (b) { b.click(); b.scrollIntoView({ behavior: 'auto', block: "center" }); }
           else if (typeof showToast === "function")
             showToast("تغيير الرمز من صفحتك الشخصية بعد ربط رقم القيد.", "info");
         });

@@ -89,7 +89,7 @@ function go(view){
 function scrollToEl(sel){
   var el=document.querySelector(sel);
   if(!el)return false;
-  try{el.scrollIntoView({behavior:'smooth',block:'start'});}catch(e){el.scrollIntoView();}
+  try{el.scrollIntoView({behavior:'auto',block:'start'});}catch(e){el.scrollIntoView();}
   var old=el.style.outline;
   el.style.outline='3px solid #f59e0b';el.style.outlineOffset='2px';
   setTimeout(function(){el.style.outline=old;},1600);
