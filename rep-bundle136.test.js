@@ -3,6 +3,6 @@ const js=fs.readFileSync('tim-fix136.js','utf8'),html=fs.readFileSync('index.htm
 for(const u of ['جامعة صنعاء','جامعة عدن','جامعة حضرموت','جامعة العلوم والتكنولوجيا','جامعة الأحقاف','جامعة الرازي'])assert.ok(js.includes(u),u);
 assert.ok(js.includes('قيد التجهيز')&&js.includes('الدفعة 11')&&js.includes('كلية الطب البشري'));
 assert.ok(js.includes('gateGoogle(false)'));
-assert.ok(html.includes('tim-fix136.js?v=')&&html.includes('b139drawer01'));
+assert.ok(html.includes('tim-fix136.js?v=')&&html.includes('b140smart001'));
 assert.ok(sql.includes("check(role='Student')")&&sql.includes('scope_not_active')&&sql.includes('auth_required'));
 console.log('bundle136 6/6');

@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b139drawer01" />
+  <meta name="tim-build" content="b140smart001" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -63,7 +63,7 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
 <script id="tim135-force-update">
 /* Bundle135: an already-open phone session must receive the new build
    by itself (in-app update, no reinstall, session preserved). */
-(function(){var cur="b139drawer01";function check(){if(document.hidden)return;
+(function(){var cur="b140smart001";function check(){if(document.hidden)return;
 fetch("/?timv="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/name="tim-build" content="([^"]+)"/);if(m&&m[1]!==cur){
 try{if(sessionStorage.getItem("tim135-reloaded")===m[1])return;sessionStorage.setItem("tim135-reloaded",m[1]);}catch(e){}
@@ -624,6 +624,7 @@ document.addEventListener("visibilitychange",function(){if(!document.hidden)chec
 <script src="/tim-fix136.js?v=136" defer></script>
 <script src="/tim-fix138.js?v=138" defer></script>
 <script src="/tim-fix139.js?v=139" defer></script>
+<script src="/tim-fix140.js?v=140" defer></script>
 <script src="/tim-push67.js?v=128" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>
