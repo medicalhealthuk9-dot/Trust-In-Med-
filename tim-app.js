@@ -6,7 +6,7 @@
   // placeholder below is replaced by assemble.py with the first 12
   // hex chars of the MD5 of the assembled page (placeholder in
   // place) — see section 18 of assemble.py / AUTO_UPDATE.md.
-  const TIM_BUILD_ID = "b136entry001";
+  const TIM_BUILD_ID = "b137member01";
   // Bundle116: meta is the shipped page identity. If a ship bumps
   // meta/sw but misses this literal, comparing remote meta to the
   // stale literal made the update banner loop forever after a

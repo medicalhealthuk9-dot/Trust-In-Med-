@@ -48,6 +48,7 @@ async function loadScope(){
   var scopeArgs={p_reg_id:c.p_reg_id,p_code:c.p_reg_id?c.p_personal:c.p_code};
   var r=await rpc('tim_bundle131_my_scope131',scopeArgs);
   if(r.ok){myScope=r.data;try{localStorage.setItem('tim131-scope',JSON.stringify(myScope));}catch(e){}return myScope;}
+  if(r.error==='scope_unassigned'){myScope={unassigned:true};try{localStorage.removeItem('tim131-scope');}catch(e){}return myScope;}
   var m=await rpc('tim_bundle72_my_tenant72',scopeArgs);
   if(m.ok){myScope={university:'جامعة 21 سبتمبر',college:m.data.college,batch:m.data.batch};return myScope;}
   if(role()==='Super Admin'){myScope={university:'كل الجامعات',college:'',batch:''};return myScope;}
@@ -58,7 +59,7 @@ async function loadScope(){
 function paintChip(){
   var chip=document.getElementById('tim131-scope-chip');
   if(!chip)return;
-  var label=scopeLabel131(myScope);
+  var label=myScope&&myScope.unassigned?(en()?'Scope not assigned yet — ask Super Admin':'نطاقك غير منسوب بعد — راجع المشرف العام'):scopeLabel131(myScope);
   var txt=label?('🌍 '+label):(en()?'🌍 Universities':'🌍 الجامعات');
   if(chip.textContent!==txt)chip.textContent=txt; /* write only on change: no repaint churn */
   chip.title=en()?'My university scope':'نطاق جامعتي';

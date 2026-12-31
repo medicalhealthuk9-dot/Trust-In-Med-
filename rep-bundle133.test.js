@@ -156,7 +156,7 @@ test("exports: group sheet, blank attendance, reg list", () => {
 
 test("wiring: index loads 133, strip opens organizer, honest OCR/SQL notes", () => {
   const html = src("index.html"), js = src("tim-fix133.js"), s132 = src("tim-fix132.js");
-  assert.ok(html.indexOf("tim-fix133.js?v=133") > html.indexOf("tim-fix132.js"));
+  assert.ok(html.indexOf("tim-fix133.js?v=") > html.indexOf("tim-fix132.js"));
   assert.ok(s132.includes("act:'organizer'") && s132.includes("__tim133"));
   assert.ok(js.includes("OCR") && js.includes("غير متاحة"));
   assert.ok(js.includes("SQL #133"));

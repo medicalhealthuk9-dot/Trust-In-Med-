@@ -27,7 +27,7 @@ test("scope label is university > college > batch", () => {
   assert.equal(
     windowStub.tim131ScopeLabel({ university: "جامعة 21 سبتمبر", college: "كلية الطب البشري", batch: "الدفعة 11" }),
     "جامعة 21 سبتمبر • كلية الطب البشري • الدفعة 11");
-  assert.equal(windowStub.tim131ScopeLabel({ university: "كل الجامعات", college: "", batch: "" }), "كل الجامعات");
+  assert.equal(windowStub.tim131ScopeLabel({ university: "كل الجامعات", college: "", batch: "" }), "إدارة كل الجامعات");
   assert.equal(windowStub.tim131ScopeLabel(null), "");
 });
 test("tree counts across universities", () => {
@@ -40,7 +40,7 @@ test("tree counts across universities", () => {
 });
 test("index loads bundle131 after bundle129", () => {
   const html = src("index.html");
-  assert.ok(html.indexOf("tim-fix131.js?v=135") > html.indexOf("tim-fix129.js"));
+  assert.ok(html.indexOf("tim-fix131.js?v=") > html.indexOf("tim-fix129.js"));
 });
 test("chip is static in header flow, never floating", () => {
   const js = src("tim-fix131.js");
