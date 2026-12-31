@@ -40,7 +40,7 @@ test("tree counts across universities", () => {
 });
 test("index loads bundle131 after bundle129", () => {
   const html = src("index.html");
-  assert.ok(html.indexOf("tim-fix131.js?v=131") > html.indexOf("tim-fix129.js"));
+  assert.ok(html.indexOf("tim-fix131.js?v=134") > html.indexOf("tim-fix129.js"));
 });
 test("chip is static in header flow, never floating", () => {
   const js = src("tim-fix131.js");

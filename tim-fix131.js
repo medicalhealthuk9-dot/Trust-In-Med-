@@ -26,6 +26,7 @@ async function rpc(name,args){var b=bridge();if(!b||!b.rpc)return{ok:false,kind:
 function canManage131(r){return r==='Super Admin';}
 function scopeLabel131(s){
   if(!s)return '';
+  if(s.university==='كل الجامعات')return 'إدارة كل الجامعات';
   var parts=[s.university,s.college,s.batch].filter(Boolean);
   return parts.join(' • ');
 }
@@ -83,7 +84,7 @@ async function open131(){
   box.setAttribute('role','dialog');box.setAttribute('aria-label','الجامعات والكليات والدفعات');
   box.style.cssText='position:fixed;inset:0;z-index:1400;background:rgba(15,23,42,.65);display:flex;align-items:center;justify-content:center;padding:14px';
   box.innerHTML='<div style="background:#fff;color:#0f172a;border-radius:20px;max-width:520px;width:100%;max-height:92dvh;overflow:auto;padding:20px;text-align:right">'
-   +'<h2 style="font-size:18px;font-weight:900;margin:0 0 8px">🌍 الجامعات والكليات والدفعات</h2>'
+   +'<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 style="font-size:18px;font-weight:900;margin:0">🌍 الجامعات والكليات والدفعات</h2><button data-tim131-close type="button" aria-label="إغلاق" style="min-width:44px;min-height:44px;border-radius:12px;background:#f1f5f9;border:2px solid #cbd5e1;font-weight:900;cursor:pointer">✕ إغلاق</button></div>'
    +'<div style="font-size:13px;color:#475569">Trust in Med منصة لطلاب كل الجامعات: جامعة، ثم كلية، ثم دفعة، ثم مستوى ومجموعة. كل طالب يرى جدول وإعلانات ومحاضرات نطاقه فقط، والدفعة 11 هي الجامعة الأولى ببياناتها كما هي دون أي كسر.</div>'
    +'<div id="tim131-mine" style="margin-top:10px;font-weight:900">جارٍ تحميل نطاقك…</div>'
    +'<div id="tim131-tree" style="margin-top:12px"></div>'
@@ -91,10 +92,10 @@ async function open131(){
      ?'<h3 style="font-weight:900;margin-top:16px">🎛️ إدارة المشرف العام</h3>'
       +'<input id="tim131-uni" placeholder="اسم جامعة جديدة (مثال: جامعة صنعاء)" maxlength="120" style="'+INP+'">'
       +'<button id="tim131-uni-add" type="button" style="'+BTN+'">إضافة جامعة ✓</button>'
-      +'<select id="tim131-uni-sel" style="'+INP+'" aria-label="اختر الجامعة"></select>'
+      +'<label for="tim131-uni-sel" style="display:block;font-weight:900;margin-top:10px">الجامعة التي ستضاف الكلية داخلها</label><select id="tim131-uni-sel" style="'+INP+'" aria-label="اختر الجامعة"></select>'
       +'<input id="tim131-college" placeholder="اسم كلية داخل الجامعة المختارة" maxlength="120" style="'+INP+'">'
       +'<button id="tim131-college-add" type="button" style="'+BTN+';background:#7c3aed">إضافة كلية في الجامعة ✓</button>'
-      +'<select id="tim131-college-sel" style="'+INP+'" aria-label="اختر الكلية"></select>'
+      +'<label for="tim131-college-sel" style="display:block;font-weight:900;margin-top:10px">الكلية التي ستضاف الدفعة داخلها</label><select id="tim131-college-sel" style="'+INP+'" aria-label="اختر الكلية"></select>'
       +'<input id="tim131-batch" placeholder="اسم دفعة جديدة (مثال: الدفعة 12)" maxlength="80" style="'+INP+'">'
       +'<button id="tim131-batch-add" type="button" style="'+BTN+';background:#0ea5a4">إضافة دفعة ✓</button>'
       +'<h3 style="font-weight:900;margin-top:16px">🏛️ إنشاء جامعة بنظام كامل</h3>'
@@ -105,12 +106,12 @@ async function open131(){
       +'<button id="tim131-provision" type="button" style="'+BTN+';background:#b45309">إنشاء بنظام كامل 🏛️</button>'
       +'<h3 style="font-weight:900;margin-top:16px">🎓 نسبة طالب لنطاقه</h3>'
       +'<input id="tim131-reg" placeholder="رقم قيد الطالب" maxlength="20" style="'+INP+'">'
-      +'<select id="tim131-batch-sel" style="'+INP+'" aria-label="اختر الدفعة"></select>'
+      +'<label for="tim131-batch-sel" style="display:block;font-weight:900;margin-top:10px">دفعة الطالب</label><select id="tim131-batch-sel" style="'+INP+'" aria-label="اختر الدفعة"></select>'
       +'<input id="tim131-theory" placeholder="مجموعة نظرية (مثال: B)" maxlength="10" style="'+INP+'">'
       +'<input id="tim131-prac" placeholder="مجموعة عملية (مثال: 17)" maxlength="10" style="'+INP+'">'
       +'<button id="tim131-assign" type="button" style="'+BTN+';background:#f59e0b">نسبة الطالب ✓</button>'
       +'<h3 style="font-weight:900;margin-top:16px">📚 مستوى/ترم ومجموعات دفعة</h3>'
-      +'<select id="tim131-batch2-sel" style="'+INP+'" aria-label="اختر الدفعة للمستوى والمجموعات"></select>'
+      +'<label for="tim131-batch2-sel" style="display:block;font-weight:900;margin-top:10px">الدفعة للمستوى والمجموعات</label><select id="tim131-batch2-sel" style="'+INP+'" aria-label="اختر الدفعة للمستوى والمجموعات"></select>'
       +'<input id="tim131-term" placeholder="اسم المستوى/الترم (مثال: المستوى الثاني — الترم الثاني)" maxlength="80" style="'+INP+'">'
       +'<button id="tim131-term-add" type="button" style="'+BTN+';background:#2563eb">إضافة مستوى/ترم ✓</button>'
       +'<select id="tim131-group-kind" style="'+INP+'" aria-label="نوع المجموعة"><option value="theory">مجموعة نظرية</option><option value="practical">مجموعة عملية</option></select>'
@@ -122,7 +123,7 @@ async function open131(){
    +'<div id="tim131-out" style="margin-top:10px;font-weight:900"></div>'
    +'<button data-tim131-close type="button" style="width:100%;min-height:44px;border-radius:12px;background:#fff;font-weight:900;border:2px solid #cbd5e1;margin-top:14px;cursor:pointer">إغلاق</button></div>';
   document.body.appendChild(box);
-  box.querySelector('[data-tim131-close]').addEventListener('click',function(){box.remove();});
+  box.querySelectorAll('[data-tim131-close]').forEach(function(b){b.addEventListener('click',function(){box.remove();});});
   box.addEventListener('click',function(e){if(e.target===box)box.remove();});
   box.addEventListener('keydown',function(e){if(e.key==='Escape')box.remove();});
   var out=function(m){var e=box.querySelector('#tim131-out');if(e)e.textContent=m;};
