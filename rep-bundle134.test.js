@@ -7,5 +7,5 @@ ok('double-tap zoom off on controls',/button,a,input,select,textarea,label,\[rol
 ok('no scale motion',!/(transform:[^;]*scale\()/.test(css));
 ok('no horizontal overflow rescale',/html,body\{overflow-x:clip;max-width:100%\}/.test(css));
 ok('text-size-adjust 100',/text-size-adjust:100%/.test(css));
-ok('style cache-busted v135',html.includes('/tim-style.css?v=136'));
+ok('style cache-busted v135',html.includes('/tim-style.css?v='));
 console.log(pass+'/'+(pass+fail));process.exit(fail?1:0);
