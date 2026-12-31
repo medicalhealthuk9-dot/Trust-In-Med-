@@ -35842,7 +35842,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   ensureV31State();
 
   const portalUi = {
-    studentDayTab: "tomorrow", // 'today' | 'tomorrow' | 'week'
+    studentDayTab: "today", // Bundle132 practical: student opens on TODAY (next lecture first); 'tomorrow'/'week' one tap away
     doctorDayTab: "tomorrow",
     // PHASE 2 FIX 9 (B1+B3): student lecture search + filters.
     studentLecSearch: "",
@@ -39290,9 +39290,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           ${timStudentIdentitySelectorHtml(prof)}
           <!-- Day Switcher: Tomorrow / Today / Full Week -->
           <div class="flex flex-wrap items-center gap-2 pt-1">
-            <button data-sp-tab="tomorrow" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'tomorrow' ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'}">🌟 غداً (${tomorrowInfo.arDay})</button>
-            <button data-sp-tab="today" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'today' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">📅 اليوم (${todayInfo.arDay})</button>
-            <button data-sp-tab="week" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'week' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">🗓️ الأسبوع كامل</button>
+            <button data-sp-tab="today" type="button" class="text-xs font-extrabold px-4 py-2 min-h-[44px] rounded-xl border transition ${portalUi.studentDayTab === 'today' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">📅 اليوم (${todayInfo.arDay})</button>
+            <button data-sp-tab="tomorrow" type="button" class="text-xs font-bold px-4 py-2 min-h-[44px] rounded-xl border transition ${portalUi.studentDayTab === 'tomorrow' ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'}">🌟 غداً (${tomorrowInfo.arDay})</button>
+            <button data-sp-tab="week" type="button" class="text-xs font-bold px-4 py-2 min-h-[44px] rounded-xl border transition ${portalUi.studentDayTab === 'week' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">🗓️ الأسبوع كامل</button>
           </div>
           ${itemsAll.length ? `
           <!-- PHASE 2 FIX 9 (B1+B3): search + filters — client-side only, over the student's own scoped list. -->

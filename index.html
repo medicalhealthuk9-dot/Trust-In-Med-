@@ -319,6 +319,11 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
            itself and is toggled together with the gate banner. -->
       <button id="tim-update-banner-app" type="button" class="hidden w-full max-w-[1920px] mx-auto mb-3 p-2.5 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-800 font-extrabold text-xs">🔄 يوجد نسخة جديدة من التطبيق — اضغط هنا للتحديث الآن</button>
       <div id="tim-layered-nav-bar" class="max-w-[1920px] mx-auto mb-3 hidden"></div>
+      <!-- Bundle132 practical: daily tasks of the signed-in role,
+           one tap from any screen. Static reserved height (no
+           layout shift), in flow (never floating/covering), the
+           ☰ drawer keeps every tool. Painted by tim-fix132.js. -->
+      <nav id="tim132-quick" aria-label="مهامي اليومية" class="max-w-[1920px] mx-auto mb-3" style="display:flex;gap:8px;min-height:56px;overflow-x:auto;padding-bottom:2px"></nav>
       <div id="view-container" class="max-w-[1920px] mx-auto"></div>
     </main>
   </div>
@@ -603,6 +608,7 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
 <script src="/tim-fix128.js?v=128" defer></script>
 <script src="/tim-fix129.js?v=129" defer></script>
 <script src="/tim-fix131.js?v=131" defer></script>
+<script src="/tim-fix132.js?v=132" defer></script>
 <script src="/tim-push67.js?v=128" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>
