@@ -473,3 +473,17 @@ html[data-tim-staff="1"] #readonly-banner,html[data-tim-staff="1"] #demo-banner{
   #tim132-quick button{flex:1 1 0!important;min-width:0!important}
   #tim132-quick button span{white-space:normal!important;overflow-wrap:anywhere;line-height:1.25}
 }
+
+/* ===== Bundle135: auto-zoom, second diagnosis (Mohamed: not fixed) =====
+   134 failed on his phone because: 16px fields were gated behind
+   (pointer:coarse) which some Android/WebView shells do not report,
+   double-tap zoom still fired on non-control areas, and wide tables
+   could rescale the page. Now unconditional. Browser pinch zoom is
+   disabled by the viewport (maximum-scale=1) as the only decisive
+   stop for focus/double-tap zoom in WebView shells; the in-app
+   large-text setting remains the accessibility path. */
+input,select,textarea,[contenteditable="true"]{font-size:16px!important}
+html,body,button,a,input,select,textarea,label,[role="button"],div,section,main,header,aside,nav,table,td,th{touch-action:manipulation}
+html,body{overflow-x:clip!important;max-width:100%}
+table{display:block;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+img,video,canvas,svg,iframe{max-width:100%}

@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>TRUST IN MED — ترست إن ميد | كلية الطب البشري – الدفعة 11</title>
   <meta name="description" content="TRUST IN MED — منصة الدفعة 11 بكلية الطب البشري: الجدول الرئيسي العملي والنظري، محاضرات الغد، تقارير التقدم لكل مجموعة، ومكتبة المحاضرات وملفات الدكاترة. Trust In Med — Batch 11 Faculty of Human Medicine: master schedule, lecture files and progress reports." />
   <meta name="keywords" content="TRUST IN MED, ترست إن ميد, Trust In Med, الدفعة 11, كلية الطب البشري, Batch 11, جدول المحاضرات, تقارير الدفعة" />
@@ -19,7 +19,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b134uifix001" />
+  <meta name="tim-build" content="b135zoomfix01" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -28,7 +28,7 @@
        so it cannot carry a stable SRI hash. -->
   <script src="/tim-tailwind.js"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/tim-style.css?v=134" />
+  <link rel="stylesheet" href="/tim-style.css?v=135" />
   <style id="tim124-antiflicker">
 /* Bundle124: stable layout, no morph/flicker */
 html{scrollbar-gutter:stable}
@@ -60,6 +60,17 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
        boot-time listener fired too late, so the install button was dead on most
        first visits. The prompt event is saved on window for the gate button. -->
   <script src="/tim-boot.js"></script>
+<script id="tim135-force-update">
+/* Bundle135: an already-open phone session must receive the new build
+   by itself (in-app update, no reinstall, session preserved). */
+(function(){var cur="b135zoomfix01";function check(){if(document.hidden)return;
+fetch("/?timv="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
+var m=t.match(/name="tim-build" content="([^"]+)"/);if(m&&m[1]!==cur){
+try{if(sessionStorage.getItem("tim135-reloaded")===m[1])return;sessionStorage.setItem("tim135-reloaded",m[1]);}catch(e){}
+location.reload();}}).catch(function(){});}
+setTimeout(check,4000);setInterval(check,60000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden)check();});})();
+</script>
 </head>
 <body class="min-h-screen antialiased">
 
@@ -607,9 +618,9 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
 <script src="/tim-fix127.js?v=127" defer></script>
 <script src="/tim-fix128.js?v=128" defer></script>
 <script src="/tim-fix129.js?v=129" defer></script>
-<script src="/tim-fix131.js?v=134" defer></script>
-<script src="/tim-fix132.js?v=132" defer></script>
-<script src="/tim-fix133.js?v=133" defer></script>
+<script src="/tim-fix131.js?v=135" defer></script>
+<script src="/tim-fix132.js?v=135" defer></script>
+<script src="/tim-fix133.js?v=135" defer></script>
 <script src="/tim-push67.js?v=128" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>
