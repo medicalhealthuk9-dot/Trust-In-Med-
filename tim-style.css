@@ -284,18 +284,18 @@
   
   /* ===== ENTERPRISE LAYERED PAGE TRANSITIONS & INTERACTIVE DRILL-DOWN ===== */
   @keyframes timPageSlideForward {
-    from { opacity: 0; transform: translateX(-22px) scale(0.992); }
+    from { opacity: 0.92; transform: translateX(-12px); }
     to { opacity: 1; transform: translateX(0) scale(1); }
   }
   @keyframes timPageSlideBack {
-    from { opacity: 0; transform: translateX(22px) scale(0.992); }
+    from { opacity: 0.92; transform: translateX(12px); }
     to { opacity: 1; transform: translateX(0) scale(1); }
   }
   .tim-page-enter-forward {
-    animation: timPageSlideForward 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: timPageSlideForward 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .tim-page-enter-back {
-    animation: timPageSlideBack 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: timPageSlideBack 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .tim-layered-card {
     transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
@@ -406,3 +406,28 @@ html{scrollbar-gutter:stable}
 #view-container{min-height:60vh}
 #tim81-features-strip,#tim89-affairs-btn,#tim87-preview-btn{flex:0 0 auto}
 @media (prefers-reduced-motion:reduce){.tim-page-enter-forward,.tim-page-enter-back{animation:none!important}}
+
+/* ===== Bundle131 smooth UI (phone-first, no flicker, no decor) ===== */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#sidebar,.drawer-panel{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+header img{width:44px;height:44px;flex:0 0 auto}
+#tim131-scope-chip{contain:layout style}
+@media (pointer:coarse){button,[role="button"]{min-height:44px}}
+@media (max-width:640px){
+  /* 16px fields stop iOS focus-zoom jump; blur/shadow off on weak phones */
+  input,select,textarea{font-size:16px!important}
+  .tim-gloss-card{backdrop-filter:none;-webkit-backdrop-filter:none;
+    box-shadow:0 2px 8px -2px rgba(15,23,42,.12)}
+  #sidebar{backdrop-filter:none;-webkit-backdrop-filter:none;background:#fff}
+  body.theme-dark #sidebar{background:#1E293B}
+  .tim-layered-card{transition:none}
+  .tim-layered-card:hover{transform:none}
+}
+@media (max-width:360px){
+  #tim131-scope-chip{max-width:38vw;padding:0 8px;font-size:11px}
+  header h1{font-size:13px}
+}
+@media (prefers-reduced-motion:reduce){
+  .tim-page-enter-forward,.tim-page-enter-back{animation:none!important}
+}

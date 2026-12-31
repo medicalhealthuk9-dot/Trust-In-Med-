@@ -35842,7 +35842,7 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
   ensureV31State();
 
   const portalUi = {
-    studentDayTab: "tomorrow", // 'today' | 'tomorrow' | 'week'
+    studentDayTab: "today", // Bundle132 practical: student opens on TODAY (next lecture first); 'tomorrow'/'week' one tap away
     doctorDayTab: "tomorrow",
     // PHASE 2 FIX 9 (B1+B3): student lecture search + filters.
     studentLecSearch: "",
@@ -39290,9 +39290,9 @@ drop policy if exists "Authenticated write vault" on public.tim_vault_files;
           ${timStudentIdentitySelectorHtml(prof)}
           <!-- Day Switcher: Tomorrow / Today / Full Week -->
           <div class="flex flex-wrap items-center gap-2 pt-1">
-            <button data-sp-tab="tomorrow" type="button" class="text-xs font-extrabold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'tomorrow' ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'}">🌟 غداً (${tomorrowInfo.arDay})</button>
-            <button data-sp-tab="today" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'today' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">📅 اليوم (${todayInfo.arDay})</button>
-            <button data-sp-tab="week" type="button" class="text-xs font-bold px-4 py-2 rounded-xl border transition ${portalUi.studentDayTab === 'week' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">🗓️ الأسبوع كامل</button>
+            <button data-sp-tab="today" type="button" class="text-xs font-extrabold px-4 py-2 min-h-[44px] rounded-xl border transition ${portalUi.studentDayTab === 'today' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">📅 اليوم (${todayInfo.arDay})</button>
+            <button data-sp-tab="tomorrow" type="button" class="text-xs font-bold px-4 py-2 min-h-[44px] rounded-xl border transition ${portalUi.studentDayTab === 'tomorrow' ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'}">🌟 غداً (${tomorrowInfo.arDay})</button>
+            <button data-sp-tab="week" type="button" class="text-xs font-bold px-4 py-2 min-h-[44px] rounded-xl border transition ${portalUi.studentDayTab === 'week' ? 'bg-[#5B63F6] text-white border-[#5B63F6]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">🗓️ الأسبوع كامل</button>
           </div>
           ${itemsAll.length ? `
           <!-- PHASE 2 FIX 9 (B1+B3): search + filters — client-side only, over the student's own scoped list. -->
@@ -54907,6 +54907,29 @@ async function timCodesPollCheck() {
       return;
     }
     const _tim130ViewChanged = window.__tim130LastView !== ui.activeView;
+    /* Bundle131 smooth: a background refresh must never rebuild the
+       page under the user's fingers. Same view + typing in a field =
+       defer the rebuild until focus leaves the field (text, caret
+       and keyboard survive; the fresh data lands right after). */
+    if (!_tim130ViewChanged && _tim130Html !== null && window.__tim130LastKey === _tim130Key) {
+      const _ae131 = document.activeElement;
+      const _typing131 = _ae131 && container.contains(_ae131) &&
+        (/^(INPUT|TEXTAREA|SELECT)$/.test(_ae131.tagName) || _ae131.isContentEditable);
+      if (_typing131) {
+        window.__tim131PendingRender = true;
+        if (!window.__tim131FlushBound) {
+          window.__tim131FlushBound = true;
+          document.addEventListener("focusout", function () {
+            setTimeout(function () {
+              if (window.__tim131PendingRender) { window.__tim131PendingRender = false; try { renderApp(); } catch (e) {} }
+            }, 60);
+          }, true);
+        }
+        return;
+      }
+    }
+    const _focusId131 = (!_tim130ViewChanged && document.activeElement && container.contains(document.activeElement))
+      ? document.activeElement.id : "";
     if (_tim130Html !== null) { container.innerHTML = _tim130Html; window.__tim130LastKey = _tim130Key; window.__tim130LastHtml = _tim130Html; }
     window.__tim130LastView = ui.activeView;
     // FIX 59: portal overlay to <body>. Inside container it was
@@ -54972,6 +54995,12 @@ async function timCodesPollCheck() {
     // FIX 58: same-view re-render keeps inner list scroll; overlay
     // open keeps background locked at its exact position.
     if (_scrollView58 === ui.activeView) timScrollRestore58(_scrollSnap58);
+    /* Bundle131 smooth: same-view rebuild keeps focus on the same
+       control (by id) instead of dropping it to <body>. */
+    if (_focusId131 && document.activeElement === document.body) {
+      const _fe131 = document.getElementById(_focusId131);
+      if (_fe131 && container.contains(_fe131)) { try { _fe131.focus({ preventScroll: true }); } catch (e) {} }
+    }
     try {
       if (typeof timAttProp52 !== "undefined" && timAttProp52.open54) {
         timAttLockBg58(true);
