@@ -10,7 +10,10 @@
 (function(){'use strict';
 function bridge(){return window.__tim68Bridge||window.__tim66Bridge||null;}
 function role(){var b=bridge();return (b&&b.role&&b.role())||'';}
-function creds(){var b=bridge();return{p_reg_id:b&&b.reg?b.reg():'',p_code:b&&b.code?b.code():''};}
+function creds(){var b=bridge();var personal='',actor='';
+  try{personal=b&&b.code?b.code():'';}catch(e){}
+  try{actor=b&&b.actorCode?b.actorCode():'';}catch(e){}
+  return{p_reg_id:b&&b.reg?b.reg():'',p_code:actor||personal,p_personal:personal||actor};}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(x){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x];});}
 function toast(m){try{if(typeof showToast==='function')showToast(m,'info');}catch(e){}}
 function en(){return (document.documentElement.lang||'').toLowerCase().indexOf('en')===0;}
@@ -41,13 +44,14 @@ var myScope=null;
 
 async function loadScope(){
   var c=creds();
-  var r=await rpc('tim_bundle131_my_scope131',c);
-  if(r.ok){myScope=r.data;return myScope;}
-  if(r.kind==='missing'||r.error==='auth_required'){
-    var m=await rpc('tim_bundle72_my_tenant72',c);
-    if(m.ok){myScope={university:'جامعة 21 سبتمبر',college:m.data.college,batch:m.data.batch};return myScope;}
-  }
+  var scopeArgs={p_reg_id:c.p_reg_id,p_code:c.p_reg_id?c.p_personal:c.p_code};
+  var r=await rpc('tim_bundle131_my_scope131',scopeArgs);
+  if(r.ok){myScope=r.data;try{localStorage.setItem('tim131-scope',JSON.stringify(myScope));}catch(e){}return myScope;}
+  var m=await rpc('tim_bundle72_my_tenant72',scopeArgs);
+  if(m.ok){myScope={university:'جامعة 21 سبتمبر',college:m.data.college,batch:m.data.batch};return myScope;}
   if(role()==='Super Admin'){myScope={university:'كل الجامعات',college:'',batch:''};return myScope;}
+  try{var cached=JSON.parse(localStorage.getItem('tim131-scope')||'null');
+    if(cached&&cached.university){myScope=cached;return myScope;}}catch(e){}
   myScope=null;return null;
 }
 function paintChip(){
@@ -65,7 +69,10 @@ function failMsg(r){
   if(r&&r.error==='batch_without_university')return '⚠️ هذه الدفعة بلا جامعة منسوبة بعد — انسب كليتها لجامعة أولًا.';
   if(r&&r.error==='student_not_found')return '⚠️ لم يُوجد طالب برقم القيد هذا.';
   if(r&&r.kind==='missing')return '⚠️ طبقة الجامعات تنتظر تحديث الخادم (SQL #131).';
-  return '⚠️ لم يتم: رفض الخادم'+(r&&r.error?' ('+esc(r.error)+')':'')+'.';
+  if(r&&r.kind==='offline')return '📶 انقطع الاتصال بالسحابة — لم يُحفظ شيء. تحقق من الإنترنت وحاول مرة أخرى.';
+  if(r&&/^bad_/.test(r.error||''))return '⚠️ أكمل الحقول المطلوبة باسم صحيح ثم حاول مرة أخرى.';
+  if(r&&r.error==='auth_required')return '🔒 سجّل دخولك أولًا ثم حاول مرة أخرى.';
+  return '⚠️ لم يتم الحفظ في السحابة — حاول مرة أخرى، وإن تكرر أخبر المشرف العام.';
 }
 
 async function open131(){
@@ -101,11 +108,22 @@ async function open131(){
       +'<input id="tim131-theory" placeholder="مجموعة نظرية (مثال: B)" maxlength="10" style="'+INP+'">'
       +'<input id="tim131-prac" placeholder="مجموعة عملية (مثال: 17)" maxlength="10" style="'+INP+'">'
       +'<button id="tim131-assign" type="button" style="'+BTN+';background:#f59e0b">نسبة الطالب ✓</button>'
+      +'<h3 style="font-weight:900;margin-top:16px">📚 مستوى/ترم ومجموعات دفعة</h3>'
+      +'<select id="tim131-batch2-sel" style="'+INP+'" aria-label="اختر الدفعة للمستوى والمجموعات"></select>'
+      +'<input id="tim131-term" placeholder="اسم المستوى/الترم (مثال: المستوى الثاني — الترم الثاني)" maxlength="80" style="'+INP+'">'
+      +'<button id="tim131-term-add" type="button" style="'+BTN+';background:#2563eb">إضافة مستوى/ترم ✓</button>'
+      +'<select id="tim131-group-kind" style="'+INP+'" aria-label="نوع المجموعة"><option value="theory">مجموعة نظرية</option><option value="practical">مجموعة عملية</option></select>'
+      +'<input id="tim131-group-name" placeholder="اسم المجموعة (مثال: B أو 17)" maxlength="40" style="'+INP+'">'
+      +'<select id="tim131-group-gender" style="'+INP+'" aria-label="نطاق المجموعة"><option value="boys">أولاد</option><option value="girls">بنات</option><option value="mixed">مختلط</option></select>'
+      +'<button id="tim131-group-add" type="button" style="'+BTN+';background:#0891b2">إضافة مجموعة ✓</button>'
+      +'<div id="tim131-unassigned"></div>'
      :'<div style="font-size:12px;color:#475569;margin-top:12px">🔒 إضافة جامعة أو كلية أو دفعة للمشرف العام فقط — محجوبة عن الطالب والمندوب والدكتور والأدمن. أنت ترى نطاقك أعلاه، وجدولك وإعلاناتك ومحاضراتك تأتي منه فقط.</div>')
    +'<div id="tim131-out" style="margin-top:10px;font-weight:900"></div>'
    +'<button data-tim131-close type="button" style="width:100%;min-height:44px;border-radius:12px;background:#fff;font-weight:900;border:2px solid #cbd5e1;margin-top:14px;cursor:pointer">إغلاق</button></div>';
   document.body.appendChild(box);
   box.querySelector('[data-tim131-close]').addEventListener('click',function(){box.remove();});
+  box.addEventListener('click',function(e){if(e.target===box)box.remove();});
+  box.addEventListener('keydown',function(e){if(e.key==='Escape')box.remove();});
   var out=function(m){var e=box.querySelector('#tim131-out');if(e)e.textContent=m;};
   await loadScope();
   var mine=box.querySelector('#tim131-mine');
@@ -143,6 +161,14 @@ async function open131(){
       return '<option value="'+esc(c.id)+'">'+esc(c.label)+'</option>';}).join('');
     box.querySelector('#tim131-batch-sel').innerHTML=batches.map(function(b){
       return '<option value="'+esc(b.id)+'">'+esc(b.label)+'</option>';}).join('');
+    var b2=box.querySelector('#tim131-batch2-sel');if(b2)b2.innerHTML=box.querySelector('#tim131-batch-sel').innerHTML;
+    var un=(r.data.unassigned_colleges||[]),unBox=box.querySelector('#tim131-unassigned');
+    if(unBox&&un.length){unBox.innerHTML='<h3 style="font-weight:900;margin-top:16px">⚠️ نسبة كلية بلا جامعة</h3>'
+      +'<select id="tim131-un-college" style="'+INP+'" aria-label="كلية بلا جامعة">'
+      +un.map(function(c){return '<option value="'+esc(c.name)+'">'+esc(c.name)+'</option>';}).join('')+'</select>'
+      +'<select id="tim131-un-uni" style="'+INP+'" aria-label="الجامعة">'
+      +unis.map(function(u){return '<option value="'+esc(u.id)+'">'+esc(u.name)+'</option>';}).join('')+'</select>'
+      +'<button id="tim131-un-assign" type="button" style="'+BTN+';background:#b45309">نسبة الكلية للجامعة ✓</button>';}
   }else if(isSA){
     /* Pre-SQL131 fallback: college/batch layer still works (tenant72). */
     var r72=await rpc('tim_bundle72_list72',{p_code:code});
@@ -157,40 +183,66 @@ async function open131(){
         bs.push({id:b.id,label:c.name+' — '+b.name});});});
       box.querySelector('#tim131-batch-sel').innerHTML=bs.map(function(b){
         return '<option value="'+esc(b.id)+'">'+esc(b.label)+'</option>';}).join('');
+      var b2f=box.querySelector('#tim131-batch2-sel');if(b2f)b2f.innerHTML=box.querySelector('#tim131-batch-sel').innerHTML;
     }else{
       tree.innerHTML='<div style="font-size:13px">'+esc(failMsg(r))+'</div>';
     }
   }
   if(!isSA)return;
   var val=function(s){var e=box.querySelector(s);return e?e.value.trim():'';};
-  box.querySelector('#tim131-uni-add').addEventListener('click',async function(){
+  var busy=false;
+  var guard=async function(btn,need,fn){
+    if(busy)return;
+    for(var i=0;i<need.length;i++){if(!val(need[i])){out('⚠️ أكمل الحقول المطلوبة أولًا.');return;}}
+    busy=true;var el=box.querySelector(btn);if(el){el.disabled=true;el.textContent='جارٍ الحفظ في السحابة…';}
+    try{await fn();}finally{busy=false;if(el&&document.body.contains(el))el.disabled=false;}};
+  var verified=function(rr){return rr&&rr.ok&&(!rr.data||rr.data.verified!==false);};
+  box.querySelector('#tim131-uni-add').addEventListener('click',function(){guard('#tim131-uni-add',['#tim131-uni'],async function(){
     var rr=await rpc('tim_bundle131_university_add131',{p_code:code,p_name:val('#tim131-uni'),p_name_en:null});
-    if(rr.ok&&rr.data.verified){toast('أُضيفت الجامعة في السحابة ✓');open131();refreshChip();}
-    else out(failMsg(rr));});
-  box.querySelector('#tim131-college-add').addEventListener('click',async function(){
+    if(verified(rr)&&rr.data.verified){toast('أُضيفت الجامعة في السحابة ✓');open131();refreshChip();}
+    else out(failMsg(rr));});});
+  box.querySelector('#tim131-college-add').addEventListener('click',function(){guard('#tim131-college-add',['#tim131-college'],async function(){
     var uni=val('#tim131-uni-sel'),name=val('#tim131-college');
     var rr=uni?await rpc('tim_bundle131_college_add131',{p_code:code,p_university:uni,p_name:name})
               :{ok:false,kind:'missing'};
     if(!rr.ok&&rr.kind==='missing'){
-      rr=await rpc('tim_bundle72_college_add72',{p_code:code,p_name:name});}
-    if(rr.ok){toast('أُضيفت الكلية في السحابة ✓');open131();}
-    else out(failMsg(rr));});
-  box.querySelector('#tim131-batch-add').addEventListener('click',async function(){
+      rr=await rpc('tim_bundle72_college_add72',{p_code:code,p_name:name});
+      if(verified(rr)){toast('أُضيفت الكلية ✓');out('✅ أُضيفت الكلية، لكن نسبتها لجامعة تنتظر تحديث الخادم (SQL #131).');open131();return;}}
+    if(verified(rr)){toast('أُضيفت الكلية في السحابة ✓');open131();}
+    else out(failMsg(rr));});});
+  box.querySelector('#tim131-batch-add').addEventListener('click',function(){guard('#tim131-batch-add',['#tim131-college-sel','#tim131-batch'],async function(){
     var rr=await rpc('tim_bundle72_batch_add72',{p_code:code,p_college:val('#tim131-college-sel'),p_name:val('#tim131-batch')});
-    if(rr.ok){toast('أُضيفت الدفعة في السحابة ✓');open131();}
-    else out(failMsg(rr));});
-  box.querySelector('#tim131-provision').addEventListener('click',async function(){
+    if(verified(rr)){toast('أُضيفت الدفعة في السحابة ✓');open131();}
+    else out(failMsg(rr));});});
+  box.querySelector('#tim131-provision').addEventListener('click',function(){guard('#tim131-provision',['#tim131-p-uni','#tim131-p-college','#tim131-p-batch'],async function(){
+    if(!confirm('إنشاء جامعة جديدة بنظام كامل معزول؟'))return;
     var rr=await rpc('tim_bundle131_provision131',{p_code:code,
       p_university:val('#tim131-p-uni'),p_college:val('#tim131-p-college'),p_batch:val('#tim131-p-batch')});
-    if(rr.ok&&rr.data.verified){toast('أُنشئت الجامعة بنظام كامل في السحابة ✓');open131();refreshChip();}
-    else out(failMsg(rr));});
-  box.querySelector('#tim131-assign').addEventListener('click',async function(){
+    if(verified(rr)&&rr.data.verified){toast('أُنشئت الجامعة بنظام كامل في السحابة ✓');open131();refreshChip();}
+    else out(failMsg(rr));});});
+  box.querySelector('#tim131-assign').addEventListener('click',function(){guard('#tim131-assign',['#tim131-reg','#tim131-batch-sel'],async function(){
+    if(!confirm('نسبة هذا الطالب للدفعة المختارة؟ سيتغير نطاق جدوله وإعلاناته ومحاضراته.'))return;
     var rr=await rpc('tim_bundle131_assign131',{p_code:code,p_reg_id:val('#tim131-reg'),
       p_batch:val('#tim131-batch-sel'),p_theory:val('#tim131-theory')||null,p_practical:val('#tim131-prac')||null});
     if(!rr.ok&&rr.kind==='missing'){
-      rr=await rpc('tim_bundle72_assign72',{p_code:code,p_reg_id:val('#tim131-reg'),p_batch:val('#tim131-batch-sel')});}
-    if(rr.ok){toast('نُسب الطالب لنطاقه ✓');out('✅ نُسب الطالب لنطاقه في السحابة.');}
-    else out(failMsg(rr));});
+      rr=await rpc('tim_bundle72_assign72',{p_code:code,p_reg_id:val('#tim131-reg'),p_batch:val('#tim131-batch-sel')});
+      if(verified(rr)){out('✅ نُسب الطالب للدفعة، لكن مجموعته النظرية/العملية تنتظر تحديث الخادم (SQL #131) ولم تُحفظ.');return;}}
+    if(verified(rr)){toast('نُسب الطالب لنطاقه ✓');out('✅ نُسب الطالب لنطاقه في السحابة.');}
+    else out(failMsg(rr));});});
+  box.querySelector('#tim131-term-add').addEventListener('click',function(){guard('#tim131-term-add',['#tim131-batch2-sel','#tim131-term'],async function(){
+    var rr=await rpc('tim_bundle131_term_add131',{p_code:code,p_batch:val('#tim131-batch2-sel'),p_name:val('#tim131-term'),p_current:true});
+    if(verified(rr)&&rr.data.verified){toast('أُضيف المستوى/الترم في السحابة ✓');open131();}
+    else out(failMsg(rr));});});
+  box.querySelector('#tim131-group-add').addEventListener('click',function(){guard('#tim131-group-add',['#tim131-batch2-sel','#tim131-group-name'],async function(){
+    var rr=await rpc('tim_bundle131_group_add131',{p_code:code,p_batch:val('#tim131-batch2-sel'),
+      p_kind:val('#tim131-group-kind'),p_name:val('#tim131-group-name'),p_gender:val('#tim131-group-gender')});
+    if(verified(rr)&&rr.data.verified){toast('أُضيفت المجموعة في السحابة ✓');open131();}
+    else out(failMsg(rr));});});
+  var unBtn=box.querySelector('#tim131-un-assign');
+  if(unBtn)unBtn.addEventListener('click',function(){guard('#tim131-un-assign',['#tim131-un-college','#tim131-un-uni'],async function(){
+    var rr=await rpc('tim_bundle131_college_add131',{p_code:code,p_university:val('#tim131-un-uni'),p_name:val('#tim131-un-college')});
+    if(verified(rr)){toast('نُسبت الكلية لجامعتها ✓');open131();}
+    else out(failMsg(rr));});});
 }
 window.__tim131={open:open131,refresh:refreshChip};
 

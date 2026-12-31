@@ -65,3 +65,18 @@ test("SQL131: SA-only gates, seed first university, fail-closed assign", () => {
   assert.ok(sql.includes("college_in_other_university"));
   assert.ok(!/drop table|delete from|truncate/i.test(sql), "additive only");
 });
+
+test("audit fixes: actor code, honest errors, no fake success, term/group UI", () => {
+  const js = src("tim-fix131.js");
+  assert.ok(js.includes("actorCode"), "staff actor code first");
+  assert.ok(js.includes("p_personal"), "student personal proof kept");
+  assert.ok(js.includes("انقطع الاتصال بالسحابة"), "offline honest Arabic");
+  assert.ok(!js.includes("رفض الخادم"), "no raw server codes to user");
+  assert.ok(js.includes("verified!==false"), "no success when unverified");
+  assert.ok(js.includes("tim131-term-add") && js.includes("tim_bundle131_term_add131"));
+  assert.ok(js.includes("tim131-group-add") && js.includes("tim_bundle131_group_add131"));
+  assert.ok(js.includes("tim131-un-assign"), "unassigned college has an action");
+  assert.ok(js.includes("Escape"), "escape closes");
+  assert.ok(js.includes("أكمل الحقول المطلوبة"), "client validation");
+  assert.ok(js.includes("لم تُحفظ"), "fallback drops groups honestly");
+});
