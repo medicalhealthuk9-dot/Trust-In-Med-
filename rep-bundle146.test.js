@@ -1,0 +1,16 @@
+const fs=require('fs'),assert=require('assert');
+const js=fs.readFileSync(__dirname+'/tim-fix146.js','utf8');
+const sql=fs.readFileSync(__dirname+'/tim_bundle146_owner_recovery.sql','utf8');
+let n=0;const t=(c,m)=>{assert(c,m);n++;};
+t(js.includes("role()!=='Super Admin'"),'SA only UI');
+t((js.match(/data-eye146/g)||[]).length>=2,'eye each field');
+t(js.includes('tim146-confirm')&&js.includes('a.value!==c.value'),'confirm twice');
+t(!js.includes('localStorage'),'code never stored');
+t(sql.includes("medicalhealthuk9@gmail.com"),'owner email server');
+t(sql.includes("tim_validate_code(btrim(p_device_token))='Super Admin'"),'live SA session required');
+t(sql.includes("'forbidden'"),'non-owner refused');
+t(sql.includes('super_hash=v_new'),'old invalidated');
+t(sql.includes('revoked_at=now()'),'other SA sessions revoked');
+t(sql.includes('OWNER_SUPER_RECOVERY'),'audit');
+t(sql.includes('weak_code')&&sql.includes('duplicate_code'),'weak/duplicate refused');
+console.log('bundle146',n+'/'+n);

@@ -29,7 +29,7 @@ location.reload();});}})();
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="145145145145" />
+  <meta name="tim-build" content="146146146146" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -38,7 +38,7 @@ location.reload();});}})();
        so it cannot carry a stable SRI hash. -->
   <script src="/tim-tailwind.js"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/tim-style.css?v=145" />
+  <link rel="stylesheet" href="/tim-style.css?v=146" />
   <style id="tim124-antiflicker">
 /* Bundle124: stable layout, no morph/flicker */
 html{scrollbar-gutter:stable}
@@ -73,7 +73,7 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
 <script id="tim135-force-update">
 /* Bundle135: an already-open phone session must receive the new build
    by itself (in-app update, no reinstall, session preserved). */
-(function(){var cur="145145145145";function check(){if(document.hidden)return;
+(function(){var cur="146146146146";function check(){if(document.hidden)return;
 fetch("/?timv="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/name="tim-build" content="([^"]+)"/);if(m&&m[1]!==cur){
 try{if(sessionStorage.getItem("tim145-reloaded")===m[1])return;sessionStorage.setItem("tim145-reloaded",m[1]);}catch(e){}
@@ -618,7 +618,7 @@ document.addEventListener("visibilitychange",function(){if(!document.hidden)chec
 <!-- TOAST NOTIFICATIONS -->
 <div id="toast-container" class="fixed bottom-4 left-4 z-[90] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
-<script src="/tim-app.js?v=145"></script>
+<script src="/tim-app.js?v=146"></script>
 <script src="/tim-a11y66.js?v=107" defer></script>
 <script src="/tim-lang111.js?v=112" defer></script>
 <script src="/tim-fix113.js?v=113" defer></script>
@@ -640,6 +640,7 @@ document.addEventListener("visibilitychange",function(){if(!document.hidden)chec
 <script src="/tim-fix139.js?v=139" defer></script>
 <script src="/tim-fix140.js?v=140" defer></script>
 <script src="/tim-fix142.js?v=142" defer></script>
+<script src="/tim-fix146.js?v=146" defer></script>
 <script src="/tim-push67.js?v=128" defer></script>
 <script src="/tim-control68.js" defer></script>
 <script src="/tim-study69.js" defer></script>
@@ -657,7 +658,7 @@ document.addEventListener("visibilitychange",function(){if(!document.hidden)chec
 <script src="/tim-cells94.js?v=94" defer></script>
 <script src="/tim-cells95.js?v=95" defer></script>
 <script src="/tim-cells96.js?v=96" defer></script>
-<script src="/tim-update97.js?v=145" defer></script>
+<script src="/tim-update97.js?v=146" defer></script>
 <script src="/tim-walk99.js?v=107" defer></script>
 <script src="/tim-fix103.js?v=112" defer></script>
 <script src="/tim-fix104.js?v=112" defer></script>
