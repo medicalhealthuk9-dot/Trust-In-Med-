@@ -285,11 +285,11 @@
   /* ===== ENTERPRISE LAYERED PAGE TRANSITIONS & INTERACTIVE DRILL-DOWN ===== */
   @keyframes timPageSlideForward {
     from { opacity: 0.92; transform: translateX(-12px); }
-    to { opacity: 1; transform: translateX(0) scale(1); }
+    to { opacity: 1; transform: translateX(0); }
   }
   @keyframes timPageSlideBack {
     from { opacity: 0.92; transform: translateX(12px); }
-    to { opacity: 1; transform: translateX(0) scale(1); }
+    to { opacity: 1; transform: translateX(0); }
   }
   .tim-page-enter-forward {
     animation: timPageSlideForward 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -307,7 +307,7 @@
     border-color: rgba(225, 29, 72, 0.35);
   }
   .tim-layered-card:active {
-    transform: translateY(0) scale(0.99);
+    transform: translateY(0);
   }
 
   /* HEADER78 (§78): the shared modal's action row (openModal's
@@ -431,3 +431,23 @@ header img{width:44px;height:44px;flex:0 0 auto}
 @media (prefers-reduced-motion:reduce){
   .tim-page-enter-forward,.tim-page-enter-back{animation:none!important}
 }
+
+/* ===== Bundle134: no automatic zoom (Mohamed: flicker gone, auto-zoom inside) =====
+   Root causes fixed, manual pinch zoom left fully available:
+   1) Focus-zoom: browsers zoom in when a tapped field's font is <16px.
+      The old 16px rule only applied at <=640px wide, so wider phones/
+      tablets (and landscape) still auto-zoomed on every field tap.
+      Now every coarse-pointer device gets 16px fields at any width.
+   2) Double-tap zoom on controls: touch-action manipulation on the
+      interactive elements themselves, not only on body.
+   3) No scale() in page-enter/active motion (removed above), so
+      navigation never looks like a zoom.
+   4) Nothing wider than the screen: clip horizontal overflow and cap
+      media/tables, so the browser never rescales to fit wide content. */
+@media (pointer:coarse){
+  input,select,textarea,[contenteditable="true"]{font-size:16px!important}
+  button,a,input,select,textarea,label,[role="button"]{touch-action:manipulation}
+}
+html,body{overflow-x:clip;max-width:100%}
+img,video,canvas,svg{max-width:100%}
+table{max-width:100%}
