@@ -487,3 +487,8 @@ html,body,button,a,input,select,textarea,label,[role="button"],div,section,main,
 html,body{overflow-x:clip!important;max-width:100%}
 table{display:block;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
 img,video,canvas,svg,iframe{max-width:100%}
+
+/* Bundle141 zoom still on Mohamed phone: pan-y only, no pinch/double-tap */
+html,body{width:100%;max-width:100vw;overflow-x:clip!important;touch-action:pan-y!important;-webkit-text-size-adjust:100%}
+*{max-width:100vw;box-sizing:border-box}
+input,select,textarea{font-size:16px!important;touch-action:pan-y!important}

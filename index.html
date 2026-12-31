@@ -3,7 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>TRUST IN MED — ترست إن ميد | كلية الطب البشري – الدفعة 11</title>
+  <script id="tim141-nozoom">/*141: stop auto/pinch zoom before first paint; force fresh SW*/
+(function(){try{var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');}catch(e){}
+document.addEventListener('gesturestart',function(e){e.preventDefault();},{passive:false});
+document.addEventListener('touchmove',function(e){if(e.touches&&e.touches.length>1)e.preventDefault();},{passive:false});
+document.addEventListener('dblclick',function(e){e.preventDefault();},{passive:false});
+if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.update();});}).catch(function(){});
+var done=false;navigator.serviceWorker.addEventListener('controllerchange',function(){if(done)return;done=true;
+try{if(sessionStorage.getItem('tim141-sw')==='1')return;sessionStorage.setItem('tim141-sw','1');}catch(e){}
+location.reload();});}})();
+</script>
+<title>TRUST IN MED — ترست إن ميد | كلية الطب البشري – الدفعة 11</title>
   <meta name="description" content="TRUST IN MED — منصة الدفعة 11 بكلية الطب البشري: الجدول الرئيسي العملي والنظري، محاضرات الغد، تقارير التقدم لكل مجموعة، ومكتبة المحاضرات وملفات الدكاترة. Trust In Med — Batch 11 Faculty of Human Medicine: master schedule, lecture files and progress reports." />
   <meta name="keywords" content="TRUST IN MED, ترست إن ميد, Trust In Med, الدفعة 11, كلية الطب البشري, Batch 11, جدول المحاضرات, تقارير الدفعة" />
   <meta name="robots" content="index, follow" />
@@ -19,7 +29,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#5B63F6" />
-  <meta name="tim-build" content="b140smart001" />
+  <meta name="tim-build" content="b141nozoom01" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -28,7 +38,7 @@
        so it cannot carry a stable SRI hash. -->
   <script src="/tim-tailwind.js"></script>
   <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/tim-style.css?v=136" />
+  <link rel="stylesheet" href="/tim-style.css?v=141" />
   <style id="tim124-antiflicker">
 /* Bundle124: stable layout, no morph/flicker */
 html{scrollbar-gutter:stable}
@@ -63,12 +73,12 @@ html[data-tim-staff="1"] #tim107-strip{min-height:64px} /* reserve affairs space
 <script id="tim135-force-update">
 /* Bundle135: an already-open phone session must receive the new build
    by itself (in-app update, no reinstall, session preserved). */
-(function(){var cur="b140smart001";function check(){if(document.hidden)return;
+(function(){var cur="b141nozoom01";function check(){if(document.hidden)return;
 fetch("/?timv="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/name="tim-build" content="([^"]+)"/);if(m&&m[1]!==cur){
 try{if(sessionStorage.getItem("tim135-reloaded")===m[1])return;sessionStorage.setItem("tim135-reloaded",m[1]);}catch(e){}
 location.reload();}}).catch(function(){});}
-setTimeout(check,4000);setInterval(check,60000);
+check();setTimeout(check,1500);setInterval(check,30000);
 document.addEventListener("visibilitychange",function(){if(!document.hidden)check();});})();
 </script>
 </head>
