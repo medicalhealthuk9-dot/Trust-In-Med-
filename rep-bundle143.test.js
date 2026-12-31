@@ -1,6 +1,6 @@
 const fs=require('fs');let p=0,f=0;const t=(n,c)=>{c?p++:(f++,console.log('FAIL',n))};
 const css=fs.readFileSync('tim-style.css','utf8'),idx=fs.readFileSync('index.html','utf8');
-t('build143',idx.includes('b143calm001'));
+t('build143',idx.includes('b144gate001'));
 t('all animation off',css.includes('animation:none!important'));
 t('all transition off',css.includes('transition:none!important'));
 t('page enter still',css.includes('.tim-page-enter-forward,.tim-page-enter-back{animation:none'));
