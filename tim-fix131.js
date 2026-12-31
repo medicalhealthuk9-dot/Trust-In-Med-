@@ -58,7 +58,8 @@ function paintChip(){
   var chip=document.getElementById('tim131-scope-chip');
   if(!chip)return;
   var label=scopeLabel131(myScope);
-  chip.textContent=label?('🌍 '+label):(en()?'🌍 Universities':'🌍 الجامعات');
+  var txt=label?('🌍 '+label):(en()?'🌍 Universities':'🌍 الجامعات');
+  if(chip.textContent!==txt)chip.textContent=txt; /* write only on change: no repaint churn */
   chip.title=en()?'My university scope':'نطاق جامعتي';
 }
 async function refreshChip(){await loadScope();paintChip();}
@@ -247,21 +248,31 @@ async function open131(){
 window.__tim131={open:open131,refresh:refreshChip};
 
 function mount(){
-  if(document.getElementById('tim131-scope-chip'))return;
-  var row=document.getElementById('tim80-header-row');
-  if(!row)return;
-  var chip=document.createElement('button');
-  chip.id='tim131-scope-chip';chip.type='button';
-  chip.setAttribute('aria-label','نطاق جامعتي');
-  chip.style.cssText='min-height:44px;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;'
+  var chip=document.getElementById('tim131-scope-chip');
+  if(!chip){
+    var row=document.getElementById('tim80-header-actions')||document.getElementById('tim80-header-row');
+    if(!row)return false;
+    chip=document.createElement('button');
+    chip.id='tim131-scope-chip';chip.type='button';
+    chip.setAttribute('aria-label','نطاق جامعتي');
+    chip.textContent='🌍 الجامعات';
+    row.insertBefore(chip,row.firstChild);
+  }
+  chip.style.cssText='min-height:44px;height:44px;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;'
     +'border:1px solid rgba(255,255,255,.35);font-weight:900;font-size:12px;padding:0 14px;cursor:pointer;'
-    +'max-width:100%;white-space:normal;text-align:center';
-  chip.textContent='🌍 الجامعات';
-  chip.addEventListener('click',open131);
-  row.appendChild(chip);
+    +'max-width:min(46vw,340px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;flex:0 1 auto';
+  if(!chip.dataset.tim131Bound){chip.dataset.tim131Bound='1';chip.addEventListener('click',open131);}
+  try{var cached=JSON.parse(localStorage.getItem('tim131-scope')||'null');
+    if(cached&&cached.university){myScope=cached;paintChip();}}catch(e){}
   refreshChip();
+  return true;
 }
-var timer=null;function queue(){clearTimeout(timer);timer=setTimeout(mount,300);}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',queue);else queue();
-new MutationObserver(queue).observe(document.documentElement,{childList:true,subtree:true});
+/* Bundle131 smooth: mount once with a few bounded retries. The old
+   document-wide MutationObserver fired on EVERY app re-render and
+   kept a timer alive forever — pure jank on a weak phone. */
+var tries131=0;
+(function boot131(){
+  if(mount())return;
+  if(++tries131<10)setTimeout(boot131,300);
+})();
 })();
