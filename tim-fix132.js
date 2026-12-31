@@ -28,13 +28,15 @@ function actionsForRole132(r,isEn){
     {id:'today',icon:'🩺',label:L('محاضراتي اليوم','My lectures'),view:'doctor-portal',act:'doctor-today'},
     {id:'upload',icon:'⬆️',label:L('رفع محاضرة','Upload'),view:'doctor-portal',act:'upload-form'},
     {id:'ann',icon:'📢',label:L('الإعلانات','Notices'),view:'announcements',badge:'tim-ann-badge84'},
-    {id:'lib',icon:'📚',label:L('المكتبة','Library'),view:'library',badge:'tim-lib-badge61'}];
+    {id:'lib',icon:'📚',label:L('المكتبة','Library'),view:'library',badge:'tim-lib-badge61'},
+      {id:'roster',icon:'🗂️',label:L('منظّم الكشوف','Rosters'),act:'organizer'}];
   if(r==='Representative'||r==='Admin'||r==='Super Admin'){
     var staff=[
       {id:'ann-post',icon:'📣',label:L('نشر إعلان','Post notice'),view:'announcements',act:'compose'},
       {id:'sched',icon:'🗓️',label:L('نشر الجدول','Schedule'),view:'master-schedule',act:'publish-btn'},
       {id:'affairs',icon:'🎓',label:L('شؤون الطلاب','Students'),act:'affairs'},
-      {id:'att',icon:'✅',label:L('الحضور','Attendance'),view:'attendance-sheets'}];
+      {id:'att',icon:'✅',label:L('الحضور','Attendance'),view:'attendance-sheets'},
+      {id:'roster',icon:'🗂️',label:L('منظّم الكشوف','Rosters'),act:'organizer'}];
     if(r==='Super Admin')staff.push(
       {id:'unis',icon:'🌍',label:L('الجامعات','Universities'),act:'universities'});
     return staff;
@@ -97,6 +99,10 @@ function run(act){
   var acts=actionsForRole132(role(),en());
   var a=null;acts.forEach(function(x){if(x.id===act)a=x;});
   if(!a)return;
+  if(a.act==='organizer'){
+    if(window.__tim133&&window.__tim133.open){window.__tim133.open();return;}
+    return;
+  }
   if(a.act==='affairs'){
     var ab=document.getElementById('tim89-affairs-btn');
     if(ab){ab.click();return;}

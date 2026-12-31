@@ -32,7 +32,7 @@ test("student daily tasks: today, notices, lectures, my result — real views on
 test("doctor daily tasks: my lectures, upload, notices, library", () => {
   const w = load132();
   const a = w.tim132Actions("Doctor", false);
-  assert.deepEqual(a.map((x) => x.id), ["today", "upload", "ann", "lib"]);
+  assert.deepEqual(a.map((x) => x.id), ["today", "upload", "ann", "lib", "roster"]);
   assert.equal(a[1].act, "upload-form");
 });
 
@@ -40,10 +40,10 @@ test("rep/admin: post notice, schedule, student affairs, attendance; SA adds uni
   const w = load132();
   for (const r of ["Representative", "Admin"]) {
     assert.deepEqual(w.tim132Actions(r, false).map((x) => x.id),
-      ["ann-post", "sched", "affairs", "att"], r);
+      ["ann-post", "sched", "affairs", "att", "roster"], r);
   }
   assert.deepEqual(w.tim132Actions("Super Admin", false).map((x) => x.id),
-    ["ann-post", "sched", "affairs", "att", "unis"]);
+    ["ann-post", "sched", "affairs", "att", "roster", "unis"]);
   assert.deepEqual(w.tim132Actions("", false), []);
   assert.deepEqual(w.tim132Actions("Student", true).map((x) => x.label),
     ["Today", "Notices", "Lectures", "My result"]);
